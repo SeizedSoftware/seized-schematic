@@ -14,7 +14,7 @@ use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 use seized_geom::design::Aux;
-use seized_geom::primitives::{Placement, keypad_view, wire};
+use seized_geom::primitives::{Placement, wire};
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_library_ui::Ask;
@@ -540,24 +540,6 @@ fn panels(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     };
     let ctx = ui.ctx().clone();
-    // HLIB-056: the numeric keypad's views.
-    if !ctx.egui_wants_keyboard_input() {
-        let (digit, ctrl) = ctx.input(|i| {
-            let d = [
-                (egui::Key::Num7, 7u8),
-                (egui::Key::Num1, 1),
-                (egui::Key::Num3, 3),
-                (egui::Key::Num0, 0),
-            ]
-            .into_iter()
-            .find(|(k, _)| i.key_pressed(*k))
-            .map(|(_, d)| d);
-            (d, i.modifiers.command)
-        });
-        if let Some(v) = digit.and_then(|d| keypad_view(d, ctrl)) {
-            state.view3d.go_to(v.view(), true);
-        }
-    }
     let Some(mut w) = state.harness_w3d.take() else {
         return;
     };

@@ -24,6 +24,8 @@ pub const TYPES_KEY: &str = "harness_board_layer.types";
 /// HDOC-010: the global grid shown; the local rotation grid's step (degrees); the local gap
 /// grid's distance (mm) and segmentation.
 pub const GLOBAL_GRID_KEY: &str = "harness_board.global_grid";
+/// Whether the mouse is drawn to the global grid; unset, as long as it is shown.
+pub const GLOBAL_SNAP_KEY: &str = "harness_board.global_snap";
 pub const ROTATION_STEP_KEY: &str = "harness_board.rotation_step";
 /// How Move segment uses the rotation grid: a [`crate::harness_board_segments::GridMode`]'s
 /// label.
@@ -357,6 +359,16 @@ pub fn gap_step(board: &Object, length: f64) -> f64 {
 /// Whether 2D document `board` shows its global grid (HDOC-010): not until it is switched on.
 pub fn global_grid(board: &Object) -> bool {
     board.get(GLOBAL_GRID_KEY).and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether the mouse is drawn to the global grid of `board`: as long as it is shown, unless
+/// the drawing says otherwise (HPRJ-004: an invisible grid that snaps, a free one that does
+/// not).
+pub fn global_snap(board: &Object) -> bool {
+    board
+        .get(GLOBAL_SNAP_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| global_grid(board))
 }
 
 #[cfg(test)]

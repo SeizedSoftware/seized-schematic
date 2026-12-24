@@ -276,6 +276,7 @@ fn content(state: &AppState, w: &Window2d) -> Option<seized_io::scene::PageConte
             edit_background: false,
         },
     )?;
+    content.items.retain(|it| !w.hidden.contains(&it.id));
     for it in &mut content.items {
         if let (Some(look), Some(o)) = (&mut it.text, doc.get(it.id))
             && let Some(f) = seized_core::formula::Formula::of(o)
@@ -315,6 +316,23 @@ fn sheet(size: (f64, f64)) -> seized_io::scene::FrameView {
     }
 }
 
+/// The window's elements that are not hidden, in drawing order.
+fn shown_elements<'a>(doc: &'a Document, w: &Window2d) -> impl Iterator<Item = &'a Object> {
+    graphics::elements(doc, w.window)
+        .into_iter()
+        .filter(|o| !w.hidden.contains(&o.id))
+}
+
+/// The window's points that are not hidden.
+fn shown_points<'a>(
+    doc: &'a Document,
+    w: &Window2d,
+) -> impl DoubleEndedIterator<Item = &'a Object> {
+    p2::in_window(doc, w.window)
+        .into_iter()
+        .filter(|o| !w.hidden.contains(&o.id))
+}
+
 /// What lies under `p`: a point before the drawing it marks, else the group or element.
 fn under(
     doc: &Document,
@@ -324,7 +342,7 @@ fn under(
 ) -> Option<Node> {
     let tol = mm(w, REACH);
     let near = |at: Point, size: f64| p.distance(at) <= tol.max(size);
-    let point = p2::in_window(doc, w.window).into_iter().rev().find(|o| {
+    let point = shown_points(doc, w).rev().find(|o| {
         let size = o.get(p2::SIZE_KEY).and_then(Value::as_dec).unwrap_or(0.0);
         near(p2::placement(o).0, size)
     });
@@ -372,9 +390,7 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
     // A dimension point's cross has a colour of its own (HDOC-066).
     let (mut marks, mut chosen, mut crosses) = (Vec::new(), Vec::new(), Vec::new());
     let (cp, turned) = w2::connecting_point(wo);
-    let own = p2::in_window(doc, w.window);
-    let glyphs = own
-        .into_iter()
+    let glyphs = shown_points(doc, w)
         .map(|o| (Node::Object(o.id), glyph(o)))
         .chain([(Node::ConnectingPoint, arrow(cp, turned).to_vec())]);
     for (n, shapes) in glyphs {
@@ -494,6 +510,13 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
         w.cursor = pt(f64::from(c.x), f64::from(c.y));
     }
     w.hovered = response.contains_pointer();
+    // HLIB-004: 0 fits all; 1 is the view from the front, which a drawing always shows.
+    if w.hovered
+        && !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|i| i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Num1))
+    {
+        w.fit = Some(Fit::Drawing);
+    }
     if let Some(fit) = w.fit.take() {
         let area = match fit {
             Fit::Background => None,
@@ -751,7 +774,7 @@ impl AppState {
         Ok(())
     }
 
-    /// The keys over the drawing (HLIB-004, HLIB-058): Esc ends the command, then puts the
+    /// The keys over the drawing (HLIB-004, HLIB-058) that are no commands of their own: Esc ends the command, then puts the
     /// handles away, then selects nothing; Space finishes or repeats; Backspace takes the
     /// last point back; Delete; the arrows move the selection by the grid, held to repeat.
     pub(crate) fn window2d_keys(&mut self, ctx: &egui::Context) {
@@ -762,7 +785,6 @@ impl AppState {
             return;
         }
         use egui::Key;
-        let part = w.part;
         let (pressed, held) = ctx.input(|i| {
             let keys: Vec<Key> = i
                 .events
@@ -779,8 +801,6 @@ impl AppState {
         let hovered = w.hovered;
         for key in pressed {
             let r = match key {
-                Key::F2 if held.command && held.shift => self.remove_window2d(),
-                Key::F2 if held.command => self.add_window2d(part).map(drop),
                 _ if !hovered => continue,
                 Key::Escape => {
                     self.escape_window2d();
@@ -792,27 +812,10 @@ impl AppState {
                     Ok(())
                 }
                 Key::Delete => self.delete_window2d(),
-                Key::A if held.command => {
-                    self.select_all_window2d();
-                    Ok(())
-                }
-                Key::G if held.command && held.shift => self.ungroup_window2d(),
-                Key::G if held.command => self.group_window2d().map(drop),
                 Key::ArrowLeft => self.nudge_window2d(-1.0, 0.0, held.shift),
                 Key::ArrowRight => self.nudge_window2d(1.0, 0.0, held.shift),
                 Key::ArrowDown => self.nudge_window2d(0.0, -1.0, held.shift),
                 Key::ArrowUp => self.nudge_window2d(0.0, 1.0, held.shift),
-                Key::M | Key::R if !held.command => {
-                    let h = if key == Key::M {
-                        Handles::Move
-                    } else {
-                        Handles::Rotate
-                    };
-                    if let Some(w) = &mut self.harness_w2d {
-                        w.handles = Some(h);
-                    }
-                    Ok(())
-                }
                 _ => continue,
             };
             if let Some(w) = &mut self.harness_w2d {
@@ -844,12 +847,12 @@ impl AppState {
         }
     }
 
-    fn select_all_window2d(&mut self) {
+    pub(crate) fn select_all_window2d(&mut self) {
         let (Ok(doc), Some(w)) = (self.library_doc(), self.harness_w2d.as_ref()) else {
             return;
         };
         let mut all = Vec::new();
-        for o in graphics::elements(doc, w.window) {
+        for o in shown_elements(doc, w) {
             let n = Node::Object(groups::unit_of(doc, o.id, true));
             if !all.contains(&n) {
                 all.push(n);
@@ -885,7 +888,7 @@ fn framed(doc: &Document, w: &Window2d, a: Point, b: Point) -> Vec<Node> {
     let r = Rect::from_corners(a, b);
     let touches = b.x < a.x;
     let mut out = Vec::new();
-    for o in graphics::elements(doc, w.window) {
+    for o in shown_elements(doc, w) {
         let taken = graphics::shape_of(o).is_some_and(|s| s.inside(r) || touches && s.crosses(r));
         let on = |id: ObjectId| {
             doc.get(id)
@@ -898,7 +901,7 @@ fn framed(doc: &Document, w: &Window2d, a: Point, b: Point) -> Vec<Node> {
             out.push(n);
         }
     }
-    let points = p2::in_window(doc, w.window).into_iter();
+    let points = shown_points(doc, w);
     out.extend(
         points
             .filter(|o| r.contains(p2::placement(o).0))

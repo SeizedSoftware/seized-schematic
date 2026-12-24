@@ -148,7 +148,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         }
         return;
     };
-    // HDOC-010: a harness drawing has a grid switch of its own, and snaps while it is on.
+    // HDOC-010: a harness drawing has grid switches of its own.
     let board_grid = state.board_grid(id);
     let show_grid = state.canvas.show_grid;
     let current = state.selected_page == Some(id);
@@ -159,9 +159,9 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         v.show_grid = show_grid;
         v
     };
-    view.own_grid = board_grid.is_some();
-    if let Some(on) = board_grid {
-        view.show_grid = on;
+    if let Some(g) = board_grid {
+        view.show_grid = g.shown;
+        view.snap_grid = g.snaps;
     }
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
@@ -556,10 +556,19 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             egui::StrokeKind::Inside,
         );
     }
-    if let Some(on) = board_grid {
-        let now = std::mem::replace(&mut view.show_grid, show_grid);
-        if now != on
-            && let Err(e) = state.show_board_grid(id, now)
+    if let Some(g) = board_grid {
+        use seized_core::harness_board_layers as bl;
+        let shown = std::mem::replace(&mut view.show_grid, show_grid);
+        let switched: Vec<(&str, bool)> = [
+            (bl::GLOBAL_GRID_KEY, g.shown, shown),
+            (bl::GLOBAL_SNAP_KEY, g.snaps, view.snap_grid),
+        ]
+        .into_iter()
+        .filter(|(_, was, now)| was != now)
+        .map(|(key, _, now)| (key, now))
+        .collect();
+        if !switched.is_empty()
+            && let Err(e) = state.set_board_grid(id, &switched)
         {
             state.report_error(e);
         }
@@ -623,16 +632,6 @@ fn editor_input(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     state.shift_held = ui.input(|i| i.modifiers.shift);
-    // HDOC-037: H hides what is selected on a harness drawing.
-    if current
-        && !running
-        && view.has_keys
-        && state.board_grid(page).is_some()
-        && !ui.ctx().memory(|m| m.focused().is_some())
-        && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::H))
-    {
-        result = state.hide_selected_on_board(page);
-    }
     // HPRJ-065: interactive visibility takes the clicks and Esc.
     if current && !running && state.board_reveals(page) {
         let hit = || {
@@ -1348,7 +1347,13 @@ fn editor_input(
         }
         // GED-023 by keyboard: Space highlights an area, Ctrl+Space toggles the element
         // under the keyboard cursor.
-        if take(egui::Modifiers::NONE, egui::Key::Space) {
+        // HPRJ-003: on a harness drawing Space starts its last command again.
+        let space = take(egui::Modifiers::NONE, egui::Key::Space);
+        if space && state.board_of_page(page).is_some() {
+            if let Err(e) = state.repeat_harness_command() {
+                state.report_error(e);
+            }
+        } else if space {
             state.start_tool(crate::tools::Tool::SelectArea { first: None });
         }
         if take(egui::Modifiers::COMMAND, egui::Key::Space)

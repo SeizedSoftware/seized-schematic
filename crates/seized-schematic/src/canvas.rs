@@ -159,8 +159,6 @@ pub struct CanvasView {
     /// Snap to grid and object snap, switched in the editor status bar (UI-013); placing
     /// and moving objects (Phase 2) follow them.
     pub snap_grid: bool,
-    /// The page has a grid switch of its own (HDOC-010): it snaps only while the grid shows.
-    pub own_grid: bool,
     pub snap_objects: bool,
     /// A coordinate system chosen for the time being instead of the page's (GED-003: in the
     /// status bar or the coordinate input dialog).
@@ -206,7 +204,6 @@ impl Default for CanvasView {
             grid_mm: 4.0,
             show_grid: true,
             snap_grid: true,
-            own_grid: false,
             snap_objects: true,
             coord_override: None,
             cursor_mm: None,
@@ -370,7 +367,7 @@ impl CanvasView {
 
     /// Whether the mouse is drawn to the grid.
     pub fn snaps(&self) -> bool {
-        self.snap_grid && (self.show_grid || !self.own_grid)
+        self.snap_grid
     }
 
     /// `p` on the nearest grid point while snap to grid is on (GED-018).

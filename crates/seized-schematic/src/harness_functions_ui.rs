@@ -111,7 +111,7 @@ fn definitions(ui: &mut egui::Ui, i: &I18n, t: &mut Tab, sheet: &Sheet, edit: &m
                 }));
             }
         }
-        if ui.button(i.tr("Add…")).clicked() {
+        if crate::widgets::add_button(ui, i.tr("Add…"), true) {
             t.choosing = Some((Purpose::Add, choose()));
         }
         if ui

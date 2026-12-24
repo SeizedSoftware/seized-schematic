@@ -243,7 +243,7 @@ pub fn wizard(
                 ui.label(i.tr("Unit"));
                 ui.add(text_field(&mut wz.add.1, 60.0))
                     .accessible_name(i.tr("Unit"));
-                if ui.button(i.tr("Add")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add"), true) {
                     match hi::column_for(&wz.add.0, &wz.add.1) {
                         Ok(c) => wz.columns.push(c),
                         Err(e) => wz.message = Some(e),
@@ -278,7 +278,7 @@ pub fn wizard(
                     })
                     .response
                     .accessible_name(i.tr("Type"));
-                if ui.button(i.tr("Add free property")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add free property"), true) {
                     match hi::free_column(&wz.free.0, &wz.free.1, &wz.add.1) {
                         Ok(c) => {
                             wz.columns.push(c);

@@ -93,7 +93,7 @@ pub fn pieces(ui: &mut egui::Ui, i: &I18n, opener: Opener, coloured: bool, d: &m
         d.formula = None;
     }
     ui.horizontal(|ui| {
-        if ui.button(i.tr("Add property")).clicked() {
+        if crate::widgets::add_button(ui, i.tr("Add property"), true) {
             d.formula = Some((d.template.0.len(), Formula::default()));
         }
         if ui.button(i.tr("Add separator")).clicked() {

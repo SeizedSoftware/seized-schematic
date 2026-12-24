@@ -28,6 +28,8 @@ pub const DIMENSION_SIZE_SETTING: &str = "project.harness.workdesk.dimension_siz
 pub const DIMENSION_COLOR_SETTING: &str = "project.harness.workdesk.dimension_color";
 /// The workdesk's global grid.
 pub const GRID_SHOW_SETTING: &str = "project.harness.workdesk.grid_show";
+/// Whether points on a workdesk land on it.
+pub const GRID_SNAP_SETTING: &str = "project.harness.workdesk.grid_snap";
 /// A template of the project keeps the free properties of its parts (HDOC-068).
 pub const TEMPLATE_FREE_SETTING: &str = "project.harness.template_free_properties";
 pub const GRID_COLOR_SETTING: &str = "project.harness.workdesk.grid_color";
@@ -445,6 +447,14 @@ pub fn defs() -> Vec<SettingDef> {
             Value::Bool(true),
             "Show the global grid",
             "Under the paths of every workdesk (HDOC-070)",
+        ),
+        def(
+            GRID_SNAP_SETTING,
+            DESK,
+            Bool,
+            Value::Bool(true),
+            "Snap to the global grid",
+            "Points on every workdesk land on the grid (HPRJ-005)",
         ),
         def(
             GRID_COLOR_SETTING,

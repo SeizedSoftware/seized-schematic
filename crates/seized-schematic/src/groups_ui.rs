@@ -340,22 +340,21 @@ pub enum Arrange {
 impl AppState {
     /// Foreground or Background (GED-026): the selected elements go to the top or the bottom
     /// of the page's stack, keeping their order among themselves.
-    pub fn restack_selection(&mut self, front: bool) -> Result<(), String> {
+    pub fn restack_selection(&mut self, how: seized_core::graphics::Restack) -> Result<(), String> {
+        use seized_core::graphics::Restack;
         let page = self
             .element_selection
             .page
             .ok_or("no elements are selected")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let how = if front {
-            seized_core::graphics::Restack::Front
-        } else {
-            seized_core::graphics::Restack::Back
-        };
         let chosen: Vec<ObjectId> = self.element_selection.ids.iter().copied().collect();
         let changes = seized_core::graphics::restack(doc, page, &chosen, how);
-        let label = self
-            .i18n
-            .tr(if front { "Foreground" } else { "Background" });
+        let label = self.i18n.tr(match how {
+            Restack::Front => "Foreground",
+            Restack::Back => "Background",
+            Restack::Forward => "Bring forward",
+            Restack::Backward => "Send backward",
+        });
         self.commit_on_page(page, label.to_string(), changes)
     }
 

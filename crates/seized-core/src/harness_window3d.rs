@@ -593,6 +593,89 @@ pub fn move_all(doc: &Document, ids: &[ObjectId], m: &Placement) -> Vec<Change> 
         .collect()
 }
 
+/// The window's objects among `ids` or in a group of them: what is shown and hidden with them
+/// (HLIB-004). Pins are always shown.
+pub fn with_contents(doc: &Document, part: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
+    objects(doc, part)
+        .into_iter()
+        .filter(|o| ids.contains(&o.id) || held_by(doc, o, ids))
+        .map(|o| o.id)
+        .collect()
+}
+
+/// The outermost group of the window of `part` that holds `id`, or `id` itself.
+pub fn outermost(doc: &Document, part: ObjectId, id: ObjectId) -> ObjectId {
+    std::iter::successors(doc.get(id), |o| o.parent.and_then(|p| doc.get(p)))
+        .take_while(|o| o.id != part)
+        .last()
+        .map_or(id, |o| o.id)
+}
+
+/// Copy (HLIB-004): the objects and pins `ids` with what they hold, as they stand in the
+/// window, to be pasted into this part or another with [`paste`].
+pub fn copy(doc: &Document, ids: &[ObjectId]) -> Result<Vec<Object>, String> {
+    let mut out = Vec::new();
+    for o in ids.iter().filter_map(|id| doc.get(*id)) {
+        if held_by(doc, o, ids) {
+            continue;
+        }
+        let single = o.class == pn::PIN_CLASS && pn::kind(o) == pn::PinKind::Single;
+        if o.class != CLASS && !single {
+            return Err("Grouped pins cannot be copied".into());
+        }
+        let mut copies = doc.copy_subtree(o.id, None);
+        if o.class == CLASS {
+            for c in set_placement(copies[0].id, &world(doc, o)) {
+                if let Change::SetProp {
+                    key,
+                    value: Some(v),
+                    ..
+                } = c
+                {
+                    copies[0].props.insert_raw(&key, 0, v);
+                }
+            }
+        }
+        out.extend(copies);
+    }
+    if out.is_empty() {
+        return Err("Select window objects first".into());
+    }
+    Ok(out)
+}
+
+/// Paste (HLIB-004): what [`copy`] took into the window of `part`, where it stood. A pin
+/// whose designation the part has already takes the next free number. The new objects, those
+/// in their groups left out, and the changes.
+pub fn paste(doc: &Document, part: ObjectId, clip: &[Object]) -> (Vec<ObjectId>, Vec<Change>) {
+    let mut held = Document::new();
+    for o in clip {
+        held.insert(o.clone());
+    }
+    let mut taken: std::collections::BTreeSet<String> = pn::pins(doc, part)
+        .into_iter()
+        .map(|p| p.text(pn::DESIGNATION_KEY).to_string())
+        .collect();
+    let (mut tops, mut out) = (Vec::new(), Vec::new());
+    for o in clip.iter().filter(|o| o.parent.is_none()) {
+        let mut copies = held.copy_subtree(o.id, Some(part));
+        if o.class == pn::PIN_CLASS {
+            let was = o.text(pn::DESIGNATION_KEY);
+            let free = std::iter::once(was.to_string())
+                .chain((1..).map(|n| n.to_string()))
+                .find(|d| !taken.contains(d))
+                .expect("numbers do not end");
+            taken.insert(free.clone());
+            copies[0]
+                .props
+                .insert_raw(pn::DESIGNATION_KEY, 0, Value::Text(free));
+        }
+        tops.push(copies[0].id);
+        out.extend(copies.into_iter().map(Change::Insert));
+    }
+    (tops, out)
+}
+
 /// Whether a group above `o` is one of `ids`.
 fn held_by(doc: &Document, o: &Object, ids: &[ObjectId]) -> bool {
     std::iter::successors(o.parent.and_then(|p| doc.get(p)), |p| {
@@ -809,13 +892,8 @@ pub fn scale_by(o: &Object, factor: f64) -> Result<Vec<Change>, String> {
 /// `ids` and all that shares their outermost groups: what the object selection dialog lists
 /// for a place in the view (HLIB-041), hidden parts included.
 pub fn with_members(doc: &Document, part: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
-    let top = |id: ObjectId| {
-        std::iter::successors(doc.get(id), |o| o.parent.and_then(|p| doc.get(p)))
-            .take_while(|o| o.id != part)
-            .last()
-            .map(|o| o.id)
-    };
-    let tops: Vec<Option<ObjectId>> = ids.iter().map(|id| top(*id)).collect();
+    let top = |id: ObjectId| outermost(doc, part, id);
+    let tops: Vec<ObjectId> = ids.iter().map(|id| top(*id)).collect();
     let mut out = ids.to_vec();
     for o in objects(doc, part) {
         if !out.contains(&o.id) && tops.contains(&top(o.id)) {
@@ -920,6 +998,67 @@ mod tests {
             .props
             .insert_raw(VISIBLE_KEY, 0, Value::Bool(false));
         assert!(pick(&doc, part, v3(0.0, 0.0, 50.0), down).is_empty());
+    }
+
+    #[test]
+    fn a_copied_group_and_pin_are_pasted_where_they_stood_under_free_numbers() {
+        // HLIB-004: Copy and Paste in the 3D window, into the same part and another.
+        let (mut doc, part, pin) = part_with_pin();
+        doc.get_mut(pin)
+            .unwrap()
+            .props
+            .insert_raw(pn::DESIGNATION_KEY, 0, Value::Text("1".into()));
+        let mut balls = Vec::new();
+        for (name, x) in [("A", 0.0), ("B", 30.0)] {
+            let at = Placement {
+                t: v3(x, 0.0, 0.0),
+                ..Placement::default()
+            };
+            let (id, cs) = add_primitive(part, &Primitive::Sphere { r: 1.0 }, &at, name).unwrap();
+            apply_raw(&mut doc, cs);
+            balls.push(id);
+        }
+        let (g, cs) = group(&doc, part, &balls, "Pair").unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(outermost(&doc, part, balls[1]), g);
+        // Named with its group, a member is not copied twice.
+        let clip = copy(&doc, &[g, balls[0], pin]).unwrap();
+        let (made, cs) = paste(&doc, part, &clip);
+        apply_raw(&mut doc, cs);
+        assert_eq!(made.len(), 2);
+        assert_eq!(with_contents(&doc, part, &made).len(), 3, "a group and two");
+        let numbers: Vec<String> = pn::pins(&doc, part)
+            .iter()
+            .map(|p| p.text(pn::DESIGNATION_KEY).to_string())
+            .collect();
+        assert_eq!(numbers.len(), 2);
+        assert_ne!(numbers[0], numbers[1]);
+        let group = *made
+            .iter()
+            .find(|id| **id != g && !is_pin(&doc, **id))
+            .unwrap();
+        let mut xs: Vec<f64> = with_contents(&doc, part, &[group])
+            .iter()
+            .filter(|id| **id != group)
+            .map(|id| world(&doc, doc.get(*id).unwrap()).t.x)
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        assert!(
+            (xs[0]).abs() < 1e-9 && (xs[1] - 30.0).abs() < 1e-9,
+            "{xs:?}"
+        );
+        // Another part has no pin 1: the number stays.
+        let other = Object::new(crate::parts::CLASS);
+        let to = other.id;
+        doc.insert(other);
+        let (_, cs) = paste(&doc, to, &clip);
+        apply_raw(&mut doc, cs);
+        assert_eq!(pn::pins(&doc, to)[0].text(pn::DESIGNATION_KEY), "1");
+        assert!(copy(&doc, &[]).is_err());
+    }
+
+    fn is_pin(doc: &Document, id: ObjectId) -> bool {
+        doc.get(id).unwrap().class == pn::PIN_CLASS
     }
 
     #[test]

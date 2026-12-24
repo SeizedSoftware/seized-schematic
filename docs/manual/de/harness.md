@@ -276,7 +276,7 @@ Das Nagelbrettfenster steht neben einem geöffneten Nagelbrett oder einer Kabelz
 
 1. Der Baum zeigt alles auf der Zeichnung. Klicken Sie auf eine Zeile, um sie auszuwählen, mit Strg oder Umschalt für mehrere. **Filter** behält nur die passenden Zeilen. Die Zeichen in einer Zeile blenden das Objekt aus, sperren es oder heben es hervor.
 2. **Eigenschaften** zeigt die ausgewählten Objekte. Geben Sie eine Position ein, oder verschieben, drehen und skalieren Sie mit den Schaltflächen um einen Schritt. Die Längen des Kabelbaums bleiben.
-3. **Umgebung** im Baum enthält die Raster. Ist das globale Raster sichtbar, fangen Punkte darauf, solange **Am Raster fangen** eingeschaltet ist.
+3. **Umgebung** im Baum enthält die Raster. **Am globalen Raster fangen** legt Punkte darauf, ob das Raster sichtbar ist oder nicht.
 4. Unter **Ansichten** merkt sich **Ansicht speichern** den Ausschnitt, den Sie sehen. Eine Ansicht kann auch die Hervorhebungen zurückbringen, mit denen sie gespeichert wurde.
 5. **Hervorhebungsfarben** gehören dem Projekt. Sie stehen überall zur Wahl, wo Sie etwas dauerhaft hervorheben.
 6. Ein ganzer Kabelbaum ist eine eigene Zeile unter **Kabelbäume**. Mit **Maßstab** wird er kleiner oder größer gezeichnet, zum Beispiel 1:2. Die Maße zeigen weiter die wahren Längen.
@@ -465,12 +465,15 @@ Ein Teil mit Stiften hat das Register **Funktionsdefinitionen**. Seine Zahl sagt
 | Taste | Befehl |
 |---|---|
 | P | {cmd:harness.part_navigator} |
+| C | {cmd:harness.place_connector} |
 | W | {cmd:harness.draw_wire} |
 | B | {cmd:harness.draw_bundle} |
 | M | {cmd:harness.move} |
 | R | {cmd:harness.rotate} |
 | Strg+Alt+S | {cmd:harness.scale} |
+| Alt+M | {cmd:harness.move_segment} |
 | . | {cmd:harness.control_point} |
+| Strg+T | {cmd:harness.attach_graphical} |
 | Strg+M | {cmd:harness.manual_route} |
 | Strg+A | {cmd:harness.select_all} |
 | H | {cmd:harness.hide} |
@@ -490,3 +493,65 @@ Ein Teil mit Stiften hat das Register **Funktionsdefinitionen**. Seine Zahl sagt
 | 1, 3, 4, 6, 7, 9 | Ansichten von vorn, hinten, links, rechts, oben und unten |
 | 5, 0 | Isometrische Ansicht, ganzes Dokument |
 | 8, 2 | Ansicht im Uhrzeigersinn oder zurück drehen |
+| Punkt im Ziffernblock, mit Strg | {cmd:view3d.home}, {cmd:view3d.set_home} |
+| Leertaste | Den letzten Befehl wiederholen, der auf Klicks wartet |
+
+<a id="harness-keys-placing"></a>
+### Tasten beim Platzieren in 3D
+
+Diese Tasten gelten, solange ein Befehl auf Punkte wartet oder ein Teil in der Hand ist. Z sperrt dann die Achse, statt zu zoomen; in den Tastaturkürzeln steht die Taste deshalb rot.
+
+| Taste | Befehl |
+|---|---|
+| X, Y, Z | {cmd:harness.lock_x}, {cmd:harness.lock_y}, {cmd:harness.lock_z} |
+| Umschalt+X, Umschalt+Y, Umschalt+Z | {cmd:harness.lock_yz}, {cmd:harness.lock_xz}, {cmd:harness.lock_xy} |
+| T | {cmd:harness.turn_placed} |
+| G | {cmd:harness.switch_system} |
+| Pfeil rechts, Pfeil links | {cmd:harness.next_mounting_point}, {cmd:harness.previous_mounting_point} |
+| N | {cmd:harness.reverse_alignment} |
+| Rücktaste | {cmd:harness.remove_last_point} |
+
+<a id="harness-keys-drawing"></a>
+### Tasten in Nagelbrettern und Kabelzeichnungen
+
+| Taste | Befehl |
+|---|---|
+| M, R, Strg+Alt+S | {cmd:harness.move}, {cmd:harness.rotate}, {cmd:harness.scale} |
+| Alt+M | {cmd:harness.move_segment} |
+| A | {cmd:harness.segment_base} |
+| Strg+L | {cmd:harness.add_gap} |
+| Alt+F | {cmd:harness.free_drawing} |
+| Alt+V | {cmd:harness.free_grid} |
+| Alt+B | {cmd:harness.visible_grid} |
+| Alt+C | {cmd:harness.invisible_grid} |
+| Alt+K | {cmd:harness.key_points} |
+| Strg+Plus, Strg+Alt+Plus | {cmd:harness.forward}, {cmd:harness.to_front} |
+| Strg+Minus, Strg+Alt+Minus | {cmd:harness.backward}, {cmd:harness.to_back} |
+| H, S | {cmd:harness.hide}, {cmd:harness.show} |
+| Strg+H, Alt+H | {cmd:harness.hide_others}, {cmd:harness.show_all} |
+| Strg+G, Strg+Umschalt+G | {cmd:harness.group}, {cmd:harness.ungroup} |
+| Leertaste | Den letzten Befehl wiederholen |
+
+<a id="harness-keys-library"></a>
+### Tasten in den Teilefenstern der Bibliothek
+
+Diese Tasten gelten im 2D- und im 3D-Fenster eines Bibliotheksteils, wenn nichts anderes dabeisteht.
+
+| Taste | Befehl |
+|---|---|
+| M, R, Strg+Alt+S | {cmd:harness.move}, {cmd:harness.rotate}, {cmd:harness.scale} |
+| H, S | {cmd:harness.hide}, {cmd:harness.show} |
+| Strg+H, Alt+H | {cmd:harness.hide_others}, {cmd:harness.show_all} |
+| Strg+G, Strg+Umschalt+G | {cmd:harness.group}, {cmd:harness.ungroup} |
+| Strg+A, Z | {cmd:harness.select_all}, {cmd:harness.zoom_area} |
+| Strg+F2 | {cmd:harness.add_window2d} |
+| Strg+Umschalt+F2 | {cmd:harness.remove_window2d} |
+| L, J, K, P | {cmd:harness.aim_surface}, {cmd:harness.aim_free}, {cmd:harness.aim_key_point}, {cmd:harness.aim_plane} (nur 3D) |
+| . | {cmd:harness.control_point} (nur 3D) |
+| Strg+S, Strg+Umschalt+S | {cmd:harness.save}, {cmd:harness.save_all} |
+| Strg+N, F5 | Neues Teil und {cmd:harness.library_reload}, mit der Maus über dem Bibliotheksfenster |
+| F2, Strg+N | {cmd:harness.rename_document}, {cmd:harness.project_wizard}, mit der Maus über der Projektstruktur |
+
+In jeder Liste mit einer Schaltfläche zum Hinzufügen fügt die Taste Einfg einen Eintrag hinzu, solange die Maus über der Liste steht. Alle Tasten lassen sich in den Tastaturkürzeln ändern.
+
+Die Ziffern sowie Plus und Minus des Ziffernblocks gelten wie die der Haupttastatur.

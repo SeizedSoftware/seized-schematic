@@ -156,7 +156,7 @@ pub fn section(
                     ui.label(*axis);
                     ui.add(egui::TextEdit::singleline(t).desired_width(36.0));
                 }
-                if ui.button(i.tr("Add")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add"), true) {
                     let (name, dir) = (d.name.clone(), d.direction.clone());
                     let planes = planes.clone();
                     asks.push(Box::new(move |s: &mut AppState| {

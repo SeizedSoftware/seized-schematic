@@ -41,7 +41,7 @@ impl AppState {
     /// placed as they are.
     pub fn start_harness_prototype(&mut self, kind: ItemType) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_prototype(kind));
         self.harness_prototype = Some(Prototype {
             settings: saved(self, kind),
             source: Default::default(),
@@ -558,7 +558,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             st.add_harness_prototype_wires(id, n)
                         }));
                     }
-                } else if ui.button(i.tr("Add pins")).clicked() {
+                } else if crate::widgets::add_button(ui, i.tr("Add pins"), true) {
                     asks.push(Box::new(move |st: &mut AppState| {
                         st.add_harness_prototype_pins(id, n)
                     }));

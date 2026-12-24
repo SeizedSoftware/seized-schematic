@@ -22,6 +22,87 @@ pub enum SchemeCmd {
     ImportKeep,
 }
 
+/// The Add buttons drawn in one pass, by which Insert finds the one it presses.
+#[derive(Debug, Clone, Default)]
+struct AddButtons {
+    pass: u64,
+    drawn: Vec<AddButton>,
+    before: Vec<AddButton>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AddButton {
+    id: egui::Id,
+    layer: egui::LayerId,
+    /// The window or panel the button is seen in.
+    area: egui::Rect,
+    y: f32,
+}
+
+fn add_buttons() -> egui::Id {
+    egui::Id::unique("add_buttons")
+}
+
+/// The Add button Insert presses with the mouse at its place: of those in the window or panel
+/// under it the nearest up or down, because a list has its button below or above.
+fn insert_target(ctx: &egui::Context) -> Option<egui::Id> {
+    let at = ctx.pointer_hover_pos()?;
+    let layer = ctx.layer_id_at(at)?;
+    let pass = ctx.cumulative_pass_nr();
+    let all: AddButtons = ctx.data(|d| d.get_temp(add_buttons()))?;
+    // Within a pass the buttons still to come are known from the one before only.
+    let last = if all.pass == pass {
+        &all.before
+    } else if all.pass + 1 == pass {
+        &all.drawn
+    } else {
+        return None;
+    };
+    last.iter()
+        .filter(|b| b.layer == layer && b.area.contains(at))
+        .min_by(|a, b| (a.y - at.y).abs().total_cmp(&(b.y - at.y).abs()))
+        .map(|b| b.id)
+}
+
+/// Whether Insert adds to the list under the mouse, so that it is no shortcut there.
+pub fn insert_adds(ctx: &egui::Context) -> bool {
+    insert_target(ctx).is_some()
+}
+
+/// The button that adds an item to a list or table: pressed with the mouse, or with Insert
+/// while the mouse is over the list (HPRJ-003, HLIB-004).
+pub fn add_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+    let r = ui.add_enabled(enabled, egui::Button::new(label));
+    if !enabled {
+        return false;
+    }
+    let ctx = ui.ctx();
+    let inserts = !ctx.egui_wants_keyboard_input()
+        && insert_target(ctx) == Some(r.id)
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert));
+    let this = AddButton {
+        id: r.id,
+        layer: ui.layer_id(),
+        area: ui.clip_rect(),
+        y: r.rect.center().y,
+    };
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let all: &mut AddButtons = d.get_temp_mut_or_default(add_buttons());
+        if all.pass != pass {
+            let drawn = std::mem::take(&mut all.drawn);
+            all.before = if all.pass + 1 == pass {
+                drawn
+            } else {
+                Vec::new()
+            };
+            all.pass = pass;
+        }
+        all.drawn.push(this);
+    });
+    r.clicked() || inserts
+}
+
 /// Scheme selector with the common toolbar: New, Save, Copy, Delete, Export, Import.
 pub fn scheme_bar(
     ui: &mut egui::Ui,
@@ -891,6 +972,48 @@ mod tests {
     use egui_kittest::kittest::Queryable;
     use seized_core::scheme::DEFAULT_SCHEME;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn insert_presses_the_add_button_of_the_list_under_the_mouse() {
+        // HPRJ-003, HLIB-004: Insert in tables and lists.
+        let mut h = Harness::new_ui_state(
+            |ui, (lists, keys): &mut ([usize; 3], usize)| {
+                *keys += usize::from(
+                    insert_adds(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Insert)),
+                );
+                let [first, second, off] = lists;
+                ui.label("First");
+                ui.add_space(60.0);
+                *first += usize::from(add_button(ui, "Add", true));
+                ui.add_space(40.0);
+                *second += usize::from(add_button(ui, "Add too", true));
+                ui.add_space(40.0);
+                *off += usize::from(add_button(ui, "Add never", false));
+            },
+            ([0; 3], 0),
+        );
+        h.run();
+        let press = |h: &mut Harness<'_, ([usize; 3], usize)>, over: &str| {
+            let at = h.get_by_label(over).rect().center();
+            h.hover_at(at);
+            h.run();
+            h.key_press(egui::Key::Insert);
+            h.run();
+        };
+        press(&mut h, "First");
+        assert_eq!(h.state(), &([1, 0, 0], 1));
+        press(&mut h, "Add never");
+        assert_eq!(h.state(), &([1, 1, 0], 2));
+        // Beside the window the key is the program's.
+        h.event(egui::Event::PointerGone);
+        h.run();
+        h.key_press(egui::Key::Insert);
+        h.run();
+        assert_eq!(h.state(), &([1, 1, 0], 2));
+        h.get_by_label("Add").click();
+        h.run();
+        assert_eq!(h.state().0, [2, 1, 0]);
+    }
 
     /// What is typed into a field on a stored text lasts until the field is left, and is
     /// handed over once. The field below it, on a plain copy, shows why.

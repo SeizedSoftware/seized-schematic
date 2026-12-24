@@ -383,16 +383,30 @@ pub enum KeyScope {
     /// The mouse is over the 3D view of a harness workspace, workdesk or cablespace
     /// (HPRJ-005).
     Harness3d,
-    /// A nailboard or cable drawing is open (HPRJ-004).
+    /// One of the harness windows is worked in: a 3D document, a nailboard or cable drawing,
+    /// or a library part's 2D or 3D window (HPRJ-003, HLIB-004). Their common commands act in
+    /// the one worked in.
+    Harness,
+    /// A nailboard or cable drawing is worked in (HPRJ-004).
     HarnessDrawing,
+    /// The mouse is over the harness library window (HLIB-004).
+    HarnessLibrary,
+    /// A command of a harness window waits for points or places a part (HPRJ-005).
+    HarnessPlacing,
+    /// The mouse is over the harness project's structure (HPRJ-003).
+    HarnessStructure,
 }
 
 impl KeyScope {
-    pub const ALL: [KeyScope; 4] = [
+    pub const ALL: [KeyScope; 8] = [
         KeyScope::Global,
         KeyScope::View3d,
         KeyScope::Harness3d,
+        KeyScope::Harness,
         KeyScope::HarnessDrawing,
+        KeyScope::HarnessLibrary,
+        KeyScope::HarnessPlacing,
+        KeyScope::HarnessStructure,
     ];
 
     pub fn label(self) -> &'static str {
@@ -400,7 +414,11 @@ impl KeyScope {
             KeyScope::Global => "Windows",
             KeyScope::View3d => "3D view",
             KeyScope::Harness3d => "Harness 3D view",
+            KeyScope::Harness => "Harness windows",
             KeyScope::HarnessDrawing => "Nailboard and cable drawing",
+            KeyScope::HarnessLibrary => "Harness library window",
+            KeyScope::HarnessPlacing => "Placing in harness windows",
+            KeyScope::HarnessStructure => "Harness project structure",
         }
     }
 }
@@ -673,6 +691,20 @@ impl<S> ActionRegistry<S> {
                 (Some(k), KeyScope::HarnessDrawing) => out.push_str(&format!(
                     " Shortcut: {k} (in a nailboard or cable drawing)."
                 )),
+                (Some(k), KeyScope::Harness) => {
+                    out.push_str(&format!(" Shortcut: {k} (in the harness windows)."));
+                }
+                (Some(k), KeyScope::HarnessLibrary) => {
+                    out.push_str(&format!(" Shortcut: {k} (in the harness library window)."));
+                }
+                (Some(k), KeyScope::HarnessPlacing) => out.push_str(&format!(
+                    " Shortcut: {k} (while something is placed in a harness window)."
+                )),
+                (Some(k), KeyScope::HarnessStructure) => {
+                    out.push_str(&format!(
+                        " Shortcut: {k} (in the harness project structure)."
+                    ));
+                }
                 (None, _) => {}
             }
             out.push_str("\n\n");

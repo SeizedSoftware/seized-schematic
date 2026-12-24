@@ -140,7 +140,7 @@ impl AppState {
             return Ok(());
         }
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_measure());
         self.harness_panel_mut()?.measure.active = true;
         Ok(())
     }

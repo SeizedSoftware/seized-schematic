@@ -396,6 +396,29 @@ pub fn move_segment_to(
     Ok(bs::set_angle(board, id, angle))
 }
 
+/// Move segment about its other end (HPRJ-004, *set base point*): the segment points at
+/// `angle` degrees, measured from its near end as in [`move_segment_to`], while its far end
+/// `id` and what lies beyond stay where they are.
+pub fn move_segment_about(
+    doc: &Document,
+    board: &Object,
+    l: &Layout,
+    id: Spot,
+    near: usize,
+    angle: f64,
+) -> Result<Vec<Change>, String> {
+    let gone = "This segment has no point to move it by";
+    let stays = l.point(l.node_of(id).ok_or(gone)?);
+    let mut out = move_segment_to(doc, board, l, id, near, angle)?;
+    let mut now = board.clone();
+    carry(&mut now, &out);
+    let l = nb::layout(doc, &now);
+    let far = l.node_of(id).ok_or(gone)?;
+    let back = Transform::translate(stays - l.point(far));
+    out.extend(transform_part(&now, &l, &l.part_of(far), &back)?);
+    Ok(out)
+}
+
 /// Transform `t` of the elements `ids` of `board`'s page (HDOC-042).
 pub fn transform(
     doc: &Document,
@@ -857,6 +880,17 @@ mod tests {
         let off = (d.angle() / 15.0 - (d.angle() / 15.0).round()).abs();
         assert!(off < 1e-6, "{} is on the grid", d.angle());
         assert!(after.point(near).approx_eq(p), "the base point stays");
+        // HPRJ-004: with the base point set to the other end that one stays instead.
+        let (p, q) = (after.point(near), after.point(far));
+        let board = b.s.doc.get(b.id).unwrap();
+        let id = ends(&after, k).unwrap().2;
+        let cs = move_segment_about(&b.s.doc, board, &after, id, near, (q - p).angle() + 90.0);
+        apply_raw(&mut b.s.doc, cs.unwrap());
+        let now = b.layout();
+        assert!(now.point(far).approx_eq(q), "{:?} {q:?}", now.point(far));
+        let turned = now.point(far) - now.point(near);
+        assert!((turned.length() - (q - p).length()).abs() < 1e-6);
+        assert!(!now.point(near).approx_eq(p));
     }
 
     #[test]

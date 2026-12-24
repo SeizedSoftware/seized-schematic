@@ -368,6 +368,23 @@ impl AppState {
         true
     }
 
+    /// Whether a command takes points in the window now.
+    pub(crate) fn window3d_takes_points(&self) -> bool {
+        self.harness_w3d
+            .as_ref()
+            .is_some_and(|w| w.tools.tool != Tool::Select)
+    }
+
+    /// X, Y and Z (HLIB-004): the next points held to axis `k`, or with `plane` to the plane
+    /// across it; the same key again lets go.
+    pub(crate) fn lock_window3d_axis(&mut self, k: usize, plane: bool) {
+        let Some(t) = self.tools() else { return };
+        let aid = if plane { Aid::LockPlane } else { Aid::LockAxis };
+        let same = t.aid == aid && t.lock_axis == k;
+        t.aid = if same { Aid::Free } else { aid };
+        t.lock_axis = k;
+    }
+
     /// Whether the next click picks the plane the Surface or Plane aid holds points to.
     fn picks_plane(&self) -> bool {
         self.harness_w3d.as_ref().is_some_and(|w| {

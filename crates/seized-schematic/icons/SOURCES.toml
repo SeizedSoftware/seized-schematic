@@ -57,7 +57,10 @@
 "data.cloud_delete_local" = { kind = "own", from = "a cloud with a cross" }
 "parts.cloud_sync" = { kind = "own", from = "a cloud with two turning arrows" }
 "parts.cloud_upload" = { kind = "own", from = "a cloud with an arrow up" }
+"harness.add_gap" = { kind = "own", from = "a bundle with a stretch left out" }
 "harness.add_to_cable_unit" = { kind = "own", from = "a frame around two lines and a plus" }
+"harness.add_window2d" = { kind = "own", from = "a window and a plus" }
+"harness.aim_plane" = { kind = "own", from = "a point in a plane" }
 "harness.align_auxiliary" = { kind = "own", from = "a mounting point brought onto another" }
 "harness.align_edges" = { kind = "own", from = "two bodies with their edges on one line" }
 "harness.align_points" = { kind = "own", from = "two points brought together" }
@@ -67,15 +70,34 @@
 "harness.auxiliary_plane" = { kind = "own", from = "a dashed plane" }
 "harness.auxiliary_point" = { kind = "own", from = "a point with its cross lines" }
 "harness.auxiliary_system" = { kind = "own", from = "three axes" }
+"harness.backward" = { kind = "own", from = "one sheet behind another" }
 "harness.bend_segment" = { kind = "own", from = "a path turned at one of its points" }
 "harness.copy_shape" = { kind = "own", from = "the course of a path taken along" }
+"harness.forward" = { kind = "own", from = "one sheet before another" }
+"harness.free_drawing" = { kind = "own", from = "a free line" }
+"harness.free_grid" = { kind = "own", from = "a grid with a point between its lines" }
+"harness.group" = { kind = "own", from = "a dashed frame around two bodies" }
 "harness.import_drawing" = { kind = "own", from = "a drawing sheet with lines" }
 "harness.import_image" = { kind = "own", from = "a picture of hills under the sun" }
+"harness.invisible_grid" = { kind = "own", from = "a dashed grid with a point on it" }
+"harness.key_points" = { kind = "own", from = "an outline with its corners marked" }
+"harness.library_new_part" = { kind = "own", from = "books and a plus" }
+"harness.library_reload" = { kind = "own", from = "a book and a turning arrow" }
+"harness.lock_x" = { kind = "own", from = "a lock with X and an axis" }
+"harness.lock_xy" = { kind = "own", from = "a lock with Z and the plane across it" }
+"harness.lock_xz" = { kind = "own", from = "a lock with Y and the plane across it" }
+"harness.lock_y" = { kind = "own", from = "a lock with Y and an axis" }
+"harness.lock_yz" = { kind = "own", from = "a lock with X and the plane across it" }
+"harness.lock_z" = { kind = "own", from = "a lock with Z and an axis" }
 "harness.measure" = { kind = "own", from = "an arrow between two lines, the way between them" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
+"harness.move_segment" = { kind = "own", from = "a segment turned about its end" }
+"harness.next_mounting_point" = { kind = "own", from = "a point and an arrow to the right" }
 "harness.paste_shape" = { kind = "own", from = "the course of one path repeated on another" }
+"harness.place_connector" = { kind = "own", from = "a connector and a plus" }
 "harness.place_loop" = { kind = "own", from = "a line with a loop in it" }
+"harness.previous_mounting_point" = { kind = "own", from = "a point and an arrow to the left" }
 "harness.prototype_cable" = { kind = "own", from = "a cable with its cores in a dashed square" }
 "harness.prototype_capacitor" = { kind = "own", from = "a capacitor in a dashed square" }
 "harness.prototype_connectable" = { kind = "own", from = "a connector in a dashed square" }
@@ -86,11 +108,18 @@
 "harness.prototype_splice" = { kind = "own", from = "a splice in a dashed square" }
 "harness.prototype_wire" = { kind = "own", from = "a wire in a dashed square" }
 "harness.reconnect" = { kind = "own", from = "a wire end moving from one pin to the next" }
+"harness.remove_last_point" = { kind = "own", from = "a path whose last point is crossed out" }
 "harness.remove_special" = { kind = "own", from = "a component lifted off a line" }
+"harness.remove_window2d" = { kind = "own", from = "a window and a minus" }
+"harness.rename_document" = { kind = "own", from = "a sheet and a pencil" }
 "harness.replace" = { kind = "own", from = "two boxes changing places" }
 "harness.resolve_all_tasks" = { kind = "own", from = "two ticks" }
 "harness.resolve_selected_tasks" = { kind = "own", from = "a ticked box" }
 "harness.restore_backup" = { kind = "own", from = "a turn back around two connected ends" }
+"harness.reverse_alignment" = { kind = "own", from = "two arrows in opposite directions" }
+"harness.save" = { kind = "own", from = "a disk" }
+"harness.save_all" = { kind = "own", from = "two disks" }
+"harness.segment_base" = { kind = "own", from = "a segment whose ends change their part" }
 "harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
@@ -117,9 +146,15 @@
 "harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
 "harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }
 "harness.project_from_schematic" = { kind = "own", from = "a schematic sheet, a wire and a plus" }
+"harness.switch_system" = { kind = "own", from = "two axis systems and an arrow" }
 "harness.task_processing" = { kind = "own", from = "a list and a run arrow" }
 "harness.tasks" = { kind = "own", from = "rows with ticks" }
+"harness.to_back" = { kind = "own", from = "a sheet behind all others" }
+"harness.to_front" = { kind = "own", from = "a sheet before all others" }
+"harness.turn_placed" = { kind = "own", from = "a body and a turning arrow" }
+"harness.ungroup" = { kind = "own", from = "two bodies taken apart" }
 "harness.update_parts" = { kind = "own", from = "library books with a refresh arc" }
+"harness.visible_grid" = { kind = "own", from = "a grid with a point on it" }
 "harness.wire_harness_create" = { kind = "own", from = "a branching harness with a plus" }
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }

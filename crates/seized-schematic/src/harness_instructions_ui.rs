@@ -216,7 +216,7 @@ pub fn section(
             }
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut d.scenario_name).desired_width(140.0));
-                if ui.button(i.tr("Add scenario")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add scenario"), true) {
                     let name = std::mem::take(&mut d.scenario_name);
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.add_instruction_scenario(document, &name).map(drop)
@@ -280,7 +280,7 @@ pub fn section(
             }
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut d.step).desired_width(140.0));
-                if ui.button(i.tr("Add step")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add step"), true) {
                     let short = std::mem::take(&mut d.step);
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.add_instruction_step(open, &short).map(drop)

@@ -601,7 +601,17 @@ fn shortcut_tables(c: &Commands) -> Vec<Generated> {
             KeyScope::Harness3d,
             "Over the 3D view of a harness document",
         ),
+        (KeyScope::Harness, "In every harness window"),
         (KeyScope::HarnessDrawing, "In a nailboard or cable drawing"),
+        (KeyScope::HarnessLibrary, "In the harness library window"),
+        (
+            KeyScope::HarnessPlacing,
+            "While something is placed in a harness window",
+        ),
+        (
+            KeyScope::HarnessStructure,
+            "In the harness project structure",
+        ),
     ]
     .into_iter()
     .map(|(scope, title)| {

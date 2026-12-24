@@ -184,6 +184,7 @@ mod harness_hub_tree_ui;
 mod harness_hub_ui;
 mod harness_import_ui;
 mod harness_instructions_ui;
+mod harness_keys_ui;
 mod harness_library_ui;
 mod harness_library_view_ui;
 mod harness_library_window_ui;

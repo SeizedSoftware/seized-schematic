@@ -5,6 +5,7 @@
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_paths as hpa;
+use seized_core::harness_project_prefs as pp;
 use seized_core::harness_workdesk as wd;
 use seized_core::object::ObjectId;
 use seized_geom::view3d::{Vec3, v3};
@@ -31,7 +32,7 @@ impl AppState {
             return Err("Paths are bent on a workdesk".into());
         }
         let base = self.chosen_harness_point().map(|(p, _)| p);
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_bend());
         self.harness_mouse.handles = None;
         self.harness_bend = Some(Bend { base, next: None });
         Ok(())
@@ -107,8 +108,11 @@ impl AppState {
         let o = doc.get(base.path)?;
         let at = hpa::points(doc, o).get(base.k)?.at;
         let to = c.ray().on_plane(at, v3(0.0, 0.0, 1.0))? - at;
-        let grid = wd::radial(doc, self.open_harness_document_id()?);
-        let (_, angle) = grid.snap(to.length(), to.y.atan2(to.x).to_degrees(), 0.0);
+        let mut angle = to.y.atan2(to.x).to_degrees();
+        if self.settings.bool(pp::GRID_SNAP_SETTING) {
+            let grid = wd::radial(doc, self.open_harness_document_id()?);
+            (_, angle) = grid.snap(to.length(), angle, 0.0);
+        }
         let now = wd::segment_angle(doc, o, base.k, next)?;
         // The short way round.
         let turn = (angle - now + 180.0).rem_euclid(360.0) - 180.0;

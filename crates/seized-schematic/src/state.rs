@@ -805,6 +805,8 @@ pub struct AppState {
     pub harness_relating: Option<crate::harness_add_to_ui::Relating>,
     /// A complex entity copied, to paste into any open 3D document (HWS-034).
     pub harness_entity_clipboard: Option<seized_core::harness_complex::Fragment>,
+    /// What was copied in a library part's 2D or 3D window (HLIB-004).
+    pub library_clip: Option<crate::harness_keys_ui::LibraryClip>,
     /// The routing command taking clicks in the 3D view (HPRJ-054 … HPRJ-056).
     pub harness_route_clicks: Option<crate::harness_route_ui::RouteClicks>,
     /// The integration hub's loaded source and its window (ADR-0157).
@@ -1595,6 +1597,7 @@ impl AppState {
             harness_adding: None,
             harness_relating: None,
             harness_entity_clipboard: None,
+            library_clip: None,
             harness_accessory_dialog: None,
             harness_auto_place: None,
             harness_hub: None,

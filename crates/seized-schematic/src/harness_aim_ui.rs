@@ -5,15 +5,12 @@
 
 use std::sync::Arc;
 
-use eframe::egui;
-use seized_core::action::KeyScope;
 use seized_core::harness_auxiliary as ax;
 use seized_core::harness_doc as hd;
 use seized_core::harness_navigator as hn;
 use seized_core::harness_part_logic as lg;
 use seized_core::harness_paths::{self as hpa, End, PathKind};
 use seized_core::harness_pins as pn;
-use seized_core::harness_project::Flavour;
 use seized_core::harness_workdesk as wd;
 use seized_core::object::{Document, ObjectId};
 use seized_core::parts;
@@ -249,7 +246,7 @@ impl AppState {
         }
         let gridded = |a: Aim| {
             let height = last.map(|l| l.z);
-            let step = self.settings.dec(wd::GRID_DISTANCE_SETTING);
+            let step = self.workdesk_step(document);
             let [x, y, z] = wd::on_grid(doc, document, a.point(), height, step);
             Aim {
                 at: v3(x, y, z),
@@ -309,29 +306,6 @@ impl AppState {
                 Some((t, s.id, s.mesh.normal(triangle)))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-    }
-
-    /// The environments whose keys work now, the narrowest first (ADR-0169).
-    pub(crate) fn key_scopes(&self) -> &'static [KeyScope] {
-        if self.view3d.hovered && self.open_harness_document_id().is_some() {
-            &[KeyScope::Harness3d, KeyScope::View3d]
-        } else if self.view3d.hovered {
-            &[KeyScope::View3d]
-        } else if self.harness_nailboard.is_some() {
-            &[KeyScope::HarnessDrawing]
-        } else {
-            &[]
-        }
-    }
-
-    /// Whether action `id` keeps its key in the open project: of HPRJ-005's keys a
-    /// cable-assembly project lacks the single wire's (HPRJ-088); the workdesk's have no
-    /// workdesk to work on there.
-    pub(crate) fn harness_key_applies(&self, id: &str) -> bool {
-        id != "harness.draw_wire"
-            || self
-                .project_doc()
-                .map_or(true, |d| Flavour::of(d) != Flavour::CableAssembly)
     }
 
     /// Whether a command of the open document waits for points in the view.
@@ -544,68 +518,18 @@ impl AppState {
         Some(self.harness_mouse.ghost.edges.clone())
     }
 
-    /// The keys of a command that waits for points (HPRJ-003, HPRJ-005): X, Y and Z hold the
-    /// next point to an axis, with Shift to a plane; while a part is placed R and T turn it,
-    /// G takes its next point in hand and the arrows go through the mounting points.
-    pub(crate) fn harness_command_uses(&self, key: egui::Key) -> bool {
-        use egui::Key::*;
-        if key == N && self.view3d.hovered && self.harness_align.is_some() {
-            return true;
+    /// Holds the next points to axis `k`, or with `plane` to the plane across it (HPRJ-003,
+    /// HLIB-004); once more lets go.
+    pub(crate) fn lock_harness_axis(&mut self, k: usize, plane: bool) {
+        if self.open_window3d_part().is_some() {
+            return self.lock_window3d_axis(k, plane);
         }
-        if !self.view3d.hovered || !self.harness_waits_for_points() {
-            return false;
-        }
-        match key {
-            X | Y | Z => true,
-            R | T | G | ArrowLeft | ArrowRight => self.harness_placing().is_some(),
-            _ => false,
-        }
+        let lock = if plane { Lock::Plane(k) } else { Lock::Axis(k) };
+        let held = &mut self.harness_mouse.aids.lock;
+        *held = (*held != Some(lock)).then_some(lock);
     }
 
-    pub(crate) fn harness_command_keys(&mut self, ctx: &egui::Context) {
-        use egui::Key::*;
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        for (k, key) in [X, Y, Z].into_iter().enumerate() {
-            if !self.harness_command_uses(key) {
-                continue;
-            }
-            // Shift first: a key without modifiers asked for is found with Shift held too.
-            let shift = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key));
-            if shift || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                let lock = if shift { Lock::Plane(k) } else { Lock::Axis(k) };
-                let held = &mut self.harness_mouse.aids.lock;
-                *held = (*held != Some(lock)).then_some(lock);
-            }
-        }
-        if self.harness_command_uses(N)
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, N))
-        {
-            self.flip_harness_align();
-        }
-        for key in [R, T, G, ArrowLeft, ArrowRight] {
-            if !self.harness_command_uses(key)
-                || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key))
-            {
-                continue;
-            }
-            let r = match key {
-                G => self.next_harness_base(),
-                ArrowLeft => self.cycle_harness_mount(true),
-                ArrowRight => self.cycle_harness_mount(false),
-                _ => {
-                    self.turn_harness_hold();
-                    Ok(())
-                }
-            };
-            if let Some(n) = &mut self.harness_navigator {
-                n.message = r.err();
-            }
-        }
-    }
-
-    /// R while placing (HPRJ-062): the part in hand turned by the navigator's angle, about
+    /// Rotate while placing (HPRJ-062): the part in hand turned by the navigator's angle, about
     /// the axis the next point is held to, else about Z.
     pub(crate) fn turn_harness_hold(&mut self) {
         let axis = match self.harness_mouse.aids.lock {

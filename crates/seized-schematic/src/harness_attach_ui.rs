@@ -186,7 +186,7 @@ impl AppState {
         if let Some(n) = &mut self.harness_navigator {
             n.armed = false;
         }
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_attach(way));
         self.harness_attaching = Some(Attaching {
             way,
             part,
@@ -358,28 +358,34 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     use seized_core::action::{ActionDef, ActionError, KeyScope};
-    for (id, name, desc, way) in [
+    for (id, name, desc, key, way) in [
         (
             "harness.attach",
             "Attach part",
             "Attach the part chosen in the part navigator to what is clicked: seals and plugs to pins, ties and labels to paths",
+            None,
             Way::Own,
         ),
         (
             "harness.attach_graphical",
             "Attach graphically",
             "Attach the wire terminal or accessory chosen in the part navigator with its geometry",
+            Some("Ctrl+T"),
             Way::Graphical,
         ),
         (
             "harness.attach_accessory",
             "Attach as accessory",
             "Attach the part chosen in the part navigator to what is clicked for the lists and reports only",
+            None,
             Way::Accessory,
         ),
     ] {
         r.register(
-            ActionDef::new(id, name, desc).scope(KeyScope::View3d),
+            ActionDef {
+                shortcut: key,
+                ..ActionDef::new(id, name, desc).scope(KeyScope::Harness3d)
+            },
             move |s: &mut AppState, _| s.start_harness_attach(way).map_err(ActionError::Failed),
         );
     }

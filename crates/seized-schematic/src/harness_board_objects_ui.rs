@@ -381,7 +381,7 @@ fn segments(ui: &mut egui::Ui, v: &View<'_>, o: &mut BoardOptions, asks: &mut Ve
         });
     }
     ui.horizontal_wrapped(|ui| {
-        command(ui, v, BoardTool::MoveSegment { far: None }, true, asks);
+        command(ui, v, BoardTool::MOVE_SEGMENT, true, asks);
         command(ui, v, BoardTool::MovePart { from: None }, true, asks);
     });
     ui.horizontal(|ui| {

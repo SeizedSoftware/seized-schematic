@@ -338,7 +338,7 @@ pub fn conditions(
     if let Some(k) = drop_row {
         rows.remove(k);
     }
-    if ui.button(i.tr("Add condition")).clicked() {
+    if crate::widgets::add_button(ui, i.tr("Add condition"), true) {
         rows.push(Condition::default());
     }
 }

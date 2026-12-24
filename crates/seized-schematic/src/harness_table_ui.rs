@@ -235,10 +235,7 @@ pub fn columns_editor(
         use seized_core::harness_report_keywords as kw;
         let key = format!("{}{}", kw::USERDEF_PREFIX, kw::escape(own.trim()));
         let new = !own.trim().is_empty() && !before.iter().any(|c| c.key == key);
-        if ui
-            .add_enabled(new, egui::Button::new(i.tr("Add column")))
-            .clicked()
-        {
+        if crate::widgets::add_button(ui, i.tr("Add column"), new) {
             shown.push(Shown::new(&key));
             own.clear();
         }

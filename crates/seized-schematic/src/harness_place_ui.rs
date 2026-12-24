@@ -171,6 +171,16 @@ impl AppState {
         self.harness_project_commit("Store part", changes)
     }
 
+    /// Place connector (HPRJ-005): the part navigator with the connectors alone; Place part
+    /// lists every type again.
+    fn open_harness_navigator_for(&mut self, types: Vec<ItemType>) -> Result<(), String> {
+        self.open_harness_navigator()?;
+        if let Some(n) = &mut self.harness_navigator {
+            n.finder.query.types = types;
+        }
+        Ok(())
+    }
+
     /// Opens the part navigator, with the project's active library when none is open.
     pub(crate) fn open_harness_navigator(&mut self) -> Result<(), String> {
         if !self.is_harness_project() {
@@ -414,17 +424,34 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             Ok(())
         },
     );
-    r.register(
-        // HPRJ-005: Place part on P in the 3D view (ADR-0169).
-        ActionDef::new(
+    // HPRJ-005: Place part and Place connector in the 3D view (ADR-0169).
+    for (id, label, text, key, types) in [
+        (
             "harness.part_navigator",
             "Part navigator",
             "Find library parts and place them in the open 3D document",
-        )
-        .shortcut(Some("P"))
-        .scope(seized_core::action::KeyScope::View3d),
-        |s: &mut AppState, _| s.open_harness_navigator().map_err(ActionError::Failed),
-    );
+            "P",
+            &[][..],
+        ),
+        (
+            "harness.place_connector",
+            "Place connector",
+            "Find connectors and place them in the open 3D document",
+            "C",
+            &[ItemType::Connector][..],
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, label, text)
+                .shortcut(Some(key))
+                .scope(seized_core::action::KeyScope::Harness3d)
+                .ui_only(),
+            move |s: &mut AppState, _| {
+                s.open_harness_navigator_for(types.to_vec())
+                    .map_err(ActionError::Failed)
+            },
+        );
+    }
 }
 
 #[cfg(test)]

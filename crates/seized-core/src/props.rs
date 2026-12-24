@@ -2556,6 +2556,10 @@ impl PropertyRegistry {
             );
             self.define(
                 d,
+                PropertyDef::new(bl::GLOBAL_SNAP_KEY, "Snap to global grid", ValueType::Bool),
+            );
+            self.define(
+                d,
                 PropertyDef::new(bl::ROTATION_STEP_KEY, "Rotation grid step", ValueType::Dec),
             );
             self.define(

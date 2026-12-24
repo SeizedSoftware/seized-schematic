@@ -201,7 +201,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         }
                     });
             });
-            if ui.button(i.tr("Add text")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add text"), true) {
                 e.file.rows.push(vec![String::new(); n]);
             }
             ui.separator();
@@ -220,7 +220,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             ui.selectable_value(&mut e.copy_from, Some(k), l);
                         }
                     });
-                if ui.button(i.tr("Add language")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add language"), true) {
                     let name = std::mem::take(&mut e.new_language);
                     result = Some(e.file.add_language(&name, e.copy_from).map(drop));
                 }

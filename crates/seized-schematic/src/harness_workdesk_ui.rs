@@ -36,14 +36,24 @@ impl Default for WorkdeskDraft {
 }
 
 impl AppState {
-    fn workdesk_step(&self) -> f64 {
-        self.settings.dec(wd::GRID_DISTANCE_SETTING)
+    /// The step of the grid points of `document` land on (HPRJ-038): the workdesk's own, else
+    /// the settings'; none with a grid that does not snap (HPRJ-005).
+    pub(crate) fn workdesk_step(&self, document: ObjectId) -> f64 {
+        let snaps = seized_core::harness_project_prefs::GRID_SNAP_SETTING;
+        match self.project_doc() {
+            Ok(doc) if self.settings.bool(snaps) => {
+                wd::grid_distance(doc, document, self.settings.dec(wd::GRID_DISTANCE_SETTING))
+            }
+            _ => 0.0,
+        }
     }
 
     /// Moves control point `cp` to `to` (HPRJ-038): in a workdesk onto the grid, at its own
     /// height.
     pub fn move_harness_control_point(&mut self, cp: ObjectId, to: [f64; 3]) -> Result<(), String> {
-        let cs = wd::move_control_point(self.project_doc()?, cp, to, self.workdesk_step())?;
+        let doc = self.project_doc()?;
+        let step = wd::document_of(doc, cp).map_or(0.0, |d| self.workdesk_step(d));
+        let cs = wd::move_control_point(doc, cp, to, step)?;
         // HPRJ-074: not beyond a routed fixed length, unless Alt is held.
         if !self.alt_held
             && let Some(document) = self.open_harness_document_id()

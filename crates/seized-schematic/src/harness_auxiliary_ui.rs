@@ -143,7 +143,7 @@ impl AppState {
     /// Starts placing `what` by clicks.
     pub fn start_harness_aid(&mut self, what: What) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_aid(what));
         self.harness_aid = Some(Aid {
             what,
             first: None,
@@ -301,7 +301,7 @@ pub fn section(
                         ui.add(egui::TextEdit::singleline(t).desired_width(40.0));
                     }
                 }
-                if ui.button(i.tr("Add")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add"), true) {
                     let (kind, at, end) = (d.kind, d.at.clone(), d.end.clone());
                     asks.push(Box::new(move |s: &mut AppState| {
                         let second = matches!(kind, Kind::Line | Kind::Plane)
