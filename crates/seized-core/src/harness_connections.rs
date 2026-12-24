@@ -175,6 +175,17 @@ pub fn connect(
     Ok(out)
 }
 
+/// What changes on the pin end `side` of wire `w` leaves: its wire terminal is back on it
+/// (HPRT-012).
+fn left(doc: &Document, w: &Object, side: EndSide) -> Vec<Change> {
+    match (hpa::end(w, side), w.parent) {
+        (End::Pin { placement, pin }, Some(document)) => {
+            crate::harness_attached::leave_pin(doc, document, placement, pin, w.id, side)
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Remove wire (HPRJ-073): end `side` of `wire` off its virtual pin, back onto the host's
 /// grouped pin.
 pub fn disconnect(doc: &Document, wire: ObjectId, side: EndSide) -> Result<Vec<Change>, String> {
@@ -188,14 +199,13 @@ pub fn disconnect(doc: &Document, wire: ObjectId, side: EndSide) -> Result<Vec<C
         .and_then(|g| doc.get(g))
         .filter(|g| g.class == pn::PIN_CLASS && pn::kind(g).is_container())
         .ok_or("The wire end is on no virtual pin")?;
-    Ok(hpa::end_changes(
-        wire,
-        side,
-        End::Pin {
-            placement,
-            pin: group.id,
-        },
-    ))
+    let to = End::Pin {
+        placement,
+        pin: group.id,
+    };
+    let mut out = hpa::end_changes(wire, side, to);
+    out.extend(left(doc, w, side));
+    Ok(out)
 }
 
 /// Add auxiliary pin (HPRJ-073): a new auxiliary pin at the host takes unconnected end
@@ -254,6 +264,7 @@ pub fn reconnect(
         return Err("The wire's other end is there".into());
     }
     let mut out = hpa::end_changes(wire, side, to);
+    out.extend(left(doc, w, side));
     // HPRT-012: a wire terminal on the new pin moves to the wire end.
     if let (End::Pin { placement, pin }, Some(document)) = (to, w.parent) {
         out.extend(crate::harness_attached::follow_wire(

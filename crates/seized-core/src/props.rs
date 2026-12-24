@@ -2744,6 +2744,7 @@ impl PropertyRegistry {
                 at::KIND_KEY,
                 at::PLACEMENT_KEY,
                 at::PIN_KEY,
+                at::HOME_KEY,
                 at::WIRE_KEY,
                 at::SIDE_KEY,
                 at::SHOWN_KEY,

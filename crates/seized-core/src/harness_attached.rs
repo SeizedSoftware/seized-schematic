@@ -22,6 +22,9 @@ pub const CLASS: &str = "harness_attached";
 pub const KIND_KEY: &str = "harness_attached.kind";
 /// The host: a placed part and its pin, or a wire and its end.
 pub const PLACEMENT_KEY: &str = "harness_attached.placement";
+/// The pin a wire terminal was on before it moved to the wire's end (HPRT-012): the placement
+/// and the pin.
+pub const HOME_KEY: &str = "harness_attached.home";
 pub const PIN_KEY: &str = "harness_attached.pin";
 pub const WIRE_KEY: &str = "harness_attached.wire";
 pub const SIDE_KEY: &str = "harness_attached.side";
@@ -413,24 +416,60 @@ pub fn follow_wire(
                 && ObjectId::parse(o.text(PIN_KEY)) == Some(pin)
         })
         .flat_map(|o| {
-            vec![
-                Change::SetProp {
-                    id: o.id,
-                    key: PLACEMENT_KEY.into(),
-                    slot: 0,
-                    value: None,
-                },
-                Change::SetProp {
-                    id: o.id,
-                    key: PIN_KEY.into(),
-                    slot: 0,
-                    value: None,
-                },
+            [
+                clear(o.id, PLACEMENT_KEY),
+                clear(o.id, PIN_KEY),
+                Change::set(o.id, HOME_KEY, Value::Text(home(placement, pin))),
                 Change::set(o.id, WIRE_KEY, Value::Text(wire.0.to_string())),
                 Change::set(o.id, SIDE_KEY, Value::Text(side_text(side).into())),
             ]
         })
         .collect()
+}
+
+/// The terminals that moved to end `side` of `wire` from the pin it leaves go back onto that
+/// pin (HPRT-012).
+pub fn leave_pin(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    pin: ObjectId,
+    wire: ObjectId,
+    side: EndSide,
+) -> Vec<Change> {
+    let home = home(placement, pin);
+    all(doc, document)
+        .into_iter()
+        .filter(|o| {
+            Kind::of(o) == Some(Kind::Terminal)
+                && ObjectId::parse(o.text(WIRE_KEY)) == Some(wire)
+                && o.text(SIDE_KEY) == side_text(side)
+                && o.text(HOME_KEY) == home
+        })
+        .flat_map(|o| {
+            [
+                clear(o.id, WIRE_KEY),
+                clear(o.id, SIDE_KEY),
+                clear(o.id, HOME_KEY),
+                Change::set(o.id, PLACEMENT_KEY, Value::Text(placement.0.to_string())),
+                Change::set(o.id, PIN_KEY, Value::Text(pin.0.to_string())),
+            ]
+        })
+        .collect()
+}
+
+/// How `HOME_KEY` names pin `pin` of `placement`.
+pub fn home(placement: ObjectId, pin: ObjectId) -> String {
+    format!("{} {}", placement.0, pin.0)
+}
+
+fn clear(id: ObjectId, key: &str) -> Change {
+    Change::SetProp {
+        id,
+        key: key.into(),
+        slot: 0,
+        value: None,
+    }
 }
 
 /// The wires on one pin taken together (HPRJ-059): side by side, their outside diameters
@@ -1074,6 +1113,22 @@ mod tests {
         let o = f.doc.get(tp).unwrap();
         assert_eq!(ObjectId::parse(o.text(WIRE_KEY)), Some(w2));
         assert!(o.text(PIN_KEY).is_empty());
+        // HPRT-012: the wire goes to another pin; the terminal is back on its own.
+        let on = |pin| End::Pin {
+            placement: f.x1,
+            pin,
+        };
+        let (from, to) = (on(f.pins[2]), on(f.pins[1]));
+        let cs = crate::harness_connections::reconnect(&f.doc, w2, from, to).unwrap();
+        apply_raw(&mut f.doc, cs);
+        let o = f.doc.get(tp).unwrap();
+        assert_eq!(ObjectId::parse(o.text(PIN_KEY)), Some(f.pins[2]));
+        assert!(o.text(WIRE_KEY).is_empty() && o.text(HOME_KEY).is_empty());
+        // And with the wire again when it comes back.
+        let cs = crate::harness_connections::reconnect(&f.doc, w2, to, from).unwrap();
+        apply_raw(&mut f.doc, cs);
+        let o = f.doc.get(tp).unwrap();
+        assert_eq!(ObjectId::parse(o.text(WIRE_KEY)), Some(w2));
         // Deleting X1 takes the attached parts on it.
         let (_, c) = place_on_pin(
             &f.doc,
