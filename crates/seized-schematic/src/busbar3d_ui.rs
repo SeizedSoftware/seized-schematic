@@ -1,10 +1,10 @@
 //! Phase busbars in the 3D view (T14.10, ADR-0243; spec RTE-008…010): the dialog that turns
 //! the connections between framed items into phase busbar connections and back, the DT and
-//! part they get, and the dimensions of a busbar without a 3D macro.
+//! part they get, and the size proposed for a busbar without a 3D macro.
 
 use eframe::egui;
 use seized_core::connection;
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::phase_busbar as pb;
 
 use crate::i18n::I18n;
@@ -31,8 +31,6 @@ pub struct BusbarUi {
     mode: ListMode,
     assign: Option<Assign>,
     chooser: Option<Box<crate::parts_editor::PartsEditor>>,
-    /// Whether the dimensions of the busbar being placed are asked for.
-    dimensions: bool,
 }
 
 /// The Assign phase busbar dialog.
@@ -118,29 +116,11 @@ impl AppState {
         out
     }
 
-    /// Placing `devices` begins (RTE-010): a phase busbar whose part says no size is asked
-    /// for its dimensions, proposed as long as the connection points it joins lie apart.
-    pub(crate) fn busbar_picked_up(&mut self, devices: &[ObjectId]) {
-        self.busbar_ui.dimensions = false;
-        let Some(id) = devices.first().copied() else {
-            return;
-        };
-        let Some(doc) = self.session().map(|s| &s.doc) else {
-            return;
-        };
-        let sized = self.tools3d.bodies.contains_key(&id)
-            || seized_core::devices3d::part_dimensions(doc, id).is_some();
-        let Some(busbar) = doc.get(id).filter(|o| !sized && pb::is_busbar(o)) else {
-            return;
-        };
-        let reach = pb::reach(doc, busbar, &self.completion());
-        self.place_ui.dimensions = (reach + 2.0 * OVERHANG, SECTION.0, SECTION.1);
-        self.busbar_ui.dimensions = true;
-    }
-
-    /// Whether the dimensions of what is being placed are still asked for.
-    pub(crate) fn asks_dimensions(&self) -> bool {
-        self.busbar_ui.dimensions
+    /// The size proposed for phase busbar `o` where its part says none (RTE-010): as long as
+    /// the connection points it joins lie apart.
+    pub(crate) fn busbar_size(&self, doc: &Document, o: &Object) -> (f64, f64, f64) {
+        let reach = pb::reach(doc, o, &self.completion());
+        (reach + 2.0 * OVERHANG, SECTION.0, SECTION.1)
     }
 }
 
@@ -148,7 +128,6 @@ pub(crate) fn windows(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
     generate_window(state, ctx, &i);
     assign_window(state, ctx, &i);
-    dimensions_window(state, ctx, &i);
 }
 
 fn generate_window(state: &mut AppState, ctx: &egui::Context, i: &I18n) {
@@ -410,40 +389,6 @@ fn device_window(
         });
     let cancelled = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     (open && !chosen && !cancelled).then_some(find)
-}
-
-/// The Dimensions dialog of a phase busbar without a 3D macro (RTE-010).
-fn dimensions_window(state: &mut AppState, ctx: &egui::Context, i: &I18n) {
-    use crate::tools3d_ui::Command;
-    let placing = state.tools3d.running.as_ref();
-    if !placing.is_some_and(|r| r.command == Command::Devices) {
-        state.busbar_ui.dimensions = false;
-    }
-    if !state.busbar_ui.dimensions {
-        return;
-    }
-    let mut answer = None;
-    egui::Window::new(i.tr("Dimensions"))
-        .id(egui::Id::unique("phase_busbar_dimensions"))
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            let (w, h, d) = &mut state.place_ui.dimensions;
-            egui::Grid::new("phase_busbar_dimensions_fields").show(ui, |ui| {
-                for (label, v) in [("Width", w), ("Height", h), ("Depth", d)] {
-                    let l = ui.label(i.tr(label));
-                    ui.add(egui::DragValue::new(v).range(0.5..=10_000.0).suffix(" mm"))
-                        .labelled_by(l.id);
-                    ui.end_row();
-                }
-            });
-            answer = crate::app::ok_cancel(ui, i, "OK");
-        });
-    match answer {
-        Some(true) => state.busbar_ui.dimensions = false,
-        Some(false) => state.cancel_tool3d(),
-        None => {}
-    }
 }
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {

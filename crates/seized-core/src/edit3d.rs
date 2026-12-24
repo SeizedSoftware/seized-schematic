@@ -23,7 +23,7 @@ pub const AUX_KEYS: [&str; 6] = [
 
 /// A copy of item `id` with everything beneath it, given new ids and mounted on `parent` at
 /// `t` (P3D-022).
-pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec<Change> {
+pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec<Object> {
     let mut copies = doc.copy_subtree(id, Some(parent));
     // A copy is in no group, so a group's handle has nothing to hold there.
     copies.retain(|c| !is_group_handle(c));
@@ -33,7 +33,7 @@ pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec
     if let Some(c) = copies.first_mut() {
         p3::put(c, t);
     }
-    copies.into_iter().map(Change::Insert).collect()
+    copies
 }
 
 // --- Logical structure (P3D-005) ---------------------------------------------------------
@@ -601,6 +601,7 @@ mod tests {
     use crate::layout_space;
     use crate::logic3d::Kind;
     use crate::mechanics3d::{LengthHandle, LengthKind};
+    use crate::numbering::CopyMode;
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::Model;
 
@@ -669,7 +670,9 @@ mod tests {
         let (mut s, space, panel, surface) = panel();
         let r = rail(&mut s, surface, 100.0, 400.0);
         let up = crate::arrange3d::Target::By(v3(0.0, 100.0, 0.0));
-        let c = crate::arrange3d::copy_items(&s.doc, &[r], Vec3::default(), up, 5).unwrap();
+        let c =
+            crate::arrange3d::copy_items(&s.doc, &[r], Vec3::default(), up, 5, CopyMode::Number)
+                .unwrap();
         s.commit("dup", c).unwrap();
         let rails: Vec<&Object> = p3::items_in(&s.doc, space)
             .into_iter()
@@ -723,7 +726,8 @@ mod tests {
         };
         assert_eq!(handles(&s), 1);
         let up = crate::arrange3d::Target::By(v3(0.0, 40.0, 0.0));
-        let copies = crate::arrange3d::copy_items(&s.doc, &[a, b], Vec3::default(), up, 2);
+        let copies =
+            crate::arrange3d::copy_items(&s.doc, &[a, b], Vec3::default(), up, 2, CopyMode::Keep);
         s.commit("copy", copies.unwrap()).unwrap();
         assert_eq!(handles(&s), 1);
         assert_eq!(group_members(&s.doc, s.doc.get(a).unwrap()).len(), 2);

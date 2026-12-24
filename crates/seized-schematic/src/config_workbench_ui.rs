@@ -1335,7 +1335,11 @@ impl AppState {
     /// beside what is open in a window of its own.
     pub fn open_config_project(&mut self, id: ObjectId, own_window: bool) -> Result<(), String> {
         if own_window {
-            dock::open_window(&mut self.dock, Tab::ConfigProject(id));
+            dock::open_window(
+                &mut self.dock,
+                Tab::ConfigProject(id),
+                egui::vec2(420.0, 560.0),
+            );
             return Ok(());
         }
         self.set_config_perspective(PROJECT)?;

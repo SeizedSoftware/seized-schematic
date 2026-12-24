@@ -22,7 +22,8 @@ pub fn representation() -> i64 {
 /// everything below them, the top-level ones placed relative to `handle` (a frame in the
 /// layout space). An item below another chosen one comes along with it, not on its own. The
 /// routing paths among `ids` become part of the first item (RTE-007: a clamp's 3D macro holds
-/// the path that wires take through it).
+/// the path that wires take through it). They
+/// are copies with ids of their own, so the same items can be saved as several variants.
 pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<Object>, String> {
     let chosen: HashSet<ObjectId> = ids.iter().copied().collect();
     let below_chosen = |o: &Object| {
@@ -48,7 +49,6 @@ pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<
     for top in tops {
         let mut t = top.clone();
         p3::put(&mut t, &to_handle.then_inner(&p3::world(doc, top)));
-        t.parent = None;
         let below: Vec<Object> = doc
             .subtree(t.id)
             .into_iter()
@@ -63,7 +63,18 @@ pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<
         .filter_map(|id| doc.get(*id))
         .filter(|o| o.class == crate::routing3d::PATH_CLASS && !below_chosen(o));
     out.extend(paths.map(|o| crate::routing3d::path_on(doc, o, first)));
-    Ok(out)
+    let ids: HashSet<ObjectId> = out.iter().map(|o| o.id).collect();
+    let tops: Vec<bool> = out
+        .iter()
+        .map(|o| o.parent.is_none_or(|p| !ids.contains(&p)))
+        .collect();
+    let mut copies = crate::layout_space::clone_objects(doc, &out, ObjectId::new());
+    for (o, top) in copies.iter_mut().zip(tops) {
+        if top {
+            o.parent = None;
+        }
+    }
+    Ok(copies)
 }
 
 /// A turn of `steps` × 90° counter-clockwise about Z (P3D-044: Change rotation angle).
@@ -114,11 +125,22 @@ pub fn place_at(
     let parent = surface
         .parent
         .ok_or("the mounting surface belongs to no item")?;
+    let at = p3::placement(surface).then_inner(frame);
+    Ok(place_in(doc, objects, parent, &at, source))
+}
+
+/// [`place_at`] below `parent`, a layout space or an item, with the handle at `at` there.
+pub(crate) fn place_in(
+    doc: &Document,
+    objects: &[Object],
+    parent: ObjectId,
+    at: &Rigid,
+    source: (&str, char),
+) -> (Vec<ObjectId>, Vec<Change>) {
     let ids: HashSet<ObjectId> = objects.iter().map(|o| o.id).collect();
     let is_top = |o: &Object| o.parent.is_none_or(|p| !ids.contains(&p));
     let tops: Vec<bool> = objects.iter().map(is_top).collect();
     let mut clones = crate::layout_space::clone_objects(doc, objects, parent);
-    let at = p3::placement(surface).then_inner(frame);
     let instance = ObjectId::new().to_string();
     let mut out_ids = Vec::new();
     for (o, top) in clones.iter_mut().zip(tops) {
@@ -136,7 +158,7 @@ pub fn place_at(
         );
         out_ids.push(o.id);
     }
-    Ok((out_ids, clones.into_iter().map(Change::Insert).collect()))
+    (out_ids, clones.into_iter().map(Change::Insert).collect())
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@ use std::collections::HashMap;
 
 use seized_core::arrange3d::Arrangement;
 use seized_core::devices3d::{self as d3, Busbars, ToPlace};
+use seized_core::function;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
+use seized_core::phase_busbar;
 use seized_core::placement3d as p3;
 
 use crate::macro3d_ui::DeviceBody;
@@ -16,7 +18,7 @@ use crate::state::AppState;
 /// What the commands placing in 3D take.
 #[derive(Debug, Clone)]
 pub struct PlaceUi {
-    /// The Dimensions dialog's values for devices whose part has none (P3D-018).
+    /// What the Dimensions dialog proposes where the part says nothing (P3D-018).
     pub dimensions: (f64, f64, f64),
     /// Busbar systems (P3D-017).
     pub busbars: Busbars,
@@ -37,6 +39,23 @@ impl Default for PlaceUi {
             supports: 2,
         }
     }
+}
+
+/// A device's width, height and depth.
+pub(crate) type Size = (f64, f64, f64);
+
+/// A row of the Dimensions dialog: the devices with the same part, what they are called, and
+/// their size.
+type AskedRow = (Vec<ObjectId>, String, Size);
+
+/// The Dimensions dialog (P3D-018): the size of devices whose part has none.
+#[derive(Debug, Clone)]
+pub struct AskDimensions {
+    pub rows: Vec<AskedRow>,
+    /// The devices to place once it is known.
+    devices: Vec<ObjectId>,
+    /// Where they were dropped, when they were dragged into the view.
+    dropped: Option<crate::pick3d_ui::Pick>,
 }
 
 /// The drilling patterns chosen for parts with one for each way of mounting them (P3D-018), by
@@ -62,7 +81,7 @@ pub(crate) fn to_place(
     function: ObjectId,
     bodies: &HashMap<ObjectId, DeviceBody>,
     patterns: &ChosenPatterns,
-    fallback: (f64, f64, f64),
+    fallback: impl Fn(ObjectId) -> Size,
 ) -> ToPlace {
     let body = bodies.get(&function);
     ToPlace {
@@ -70,11 +89,58 @@ pub(crate) fn to_place(
         size: body
             .map(|b| b.size)
             .or_else(|| d3::part_dimensions(doc, function))
-            .unwrap_or(fallback),
+            .unwrap_or_else(|| fallback(function)),
         body: body.map(|b| b.body.clone()),
         pattern: pattern_choice(doc, function)
             .map(|c| patterns.get(&c).unwrap_or(&c[0]).clone())
             .filter(|p| !p.is_empty()),
+    }
+}
+
+/// The Dimensions dialog (P3D-018), in the user's unit.
+pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut d) = state.tools3d.asking.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let unit = state.length_unit();
+    let mut answer = None;
+    egui::Window::new(i.tr("Device dimensions"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(i.tr("The parts of these devices have no complete dimensions."));
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    for (_, name, (w, h, depth)) in &mut d.rows {
+                        ui.label(egui::RichText::new(&*name).strong());
+                        ui.horizontal(|ui| {
+                            for (label, v) in [("Width", w), ("Height", h), ("Depth", depth)] {
+                                let l = ui.label(i.tr(label));
+                                let mut shown = unit.from_base(*v);
+                                let field = egui::DragValue::new(&mut shown)
+                                    .range(unit.from_base(0.1)..=unit.from_base(5000.0))
+                                    .suffix(format!(" {}", unit.symbol));
+                                if ui.add(field).labelled_by(l.id).changed() {
+                                    *v = unit.to_base(shown);
+                                }
+                            }
+                        });
+                    }
+                });
+            ui.horizontal(|ui| {
+                for (label, yes) in [("OK", true), ("Cancel", false)] {
+                    if ui.button(i.tr(label)).clicked() {
+                        answer = Some(yes);
+                    }
+                }
+            });
+        });
+    match answer {
+        Some(true) => state.dimensions_typed(d),
+        Some(false) => {}
+        None => state.tools3d.asking = Some(d),
     }
 }
 
@@ -95,6 +161,73 @@ pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
 }
 
 impl AppState {
+    /// The size device `function` is placed with when neither a macro nor its part says it:
+    /// the one typed, else what its part knows and the proposal for the rest.
+    pub(crate) fn fallback_size(&self, doc: &Document, function: ObjectId) -> Size {
+        if let Some(size) = self.tools3d.sizes.get(&function) {
+            return *size;
+        }
+        let [w, h, d] = d3::known_dimensions(doc, function);
+        let busbar = doc.get(function).filter(|o| phase_busbar::is_busbar(o));
+        let (x, y, z) = busbar.map_or(self.place_ui.dimensions, |o| self.busbar_size(doc, o));
+        (w.unwrap_or(x), h.unwrap_or(y), d.unwrap_or(z))
+    }
+
+    /// Opens the Dimensions dialog when the size of some of `devices` has to be typed before
+    /// they are placed, at `dropped` when they were dragged there. False when all is known.
+    pub(crate) fn ask_dimensions(
+        &mut self,
+        devices: &[ObjectId],
+        dropped: Option<crate::pick3d_ui::Pick>,
+    ) -> bool {
+        let bodies = self.device_bodies(devices);
+        let syntax = self.completion().syntax;
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return false;
+        };
+        let mut rows: Vec<(Option<ObjectId>, AskedRow)> = Vec::new();
+        for id in devices {
+            let Some(o) = doc.get(*id) else { continue };
+            if bodies.contains_key(id)
+                || self.tools3d.sizes.contains_key(id)
+                || d3::part_dimensions(doc, *id).is_some()
+                || !(d3::asks_dimensions(o.text(function::DEFINITION_KEY))
+                    || phase_busbar::is_busbar(o))
+            {
+                continue;
+            }
+            let tag = function::Function(o).device_tag(&syntax);
+            let part = p3::part_of(doc, o).map(|p| p.id);
+            match rows.iter_mut().find(|r| part.is_some() && r.0 == part) {
+                Some((_, (ids, name, _))) => {
+                    ids.push(*id);
+                    *name += &format!(", {tag}");
+                }
+                None => rows.push((part, (vec![*id], tag, self.fallback_size(doc, *id)))),
+            }
+        }
+        if rows.is_empty() {
+            return false;
+        }
+        self.tools3d.asking = Some(AskDimensions {
+            rows: rows.into_iter().map(|r| r.1).collect(),
+            devices: devices.to_vec(),
+            dropped,
+        });
+        true
+    }
+
+    /// OK of the Dimensions dialog `d`: its devices are placed with the sizes typed.
+    fn dimensions_typed(&mut self, d: AskDimensions) {
+        // The last size typed is proposed for the next part without one.
+        if let Some((.., size)) = d.rows.last() {
+            self.place_ui.dimensions = *size;
+        }
+        let sizes = d.rows.into_iter();
+        let sizes = sizes.flat_map(|(ids, _, size)| ids.into_iter().map(move |id| (id, size)));
+        self.place_sized_3d(d.devices, sizes.collect(), d.dropped);
+    }
+
     /// New device (P3D-006): the device just generated with `functions` is placed with the
     /// next click in the 3D view.
     pub(crate) fn place_generated_3d(&mut self, functions: &[ObjectId]) -> Result<(), String> {
@@ -112,7 +245,7 @@ impl AppState {
         functions: &[ObjectId],
         at: (f64, f64),
         a: &Arrangement,
-        fallback: (f64, f64, f64),
+        fallback: impl Fn(ObjectId) -> Size,
     ) -> Result<Vec<ObjectId>, String> {
         let bodies = self.device_bodies(functions);
         for b in bodies.values() {
@@ -125,7 +258,7 @@ impl AppState {
                 .ok_or("the mounting surface no longer exists")?;
             let devices: Vec<ToPlace> = functions
                 .iter()
-                .map(|f| to_place(doc, *f, &bodies, &patterns, fallback))
+                .map(|f| to_place(doc, *f, &bodies, &patterns, &fallback))
                 .collect();
             let sizes: Vec<_> = devices.iter().map(|d| d.footprint(doc)).collect();
             let frames = seized_core::arrange3d::row(&sizes, at, a);
@@ -352,7 +485,7 @@ mod tests {
                     distance: 10.0,
                     ..Default::default()
                 },
-                (45.0, 90.0, 70.0),
+                |_| (45.0, 90.0, 70.0),
             )
             .unwrap();
         assert_eq!(ids.len(), 3);
@@ -415,7 +548,7 @@ mod tests {
             let at = (100.0 * k as f64, 100.0);
             let size = (45.0, 90.0, 70.0);
             let ids = s
-                .place_devices_3d(on, &[devices[k]], at, &Default::default(), size)
+                .place_devices_3d(on, &[devices[k]], at, &Default::default(), |_| size)
                 .unwrap();
             let doc = &s.session().unwrap().doc;
             let item = doc.get(ids[0]).unwrap();

@@ -59,6 +59,8 @@ pub struct Viewport3d {
     /// Whether the mouse was over the view in the last frame (HPRJ-066: F2 to F9 apply a
     /// harness document's views only then, so the page editor keeps F2).
     pub hovered: bool,
+    /// Digits are typed for the running command, they do not turn the view.
+    pub digits_taken: bool,
     /// A box to zoom to at the next frame (HPRJ-067: Zoom to).
     zoom_request: Option<(Vec3, Vec3)>,
     /// What the scene's items were built from: each item's model hash and world transform
@@ -281,6 +283,7 @@ impl Default for Viewport3d {
             size_px: (1280, 800),
             zoom_request: None,
             hovered: false,
+            digits_taken: false,
             items_key: Vec::new(),
             show_aids: false,
             show_points: false,
@@ -791,6 +794,9 @@ impl Viewport3d {
         if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() {
             let key = ui.input(|inp| {
                 let ctrl = inp.modifiers.command;
+                if self.digits_taken && !ctrl {
+                    return None;
+                }
                 [
                     (egui::Key::Num7, Viewpoint::Top, Viewpoint::Bottom),
                     (egui::Key::Num1, Viewpoint::Front, Viewpoint::Rear),

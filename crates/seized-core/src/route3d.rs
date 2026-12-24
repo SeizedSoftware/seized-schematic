@@ -1018,6 +1018,30 @@ pub fn route_points(o: &Object) -> Vec<Vec3> {
         .collect()
 }
 
+/// Where the connections of function `f`'s device end on the devices placed in layout space
+/// `space`: what the preview of connections points at while the device is placed (P3D-006).
+pub fn connected_ends(doc: &Document, f: ObjectId, space: ObjectId, c: &Completion) -> Vec<Vec3> {
+    let key_of = |id: ObjectId| doc.get(id).map(|o| Function(o).device_key(c));
+    let Some(key) = key_of(f).filter(|k| !k.is_empty()) else {
+        return Vec::new();
+    };
+    connection::connections(doc)
+        .filter(routable)
+        .filter_map(|k| {
+            let (s, t) = (k.source()?, k.target()?);
+            let own = |e: connection::End| key_of(e.function).as_ref() == Some(&key);
+            let other = match (own(s), own(t)) {
+                (true, false) => t,
+                (false, true) => s,
+                _ => return None,
+            };
+            let (item, _) = placement_of(doc, other.function, c).filter(|(_, at)| *at == space)?;
+            let point = routing::designation(doc.get(other.function)?, other.point);
+            Some(end_point(doc, item, &point, c).position)
+        })
+        .collect()
+}
+
 /// Whether routing connection `r` has a 3D route: it was routed in a layout space and found
 /// its way.
 pub fn is_routed(r: &Object) -> bool {
@@ -1691,6 +1715,19 @@ pub(crate) mod tests {
         assert!(!r3::outdated(&p.s.doc, p.space, r3::DEFAULT_TOLERANCE));
         // Single-line: never routed.
         let single = p.wire(a, b, "BK");
+        // P3D-006: the one wire that can be routed, seen from either device.
+        let ends = |f| connected_ends(&p.s.doc, f, p.space, &Completion::default());
+        let (from_a, from_b) = (ends(a), ends(b));
+        assert!(
+            from_a.iter().all(|e| (600.0..=640.0).contains(&e.x)),
+            "{from_a:?}"
+        );
+        assert!(
+            from_b.iter().all(|e| (100.0..=140.0).contains(&e.x)),
+            "{from_b:?}"
+        );
+        assert_eq!((from_a.len(), from_b.len()), (2, 2));
+        assert!(connected_ends(&p.s.doc, a, a, &Completion::default()).is_empty());
         p.s.commit_system(
             "sl",
             vec![Change::set(

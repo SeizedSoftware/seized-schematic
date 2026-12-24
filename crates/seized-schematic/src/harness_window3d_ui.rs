@@ -71,6 +71,7 @@ impl AppState {
         self.first_harness_macro(part);
         let doc = self.library_doc()?;
         let contents = w3::contents(doc, part, COLOR);
+        self.activate_view3d(None);
         // The project's space the view goes back to: never another part's window.
         let before = match self.open_window3d_part() {
             Some(_) => self.harness_w3d.as_ref().and_then(|w| w.before),

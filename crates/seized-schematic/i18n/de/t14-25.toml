@@ -114,3 +114,4 @@
 "Not read from the file: {what}" = "Aus der Datei nicht gelesen: {what}"
 "One or more files: STEP, IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS or DXF with 3D objects" = "Eine oder mehrere Dateien: STEP, IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS oder DXF mit 3D-Objekten"
 "STEP, IGES, 3MF, glTF, STL, OBJ or VRML" = "STEP, IGES, 3MF, glTF, STL, OBJ oder VRML"
+"Own hatch on this drawing" = "Eigene Schraffur auf dieser Zeichnung"
