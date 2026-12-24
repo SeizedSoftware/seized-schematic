@@ -573,10 +573,10 @@ impl AppState {
         messages: &mut Vec<String>,
     ) -> Result<Vec<ObjectId>, String> {
         let mut generated = Vec::new();
-        for page in &plan.pages {
-            if only.is_some_and(|o| !o.contains(&page.placed.component)) {
-                continue;
-            }
+        let wanted = |p: &&cd::Page| only.is_none_or(|o| o.contains(&p.placed.component));
+        self.progress
+            .expect(plan.pages.iter().filter(wanted).count());
+        for page in plan.pages.iter().filter(wanted) {
             // ECM-010: an internal resource is read from the resource cache.
             let file = self.resource_file(page.placed.component, &page.placed.resource)?;
             let pages_before: HashSet<ObjectId> = self.page_order().into_iter().collect();
@@ -674,6 +674,7 @@ impl AppState {
                     shift += width;
                 }
             }
+            self.progress.step(&label)?;
         }
         Ok(generated)
     }

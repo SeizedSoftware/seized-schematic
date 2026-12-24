@@ -892,76 +892,71 @@ pub fn allowed_children(parent: Option<&str>) -> Vec<&'static str> {
     }
 }
 
-/// A problem in a document, at its 1-based line.
+/// A problem in a document, at its 1-based line and column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub line: u32,
+    pub column: u32,
     pub message: String,
 }
 
 /// Every problem of form UI document `xml` (ECU-001, ECU-005): unknown elements and
 /// attributes, attributes missing or not the number they are, children a container may not
-/// hold, children it holds more than once that it may hold once. A document that is not well-formed is one problem.
+/// hold, children it holds more than once that it may hold once. A document that is not
+/// well-formed is one problem.
 pub fn check(xml: &str) -> Vec<Problem> {
     let doc = match Document::parse(xml) {
         Ok(d) => d,
         Err(e) => {
             return vec![Problem {
                 line: e.pos().row,
+                column: e.pos().col,
                 message: e.to_string(),
             }];
         }
     };
     let mut out = Vec::new();
-    let line = |n: &Node| doc.text_pos_at(n.range().start).row;
+    let problem = |n: &Node, message: String| {
+        let at = doc.text_pos_at(n.range().start);
+        Problem {
+            line: at.row,
+            column: at.col,
+            message,
+        }
+    };
     let root = doc.root_element();
     if !root.tag_name().name().eq_ignore_ascii_case("uis") {
-        out.push(Problem {
-            line: line(&root),
-            message: "the root element is uis".into(),
-        });
+        out.push(problem(&root, "the root element is uis".into()));
         return out;
     }
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         let parent = n.tag_name().name();
         for message in attribute_problems(&n) {
-            out.push(Problem {
-                line: line(&n),
-                message,
-            });
+            out.push(problem(&n, message));
         }
         let mut seen: Vec<String> = Vec::new();
         for c in n.children().filter(Node::is_element) {
             let t = c.tag_name().name();
             let Some(name) = canonical(t) else {
-                out.push(Problem {
-                    line: line(&c),
-                    message: format!("there is no element {t}"),
-                });
+                out.push(problem(&c, format!("there is no element {t}")));
                 continue;
             };
             if !allows(parent, t) {
-                out.push(Problem {
-                    line: line(&c),
-                    message: format!("{t} cannot be in {parent}"),
-                });
+                out.push(problem(&c, format!("{t} cannot be in {parent}")));
             } else if AT_MOST_ONE
                 .iter()
                 .any(|(p, k)| p.eq_ignore_ascii_case(parent) && k.eq_ignore_ascii_case(name))
             {
                 if seen.iter().any(|s| s == name) {
-                    out.push(Problem {
-                        line: line(&c),
-                        message: format!("{parent} holds one {name} at most"),
-                    });
+                    out.push(problem(&c, format!("{parent} holds one {name} at most")));
                 }
                 seen.push(name.to_string());
             }
             stack.push(c);
         }
     }
-    out.sort_by_key(|p| p.line);
+    out.sort_by_key(|p| (p.line, p.column));
     out
 }
 
@@ -1282,14 +1277,17 @@ mod tests {
             [
                 Problem {
                     line: 4,
+                    column: 1,
                     message: "col cannot be in table".into()
                 },
                 Problem {
                     line: 6,
+                    column: 1,
                     message: "there is no element blink".into()
                 },
                 Problem {
                     line: 7,
+                    column: 30,
                     message: "tree holds one treeNode at most".into()
                 },
             ]

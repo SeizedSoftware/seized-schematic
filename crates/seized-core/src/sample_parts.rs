@@ -11,6 +11,7 @@ use crate::device_tag::Completion;
 use crate::function::Function;
 use crate::function_template as ft;
 use crate::object::{Document, Object, ObjectId};
+use crate::units::{Quantity, UnitGroup};
 use crate::value::{Lang, MlText, Value};
 
 /// The name of the parts database holding them.
@@ -25,8 +26,16 @@ struct Part {
     group: String,
     /// Width, height and depth in mm.
     size: Option<[f64; 3]>,
+    /// Rated current in A.
+    current: Option<f64>,
     /// The function templates: definition key and connection point designations.
     functions: Vec<(String, String)>,
+    /// A cable's conductors by colour; GNYE is the protective one.
+    #[serde(default)]
+    conductors: String,
+    /// The conductors' cross-section in mm².
+    #[serde(default)]
+    section: String,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +103,11 @@ pub fn add(doc: &Document, root: ObjectId) -> Result<Vec<Change>, String> {
         {
             o.props.insert_raw(key, 0, Value::Dec(mm));
         }
+        if let Some(a) = p.current {
+            let current = Quantity::in_base(UnitGroup::Current, a);
+            o.props
+                .insert_raw("part.current", 0, Value::Quantity(current));
+        }
         out.push(Change::Insert(o));
         for (k, (name, points)) in p.functions.iter().enumerate() {
             let key =
@@ -109,8 +123,43 @@ pub fn add(doc: &Document, root: ObjectId) -> Result<Vec<Change>, String> {
             }
             out.push(Change::Insert(t));
         }
+        for (k, color) in p.conductors.split_whitespace().enumerate() {
+            let position = p.functions.len() + k + 1;
+            out.push(Change::Insert(conductor(id, position, color, &p.section)?));
+        }
     }
     Ok(out)
+}
+
+/// The template of a cable part's conductor.
+fn conductor(
+    part: ObjectId,
+    position: usize,
+    color: &str,
+    section: &str,
+) -> Result<Object, String> {
+    use crate::cable_parts as cp;
+    let wire = crate::function_definitions::library()
+        .definitions
+        .iter()
+        .find(|d| {
+            d.report == crate::function_definitions::ReportRole::Connection
+                && !d.general
+                && !d.deprecated
+        })
+        .ok_or("no wire definition")?;
+    let mut t = Object::new(ft::CLASS);
+    t.parent = Some(part);
+    let mut set = |k: &str, v: Value| t.props.insert_raw(k, 0, v);
+    set(ft::DEFINITION_KEY, Value::Text(wire.key.clone()));
+    set(ft::POSITION_KEY, Value::Int(position as i64));
+    set(cp::COLOR_KEY, Value::Text(color.into()));
+    set(cp::CROSS_SECTION_KEY, Value::Text(section.into()));
+    if color == "GNYE" {
+        let pe = crate::point_logic::Potential::PE.code();
+        set(cp::POTENTIAL_KEY, Value::Int(pe));
+    }
+    Ok(t)
 }
 
 /// The number of the first sample part in `central` with a template for every function of a

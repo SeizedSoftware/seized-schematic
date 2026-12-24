@@ -48,18 +48,26 @@ fn check(k: &str, p: &J, v: &J) -> Result<(), String> {
     if v.is_null() {
         return Ok(());
     }
-    let ty = p.get("type").and_then(J::as_str).unwrap_or("");
-    let fits = match ty {
-        "string" => v.is_string() || v.is_number() || v.is_boolean(),
-        "number" => v.is_number(),
-        "integer" => v.is_i64() || v.is_u64(),
-        "boolean" => v.is_boolean(),
-        "array" => v.is_array(),
-        "object" => v.is_object(),
-        _ => true,
+    let types: Vec<&str> = match p.get("type") {
+        Some(J::String(t)) => vec![t],
+        Some(J::Array(a)) => a.iter().filter_map(J::as_str).collect(),
+        _ => Vec::new(),
     };
+    let fits = types.is_empty()
+        || types.iter().any(|t| match *t {
+            "string" => v.is_string() || v.is_number() || v.is_boolean(),
+            "number" => v.is_number(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "boolean" => v.is_boolean(),
+            "array" => v.is_array(),
+            "object" => v.is_object(),
+            _ => true,
+        });
     if !fits {
-        return Err(format!("{k} must be of type {ty}, not {v}"));
+        return Err(format!(
+            "{k} must be of type {}, not {v}",
+            types.join(" or ")
+        ));
     }
     if let Some(allowed) = p.get("enum").and_then(J::as_array) {
         let text = |v: &J| v.as_str().map_or_else(|| v.to_string(), String::from);
@@ -77,6 +85,9 @@ fn check(k: &str, p: &J, v: &J) -> Result<(), String> {
         && n > max
     {
         return Err(format!("{k} must be at most {max}"));
+    }
+    if v.is_object() && p.get("properties").is_some() {
+        validate(p, v).map_err(|e| format!("{k}: {e}"))?;
     }
     if let Some(items) = v.as_array() {
         if let Some(min) = p.get("minItems").and_then(J::as_u64)
@@ -162,7 +173,93 @@ pub(crate) fn diff(ids: &[ObjectId], before: &[Option<Object>], after: &[Option<
     json!({"created": created, "deleted": deleted, "changed": changed})
 }
 
+/// What the user has selected and open, put back after a tool that borrowed the selection.
+pub(crate) struct UserView {
+    selected_page: Option<ObjectId>,
+    element_selection: crate::selection::ElementSelection,
+    extra_selection: indexmap::IndexSet<ObjectId>,
+    cables: Vec<ObjectId>,
+    dock: crate::dock::Layout,
+    flyouts: crate::dock::Flyouts,
+    focused_tab: Option<crate::dock::Tab>,
+}
+
 impl AppState {
+    pub(crate) fn user_view(&self) -> UserView {
+        UserView {
+            selected_page: self.selected_page,
+            element_selection: self.element_selection.clone(),
+            extra_selection: self.extra_selection.clone(),
+            cables: self.cable_nav.selected.clone(),
+            dock: self.dock.clone(),
+            flyouts: self.flyouts.clone(),
+            focused_tab: self.focused_tab,
+        }
+    }
+
+    pub(crate) fn restore_user_view(&mut self, v: UserView) {
+        self.selected_page = v.selected_page;
+        self.element_selection = v.element_selection;
+        self.extra_selection = v.extra_selection;
+        self.cable_nav.selected = v.cables;
+        self.dock = v.dock;
+        self.flyouts = v.flyouts;
+        self.focused_tab = v.focused_tab;
+    }
+}
+
+/// What a call may change for the user besides the project (MCP-005): put back after a dry
+/// run, which must leave nothing behind.
+pub(crate) struct Kept {
+    /// The project history's mark.
+    pub(crate) mark: u64,
+    view: UserView,
+    last_macro: Option<std::path::PathBuf>,
+    last_strip: Option<Vec<(seized_core::identifier::Block, String)>>,
+    junction_choices: std::collections::HashMap<u32, seized_core::connection_symbol::Placement>,
+    retained_variants: std::collections::HashMap<String, seized_core::symbol::VariantName>,
+    recent: String,
+    status: String,
+}
+
+impl AppState {
+    /// Notes what a dry run starting now has to put back.
+    pub(crate) fn keep(&self) -> Result<Kept, String> {
+        Ok(Kept {
+            mark: self.session().ok_or("No project is open")?.history.mark(),
+            view: self.user_view(),
+            last_macro: self.last_macro.clone(),
+            last_strip: self.last_strip.clone(),
+            junction_choices: self.junction_choices.clone(),
+            retained_variants: self.retained_variants.clone(),
+            recent: self.settings.text(crate::insert_center::RECENT_SETTING),
+            status: self.status.clone(),
+        })
+    }
+
+    /// Ends the dry run that began with `kept`: rolls its steps back and answers the
+    /// object-level diff they made.
+    pub(crate) fn end_dry_run(&mut self, kept: Kept) -> Result<J, String> {
+        let p = self.project.as_mut().ok_or("No project is open")?;
+        let ids = p.session.history.changed_since(kept.mark);
+        let after = snapshot(&p.session.doc, &ids);
+        p.session
+            .roll_back_since(kept.mark)
+            .map_err(|e| e.to_string())?;
+        let before = snapshot(&p.session.doc, &ids);
+        self.restore_user_view(kept.view);
+        self.last_macro = kept.last_macro;
+        self.last_strip = kept.last_strip;
+        self.junction_choices = kept.junction_choices;
+        self.retained_variants = kept.retained_variants;
+        self.status = kept.status;
+        let recent = crate::insert_center::RECENT_SETTING;
+        if self.settings.text(recent) != kept.recent {
+            self.set_setting(recent, seized_core::value::Value::Text(kept.recent))?;
+        }
+        Ok(diff(&ids, &before, &after))
+    }
+
     /// Runs `run` as a dry run (MCP-005): its steps are rolled back and the answer is its
     /// result with the object-level diff it would have made. The project is as before, with
     /// nothing to redo; a failure is rolled back the same way and returned.
@@ -170,15 +267,10 @@ impl AppState {
         &mut self,
         run: impl FnOnce(&mut AppState) -> Result<J, String>,
     ) -> Result<J, String> {
-        let mark = self.session().ok_or("No project is open")?.history.mark();
+        let kept = self.keep()?;
         let r = run(self);
-        let p = self.project.as_mut().ok_or("No project is open")?;
-        let ids = p.session.history.changed_since(mark);
-        let after = snapshot(&p.session.doc, &ids);
-        p.session.roll_back_since(mark).map_err(|e| e.to_string())?;
-        let before = snapshot(&p.session.doc, &ids);
-        let result = r?;
-        Ok(json!({"dry_run": true, "result": result, "diff": diff(&ids, &before, &after)}))
+        let diff = self.end_dry_run(kept)?;
+        Ok(json!({"dry_run": true, "result": r?, "diff": diff}))
     }
 }
 
@@ -273,23 +365,19 @@ pub fn page_delete(s: &mut AppState, a: &J) -> Result<J, String> {
 }
 
 pub fn symbol_place_input() -> J {
-    json!({
-        "type": "object",
-        "properties": {
-            "page": {"type": "string"},
+    crate::mcp_build::place_schema(
+        json!({
             "library": {"type": "string", "description": "A symbol library of the project (seized://project lists them)"},
             "number": {"type": "integer", "minimum": 0},
             "variant": {"type": "string", "description": "The variant letter, A by default"},
-            "x": {"type": "number", "description": "mm"},
-            "y": {"type": "number", "description": "mm"},
             "device_identifier": {"type": "string", "description": "The device identifier (Q2 in -Q2); numbered as the editor numbers when not given"}
-        },
-        "required": ["page", "library", "number", "x", "y"]
-    })
+        }),
+        &["library", "number"],
+    )
 }
 
 pub fn symbol_place(s: &mut AppState, a: &J) -> Result<J, String> {
-    let page = page_id(s, &a["page"])?;
+    let (page, at) = crate::mcp_build::place_of(s, a)?;
     let library = a["library"].as_str().ok_or("Name the library")?;
     let number = u32::try_from(a["number"].as_u64().ok_or("Give the symbol's number")?)
         .map_err(|e| e.to_string())?;
@@ -298,18 +386,10 @@ pub fn symbol_place(s: &mut AppState, a: &J) -> Result<J, String> {
         Some(v) => seized_core::symbol::VariantName::parse(v)
             .ok_or_else(|| format!("There is no variant {v}"))?,
     };
-    let at = seized_geom::pt(
-        a["x"].as_f64().ok_or("Give x in mm")?,
-        a["y"].as_f64().ok_or("Give y in mm")?,
-    );
     let id = s.place_symbol(page, at, library, number, variant)?;
     if let Some(dt) = a.get("device_identifier").and_then(J::as_str) {
         let def = s.property_def(&[id], seized_core::identifier::Block::Device.key())?;
         s.set_property_text(&[id], &def, 0, dt)?;
     }
-    let tag = s
-        .session()
-        .and_then(|x| x.doc.get(id))
-        .map(|o| seized_core::function::Function(o).device_tag(&s.completion().syntax));
-    Ok(json!({"id": id.0.to_string(), "device_tag": tag}))
+    Ok(crate::mcp_build::described(s, id))
 }

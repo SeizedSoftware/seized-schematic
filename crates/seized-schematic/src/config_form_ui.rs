@@ -3062,7 +3062,7 @@ fn input(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::config_workbench_ui::CONNECTION_SETTING;
@@ -3090,7 +3090,7 @@ mod tests {
 </uis>"#;
 
     /// A model with class L.Motor (parameter Place, the form UI above) and instance P.M1.
-    pub(super) fn model(s: &mut AppState, dir: &std::path::Path) -> ObjectId {
+    pub(crate) fn model(s: &mut AppState, dir: &std::path::Path) -> ObjectId {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();

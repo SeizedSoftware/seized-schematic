@@ -3,9 +3,14 @@
 use super::*;
 use crate::actions::tests::test_state;
 use crate::mcp_offer::offered_to_agents;
-use crate::mcp_stdio::{announcements, bridge, discovered, serve_stdio, stdio_args};
+use crate::mcp_stdio::{announcements, bridge, discovered, serve_text, stdio_args};
 use crate::mcp_tools::action_tool;
 use seized_core::value::Value;
+
+mod fixes;
+mod model;
+mod progress;
+mod review;
 
 fn request(token: Option<&str>, session: Option<&str>, body: J) -> Request {
     let mut headers = Vec::new();
@@ -145,13 +150,7 @@ fn the_stdio_transport_answers_line_by_line() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, input.as_bytes(), &mut out).unwrap();
-    let lines: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let lines = serve_text(&mut s, &input);
     assert_eq!(lines.len(), 3, "the notification has no answer");
     assert_eq!(lines[1]["result"]["tools"][0]["name"], "project.tree");
     assert_eq!(lines[2]["result"]["structuredContent"]["project"], "Plant");
@@ -168,15 +167,12 @@ fn the_stdio_transport_answers_line_by_line() {
         "batch",
         json!({"calls": [add_text(&page, 1), add_text(&page, 2)]}),
     );
-    let mut out = Vec::new();
-    serve_stdio(&mut s, batch.to_string().as_bytes(), &mut out).unwrap();
-    let answer: J = serde_json::from_slice(&out).unwrap();
+    let answer = serve_text(&mut s, &batch.to_string()).remove(0);
     assert_eq!(answer["result"]["structuredContent"]["calls"], 2);
     assert_eq!(texts_on(&s, page), 2);
     // A line that is no JSON is a parse error.
-    let mut out = Vec::new();
-    serve_stdio(&mut s, "{nope".as_bytes(), &mut out).unwrap();
-    assert!(String::from_utf8(out).unwrap().contains("-32700"));
+    let answer = serve_text(&mut s, "{nope").remove(0);
+    assert_eq!(answer["error"]["code"], -32700);
 }
 
 /// The real listener and the stdio bridge over loopback sockets.
@@ -820,7 +816,11 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
     let p = read(&mut s, &reader, &format!("seized://page/{}", page.0));
     assert_eq!(p["objects"].as_array().unwrap().len(), 10_000);
     // The page's grid is a quantity: a number with its unit, beside its display text.
-    let o = read(&mut s, &reader, &format!("seized://object/{}", page.0));
+    let o = read(
+        &mut s,
+        &reader,
+        &format!("seized://project/object/{}", page.0),
+    );
     let grid = o["properties"]
         .as_array()
         .unwrap()
@@ -829,7 +829,11 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
         .unwrap();
     assert!(grid["value"]["unit"].is_string(), "{grid}");
     assert!(grid["value"]["value"].is_number(), "{grid}");
-    let t = read(&mut s, &reader, &format!("seized://object/{}", texts[7].0));
+    let t = read(
+        &mut s,
+        &reader,
+        &format!("seized://project/object/{}", texts[7].0),
+    );
     let content = t["properties"]
         .as_array()
         .unwrap()
@@ -888,7 +892,7 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
     )));
     assert_eq!(
         t["result"]["resourceTemplates"].as_array().unwrap().len(),
-        3
+        4
     );
 }
 
@@ -975,7 +979,12 @@ fn a_batch_with_a_bad_fourth_operation_changes_nothing_and_its_dry_run_shows_the
     unchanged(&s);
 
     // The dry run of the valid batch: its diff, and nothing changed.
-    let r = body(&call(&mut s, json!({"calls": valid, "dry_run": true})));
+    let selected = s.selected_page;
+    let dry = json!({"calls": valid, "dry_run": true});
+    assert_eq!(call(&mut s, dry).status, 0, "running, too");
+    while s.step_mcp() {}
+    let r = finished(&s);
+    assert_eq!(s.selected_page, selected, "the user's selection stays");
     let d = &r["result"]["structuredContent"];
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert_eq!(d["dry_run"], true);
@@ -1178,8 +1187,8 @@ fn rejecting_two_of_ten_agent_steps_leaves_the_checkpoint_plus_the_eight() {
         rows.iter()
             .all(|r| r.label == "Agent writer: page.add_text" && r.objects == 1)
     );
-    s.reject_step(rows[2].seq).unwrap();
-    s.reject_step(rows[6].seq).unwrap();
+    s.reject_steps(&[rows[2].seq]).unwrap();
+    s.reject_steps(&[rows[6].seq]).unwrap();
     for r in &rows {
         if r.seq != rows[2].seq && r.seq != rows[6].seq {
             s.accept_step(r.seq);
@@ -1289,7 +1298,7 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
         json!({"calls": [{"name": "history.undo"}]}),
     );
     assert_eq!(r["structuredContent"]["error"], "unknown_tool");
-    // A later step changed the text: rejecting its creation alone is refused.
+    // A later step changed the text; that one alone can go.
     let r = call(
         &mut s,
         "object.set_property",
@@ -1297,19 +1306,9 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
     );
     assert_eq!(r["isError"], false, "{r}");
     s.open_review("writer", "cp").unwrap();
-    let rows = s.review_rows();
-    let first = rows
-        .iter()
-        .find(|r| r.label.ends_with("page.add_text"))
-        .unwrap();
-    let e = s.reject_step(first.seq).unwrap_err();
-    assert!(e.contains("object.set_property"), "{e}");
-    // The later one alone can go.
-    let later = rows
-        .iter()
-        .find(|r| r.label.ends_with("object.set_property"))
-        .unwrap();
-    s.reject_step(later.seq).unwrap();
+    let later = s.review_rows().pop().unwrap();
+    assert!(later.label.ends_with("object.set_property"));
+    s.reject_steps(&[later.seq]).unwrap();
     assert!(contents(&s, page).contains(&"Device 1".to_string()));
     // Reverting would take back the user's step: held for the user.
     let before = steps(&s);
@@ -1323,16 +1322,211 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
     assert_eq!(steps(&s), before);
     s.answer_mcp(false);
     assert_eq!(steps(&s), before, "refused: nothing changed");
-    // A checkpoint undone past is gone from the history.
+    // Undone past the checkpoint, its copy still says what differs: the page undone too.
     s.undo(10).unwrap();
     let r = call(&mut s, "checkpoint.diff", json!({"name": "cp"}));
-    assert!(
-        r["structuredContent"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("no longer"),
-        "{r}"
+    assert_eq!(r["structuredContent"]["diff"]["created"], json!([]), "{r}");
+    let deleted = r["structuredContent"]["diff"]["deleted"]
+        .as_array()
+        .unwrap();
+    assert_eq!(deleted.len(), 1, "{r}");
+    assert_eq!(deleted[0]["class"], "page", "{r}");
+}
+
+#[test]
+fn an_agent_picks_texts_graphics_and_connections_from_the_image() {
+    // MCP-006: everything on the page can be numbered, each with its exact box.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    s.fonts = crate::fonts::FontLibrary::new(Box::new(crate::fonts::testing::TestFonts));
+    let (page, _) = two_clients(&mut s, tmp.path(), 0);
+    let writer = session(&mut s, "W");
+    let call = |s: &mut AppState, name: &str, args: J| {
+        body(&s.handle_mcp_http(&request(Some("W"), Some(&writer), tool(name, args))))
+    };
+    let p = page.0.to_string();
+    for (n, y) in [("Q1", 200), ("K1", 140)] {
+        let r = call(
+            &mut s,
+            "symbol.place",
+            json!({"page": p, "library": "IEC_Symbol",
+            "number": 1, "x": 80, "y": y, "device_identifier": n}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    }
+    call(
+        &mut s,
+        "page.add_text",
+        json!({"page": p, "x": 200, "y": 100, "text": "Pump"}),
     );
+    let (line, change) = seized_core::graphics::new_element(
+        page,
+        seized_geom::Shape::Line {
+            a: seized_geom::Point::new(200.0, 60.0),
+            b: seized_geom::Point::new(260.0, 60.0),
+        },
+    );
+    s.commit_on_page(page, "Line".into(), vec![change]).unwrap();
+    call(&mut s, "connections.update", json!({}));
+    let all = json!(["devices", "texts", "graphics", "connections"]);
+    let (img, m) = image_answer(&call(
+        &mut s,
+        "page.render",
+        json!({"page": p, "width": 1600, "identifiers": all}),
+    ));
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        img.save(std::path::Path::new(&dir).join("page.png"))
+            .unwrap();
+    }
+    let list = |k: &str| m[k].as_array().unwrap().clone();
+    assert_eq!(list("devices").len(), 2, "{m}");
+    // The text's box is around its letters, not a guess from their number.
+    let texts = list("texts");
+    assert_eq!((texts.len(), &texts[0]["text"]), (1, &json!("Pump")), "{m}");
+    let b = |d: &J, i: usize| d["box_mm"][i].as_f64().unwrap();
+    assert!((b(&texts[0], 0) - 200.0).abs() < 1.0, "{texts:?}");
+    let width = b(&texts[0], 2) - b(&texts[0], 0);
+    assert!((3.0..15.0).contains(&width), "{texts:?}");
+    let graphics = list("graphics");
+    assert_eq!(graphics.len(), 1, "{m}");
+    assert_eq!(graphics[0]["id"], line.0.to_string());
+    assert!((b(&graphics[0], 0) - 200.0).abs() < 0.5 && (b(&graphics[0], 2) - 260.0).abs() < 0.5);
+    // The connection between the two devices, numbered at the middle of its line.
+    let connections = list("connections");
+    assert_eq!(connections.len(), 1, "{m}");
+    let ends = connections[0].to_string();
+    assert!(ends.contains("-Q1") && ends.contains("-K1"), "{ends}");
+    let at = |i: usize| connections[0]["at_px"][i].as_f64().unwrap() as u32;
+    let near = (at(0)..at(0) + 14)
+        .flat_map(|x| (at(1) - 6..at(1) + 6).map(move |y| (x, y)))
+        .any(|(x, y)| img.get_pixel(x, y).0 == [200, 0, 160, 255]);
+    assert!(near, "the number stands beside the line");
+    // One number each, counted through all kinds.
+    let mut numbers: Vec<u64> = ["devices", "texts", "graphics", "connections"]
+        .iter()
+        .flat_map(|k| list(k))
+        .map(|d| d["n"].as_u64().unwrap())
+        .collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, [1, 2, 3, 4, 5]);
+    // Nothing asked for, nothing drawn over the page.
+    let (plain, m) = image_answer(&call(
+        &mut s,
+        "page.render",
+        json!({"page": p, "width": 1600, "identifiers": []}),
+    ));
+    assert!(m.get("devices").is_none());
+    assert!(!plain.pixels().any(|c| c.0 == [200, 0, 160, 255]));
+}
+
+#[test]
+fn an_agent_sees_a_layout_space_while_the_user_sees_their_own() {
+    // MCP-006: a 3D view from a viewpoint, its items numbered.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _, _) = crate::routing3d_ui::routing_tests::wired(tmp.path());
+    let space = s.view3d.layout_space.unwrap();
+    s.sync_view3d();
+    let (scene, view) = (s.view3d.scene.clone(), s.view3d.camera.view);
+    let mut render = |args: J| {
+        let mut a = json!({"space": space.0.to_string(), "width": 600, "height": 500});
+        a.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        let r = crate::mcp_view3d::render(&mut s, &a)?;
+        let png = seized_core::base64::decode(r[crate::mcp_view::IMAGE].as_str().unwrap()).unwrap();
+        Ok::<_, String>((image::load_from_memory(&png).unwrap().to_rgba8(), r))
+    };
+    let (front, m) = render(json!({"viewpoint": "front"})).unwrap();
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        let (sw, _) = render(json!({})).unwrap();
+        sw.save(std::path::Path::new(&dir).join("3d.png")).unwrap();
+    }
+    assert_eq!((front.width(), front.height()), (600, 500));
+    let items = m["items"].as_array().unwrap().clone();
+    assert!(items.len() >= 3, "the panel and its devices: {m}");
+    // What is told is in the picture, and a device is smaller than its panel.
+    let size = |d: &J| {
+        let b: Vec<f64> = (0..4).map(|i| d["box_px"][i].as_f64().unwrap()).collect();
+        assert!(
+            b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= 600.0 && b[3] <= 500.0,
+            "{d}"
+        );
+        (b[2] - b[0]) * (b[3] - b[1])
+    };
+    let device = items
+        .iter()
+        .find(|d| d["device_tag"].as_str().is_some_and(|t| !t.is_empty()))
+        .unwrap();
+    let largest = items.iter().map(size).fold(0.0, f64::max);
+    assert!(size(device) < largest, "{m}");
+    // Fitted to one device it is larger; from the top it looks different.
+    let (_, near) = render(json!({"viewpoint": "front", "ids": [device["id"]]})).unwrap();
+    assert!(near["px_per_mm"].as_f64().unwrap() > 2.0 * m["px_per_mm"].as_f64().unwrap());
+    let (top, _) = render(json!({"viewpoint": "top"})).unwrap();
+    assert_ne!(top.as_raw(), front.as_raw());
+    let e = render(json!({"space": "Nowhere"})).unwrap_err();
+    assert!(e.contains("there are:"), "{e}");
+    // The user's view is as it was.
+    assert_eq!(s.view3d.layout_space, Some(space));
+    assert_eq!(s.view3d.camera.view, view);
+    assert!(std::sync::Arc::ptr_eq(&s.view3d.scene, &scene));
+}
+
+#[test]
+fn an_agent_sees_a_form_page_as_the_editor_shows_it() {
+    // MCP-006: a form page as an image, through the server ("config.render_form").
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let m1 = crate::config_form_ui::tests::model(&mut s, tmp.path());
+    s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
+    s.settings
+        .set(TOKENS_SETTING, Value::Text("reader R read\n".into()))
+        .unwrap();
+    s.poll_mcp();
+    let reader = session(&mut s, "R");
+    let render = |s: &mut AppState, args: J| {
+        body(&s.handle_mcp_http(&request(
+            Some("R"),
+            Some(&reader),
+            tool("config.render_form", args),
+        )))
+    };
+    let r = render(&mut s, json!({"component": m1.0.to_string(), "width": 600}));
+    let (first, m) = image_answer(&r);
+    assert_eq!(m["page"], "main");
+    assert_eq!(m["pages"], json!(["main", "hidden"]));
+    assert_eq!(first.width(), 600);
+    assert!(
+        first.height() < 600,
+        "it ends with the page: {}",
+        first.height()
+    );
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        first
+            .save(std::path::Path::new(&dir).join("form.png"))
+            .unwrap();
+    }
+    let colours: std::collections::BTreeSet<[u8; 4]> = first.pixels().map(|p| p.0).collect();
+    assert!(
+        colours.len() > 20,
+        "letters have soft edges: {}",
+        colours.len()
+    );
+    // A value changed shows, and rendering kept nothing of its own.
+    let forms = s.config_workbench.as_ref().unwrap().forms.kept.clone();
+    s.write_form_value(m1, "Place", "A much longer place name")
+        .unwrap();
+    let (second, _) = image_answer(&render(
+        &mut s,
+        json!({"component": m1.0.to_string(), "width": 600}),
+    ));
+    assert_ne!(second.as_raw(), first.as_raw());
+    assert_eq!(s.config_workbench.as_ref().unwrap().forms.kept, forms);
+    let r = render(
+        &mut s,
+        json!({"component": m1.0.to_string(), "page": "nope"}),
+    );
+    assert!(r.to_string().contains("it has: main, hidden"), "{r}");
 }
 
 /// A tool's answer split into its image (decoded) and its structured content.
@@ -1433,6 +1627,21 @@ fn an_agent_sees_the_page_moves_a_device_it_picked_and_sees_it_moved() {
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert_eq!(s.selected_page, Some(page));
     assert_eq!(s.agent_marks.as_ref().unwrap().0.len(), 1);
+    // The view goes to the device, with some of the page around it, or to a region.
+    let (on, a, b) = s.zoom_request.take().unwrap();
+    let mm = |d: &J, i: usize| d["box_mm"][i].as_f64().unwrap();
+    assert_eq!(on, page);
+    assert!(a.x < mm(&moved, 0) && b.x > mm(&moved, 2), "{moved}: {a:?}");
+    assert!(b.x - a.x < 200.0, "not the whole page: {a:?} {b:?}");
+    let r = call(
+        &mut s,
+        "view.show",
+        json!({"page": p, "region": {"x": 10, "y": 20, "width": 30, "height": 40}}),
+    );
+    assert_eq!(
+        r["result"]["structuredContent"]["zoomed_to_mm"],
+        json!([10.0, 20.0, 40.0, 60.0])
+    );
     // Deterministic: the same page renders to the same pixels, those of the golden image
     // (the drawing area: the title block holds the time the page was changed).
     let drawing = |s: &mut AppState| {
@@ -1520,7 +1729,7 @@ fn a_duplicate_device_tag_is_an_error_naming_both_and_values_are_explained() {
         let m = dup[0];
         assert_eq!(m["category"], "error");
         assert!(m["text"].as_str().unwrap().contains("-Q1"), "{m}");
-        assert!(m["fix"].as_str().unwrap().contains("another device tag"));
+        assert!(m["advice"].as_str().unwrap().contains("another device tag"));
         let mut named = vec![m["object"].as_str().unwrap().to_string()];
         named.extend(
             m["related"]
@@ -1954,13 +2163,7 @@ fn a_stdio_client_gets_its_notifications_after_each_answer() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, lines.as_bytes(), &mut out).unwrap();
-    let out: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let out = serve_text(&mut s, &lines);
     assert_eq!(out.len(), 3, "{out:?}");
     assert_eq!(out[0]["id"], 1);
     assert_eq!(out[1]["id"], 9, "the call's answer first");
@@ -2021,6 +2224,29 @@ fn prompts_name_the_projects_macros_and_a_long_check_reports_progress_and_cancel
         json!({"name": "plc_documentation", "arguments": {}}),
     );
     assert_eq!(missing["error"]["code"], -32602);
+    // Building a form names the class and the tools for it; every tool a prompt names exists.
+    let form = rpc(
+        &mut s,
+        "prompts/get",
+        json!({"name": "configurator_form", "arguments": {"class": "Feeders.Dol"}}),
+    );
+    let form = form["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(form.contains("Feeders.Dol"), "{form}");
+    let named: Vec<&str> = crate::mcp_tools::curated()
+        .map(|t| t.name)
+        .filter(|t| form.contains(t))
+        .collect();
+    let want = [
+        "config.render_form",
+        "config.instantiate",
+        "config.validate",
+        "config.form_ui",
+        "config.set_form_ui",
+    ];
+    assert!(want.iter().all(|t| named.contains(t)), "{named:?}");
     // The guidance resources.
     let list = rpc(&mut s, "resources/list", json!({}));
     let uris: Vec<&str> = list["result"]["resources"]
@@ -2270,13 +2496,7 @@ fn a_headless_agent_opens_edits_checks_renders_and_saves() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, script.as_bytes(), &mut out).unwrap();
-    let answers: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let answers = serve_text(&mut s, &script);
     assert_eq!(answers.len(), 4, "{answers:?}");
     for a in &answers[1..] {
         assert_eq!(a["result"]["isError"], false, "{a}");
@@ -2443,4 +2663,55 @@ fn the_bridge_passes_on_notifications_and_cancellations() {
         s.mcp.as_ref().unwrap().sessions.is_empty(),
         "the bridge ends its session"
     );
+}
+
+#[test]
+fn numbers_are_compared_with_units_and_a_dry_run_leaves_nothing_behind() {
+    // MCP-004: a comparison reads its operand as the property grid does; MCP-005: a value
+    // with its unit apart, and a dry run that keeps the user's recent symbols and selection.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let (page, _) = two_clients(&mut s, tmp.path(), 0);
+    let writer = session(&mut s, "W");
+    let p = page.0.to_string();
+    let call = |s: &mut AppState, name: &str, args: J| {
+        let r = body(&s.handle_mcp_http(&request(Some("W"), Some(&writer), tool(name, args))));
+        r["result"]["structuredContent"].clone()
+    };
+    let set = json!({"id": p, "key": "grid", "value": 0.8, "unit": "cm"});
+    assert_eq!(call(&mut s, "object.set_property", set)["changed"], 1);
+    let count = |s: &mut AppState, op: &str, v: J| {
+        let mut w = json!({"key": "grid"});
+        w[op] = v;
+        call(s, "objects.query", json!({"class": "page", "where": [w]}))
+    };
+    for (op, v, n) in [
+        ("at_least", json!("8 mm"), 1),
+        ("greater_than", json!("8 mm"), 0),
+        ("less_than", json!("1 cm"), 1),
+        ("at_most", json!(4), 0),
+    ] {
+        assert_eq!(count(&mut s, op, v.clone())["total"], n, "{op} {v}");
+    }
+    // What cannot be compared is said, not answered with an empty list.
+    let e = count(&mut s, "at_least", json!("wide"));
+    assert_eq!(e["error"], "failed", "{e}");
+    let unit = json!({"id": p, "key": "page_description", "value": "x", "unit": "mm"});
+    let e = call(&mut s, "object.set_property", unit);
+    assert!(
+        e["message"].as_str().unwrap().contains("has no unit"),
+        "{e}"
+    );
+
+    let recent = s.settings.text(crate::insert_center::RECENT_SETTING);
+    let selected = s.selected_page;
+    let place = json!({"page": p, "library": "IEC_Symbol", "number": 17, "x": 80, "y": 184,
+        "dry_run": true});
+    let d = call(&mut s, "symbol.place", place);
+    assert_eq!(d["dry_run"], true, "{d}");
+    assert_eq!(
+        s.settings.text(crate::insert_center::RECENT_SETTING),
+        recent
+    );
+    assert_eq!(s.selected_page, selected);
 }

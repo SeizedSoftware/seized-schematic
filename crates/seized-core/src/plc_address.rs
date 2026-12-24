@@ -1138,15 +1138,18 @@ pub fn range_issues(
                     })
                 });
                 if overlap {
-                    out.push(Issue::new(
-                        b.id,
-                        if input {
-                            n::PLC_INPUT_RANGES_OVERLAP
-                        } else {
-                            n::PLC_OUTPUT_RANGES_OVERLAP
-                        },
-                        [name(a), name(b)],
-                    ));
+                    out.push(
+                        Issue::new(
+                            b.id,
+                            if input {
+                                n::PLC_INPUT_RANGES_OVERLAP
+                            } else {
+                                n::PLC_OUTPUT_RANGES_OVERLAP
+                            },
+                            [name(a), name(b)],
+                        )
+                        .with([a.id]),
+                    );
                 }
             }
         }
