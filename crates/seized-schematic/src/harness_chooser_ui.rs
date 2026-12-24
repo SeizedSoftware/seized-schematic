@@ -32,9 +32,9 @@ pub enum Purpose {
     WireSymbol,
     /// The symbol of the decoration being edited (HDOC-016).
     Decoration,
-    /// The header, border, nail or symbol placed on a 2D document with a click, bound to a
-    /// control point when one is given (HPRT-038, HDOC-029).
-    Drawing(ObjectId, Option<ObjectId>),
+    /// The header, border, nail or symbol placed on a 2D document with a click, beside a
+    /// control point it is bound to when so chosen (HPRT-038, HDOC-029).
+    Drawing(ObjectId, bool),
 }
 
 impl Purpose {
@@ -161,8 +161,8 @@ impl AppState {
                 }
                 Purpose::WireSymbol => self.set_display_symbol(&number, &variant, false)?,
                 Purpose::Decoration => self.set_display_symbol(&number, &variant, true)?,
-                Purpose::Drawing(board, cp) => {
-                    self.start_placing_drawing(board, &number, &variant, cp)?;
+                Purpose::Drawing(board, bind) => {
+                    self.start_placing_drawing(board, &number, &variant, bind)?;
                 }
             }
         }

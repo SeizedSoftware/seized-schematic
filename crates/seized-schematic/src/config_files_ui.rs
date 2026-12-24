@@ -667,7 +667,11 @@ mod tests {
                 .unwrap_err()
                 .contains("There is no library Nowhere")
         );
-        assert_eq!(cm::imports(s.config_doc().unwrap().get(p).unwrap()), ["L"]);
+        // Base stays: L needs it (ECM-004).
+        assert_eq!(
+            cm::imports(s.config_doc().unwrap().get(p).unwrap()),
+            ["L", "Base"]
+        );
         // ECU-078 AC: #Page: opens that page.
         let name = cm::absolute_name(s.config_doc().unwrap(), m1);
         s.run_config_command("config.open", &[str(&format!("{name}#Page:info"))])

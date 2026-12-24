@@ -550,6 +550,7 @@ pub fn dialog_ui(
                 crate::table::Features {
                     configurable: true,
                     keyboard: false,
+                    ..Default::default()
                 },
                 |ui, r, c| {
                     let (id, cells, negative) = &rows[order[r]];

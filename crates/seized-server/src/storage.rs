@@ -246,7 +246,7 @@ pub(crate) fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<b
 }
 
 /// Removes blob `sha` when nothing refers to it any more: no item, no parts database, no
-/// master data file, no library document's draft or release. A blob
+/// configurator model, no master data file, no library document's draft or release. A blob
 /// still open for a download cannot be removed on every system; it is then left behind, which
 /// costs space, not data.
 pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiError> {
@@ -254,6 +254,7 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
         .query_row(
             "SELECT (SELECT COUNT(*) FROM items WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM parts_databases WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM config_models WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM scheme_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)

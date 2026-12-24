@@ -185,6 +185,7 @@ impl List<'_> {
             crate::table::Features {
                 configurable: true,
                 keyboard: false,
+                ..Default::default()
             },
             |ui, r, c| {
                 let row = order[r];

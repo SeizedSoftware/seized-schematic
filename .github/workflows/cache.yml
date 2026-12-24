@@ -1,0 +1,23 @@
+name: Cache
+
+# Compiles the libraries again when their versions or the way they are built changed on main, and
+# keeps them for the branches (ADR-0312). Other merges leave the cache as it is, and need no run on
+# Linux and Windows: the merge queue has tested the same commit there.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - rust-toolchain.toml
+      - .github/workflows/ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  systems:
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["ubuntu-latest","windows-latest"]'

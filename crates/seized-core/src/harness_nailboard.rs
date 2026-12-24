@@ -17,6 +17,7 @@ use crate::harness_groups as hg;
 use crate::harness_options as opt;
 use crate::harness_paths as hpa;
 use crate::harness_project::{self as hpj, DocKind};
+use crate::harness_spot::Spot;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -249,13 +250,27 @@ pub fn flatten(
     let (_, u, v) = if workdesk {
         (v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))
     } else {
-        best_fit(&g.nodes)
+        // A point the user adds on the drawing must not tilt the plane, or everything moves.
+        let own: Vec<usize> = g
+            .points
+            .iter()
+            .filter(|(_, s)| {
+                doc.get(s.id())
+                    .is_some_and(|o| o.class == hl::USER_POINT_CLASS)
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        let nodes: Vec<Vec3> = (0..g.nodes.len())
+            .filter(|n| !own.contains(n))
+            .map(|n| g.nodes[n])
+            .collect();
+        best_fit(&nodes)
     };
     // HDOC-046: the lengths drawn: a shrunk stretch's segments give up the shrinking in
     // proportion to their length.
     let mut drawn: Vec<f64> = g.segments.iter().map(|s| s.length).collect();
     let mut gaps = Vec::new();
-    let node_of = |id: ObjectId| g.points.iter().find(|(_, c)| *c == id).map(|(n, _)| *n);
+    let node_of = |id: Spot| g.points.iter().find(|(_, c)| *c == id).map(|(n, _)| *n);
     for s in &adjust.shrinks {
         let (Some(a), Some(b)) = (node_of(s.a), node_of(s.b)) else {
             continue;
@@ -271,11 +286,12 @@ pub fn flatten(
         }
         gaps.push((a, b, s.clone(), length - s.shrinking));
     }
-    let (nodes, from) = place(&g, &drawn, adjust, u, v);
+    let (nodes, from, scale) = place(&g, &drawn, adjust, u, v);
     // Rounded bends: only where two segments of paths meet, and never larger than fits.
     let mut bends = BTreeMap::new();
     let mut longer = drawn.clone();
     for (n, cp) in &g.points {
+        let Spot::At(cp) = cp else { continue };
         let Some(r) = radii.get(cp).copied().filter(|r| *r > 0.0) else {
             continue;
         };
@@ -307,11 +323,15 @@ pub fn flatten(
             longer[x] += t - r * turn / 2.0;
         }
     }
-    let (nodes, from) = if bends.is_empty() {
-        (nodes, from)
+    let (nodes, from, scale) = if bends.is_empty() {
+        (nodes, from, scale)
     } else {
         place(&g, &longer, adjust, u, v)
     };
+    for (n, (r, t)) in &mut bends {
+        *r *= scale[*n];
+        *t *= scale[*n];
+    }
     Layout {
         nodes,
         segments: g.segments,
@@ -322,26 +342,91 @@ pub fn flatten(
         gaps,
         from,
         bends,
+        scale,
         units: Vec::new(),
     }
 }
 
-/// The node positions of `g` with segments `drawn` long, and the segment each was placed
-/// from.
+/// The node positions of `g` with segments `drawn` long, the segment each was placed from,
+/// and how much larger the part it is in is drawn. The first node of each part lies where
+/// the source alone puts it: a moved segment, however far it reaches, shifts nothing but
+/// what lies beyond it, and what stands beside the harness stays beside it.
 fn place(
     g: &hl::Graph,
     drawn: &[f64],
     adjust: &crate::harness_board_segments::Adjust,
     u: Vec3,
     v: Vec3,
-) -> (Vec<[f64; 2]>, Vec<Option<usize>>) {
-    let count = g.nodes.len();
+) -> (Vec<[f64; 2]>, Vec<Option<usize>>, Vec<f64>) {
+    let true_lengths: Vec<f64> = g.segments.iter().map(|s| s.length).collect();
+    let (plain, mut component, _) = spread(g, &true_lengths, &BTreeMap::new(), u, v);
+    // Onto the sheet: the lower left corner at the margin.
+    let least = |k: usize| plain.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
+    let shift = [MARGIN - least(0), MARGIN - least(1)];
     let mut angle_at: BTreeMap<usize, f64> = BTreeMap::new();
     for (n, c) in &g.points {
         if let Some(a) = adjust.angles.get(c) {
             angle_at.insert(*n, *a);
         }
     }
+    let (mut nodes, mut from) = (plain.clone(), vec![None; plain.len()]);
+    if !plain.is_empty() {
+        let (own, c, f) = spread(g, drawn, &angle_at, u, v);
+        for (n, p) in nodes.iter_mut().enumerate() {
+            let first = c[n];
+            for k in 0..2 {
+                p[k] = own[n][k] - own[first][k] + plain[first][k] + shift[k];
+            }
+        }
+        (component, from) = (c, f);
+    }
+    let mut scale = vec![1.0; nodes.len()];
+    let component_of = |cp: &Spot| {
+        g.points
+            .iter()
+            .find(|(_, x)| x == cp)
+            .map(|(n, _)| component[*n])
+    };
+    // HDOC-042: a harness turned, flipped or scaled as a whole.
+    for (cp, [a, b, c, d]) in &adjust.turns {
+        let Some(first) = component_of(cp) else {
+            continue;
+        };
+        let o = nodes[first];
+        for (n, p) in nodes.iter_mut().enumerate() {
+            if component[n] == first {
+                let (x, y) = (p[0] - o[0], p[1] - o[1]);
+                *p = [o[0] + a * x + b * y, o[1] + c * x + d * y];
+                scale[n] = (a * d - b * c).abs().sqrt();
+            }
+        }
+    }
+    // HDOC-043: a moved harness or sub-harness.
+    for (cp, d) in &adjust.offsets {
+        let Some(c) = component_of(cp) else {
+            continue;
+        };
+        for (n, p) in nodes.iter_mut().enumerate() {
+            if component[n] == c {
+                p[0] += d[0];
+                p[1] += d[1];
+            }
+        }
+    }
+    (nodes, from, scale)
+}
+
+/// The nodes of `g` spread on a plane, each part beside the ones before: their places, the
+/// first node of the part each is in, and the segment each was placed from.
+#[allow(clippy::type_complexity)]
+fn spread(
+    g: &hl::Graph,
+    drawn: &[f64],
+    angle_at: &BTreeMap<usize, f64>,
+    u: Vec3,
+    v: Vec3,
+) -> (Vec<[f64; 2]>, Vec<usize>, Vec<Option<usize>>) {
+    let count = g.nodes.len();
     let mut component = vec![usize::MAX; count];
     let mut from = vec![None; count];
     let mut pos: Vec<Option<[f64; 2]>> = vec![None; count];
@@ -387,35 +472,8 @@ fn place(
         }
         origin_x = max_x + 2.0 * MARGIN;
     }
-    let mut nodes: Vec<[f64; 2]> = pos.into_iter().map(|p| p.unwrap_or([0.0; 2])).collect();
-    // Onto the sheet: the lower left corner at the margin.
-    let min_x = nodes.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
-    let min_y = nodes.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
-    if min_x.is_finite() {
-        for p in &mut nodes {
-            p[0] += MARGIN - min_x;
-            p[1] += MARGIN - min_y;
-        }
-    }
-    // HDOC-043: a moved harness or sub-harness, after the placing on the sheet, so moving
-    // one part never shifts the others.
-    for (cp, d) in &adjust.offsets {
-        let Some(c) = g
-            .points
-            .iter()
-            .find(|(_, x)| x == cp)
-            .map(|(n, _)| component[*n])
-        else {
-            continue;
-        };
-        for (n, p) in nodes.iter_mut().enumerate() {
-            if component[n] == c {
-                p[0] += d[0];
-                p[1] += d[1];
-            }
-        }
-    }
-    (nodes, from)
+    let nodes = pos.into_iter().map(|p| p.unwrap_or([0.0; 2])).collect();
+    (nodes, component, from)
 }
 
 /// The bending radii nailboard `nb`'s control points are drawn with (HDOC-012, HDOC-031):
@@ -423,10 +481,9 @@ fn place(
 fn drawn_radii(doc: &Document, nb: &Object) -> BTreeMap<ObjectId, f64> {
     let own = radii(nb);
     let src = sources(nb);
-    let workdesk = src
-        .first()
-        .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk));
-    if !workdesk && !crate::harness_display::active(doc, nb).flag("control_point.round_radii") {
+    if !workdesk(doc, nb)
+        && !crate::harness_display::active(doc, nb).flag("control_point.round_radii")
+    {
         return own;
     }
     let mut out = BTreeMap::new();
@@ -455,15 +512,37 @@ pub fn layout(doc: &Document, board: &Object) -> Layout {
     }
 }
 
-/// The signature of `sources` (ADR-0158): what the derivation reads, hashed. The source
-/// alone, as electrical configuration `config` has it: the board's own edits do not make it
-/// out of date.
-pub fn signature(doc: &Document, sources: &[Source], config: Option<&Object>) -> String {
+/// The signature of source `s` (ADR-0158): what the derivation reads of it, hashed. The
+/// source alone, as electrical configuration `config` has it: the board's own edits do not
+/// make it out of date.
+fn signature(doc: &Document, s: &Source, config: Option<&Object>) -> String {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let g = hl::graph(doc, &hl::harness_members(doc, sources, config), None, false);
-    hl::hash_graph(doc, &g, &mut h);
+    let members = hl::harness_members(doc, std::slice::from_ref(s), config);
+    hl::hash_graph(doc, &hl::graph(doc, &members, None, false), &mut h);
     format!("{:016x}", h.finish())
+}
+
+/// Whether the 3D document or the harness of source `s` is gone (HDOC-050).
+pub fn gone(doc: &Document, s: &Source) -> bool {
+    kind_of(doc, s.document).is_none()
+        || doc
+            .get(s.harness)
+            .is_none_or(|h| h.parent != Some(s.document))
+}
+
+/// The change taking the sources that are gone off drawing `nb`'s list (HDOC-050).
+pub fn drop_gone(doc: &Document, nb: &Object) -> Option<Change> {
+    let all = sources(nb);
+    let left: Vec<Source> = all.iter().copied().filter(|s| !gone(doc, s)).collect();
+    (left.len() < all.len())
+        .then(|| Change::set(nb.id, SOURCES_KEY, Value::Text(sources_text(&left))))
+}
+
+/// Whether source `s` of drawing `nb` changed since the drawing was derived (HDOC-003).
+pub fn source_outdated(doc: &Document, nb: &Object, s: &Source) -> bool {
+    let now = source_signature(doc, nb, s);
+    gone(doc, s) || !nb.text(SIGNATURE_KEY).lines().any(|l| l == now)
 }
 
 /// Whether nailboard `nb` is out of date (HDOC-003): its sources changed since it was
@@ -472,13 +551,59 @@ pub fn outdated(doc: &Document, nb: &Object) -> bool {
     nb.text(SIGNATURE_KEY) != current_signature(doc, nb)
 }
 
-/// The signature drawing `nb`'s sources have now.
+/// The signature drawing `nb`'s sources have now: a line per source. One that is gone has
+/// none, so the drawing is outdated until Update takes it off the list.
 pub fn current_signature(doc: &Document, nb: &Object) -> String {
-    if is_cable_drawing(nb) {
-        crate::harness_cable_drawing::signature(doc, &sources(nb))
+    let lines: Vec<String> = sources(nb)
+        .iter()
+        .filter(|s| !gone(doc, s))
+        .map(|s| source_signature(doc, nb, s))
+        .collect();
+    lines.join("\n")
+}
+
+/// The signature drawing `nb` has after Update: a cable unit that is not valid is skipped,
+/// so it keeps the line it had and stays out of date (HDOC-050).
+pub(crate) fn next_signature(doc: &Document, nb: &Object) -> String {
+    let old = nb.text(SIGNATURE_KEY);
+    let lines: Vec<String> = sources(nb)
+        .iter()
+        .filter(|s| !gone(doc, s))
+        .filter_map(|s| {
+            if crate::harness_cable_drawing::problems(doc, s).is_empty() {
+                return Some(source_signature(doc, nb, s));
+            }
+            let head = format!("{} {} ", s.document, s.harness);
+            old.lines()
+                .find(|l| l.starts_with(&head))
+                .map(str::to_string)
+        })
+        .collect();
+    lines.join("\n")
+}
+
+fn source_signature(doc: &Document, nb: &Object, s: &Source) -> String {
+    let hash = if is_cable_drawing(nb) {
+        crate::harness_cable_drawing::signature(doc, s)
     } else {
-        signature(doc, &sources(nb), opt::selected(doc, nb))
-    }
+        signature(doc, s, opt::selected(doc, nb))
+    };
+    format!("{} {} {hash}", s.document, s.harness)
+}
+
+/// Whether nailboard `nb` is of workdesk harnesses.
+pub fn workdesk(doc: &Document, nb: &Object) -> bool {
+    sources(nb)
+        .first()
+        .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk))
+}
+
+/// The nailboard or cable drawing whose page is `page`.
+pub fn of_page(doc: &Document, page: ObjectId) -> Option<ObjectId> {
+    let key = page.to_string();
+    doc.of_class(crate::harness_project::DOCUMENT_CLASS)
+        .find(|o| o.text(PAGE_KEY) == key)
+        .map(|o| o.id)
 }
 
 /// Whether 2D document `o` is a cable drawing (T10.72): its own layout, the rest shared.
@@ -519,10 +644,7 @@ pub fn radii(nb: &Object) -> BTreeMap<ObjectId, f64> {
 /// 0 for a pointed bend, else at least the original; refused on a workdesk nailboard
 /// (HDOC-008).
 pub fn set_radius(doc: &Document, nb: &Object, cp: ObjectId, r: f64) -> Result<Change, String> {
-    if sources(nb)
-        .first()
-        .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk))
-    {
+    if workdesk(doc, nb) {
         return Err("A nailboard derived from a workdesk keeps the source's bending radii".into());
     }
     if r != 0.0 && !crate::harness_board_segments::radius_allowed(nb, cp) {
@@ -654,7 +776,7 @@ pub(crate) mod tests {
             .is_err()
         );
         // T10.12 AC: editing the workspace turns the nailboard out of date.
-        let sig = signature(&doc, &[one], None);
+        let sig = current_signature(&doc, doc.get(nid).unwrap());
         doc.get_mut(nid)
             .unwrap()
             .props

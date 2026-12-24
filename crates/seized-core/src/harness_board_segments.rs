@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use crate::command::Change;
 use crate::harness_nailboard as nb;
+use crate::harness_spot::Spot;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -23,8 +24,13 @@ use crate::value::Value;
 pub const ANGLES_KEY: &str = "harness_nailboard.angles";
 /// The moved parts: `control-point dx dy` per line, one control point per part.
 pub const OFFSETS_KEY: &str = "harness_nailboard.offsets";
+/// The parts turned, flipped or scaled as a whole: `control-point a b c d` per line, one
+/// control point per part, with the rows of the 2 by 2 matrix.
+pub const TURNS_KEY: &str = "harness_nailboard.turns";
 /// The shrunk segments: `a b shrinking gap label` per line.
 pub const SHRINKS_KEY: &str = "harness_nailboard.shrinks";
+/// How many times its length Shrink segment may draw a stretch (HDOC-046, HDOC-072).
+pub const LENGTHENING_SETTING: &str = "project.harness.max_lengthening";
 /// The bending radius check is on (HDOC-038).
 pub const CHECK_KEY: &str = "harness_nailboard.radius_check";
 /// The check's colour (red) and line type (dashed).
@@ -51,6 +57,16 @@ impl GridMode {
         GridMode::FreeGrid,
         GridMode::Visible,
     ];
+
+    /// How nailboard `board` moves segments: the grid shown and snapped to unless chosen
+    /// otherwise.
+    pub fn of(board: &Object) -> GridMode {
+        let k = board.text(crate::harness_board_layers::ROTATION_MODE_KEY);
+        GridMode::ALL
+            .into_iter()
+            .find(|m| m.label() == k)
+            .unwrap_or(GridMode::Visible)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -158,8 +174,8 @@ impl GapLabel {
 /// A shrunk segment (HDOC-046).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shrink {
-    pub a: ObjectId,
-    pub b: ObjectId,
+    pub a: Spot,
+    pub b: Spot,
     /// How much shorter the segment is drawn (mm).
     pub shrinking: f64,
     /// The gap drawn in it (mm).
@@ -170,8 +186,10 @@ pub struct Shrink {
 /// The board's own layout edits.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Adjust {
-    pub angles: BTreeMap<ObjectId, f64>,
-    pub offsets: BTreeMap<ObjectId, [f64; 2]>,
+    pub angles: BTreeMap<Spot, f64>,
+    pub offsets: BTreeMap<Spot, [f64; 2]>,
+    /// Applied to a part about its first node, before the offsets.
+    pub turns: BTreeMap<Spot, [f64; 4]>,
     pub shrinks: Vec<Shrink>,
 }
 
@@ -184,7 +202,7 @@ impl Adjust {
                 .map(|l| l.split_whitespace().map(String::from).collect())
                 .collect()
         };
-        let id = |s: &String| ObjectId::parse(s);
+        let id = |s: &String| Spot::parse(s);
         let num = |s: &String| s.parse::<f64>().ok();
         Adjust {
             angles: lines(ANGLES_KEY)
@@ -194,6 +212,13 @@ impl Adjust {
             offsets: lines(OFFSETS_KEY)
                 .iter()
                 .filter_map(|v| Some((id(v.first()?)?, [num(v.get(1)?)?, num(v.get(2)?)?])))
+                .collect(),
+            turns: lines(TURNS_KEY)
+                .iter()
+                .filter_map(|v| {
+                    let m = |k: usize| num(v.get(k)?);
+                    Some((id(v.first()?)?, [m(1)?, m(2)?, m(3)?, m(4)?]))
+                })
                 .collect(),
             shrinks: lines(SHRINKS_KEY)
                 .iter()
@@ -215,12 +240,17 @@ impl Adjust {
         let angles: Vec<String> = self
             .angles
             .iter()
-            .map(|(k, a)| format!("{} {a}", k.0))
+            .map(|(k, a)| format!("{} {a}", k))
             .collect();
         let offsets: Vec<String> = self
             .offsets
             .iter()
-            .map(|(k, [x, y])| format!("{} {x} {y}", k.0))
+            .map(|(k, [x, y])| format!("{} {x} {y}", k))
+            .collect();
+        let turns: Vec<String> = self
+            .turns
+            .iter()
+            .map(|(k, [a, b, c, d])| format!("{} {a} {b} {c} {d}", k))
             .collect();
         let shrinks: Vec<String> = self
             .shrinks
@@ -228,8 +258,8 @@ impl Adjust {
             .map(|s| {
                 format!(
                     "{} {} {} {} {}",
-                    s.a.0,
-                    s.b.0,
+                    s.a,
+                    s.b,
                     s.shrinking,
                     s.gap,
                     s.label.key()
@@ -239,62 +269,59 @@ impl Adjust {
         vec![
             Change::set(nb, ANGLES_KEY, Value::Text(angles.join("\n"))),
             Change::set(nb, OFFSETS_KEY, Value::Text(offsets.join("\n"))),
+            Change::set(nb, TURNS_KEY, Value::Text(turns.join("\n"))),
             Change::set(nb, SHRINKS_KEY, Value::Text(shrinks.join("\n"))),
         ]
     }
 
     /// The shrink of the segment between `a` and `b`, either way round.
-    pub fn shrink_between(&self, a: ObjectId, b: ObjectId) -> Option<&Shrink> {
+    pub fn shrink_between(&self, a: Spot, b: Spot) -> Option<&Shrink> {
         self.shrinks
             .iter()
             .find(|s| (s.a == a && s.b == b) || (s.a == b && s.b == a))
     }
 
     fn in_shrink(&self, cp: ObjectId) -> bool {
-        self.shrinks.iter().any(|s| s.a == cp || s.b == cp)
+        self.shrinks
+            .iter()
+            .any(|s| s.a == Spot::At(cp) || s.b == Spot::At(cp))
     }
 }
 
-/// Move segment (HDOC-043): the segment ending at control point `cp` points at `angle`
-/// degrees, snapped by `mode` to `step`.
-pub fn move_segment(
-    nb: &Object,
-    cp: ObjectId,
-    angle: f64,
-    step: f64,
-    mode: GridMode,
-) -> Vec<Change> {
+/// The segment ending at `at` points at `angle` degrees (HDOC-043).
+pub fn set_angle(nb: &Object, at: Spot, angle: f64) -> Vec<Change> {
     let mut a = Adjust::of(nb);
-    a.angles
-        .insert(cp, snap(angle, step, mode).rem_euclid(360.0));
-    a.store(nb.id)
-}
-
-/// Move harness or sub-harness (HDOC-043): the connected part holding control point `cp`
-/// shifted by `d` more.
-pub fn move_part(nb: &Object, cp: ObjectId, d: [f64; 2]) -> Vec<Change> {
-    let mut a = Adjust::of(nb);
-    let o = a.offsets.entry(cp).or_insert([0.0, 0.0]);
-    o[0] += d[0];
-    o[1] += d[1];
+    a.angles.insert(at, angle.rem_euclid(360.0));
     a.store(nb.id)
 }
 
 /// Shrink segment (HDOC-046) between control points `a` and `b` of one part of nailboard
 /// `nb`: refused at a point with a board bending radius, for a gap longer than the shrinking
-/// or a shrinking not shorter than the way between them.
-pub fn shrink(doc: &Document, nb: &Object, s: Shrink) -> Result<Vec<Change>, String> {
+/// or a shrinking not shorter than the way between them. A negative shrinking draws the
+/// stretch longer, up to `most` times its length (HDOC-072), without a gap.
+pub fn shrink(
+    doc: &Document,
+    nb: &Object,
+    mut s: Shrink,
+    most: f64,
+) -> Result<Vec<Change>, String> {
+    if nb::is_cable_drawing(nb) {
+        return Err("A cable drawing's lengths are not to scale: drag them instead".into());
+    }
     if s.a == s.b {
         return Err("Pick two different control points".into());
     }
     let radii = nb::radii(nb);
     if [s.a, s.b]
         .iter()
-        .any(|p| radii.get(p).is_some_and(|r| *r > 0.0))
+        .any(|p| radii.get(&p.id()).is_some_and(|r| *r > 0.0))
     {
         return Err("A control point with a bending radius cannot be used to shrink".into());
     }
-    if s.shrinking <= 0.0 || s.gap < 0.0 || s.gap > s.shrinking {
+    if s.shrinking < 0.0 {
+        s.gap = 0.0;
+        s.label = GapLabel::SymbolOnly;
+    } else if s.shrinking == 0.0 || s.gap < 0.0 || s.gap > s.shrinking {
         return Err("The gap must lie between 0 and the shrinking length".into());
     }
     let l = nb::layout(doc, nb);
@@ -309,6 +336,13 @@ pub fn shrink(doc: &Document, nb: &Object, s: Shrink) -> Result<Vec<Change>, Str
             "The shrinking must be shorter than the {length:.1} mm between the points"
         ));
     }
+    if s.shrinking < 0.0 && length - s.shrinking > length * most + 1e-9 {
+        return Err(format!(
+            "The stretch may be drawn at most {:.1} mm long",
+            length * most
+        ));
+    }
+    crate::harness_board_points::check_stretch(doc, &l, s.a, s.b)?;
     let mut a = Adjust::of(nb);
     a.shrinks
         .retain(|x| !((x.a == s.a && x.b == s.b) || (x.a == s.b && x.b == s.a)));
@@ -317,7 +351,7 @@ pub fn shrink(doc: &Document, nb: &Object, s: Shrink) -> Result<Vec<Change>, Str
 }
 
 /// Delete gap (HDOC-046): the segment between `a` and `b` back to its length.
-pub fn unshrink(nb: &Object, a: ObjectId, b: ObjectId) -> Vec<Change> {
+pub fn unshrink(nb: &Object, a: Spot, b: Spot) -> Vec<Change> {
     let mut adj = Adjust::of(nb);
     adj.shrinks
         .retain(|x| !((x.a == a && x.b == b) || (x.a == b && x.b == a)));
@@ -349,7 +383,7 @@ pub fn undersized(doc: &Document, nb: &Object) -> Vec<ObjectId> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_nailboard::tests::document;
@@ -359,7 +393,7 @@ mod tests {
     /// A workspace harness of two bundles far apart: the first from the origin through
     /// control point 1 (500 mm along) and control point 2 (300 mm on) to its end; the second
     /// alone. Its nailboard.
-    fn board() -> (Document, ObjectId, ObjectId, [ObjectId; 2]) {
+    pub(crate) fn board() -> (Document, ObjectId, ObjectId, [Spot; 2]) {
         use crate::harness_groups as hg;
         use crate::harness_paths::{Draft, End, PathKind};
         let mut doc = Document::new();
@@ -416,7 +450,7 @@ mod tests {
             ],
         );
         let cps = hpa::control_points(&doc, b);
-        let ids = [cps[0].id, cps[1].id];
+        let ids = [Spot::At(cps[0].id), Spot::At(cps[1].id)];
         (doc, n, b, ids)
     }
 
@@ -424,8 +458,8 @@ mod tests {
         nb::layout(doc, doc.get(n).unwrap())
     }
 
-    fn at(l: &nb::Layout, cp: ObjectId) -> [f64; 2] {
-        l.nodes[l.points.iter().find(|(_, c)| *c == cp).unwrap().0]
+    fn at(l: &nb::Layout, cp: Spot) -> [f64; 2] {
+        l.nodes[l.node_of(cp).unwrap()]
     }
 
     fn close(a: [f64; 2], b: [f64; 2]) -> bool {
@@ -437,7 +471,11 @@ mod tests {
         let (mut doc, n, _, [c1, c2]) = board();
         assert_eq!(snap(88.0, 15.0, GridMode::Visible), 90.0);
         assert_eq!(snap(88.0, 15.0, GridMode::FreeGrid), 88.0);
-        let cs = move_segment(doc.get(n).unwrap(), c2, 88.0, 15.0, GridMode::Invisible);
+        let cs = set_angle(
+            doc.get(n).unwrap(),
+            c2,
+            snap(88.0, 15.0, GridMode::Invisible),
+        );
         apply_raw(&mut doc, cs);
         let l = layout(&doc, n);
         let (p1, p2) = (at(&l, c1), at(&l, c2));
@@ -467,7 +505,14 @@ mod tests {
             .filter(|k| !mine.contains(k))
             .collect();
         assert!(!other.is_empty());
-        let cs = move_part(doc.get(n).unwrap(), c1, [0.0, 250.0]);
+        let part = before.part_of(before.node_of(c1).unwrap());
+        let cs = crate::harness_board_move::transform_part(
+            doc.get(n).unwrap(),
+            &before,
+            &part,
+            &seized_geom::Transform::translate(seized_geom::pt(0.0, 250.0)),
+        )
+        .unwrap();
         apply_raw(&mut doc, cs);
         let after = layout(&doc, n);
         let (a, b) = (at(&before, c1), at(&after, c1));
@@ -498,7 +543,8 @@ mod tests {
                 Shrink {
                     gap: 120.0,
                     ..s(GapLabel::Ratio)
-                }
+                },
+                2.0,
             )
             .is_err()
         );
@@ -509,11 +555,12 @@ mod tests {
                 Shrink {
                     shrinking: 300.0,
                     ..s(GapLabel::Ratio)
-                }
+                },
+                2.0,
             )
             .is_err()
         );
-        let cs = shrink(&doc, doc.get(n).unwrap(), s(GapLabel::Shrinking)).unwrap();
+        let cs = shrink(&doc, doc.get(n).unwrap(), s(GapLabel::Shrinking), 2.0).unwrap();
         apply_raw(&mut doc, cs);
         let l = layout(&doc, n);
         let (p1, p2) = (at(&l, c1), at(&l, c2));
@@ -530,8 +577,15 @@ mod tests {
                 None
             ]
         );
+        // HDOC-072 AC: coefficient 2 permits 100 % lengthening, and no more.
+        let longer = |by: f64| Shrink {
+            shrinking: -by,
+            ..s(GapLabel::Shrinking)
+        };
+        assert!(shrink(&doc, doc.get(n).unwrap(), longer(300.0), 2.0).is_ok());
+        assert!(shrink(&doc, doc.get(n).unwrap(), longer(301.0), 2.0).is_err());
         // A shrink point takes no bending radius.
-        assert!(nb::set_radius(&doc, doc.get(n).unwrap(), c1, 80.0).is_err());
+        assert!(nb::set_radius(&doc, doc.get(n).unwrap(), c1.id(), 80.0).is_err());
         let cs = unshrink(doc.get(n).unwrap(), c1, c2);
         apply_raw(&mut doc, cs);
         assert!(layout(&doc, n).gaps.is_empty());
@@ -560,13 +614,13 @@ mod tests {
             .unwrap()
             .props
             .insert_raw(hpa::PART_KEY, 0, Value::Text("BUNDLE".into()));
-        let original = nb::original_radius(&doc, c1);
-        let c = nb::set_radius(&doc, doc.get(n).unwrap(), c1, original + 10.0).unwrap();
+        let original = nb::original_radius(&doc, c1.id());
+        let c = nb::set_radius(&doc, doc.get(n).unwrap(), c1.id(), original + 10.0).unwrap();
         apply_raw(
             &mut doc,
             vec![c, Change::set(n, CHECK_KEY, Value::Bool(true))],
         );
-        assert_eq!(undersized(&doc, doc.get(n).unwrap()), [c1]);
+        assert_eq!(undersized(&doc, doc.get(n).unwrap()), [c1.id()]);
         let settings =
             crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
         let cs = nb::update(&doc, doc.get(n).unwrap(), &settings, 0).unwrap();

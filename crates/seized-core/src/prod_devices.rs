@@ -389,12 +389,12 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
-            edit_rules: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
             tags: BTreeMap::new(),
             activity: Vec::new(),
+            people: Default::default(),
         }
     }
 

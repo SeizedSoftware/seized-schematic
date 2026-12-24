@@ -21,6 +21,13 @@ pub struct Scene<'a> {
     /// The group or block a click on an element takes, or the element itself (GED-025):
     /// the elements of one unit are highlighted together.
     pub unit_of: &'a dyn Fn(seized_core::object::ObjectId) -> seized_core::object::ObjectId,
+    /// On a harness drawing, what else stands for the object an element is of (HDOC-037):
+    /// highlighted with it.
+    pub along: &'a dyn Fn(
+        seized_core::object::ObjectId,
+    ) -> std::collections::BTreeSet<seized_core::object::ObjectId>,
+    /// What the mouse points at outside the page, in the drawing's tree.
+    pub pointed: &'a [seized_core::object::ObjectId],
     /// Whether an element is highlighted under the mouse (HLIB-058).
     pub highlightable: &'a dyn Fn(seized_core::object::ObjectId) -> bool,
     /// Whether the selected elements show the points they are reshaped by.
@@ -102,6 +109,8 @@ pub struct CanvasView {
     /// Snap to grid and object snap, switched in the editor status bar (UI-013); placing
     /// and moving objects (Phase 2) follow them.
     pub snap_grid: bool,
+    /// The page has a grid switch of its own (HDOC-010): it snaps only while the grid shows.
+    pub own_grid: bool,
     pub snap_objects: bool,
     /// A coordinate system chosen for the time being instead of the page's (GED-003: in the
     /// status bar or the coordinate input dialog).
@@ -145,6 +154,7 @@ impl Default for CanvasView {
             grid_mm: 4.0,
             show_grid: true,
             snap_grid: true,
+            own_grid: false,
             snap_objects: true,
             coord_override: None,
             cursor_mm: None,
@@ -305,10 +315,15 @@ impl CanvasView {
         )
     }
 
+    /// Whether the mouse is drawn to the grid.
+    pub fn snaps(&self) -> bool {
+        self.snap_grid && (self.show_grid || !self.own_grid)
+    }
+
     /// `p` on the nearest grid point while snap to grid is on (GED-018).
     pub fn snapped(&self, p: Pos2) -> Pos2 {
         let g = self.grid_mm;
-        if self.snap_grid && g > 0.0 {
+        if self.snaps() && g > 0.0 {
             Pos2::new((p.x / g).round() * g, (p.y / g).round() * g)
         } else {
             p
@@ -452,8 +467,11 @@ impl CanvasView {
         let lit = hovered.filter(|id| (scene.highlightable)(*id));
         // FUN-021: a group's members are highlighted together.
         let hovered_unit = lit.map(|id| (scene.unit_of)(id));
+        let along = lit.map(|id| (scene.along)(id)).unwrap_or_default();
         let under_cursor = |id: seized_core::object::ObjectId| {
             Some(id) == lit
+                || along.contains(&id)
+                || scene.pointed.contains(&id)
                 || hovered_unit.is_some_and(|u| Some(u) != lit && (scene.unit_of)(id) == u)
         };
         let highlight = visuals.selection.stroke.color;
