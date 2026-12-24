@@ -186,29 +186,17 @@ impl Footprint {
 /// direction at the distance, all with the same handle.
 pub fn row(items: &[Footprint], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> {
     let (dx, dy) = a.mode.direction();
-    let turn = lg::about_z(a.angle);
     // An item's extent along the direction, from its handle.
     let extent = |item: &Footprint| {
-        let (size, (hx, hy)) = (item.size, item.held(a));
-        [(0.0, 0.0), (size.0, 0.0), size, (0.0, size.1)]
-            .map(|(x, y)| turn.apply(v3(x - hx, y - hy, 0.0)))
-            .iter()
-            .map(|p| p.x * dx + p.y * dy)
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
-                (l.min(d), h.max(d))
-            })
+        let (hx, hy) = item.held(a);
+        let turned = frame(0.0, 0.0, 0.0, a.angle).then_inner(&frame(-hx, -hy, 0.0, 0.0));
+        along_row(rect_of(&turned, item.size), a.mode)
     };
     let mut along = 0.0;
     let mut out = Vec::with_capacity(items.len());
     for (k, item) in items.iter().enumerate() {
         if k > 0 {
-            let (before, now) = (extent(&items[k - 1]), extent(item));
-            along += match a.reference {
-                DistanceReference::Edges => before.1 + a.distance - now.0,
-                DistanceReference::Centers => {
-                    (before.0 + before.1) / 2.0 + a.distance - (now.0 + now.1) / 2.0
-                }
-            };
+            along += step(extent(&items[k - 1]), extent(item), a);
         }
         let (hx, hy) = item.held(a);
         out.push(
@@ -222,6 +210,49 @@ pub fn row(items: &[Footprint], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> {
         );
     }
     out
+}
+
+/// Where box `b` of a surface begins and ends in the direction a row in `mode` runs.
+fn along_row((lo, hi): ((f64, f64), (f64, f64)), mode: PlacingMode) -> (f64, f64) {
+    let (dx, dy) = mode.direction();
+    let (p, q) = (lo.0 * dx + lo.1 * dy, hi.0 * dx + hi.1 * dy);
+    (p.min(q), p.max(q))
+}
+
+/// How far the handle of an item reaching over `now` follows the point from which the one
+/// before it reaches over `before`.
+fn step(before: (f64, f64), now: (f64, f64), a: &Arrangement) -> f64 {
+    match a.reference {
+        DistanceReference::Edges => before.1 + a.distance - now.0,
+        DistanceReference::Centers => {
+            (before.0 + before.1) / 2.0 + a.distance - (now.0 + now.1) / 2.0
+        }
+    }
+}
+
+/// Where `row` has to start for its first item `next` to go on with the row that ends with
+/// `last`, standing at a frame of the surface. The rest of a row follows another distance or
+/// reference than its beginning in this way (P3D-013).
+pub fn row_goes_on(
+    (last, stands): (&Footprint, &Rigid),
+    next: &Footprint,
+    a: &Arrangement,
+) -> (f64, f64) {
+    let (dx, dy) = a.mode.direction();
+    let before = along_row(rect_of(stands, last.size), a.mode);
+    let first = row(&[*next], (0.0, 0.0), a)[0];
+    let now = along_row(rect_of(&first, next.size), a.mode);
+    let along = step(before, now, a);
+    // Across the row, both handles lie on one line.
+    let (hx, hy) = last.held(a);
+    let held = stands.apply(v3(hx, hy, 0.0));
+    let across = |along: f64, held: f64, offset: f64, d: f64| {
+        if d == 0.0 { held - offset } else { along * d }
+    };
+    (
+        across(along, held.x, a.offset.0, dx),
+        across(along, held.y, a.offset.1, dy),
+    )
 }
 
 /// The box around rectangle `size` put at `t`, in the surface's coordinates.
@@ -705,6 +736,41 @@ mod tests {
         move |_m: &Model| {
             n += 1;
             Ok(format!("{n:064x}"))
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_row_follows_another_distance_reference() {
+        // P3D-013 acceptance: 10 mm between edges first, then from centre to centre.
+        let item = |w: f64| Footprint {
+            size: (w, 80.0),
+            graphical: None,
+            clearances: [0.0; 4],
+        };
+        let items = [item(20.0), item(40.0), item(30.0), item(50.0)];
+        for mode in [PlacingMode::LeftToRight, PlacingMode::RightToLeft] {
+            let mut a = Arrangement {
+                distance: 10.0,
+                mode,
+                offset: (3.0, 7.0, 0.0),
+                ..Default::default()
+            };
+            let whole = row(&items, (100.0, 50.0), &a);
+            let begun = row(&items[..2], (100.0, 50.0), &a);
+            let at = row_goes_on((&items[1], &begun[1]), &items[2], &a);
+            let rest = row(&items[2..], at, &a);
+            for (one, two) in whole.iter().zip(begun.iter().chain(&rest)) {
+                assert!((one.translation - two.translation).length() < 1e-9);
+            }
+            a.reference = DistanceReference::Centers;
+            a.distance = 60.0;
+            let at = row_goes_on((&items[1], &begun[1]), &items[2], &a);
+            let rest = row(&items[2..], at, &a);
+            let middle = |t: &Rigid, k: usize| t.translation.x + items[k].size.0 / 2.0;
+            let sign = mode.direction().0;
+            assert!((middle(&rest[0], 2) - middle(&begun[1], 1) - 60.0 * sign).abs() < 1e-9);
+            assert!((middle(&rest[1], 3) - middle(&rest[0], 2) - 60.0 * sign).abs() < 1e-9);
+            assert!((rest[0].translation.y - 57.0).abs() < 1e-9);
         }
     }
 

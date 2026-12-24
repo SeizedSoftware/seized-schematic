@@ -100,6 +100,8 @@ impl Command {
                 | Command::Enclosure
                 | Command::Panel
                 | Command::Busbars
+                | Command::LockedArea
+                | Command::RestrictedArea
                 | Command::InsertMacro
                 | Command::Cutout
                 | Command::CutoutPattern
@@ -121,7 +123,13 @@ impl Command {
         }
         matches!(
             (self, n),
-            (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
+            (
+                Command::RoutingPath
+                    | Command::Point(_)
+                    | Command::LockedArea
+                    | Command::RestrictedArea,
+                _
+            ) | (Command::DefinePoint, 1)
         )
     }
 
@@ -327,6 +335,11 @@ impl Running {
 pub struct Tools3d {
     pub running: Option<Running>,
     pub arrangement: ar::Arrangement,
+    /// How many devices of a row one click places; all of them when not set (P3D-013).
+    pub quantity: Option<usize>,
+    /// The device placed last while others of its row are still in hand: its surface, where
+    /// it stands on it and what it takes up.
+    row_end: Option<(ObjectId, Rigid, ar::Footprint)>,
     /// Lines run along the axes of their surface only.
     pub free_angle: bool,
     /// Extended handle logic is switched off: devices whose handle permits certain mounting
@@ -1245,6 +1258,7 @@ impl AppState {
         self.tools3d.measure_hidden = false;
         self.tools3d.free_handles = false;
         self.tools3d.snap_on = None;
+        self.tools3d.row_end = None;
         self.tools3d.in_hierarchy = matches!(command, Command::Move | Command::Copy)
             && self
                 .session()
@@ -1417,6 +1431,19 @@ impl AppState {
         if (x, y, z) == (0.0, 0.0, 0.0) || !r.command.has_offset(r.picks.len()) {
             return p;
         }
+        // Along the surface when the command stays on it.
+        if r.command.stays_on_surface()
+            && let Some((id, (sx, sy))) = p.surface
+            && let Some(s) = self.session()
+            && let Some(surface) = s.doc.get(id)
+        {
+            let at = (sx + x, sy + y);
+            return Pick {
+                at: lg::world(&s.doc, surface).apply(v3(at.0, at.1, 0.0)),
+                surface: Some((id, at)),
+                ..p
+            };
+        }
         Pick {
             at: p.at + v3(x, y, z),
             ..p
@@ -1489,12 +1516,12 @@ impl AppState {
         }
         match self.finish_tool3d(&r) {
             Ok(()) => {
-                let one_each = r.command == Command::Devices
-                    && self.tools3d.arrangement.mode == PlacingMode::Individual;
-                if one_each {
-                    r.devices.remove(0);
-                }
-                let more = one_each && !r.devices.is_empty();
+                let placed = match r.command {
+                    Command::Devices => self.devices_per_click(&r),
+                    _ => r.devices.len(),
+                };
+                r.devices.drain(..placed);
+                let more = !r.devices.is_empty();
                 if (r.command.repeats() || more) && r.held == Held::Not {
                     // RTE-013: a path goes on where the last one ended.
                     let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
@@ -1760,13 +1787,33 @@ impl AppState {
                 (s.at.0 - at.0).hypot(s.at.1 - at.1) <= near
             });
         let Some(seat) = seat else {
-            return (at, a);
+            let row = self.row_goes_on_at(doc, r, (surface, at), &a);
+            return (row.filter(|_| aid.is_none()).unwrap_or(at), a);
         };
         a.graphical = false;
         a.handle = Handle { column: 1, row: 1 };
         a.angle = seat.angle;
         a.offset = (0.0, 0.0, seat.z);
         (seat.at, a)
+    }
+
+    /// Where the row whose first devices are placed goes on, when `at` of `surface` lies near
+    /// it: within the next device of that place.
+    fn row_goes_on_at(
+        &self,
+        doc: &Document,
+        r: &Running,
+        (surface, at): (ObjectId, (f64, f64)),
+        a: &ar::Arrangement,
+    ) -> Option<(f64, f64)> {
+        let (on, stands, last) = self.tools3d.row_end.as_ref()?;
+        if *on != surface || a.mode == PlacingMode::Individual {
+            return None;
+        }
+        let next = self.next_devices(doc, r).first()?.footprint(doc);
+        let to = ar::row_goes_on((last, stands), &next, a);
+        let near = next.size.0.max(next.size.1) + self.view3d.reach() * 2.0;
+        ((to.0 - at.0).hypot(to.1 - at.1) <= near).then_some(to)
     }
 
     /// The mounting points the devices in hand may go to (P3D-028); none when they go
@@ -1803,15 +1850,20 @@ impl AppState {
             .collect()
     }
 
+    /// How many of the devices in hand the next click places.
+    fn devices_per_click(&self, r: &Running) -> usize {
+        let n = r.devices.len();
+        match self.tools3d.arrangement.mode {
+            PlacingMode::Individual => n.min(1),
+            _ => self.tools3d.quantity.unwrap_or(n).clamp(n.min(1), n),
+        }
+    }
+
     /// The devices the next click places, with their sizes.
     fn next_devices(&self, doc: &Document, r: &Running) -> Vec<d3::ToPlace> {
-        let n = match self.tools3d.arrangement.mode {
-            PlacingMode::Individual => 1,
-            _ => r.devices.len(),
-        };
         r.devices
             .iter()
-            .take(n)
+            .take(self.devices_per_click(r))
             .map(|f| {
                 crate::devices3d_ui::to_place(
                     doc,
@@ -1877,7 +1929,12 @@ impl AppState {
                 let sizes: std::collections::HashMap<_, _> =
                     next.iter().map(|d| (d.function, d.size)).collect();
                 let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
+                let prints: Vec<_> = next.iter().map(|d| d.footprint(doc)).collect();
                 self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
+                self.tools3d.row_end = ar::row(&prints, at, &a)
+                    .pop()
+                    .zip(prints.last())
+                    .map(|(t, print)| (surface, t, *print));
                 self.mounting_nav
                     .selected
                     .retain(|id| !functions.contains(id));
@@ -2862,7 +2919,9 @@ impl AppState {
             return Vec::new();
         };
         let doc = &s.doc;
-        let mut surfaces: Vec<ObjectId> = if self.view3d.show_aids {
+        let picks_area = |r: &Running| r.command == Command::AreaSize;
+        let all = self.view3d.show_aids || self.tools3d.running.as_ref().is_some_and(picks_area);
+        let mut surfaces: Vec<ObjectId> = if all {
             crate::devices3d_ui::surfaces(doc, space)
                 .into_iter()
                 .map(|(id, _)| id)
@@ -3355,8 +3414,6 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
         .labelled_by(l.id);
 }
 
-/// Which drilling pattern the devices the next click places use, for each part among them
-/// that has one for each way of mounting it (P3D-018).
 /// The extrusion outline a user-defined rail or wiring comb is drawn from (MD-054, MD-057).
 fn outline_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, kind: LengthKind) {
     let chosen = state.logic_ui.mechanics.outline_of(kind);
@@ -3536,6 +3593,23 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
             });
             row_fields(ui, i, a, &[]);
+            let in_hand = state
+                .tools3d
+                .running
+                .as_ref()
+                .map_or(0, |r| r.devices.len());
+            if in_hand > 1 && a.mode != PlacingMode::Individual {
+                let quantity = &mut state.tools3d.quantity;
+                let mut n = quantity.unwrap_or(in_hand).min(in_hand);
+                let l = ui.label(i.tr("Quantity"));
+                let field = egui::DragValue::new(&mut n).range(1..=in_hand);
+                let field = ui.add(field).labelled_by(l.id);
+                if field.changed() {
+                    *quantity = (n < in_hand).then_some(n);
+                }
+                let hint = "So many are placed with one click. The rest stays in hand and goes on with the row.";
+                field.on_hover_text(i.tr(hint));
+            }
             number(ui, i, "Angle", &mut a.angle, "°");
             ui.label(i.tr("Offset"));
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
@@ -3662,6 +3736,12 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
         }
         Command::RoutingPath => offset_fields(state, ui, i),
+        // Both corners lie on the surface.
+        Command::LockedArea | Command::RestrictedArea => {
+            let o = &mut state.tools3d.offset;
+            number(ui, i, "Offset X", &mut o.0, " mm");
+            number(ui, i, "Offset Y", &mut o.1, " mm");
+        }
         Command::Wiring(w) => {
             wc::options_ui(state, ui, i, w);
             if w.has_offset() {

@@ -192,6 +192,16 @@ impl AppState {
     pub fn editor_open(&self) -> bool {
         !self.open_pages().is_empty()
     }
+
+    /// Whether the editor that command `id` of a context tab works in is open (UI-008): the
+    /// 3D view for its commands, a page for all others.
+    fn in_context(&self, id: &str) -> bool {
+        if id.starts_with("view3d.") {
+            self.view3d.layout_space.is_some()
+        } else {
+            self.editor_open()
+        }
+    }
 }
 
 /// Which groups to collapse so the strip fits `avail` (UI-010): from the right, one at a time,
@@ -342,23 +352,34 @@ impl SeizedSchematicApp {
     }
 
     /// Id and title of the tabs shown now: not switched off, context tabs only while an
-    /// editor is open, and the Extensions tab when something loaded fills it.
+    /// editor is open that has commands in them, and the Extensions tab when something loaded
+    /// fills it.
     fn visible_tabs(&self, context_rule: bool) -> Vec<(String, String)> {
         let editor = self.state.editor_open();
+        let filled = |t: &Tab| !self.offered_now(t, true).groups.is_empty();
         self.state
             .ribbon
             .layout
             .tabs
             .iter()
-            .filter(|t| !t.hidden && (!context_rule || !t.context || editor))
+            .filter(|t| !t.hidden && (!context_rule || !t.context || editor || filled(t)))
             .chain(&self.state.services_tab())
             .chain(&self.state.extension_tab())
             .map(|t| (t.id.clone(), t.title.clone()))
             .collect()
     }
 
+    /// Tab `t` with the commands offered now; with `context_rule`, a context tab has only
+    /// those of the editors that are open.
+    fn offered_now(&self, t: &Tab, context_rule: bool) -> Tab {
+        let rule = context_rule && t.context;
+        commands_where(t, |id| {
+            self.state.offers(id) && (!rule || self.state.in_context(id))
+        })
+    }
+
     /// Tab `id` with the commands offered now.
-    fn shown_tab(&self, id: &str) -> Option<Tab> {
+    fn shown_tab(&self, id: &str, context_rule: bool) -> Option<Tab> {
         let generated = match id {
             EXTENSIONS_TAB => self.state.extension_tab(),
             SERVICES_TAB => self.state.services_tab(),
@@ -369,7 +390,7 @@ impl SeizedSchematicApp {
             .layout
             .tab(id)
             .or(generated.as_ref())
-            .map(|t| commands_where(t, |id| self.state.offers(id)))
+            .map(|t| self.offered_now(t, context_rule))
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -383,7 +404,7 @@ impl SeizedSchematicApp {
             self.file_button(ui, false);
             // The menu bar shows every tab: menus have no editor context to follow.
             for (id, _) in self.visible_tabs(false) {
-                let Some(tab) = self.shown_tab(&id) else {
+                let Some(tab) = self.shown_tab(&id, false) else {
                     continue;
                 };
                 ui.menu_button(i.tr(&tab.title), |ui| {
@@ -655,7 +676,7 @@ impl SeizedSchematicApp {
                 self.find_field(ui);
             });
         });
-        let Some(tab) = self.shown_tab(&self.state.ribbon.active) else {
+        let Some(tab) = self.shown_tab(&self.state.ribbon.active, true) else {
             return;
         };
         if !minimized {
@@ -1229,8 +1250,6 @@ mod tests {
         assert!(missing.is_empty(), "not in the bundled fonts: {missing:?}");
     }
 
-    /// Every character of the app's string literals and German texts must be in the bundled
-    /// fonts (a missing one panics in the harness only when its dialog is opened by a test).
     #[test]
     fn undocked_ribbons_keep_only_editor_commands() {
         // UI-008: a customized context tab shows only its Insert, Edit and View commands in
@@ -1268,6 +1287,8 @@ mod tests {
         assert_eq!(ids, ["draw.line", "view.zoom_in"]);
     }
 
+    /// Every character of the app's string literals and German texts must be in the bundled
+    /// fonts (a missing one panics in the harness only when its dialog is opened by a test).
     #[test]
     fn all_ui_strings_are_in_the_bundled_fonts() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

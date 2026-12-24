@@ -73,13 +73,23 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 
 Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:insert.cut_out_legends} macht dasselbe für die Bohransichten der Seite: Deren Legende listet jeden Ausschnitt mit Lage und Größe auf. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
+<a id="look-around-3d"></a>
+### Sich in der 3D-Ansicht umsehen
+
+* Ziehen Sie mit der mittleren Maustaste, um das Bild zu verschieben, mit Umschalt, um es zu drehen. Die Einstellungen vertauschen beides. Das Mausrad zoomt an der Stelle der Maus. {cmd:view3d.rotate_mode} lässt die linke Taste drehen.
+* Klicken Sie auf eine Fläche, Kante oder Ecke des Würfels oben rechts, um von dort zu schauen. Dieselben Blickpunkte stehen in der Gruppe **3D-Ansicht** der Registerkarte **Ansicht**, von {cmd:view3d.front} bis {cmd:view3d.nw}.
+* Ist die Maus über der Ansicht und läuft kein Befehl, zeigt 7 die Ansicht von oben, 1 von vorn, 3 von rechts und 5 von Südwesten. Mit Strg zeigen 7, 1 und 3 die Gegenseite und 5, 6 und 4 die anderen Ecken. Strg+8 und Strg+2 drehen das Bild um einen rechten Winkel.
+* {cmd:view3d.set_home} merkt sich den jetzigen Blickpunkt, und {cmd:view3d.home} kehrt zu ihm zurück.
+
+Die Tasten mit Strg und die der Ausgangsansicht lassen sich in {cmd:settings.keys} ändern.
+
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
 
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Fehlen einem Artikel Breite, Höhe oder Tiefe, fragt das Programm zuerst danach. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander, zwischen den Kanten oder **Mitte zu Mitte** gemessen. Mit einer kleineren **Anzahl** platziert ein Klick nur so viele; ändern Sie bei Bedarf den Abstand und klicken Sie in die Nähe des Reihenendes, wo die übrigen anschließen. Sie können sie auch auf die Fläche ziehen. Fehlen einem Artikel Breite, Höhe oder Tiefe, fragt das Programm zuerst danach. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehrere Arten montieren, wählt **Verwendetes Bohrbild** über der Ansicht, welche Löcher er braucht. Die Vorschau wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
@@ -143,6 +153,7 @@ Gespeicherte Ansichten werden nicht mitkopiert.
 | {cmd:view3d.mounting_point} | Legt einen Punkt fest, an dem Teile beim Platzieren einrasten. Die rote Linie zeigt seine X-Achse: {cmd:view3d.rotate_90} dreht sie um einen rechten Winkel, **Winkel** um jeden anderen. **Versatz X**, **Versatz Y** und **Versatz Z** rücken ihn vom angeklickten Ort weg. Bezugspunkte und Basispunkte werden genauso festgelegt. Solange {cmd:view.mounting_aids} sie anzeigt, wählen Sie einen mit einem Klick aus und ziehen, drehen oder löschen ihn wie ein Teil |
 | {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
+| {cmd:view3d.locked_area} | Hält ein Rechteck einer Montagefläche frei. {cmd:view3d.restricted_area} hält nur Ausbrüche fern. **Versatz X** und **Versatz Y** verschieben die Ecken gegenüber der angeklickten Stelle. {cmd:view3d.area_size} verschiebt die Seiten wie bei einer Montagefläche; die Eigenschaften der Fläche im Bauraum-Navigator haben ihre **Breite** und **Höhe** |
 
 Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
 
