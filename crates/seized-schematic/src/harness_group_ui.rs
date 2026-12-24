@@ -92,12 +92,8 @@ pub fn harness_row(
     ui.end_row();
 }
 
-/// The Advanced section of a placed part: the wire harness separator (HWS-032).
-pub fn advanced_section(ui: &mut egui::Ui, i: &crate::i18n::I18n, o: &Object, asks: &mut Vec<Ask>) {
-    if o.class != hd::PLACEMENT_CLASS {
-        ui.weak(i.tr("Nothing here for this object yet."));
-        return;
-    }
+/// The wire harness separator of a placed part (HWS-032).
+pub fn separator_row(ui: &mut egui::Ui, i: &crate::i18n::I18n, o: &Object, asks: &mut Vec<Ask>) {
     let mut on = hg::separator(o);
     if ui
         .checkbox(&mut on, i.tr("Wire harness separator"))

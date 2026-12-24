@@ -1,6 +1,7 @@
 //! The settings of the 3D viewport (T8.1, ADR-0118; spec GED-050, P3D-008, P3D-009, UI-051).
 
 use crate::settings::Settings;
+use seized_geom::view3d::View;
 
 pub const BACKGROUND_1_SETTING: &str = "user.view3d.background_1";
 pub const BACKGROUND_2_SETTING: &str = "user.view3d.background_2";
@@ -31,6 +32,9 @@ pub const SIMPLIFIED_MACROS_SETTING: &str = "user.view3d.simplified_macros";
 /// [`crate::devices3d::REPRESENTATION`], comma-separated.
 pub const REPRESENTATION_SETTING: &str = "user.view3d.representation";
 pub const HOME_VIEW_SETTING: &str = "user.view3d.home_view";
+/// The home view that is no named viewpoint but [`OWN_HOME_SETTING`] (HPRJ-024).
+pub const OWN_HOME: &str = "own";
+pub const OWN_HOME_SETTING: &str = "user.view3d.own_home_view";
 /// UI-051: available graphics performance, the multisampling samples.
 pub const PERFORMANCE_SETTING: &str = "station.graphics.performance";
 /// UI-051: smoother tessellation of curved surfaces, only at Very high.
@@ -157,6 +161,26 @@ pub fn cube_size(s: &Settings) -> f32 {
 /// Whether the middle button rotates (and Shift pans) rather than pans (GED-050).
 pub fn middle_rotates(s: &Settings) -> bool {
     s.text(MIDDLE_BUTTON_SETTING) == "rotate"
+}
+
+/// A view as [`OWN_HOME_SETTING`] holds it: azimuth, elevation and roll in degrees.
+pub fn view_text(v: View) -> String {
+    format!("{};{};{}", v.azimuth, v.elevation, v.roll)
+}
+
+/// The user's own home view, when one is kept.
+pub fn own_home_view(s: &Settings) -> Option<View> {
+    let text = s.text(OWN_HOME_SETTING);
+    let parts: Vec<f64> = text
+        .split(';')
+        .map(|t| t.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    let [azimuth, elevation, roll] = parts.try_into().ok()?;
+    Some(View {
+        azimuth,
+        elevation,
+        roll,
+    })
 }
 
 #[cfg(test)]

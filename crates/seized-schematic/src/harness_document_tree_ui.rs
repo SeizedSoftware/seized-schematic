@@ -35,6 +35,8 @@ pub struct TreeView {
     open: BTreeSet<Row>,
     /// The pin or wire end chosen; an object's row is chosen with the object.
     pub(crate) chosen: Option<Row>,
+    /// The buttons of the rows' states are put away, but for those that are on (HPRJ-026).
+    plain: bool,
     /// The selection the tree last followed.
     followed: Vec<ObjectId>,
     read: Option<Read>,
@@ -86,6 +88,18 @@ impl TreeView {
         self.followed.clear();
     }
 
+    /// Everything unfolded, or only the categories left.
+    pub(crate) fn fold_all(&mut self, groups: &[Group], fold: bool) {
+        self.open.clear();
+        self.folded.clear();
+        if fold {
+            self.folded.extend(groups.iter().map(|g| g.category));
+        } else {
+            let all = groups.iter().flat_map(|g| g.nodes.iter());
+            self.open.extend(all.flat_map(Node::rows));
+        }
+    }
+
     /// `+` and `-` for the chosen row or its category, `*` and `/` for all (HPRJ-026).
     fn keys(&mut self, ui: &egui::Ui, groups: &[Group], chosen: Option<Row>) {
         let (plus, minus, star, slash) = ui.input(|k| {
@@ -97,8 +111,7 @@ impl TreeView {
             (typed("+"), typed("-"), typed("*"), typed("/"))
         });
         if slash {
-            self.folded.extend(groups.iter().map(|g| g.category));
-            self.open.clear();
+            self.fold_all(groups, true);
             return;
         }
         let at = chosen.and_then(|row| {
@@ -123,9 +136,7 @@ impl TreeView {
                 }
             }
             None if star => {
-                self.folded.clear();
-                let all = groups.iter().flat_map(|g| g.nodes.iter());
-                self.open.extend(all.flat_map(Node::rows));
+                self.fold_all(groups, false);
             }
             None => {}
         }
@@ -254,6 +265,17 @@ pub fn show(
         names: TreeNames::new(doc, d, &state.settings, state.display_format()),
         all_open: !filter.trim().is_empty(),
     };
+    ui.horizontal(|ui| {
+        for (label, fold) in [("Expand all", false), ("Collapse all", true)] {
+            if ui.small_button(i.tr(label)).clicked() {
+                tv.fold_all(&groups, fold);
+            }
+        }
+        let mut quick = !tv.plain;
+        ui.toggle_value(&mut quick, i.tr("Quick actions"))
+            .on_hover_text(i.tr("Shows the buttons of the row under the mouse"));
+        tv.plain = !quick;
+    });
     egui::ScrollArea::vertical()
         .max_height(360.0)
         .show(ui, |ui| {
@@ -327,7 +349,7 @@ impl Rows<'_> {
             }
             let label = self.label(ui, n.row, tv.chosen, asks);
             if let Row::Object(id) = n.row {
-                self.states(ui, id, on, asks);
+                self.states(ui, id, on && !tv.plain, asks);
             }
             (on, label)
         });
@@ -414,14 +436,7 @@ impl Rows<'_> {
     }
 
     fn is_prototype(&self, o: &Object) -> bool {
-        use seized_core::part_reference::stored;
-        let (number, variant) = if o.class == hd::PATH_CLASS {
-            (hpa::PART_KEY, hpa::VARIANT_KEY)
-        } else {
-            (hd::PART_KEY, hd::VARIANT_KEY)
-        };
-        stored(self.doc, o.text(number), o.text(variant))
-            .is_some_and(seized_core::harness_prototypes::is_prototype)
+        hd::stored_part(self.doc, o).is_some_and(seized_core::harness_prototypes::is_prototype)
     }
 
     /// The buttons of an object's states: each stays while its state is on.

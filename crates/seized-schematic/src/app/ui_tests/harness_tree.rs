@@ -159,3 +159,46 @@ fn objects_go_into_the_box_and_the_complex_entity_chosen_in_the_tree() {
     all.sort();
     assert_eq!(members, all, "the wire brought its other end");
 }
+
+#[test]
+fn a_position_is_typed_in_the_properties_and_the_home_button_keeps_a_view() {
+    // HPRJ-034, HPRJ-024.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let id = connector(&mut h, ws, 0.0);
+    let s = &mut h.state_mut().state;
+    s.harness_structure = None;
+    s.selection3d = vec![id];
+    s.harness_panel.as_mut().unwrap().tab = crate::harness_workspace_ui::Tab::Properties;
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Y");
+    field.focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::Text("40".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let at = |h: &Checked| seized_core::harness_doc::position(doc(h).get(id).unwrap());
+    assert_eq!(at(&h), [0.0, 40.0, 0.0]);
+    let own = seized_geom::view3d::View {
+        azimuth: 10.0,
+        elevation: -20.0,
+        roll: 0.0,
+    };
+    let view = &mut h.state_mut().state.view3d;
+    view.go_to(own, false);
+    h.run_steps(2);
+    let home = h.get_all_by_label("Home").last().unwrap().rect().center();
+    for modifiers in [egui::Modifiers::SHIFT, egui::Modifiers::NONE] {
+        super::view3d_mouse::click_at(&mut h, home, modifiers);
+        let v = h.state().state.view3d.camera.view;
+        assert_eq!(v, own);
+        h.state_mut()
+            .state
+            .view3d
+            .go_to(seized_geom::view3d::Viewpoint::Top.view(), false);
+        h.run_steps(2);
+    }
+}

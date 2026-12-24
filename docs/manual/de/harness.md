@@ -94,6 +94,10 @@ Der Navigator listet die Teile der Bibliothek, die in seiner Symbolleiste gewäh
 * Beim Platzieren eines Teils dreht R das Teil, und G hält es an seinem nächsten Punkt.
 * Die rechte Taste beendet, was Sie zeichnen. Sonst öffnet sie die Befehle des Objekts unter ihr.
 
+Der Dokumentbereich neben der Ansicht hat den Baum und die **Eigenschaften** der Auswahl. Geben Sie dort eine Position oder einen Winkel ein, und das Objekt geht dorthin, wenn es nicht **Verankert** ist. **Alternative Teile** mit **Ersetzen** setzt ein anderes Teil derselben Art an seine Stelle. **Lieferant** ist, bei wem dieses eine Objekt bestellt wird. **Verlegung** sagt, wodurch ein Draht geführt werden darf. Darunter stehen die Dokumente und Eigenschaften des Bibliotheksteils. **Schnellaktionen** über dem Baum zeigt die Schaltflächen der Zeilen oder blendet sie aus.
+
+Die Startschaltfläche unter dem Navigationswürfel geht zur Startansicht. Mit Umschalt behält sie die Ansicht, wie sie ist, dafür.
+
 Um ein Kabel zu platzieren, wählen Sie **Kabel platzieren** und sein Teil und zeichnen es dann. Endet es im Freien, folgen seine Ebenen: Mäntel, verseilte Gruppen und Drähte.
 
 1. Das Fenster nennt die Ebene und das Ende, das an der Reihe ist. Klicken Sie Punkte für seinen Weg an und dann den Pin, zu dem es geht.

@@ -157,6 +157,19 @@ impl AppState {
         Ok((number, variant))
     }
 
+    /// The project's own copy of part `number` (`variant`), taken from the open library when
+    /// it has none yet.
+    pub(crate) fn store_harness_part(&mut self, number: &str, variant: &str) -> Result<(), String> {
+        use seized_core::part_reference as pr;
+        let doc = self.project_doc()?;
+        if pr::stored(doc, number, variant).is_some() {
+            return Ok(());
+        }
+        let wanted = [(number.to_string(), variant.to_string())];
+        let changes = pr::store_parts(doc, self.library_doc()?, &wanted)?;
+        self.harness_project_commit("Store part", changes)
+    }
+
     /// Opens the part navigator, with the project's active library when none is open.
     pub(crate) fn open_harness_navigator(&mut self) -> Result<(), String> {
         if !self.is_harness_project() {

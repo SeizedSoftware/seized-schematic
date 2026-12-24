@@ -193,6 +193,7 @@ mod harness_mouse_ui;
 mod harness_nailboard_ui;
 mod harness_nav;
 mod harness_navigator_ui;
+pub mod harness_object_ui;
 mod harness_options_ui;
 mod harness_organizers_ui;
 mod harness_panel_layout_ui;

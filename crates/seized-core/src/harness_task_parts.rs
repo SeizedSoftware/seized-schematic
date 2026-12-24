@@ -486,6 +486,7 @@ mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_attached::tests::{Fx, fixture, wire};
+    use crate::harness_part_extras as px;
     use crate::harness_tasks as tk;
 
     /// The texts of the tasks of type `key`.
@@ -531,8 +532,17 @@ mod tests {
     fn required_attached_parts_are_missed_until_they_are_there() {
         let mut f = fixture();
         wire(&mut f, "W1", 0);
-        assert!(texts(&mut f, "missing_attached", None).is_empty());
+        // The accessories the library has the connector never go without came along with it.
+        assert_eq!(texts(&mut f, "missing_attached", None).len(), 6);
         let c = part(&f, "C");
+        let links: Vec<ObjectId> = (f.doc.children(c))
+            .filter(|l| l.class == px::LINK_CLASS)
+            .map(|l| l.id)
+            .collect();
+        for l in links {
+            set(&mut f, l, px::LINK_MANDATORY_KEY, Value::Bool(false));
+        }
+        assert!(texts(&mut f, "missing_attached", None).is_empty());
         set(
             &mut f,
             c,

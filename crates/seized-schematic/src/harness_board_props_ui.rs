@@ -34,9 +34,7 @@ pub struct PropsView {
     pub turn: f64,
     pub scale: f64,
     pub free: crate::free_ui::FreeDraft,
-    /// Part properties without a value too.
-    pub all_part_properties: bool,
-    pub part_filter: String,
+    pub part: crate::harness_object_ui::PartFilter,
 }
 
 impl Default for PropsView {
@@ -46,8 +44,7 @@ impl Default for PropsView {
             turn: 15.0,
             scale: 10.0,
             free: Default::default(),
-            all_part_properties: false,
-            part_filter: String::new(),
+            part: Default::default(),
         }
     }
 }
@@ -205,12 +202,7 @@ impl<'a> Chosen<'a> {
         let source = first
             .filter(|s| elements.iter().all(|e| hb::source_of(e) == Some(*s)))
             .and_then(|s| doc.get(s));
-        let part = source.and_then(|o| {
-            let number = o.text(hd::PART_KEY);
-            (!number.is_empty())
-                .then(|| seized_core::part_reference::stored(doc, number, o.text(hd::VARIANT_KEY)))
-                .flatten()
-        });
+        let part = source.and_then(|o| hd::stored_part(doc, o));
         Some(Chosen {
             ids: elements.iter().map(|e| e.id).collect(),
             elements,
@@ -265,7 +257,9 @@ pub fn section(
         if !docs.is_empty() {
             egui::CollapsingHeader::new(i.tr("Attached documents"))
                 .id_salt("harness_board_attached")
-                .show(ui, |ui| attached(ui, i, &docs, asks));
+                .show(ui, |ui| {
+                    crate::harness_object_ui::attached(ui, i, &docs, asks)
+                });
         }
     }
     if c.source.is_some() || c.elements.len() == 1 {
@@ -276,7 +270,9 @@ pub fn section(
     if let Some(p) = c.part {
         egui::CollapsingHeader::new(i.tr("Part properties"))
             .id_salt("harness_board_part_properties")
-            .show(ui, |ui| part_properties(ui, state, p, pv));
+            .show(ui, |ui| {
+                crate::harness_object_ui::part_properties(ui, state, p, &mut pv.part)
+            });
     }
 }
 
@@ -678,28 +674,6 @@ fn button(ui: &mut egui::Ui, sign: &str, name: &str) -> bool {
     r.on_hover_text(name).clicked()
 }
 
-fn attached(ui: &mut egui::Ui, i: &crate::i18n::I18n, docs: &[&Object], asks: &mut Vec<Ask>) {
-    for d in docs {
-        ui.horizontal(|ui| {
-            let embedded = d.text(px::DOC_KIND_KEY) == px::DocKind::Embedded.key();
-            let path = d.text(px::DOC_PATH_KEY).to_string();
-            if embedded {
-                ui.label(d.text(px::DOC_NAME_KEY));
-                ui.weak(i.tr("attached"));
-            } else if ui.link(&path).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    if s.open_document(&path) {
-                        Ok(())
-                    } else {
-                        Err(format!("{path}: {}", s.i18n.tr("not found")))
-                    }
-                }));
-            }
-            ui.weak(d.text(px::DOC_DESCRIPTION_KEY));
-        });
-    }
-}
-
 /// The free properties: those of the part and of the harness object as they come, then the
 /// drawing's own.
 fn free(
@@ -739,45 +713,6 @@ fn free(
             s.set_board_free(&ids, &all)
         }));
     }
-}
-
-/// The part's own properties and those the user defined, filled ones or all, with a filter
-/// on their names and values.
-fn part_properties(ui: &mut egui::Ui, state: &AppState, part: &Object, pv: &mut PropsView) {
-    let i = &state.i18n;
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Filter"));
-        ui.add(egui::TextEdit::singleline(&mut pv.part_filter).desired_width(120.0))
-            .labelled_by(l.id);
-        ui.checkbox(&mut pv.all_part_properties, i.tr("Show empty ones"));
-    });
-    let fmt = state.display_format();
-    let want = pv.part_filter.trim().to_lowercase();
-    let Some(s) = state.session() else { return };
-    egui::ScrollArea::vertical()
-        .id_salt("harness_board_part_scroll")
-        .max_height(200.0)
-        .show(ui, |ui| {
-            egui::Grid::new("harness_board_part_grid")
-                .striped(true)
-                .show(ui, |ui| {
-                    for d in s.registry.listed(&part.class) {
-                        let value = part.get(&d.key).map(|v| v.display(&fmt));
-                        let value = value.unwrap_or_default();
-                        if value.is_empty() && !pv.all_part_properties {
-                            continue;
-                        }
-                        let name = i.tr(&d.name);
-                        let found = |t: &str| t.to_lowercase().contains(&want);
-                        if !want.is_empty() && !found(name) && !found(&value) {
-                            continue;
-                        }
-                        ui.label(name);
-                        ui.label(value);
-                        ui.end_row();
-                    }
-                });
-        });
 }
 
 #[cfg(test)]

@@ -476,6 +476,11 @@ pub fn cell(doc: &Document, e: &Entry, key: &str) -> String {
         return v.clone();
     }
     let object = e.object.and_then(|id| doc.get(id));
+    // HPRJ-034: the supplier preferred for this one object, whatever its part's is.
+    let preferred = object.map_or("", |o| o.text(hd::SUPPLIER_KEY));
+    if key == "supplier" && !preferred.is_empty() {
+        return preferred.into();
+    }
     let part = crate::part_reference::stored(doc, &e.part.0, &e.part.1);
     object
         .and_then(|o| object_cell(doc, o, part, key))
@@ -794,7 +799,7 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
         "object_erp_number" => part_data(doc, object_part()?, "erp_number")?,
         "object_internal_number" => part_data(doc, object_part()?, "internal_number")?,
         "object_manufacturer" => part_data(doc, object_part()?, "manufacturer")?,
-        "object_supplier" => part_data(doc, object_part()?, "supplier")?,
+        "object_supplier" => hd::supplier(doc, c.object?),
         "displayed_device_tag" => structureless(&c.name()).to_string(),
         "full_device_tag" => full_tag(doc, c.object?),
         "pin" => c.pin_name(),

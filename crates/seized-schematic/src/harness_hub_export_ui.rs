@@ -188,7 +188,9 @@ fn cell(i: &I18n, doc: &Document, it: &Item, c: usize) -> String {
         _ => it
             .object
             .and_then(|id| doc.get(id))
-            .map_or(String::new(), |o| hd::part_of(o).0.to_string()),
+            .map_or(String::new(), |o| {
+                seized_core::harness_doc::part_of(o).0.to_string()
+            }),
     }
 }
 

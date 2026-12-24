@@ -4,7 +4,7 @@
 //! properties, and selection by click, Ctrl+click and the Alt+click list.
 
 use eframe::egui;
-use seized_core::harness_doc::{self as hd, Section};
+use seized_core::harness_doc as hd;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -36,6 +36,8 @@ pub struct Panel {
     pub styles: crate::style_ui::StylePanel,
     /// The document's Properties section (HPRJ-017).
     pub props: crate::free_ui::FreeDraft,
+    /// The Properties tab (HPRJ-034).
+    pub object: crate::harness_object_ui::ObjectView,
     /// The workdesk section (HPRJ-038).
     pub workdesk: crate::harness_workdesk_ui::WorkdeskDraft,
     /// The Manipulate section (HPRJ-060, HPRJ-071, HPRJ-078).
@@ -460,117 +462,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     &mut asks,
                 ),
                 Tab::Properties => {
-                    let Some(id) = state.selection3d.first().copied() else {
-                        ui.label(i.tr("Select an object."));
-                        return;
-                    };
-                    let Some(o) = doc.get(id) else { return };
-                    for sec in hd::sections(o) {
-                        let label = match sec {
-                            Section::General => "General",
-                            Section::Advanced => "Advanced",
-                            Section::Position => "Position",
-                            Section::Constraints => "Constraints",
-                            Section::Routing => "Routing",
-                            Section::AttachedDocuments => "Attached documents",
-                            Section::FreeProperties => "Free properties",
-                            Section::PartProperties => "Part properties",
-                            Section::Path => "Path",
-                            Section::Harness => "Wire harness",
-                        };
-                        egui::CollapsingHeader::new(i.tr(label))
-                            .default_open(matches!(
-                                sec,
-                                Section::General
-                                    | Section::Position
-                                    | Section::Path
-                                    | Section::Harness
-                            ))
-                            .show(ui, |ui| match sec {
-                                Section::General => {
-                                    egui::Grid::new("harness_obj_general").show(ui, |ui| {
-                                        ui.label(i.tr("Name"));
-                                        let mut text = o.text(hd::NAME_KEY).to_string();
-                                        if crate::widgets::kept(ui, id, &mut text, |ui, t| {
-                                            ui.text_edit_singleline(t)
-                                        }) {
-                                            asks.push(Box::new(move |s: &mut AppState| {
-                                                s.set_harness_object_text(id, hd::NAME_KEY, &text)
-                                            }));
-                                        }
-                                        ui.end_row();
-                                        if o.class == hd::PLACEMENT_CLASS
-                                            || o.class == hd::PATH_CLASS
-                                        {
-                                            crate::harness_group_ui::harness_row(
-                                                ui, &i, doc, o, &mut asks,
-                                            );
-                                        }
-                                        if o.class == hd::PLACEMENT_CLASS {
-                                            ui.label(i.tr("Part number"));
-                                            ui.label(o.text(hd::PART_KEY));
-                                            ui.end_row();
-                                            ui.label(i.tr("Part variant"));
-                                            ui.label(o.text(hd::VARIANT_KEY));
-                                            ui.end_row();
-                                        }
-                                        for (label, key, value) in [
-                                            ("Selectable", hd::UNSELECTABLE_KEY, hd::selectable(o)),
-                                            (
-                                                "Highlighted permanently",
-                                                hd::HIGHLIGHTED_KEY,
-                                                hd::highlighted(o),
-                                            ),
-                                        ] {
-                                            let mut v = value;
-                                            if ui.checkbox(&mut v, i.tr(label)).changed() {
-                                                asks.push(Box::new(move |s: &mut AppState| {
-                                                    s.toggle_harness_state(id, key)
-                                                }));
-                                            }
-                                            ui.end_row();
-                                        }
-                                    });
-                                }
-                                Section::Position => {
-                                    egui::Grid::new("harness_obj_position").show(ui, |ui| {
-                                        for (label, key) in [
-                                            ("X", hd::TRANSFORM_KEYS[0]),
-                                            ("Y", hd::TRANSFORM_KEYS[1]),
-                                            ("Z", hd::TRANSFORM_KEYS[2]),
-                                        ] {
-                                            ui.label(label);
-                                            let mut v =
-                                                o.get(key).and_then(Value::as_dec).unwrap_or(0.0);
-                                            if ui
-                                                .add(egui::DragValue::new(&mut v).suffix(" mm"))
-                                                .changed()
-                                            {
-                                                let t = v.to_string();
-                                                asks.push(Box::new(move |s: &mut AppState| {
-                                                    s.set_harness_object_text(id, key, &t)
-                                                }));
-                                            }
-                                            ui.end_row();
-                                        }
-                                    });
-                                }
-                                Section::Advanced => {
-                                    crate::harness_group_ui::advanced_section(ui, &i, o, &mut asks);
-                                }
-                                Section::Harness => {
-                                    crate::harness_group_ui::harness_section(
-                                        ui, &i, doc, o, &mut asks,
-                                    );
-                                }
-                                Section::Path => {
-                                    crate::harness_draw_ui::path_section(ui, &i, doc, o, &mut asks);
-                                }
-                                _ => {
-                                    ui.label(i.tr("Filled by later tasks of phase 10."));
-                                }
-                            });
-                    }
+                    crate::harness_object_ui::show(state, ui, &i, &mut p.object, &mut asks);
                 }
             }
             if let Some(m) = &p.message {
@@ -611,6 +503,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             p.pick_list = None;
         }
     }
+    // The panel is back before the commands run: some of them show something in it.
+    if open {
+        state.harness_panel = Some(p);
+    }
     let ran = !asks.is_empty();
     let mut message = None;
     for a in asks {
@@ -622,11 +518,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         state.run_extension(&item.action);
     }
     // A message stands until the next command, not until the next frame.
-    if ran {
+    if ran && let Some(p) = &mut state.harness_panel {
         p.message = message;
-    }
-    if open {
-        state.harness_panel = Some(p);
     }
 }
 

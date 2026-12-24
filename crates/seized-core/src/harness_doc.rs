@@ -41,6 +41,19 @@ pub const UNSELECTABLE_KEY: &str = "harness.unselectable";
 pub const HIGHLIGHTED_KEY: &str = "harness.highlighted";
 /// A 3D document's revision text (HPRJ-025).
 pub const REVISION_KEY: &str = "harness_document.revision";
+/// Whom an object's part is ordered from, when not from the part's first supplier (HPRJ-034).
+pub const SUPPLIER_KEY: &str = "harness.supplier";
+
+/// The supplier of object `o`: the one preferred for it, else its part's.
+pub fn supplier(doc: &Document, o: &Object) -> String {
+    let own = o.text(SUPPLIER_KEY);
+    if !own.is_empty() {
+        return own.into();
+    }
+    stored_part(doc, o)
+        .map_or("", |p| p.text(crate::parts::SUPPLIER_KEY))
+        .into()
+}
 
 /// Where an object of `class` keeps its part number and variant.
 pub fn part_keys(class: &str) -> (&'static str, &'static str) {
@@ -362,7 +375,7 @@ pub fn toggle(doc: &Document, id: ObjectId, key: &str) -> Option<Change> {
 }
 
 /// The sections of the object properties panel for `o` (HPRJ-034).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     General,
     Advanced,
@@ -378,28 +391,34 @@ pub enum Section {
     Path,
 }
 
-/// The sections object `o` shows (HPRJ-034): Position for freely placed objects, Routing for
-/// those auto routing moves (wires, cables), part sections for library objects.
+/// The sections object `o` shows (HPRJ-034): Position and Constraints for what stands freely,
+/// Routing for the paths auto routing moves and those it leads them through, the sections of
+/// the part for what has one.
 pub fn sections(o: &Object) -> Vec<Section> {
     use Section::*;
-    if o.class == crate::harness_groups::HARNESS_CLASS {
-        return vec![General, Harness];
+    match o.class.as_str() {
+        crate::harness_groups::HARNESS_CLASS => vec![General, Harness],
+        PLACEMENT_CLASS => vec![
+            General,
+            Advanced,
+            Position,
+            Constraints,
+            AttachedDocuments,
+            FreeProperties,
+            PartProperties,
+        ],
+        PATH_CLASS => {
+            let kind = o.text(PATH_KIND_KEY);
+            let mut out = vec![General, Advanced, Path];
+            if kind == "wire" || crate::harness_routing::is_organizer(kind) {
+                out.push(Routing);
+            }
+            out.extend([AttachedDocuments, FreeProperties, PartProperties]);
+            out
+        }
+        crate::harness_paths::CONTROL_POINT_CLASS => vec![General, Position],
+        _ => vec![General],
     }
-    let mut out = vec![General, Advanced];
-    if o.class == PLACEMENT_CLASS {
-        out.extend([Position, Constraints]);
-    }
-    if o.class == PATH_CLASS {
-        out.push(Path);
-    }
-    if o.class == PATH_CLASS && matches!(o.text(PATH_KIND_KEY), "wire" | "cable") {
-        out.push(Routing);
-    }
-    out.push(FreeProperties);
-    if o.class == PLACEMENT_CLASS {
-        out.extend([AttachedDocuments, PartProperties]);
-    }
-    out
 }
 
 /// The item type of a placement, as placed.

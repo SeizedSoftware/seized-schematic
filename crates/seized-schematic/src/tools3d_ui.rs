@@ -3534,7 +3534,7 @@ pub fn show_waiting(state: &mut AppState, ui: &mut egui::Ui) {
     if state.mouse_space().is_some() {
         bar(state, ui, &i);
     }
-    state.view3d.ui(ui, &state.settings, &i);
+    state.view3d_ui(ui, &i);
 }
 
 /// The 3D view with its menus and what the mouse does in it.
@@ -3547,7 +3547,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         if harness {
             crate::harness_mouse_ui::bar(state, ui, &i);
         }
-        let resp = state.view3d.ui(ui, &state.settings, &i);
+        let resp = state.view3d_ui(ui, &i);
         if harness {
             state.harness_mouse_3d(&resp, &i);
         }
@@ -3556,7 +3556,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     bar(state, ui, &i);
     let running = state.tools3d.running.as_ref();
     state.view3d.digits_taken = running.is_some_and(|r| r.held == Held::Not);
-    let resp = state.view3d.ui(ui, &state.settings, &i);
+    let resp = state.view3d_ui(ui, &i);
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
