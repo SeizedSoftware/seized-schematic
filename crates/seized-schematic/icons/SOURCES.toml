@@ -80,6 +80,16 @@
 "harness.toggle_cutting" = { kind = "own", from = "a box with a dashed cutting line through it" }
 "harness.translation_editor" = { kind = "own", from = "a two-column table with a letter in each column" }
 "configurator.workbench" = { kind = "own", from = "three model blocks and a plus for building from them" }
+"configurator.new_component" = { kind = "own", from = "a cube and a plus" }
+"configurator.new_parameter" = { kind = "own", from = "value sliders and a plus" }
+"configurator.new_unit" = { kind = "own", from = "a folder holding a block, and a plus" }
+"configurator.show_libraries" = { kind = "own", from = "books on a shelf" }
+"configurator.show_projects" = { kind = "own", from = "a tree of project blocks" }
+"configurator.show_log" = { kind = "own", from = "a page of lines" }
+"configurator.show_search" = { kind = "own", from = "a model block and a magnifier" }
+"configurator.show_analysis" = { kind = "own", from = "bars on two axes" }
+"configurator.show_team_work" = { kind = "own", from = "two people" }
+"configurator.show_properties" = { kind = "own", from = "a model block with lines of values" }
 "config.generate" = { kind = "own", from = "a model block with an arrow into a page with lines" }
 "config.set_value" = { kind = "own", from = "a model block and a pencil" }
 "config.save" = { kind = "own", from = "a floppy disk" }

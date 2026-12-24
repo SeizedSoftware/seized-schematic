@@ -80,7 +80,8 @@ Unterstrichene Begriffe erklärt das [Glossar](glossary.md). Ein Klick zeigt die
 
 1. Wählen Sie {cmd:settings.keys}.
 2. Suchen Sie den Befehl, klicken Sie auf **Tastenkürzel aufnehmen** und drücken Sie die Tasten.
-3. Gehören die Tasten einem anderen Befehl, nimmt **Trotzdem zuweisen** sie ihm weg, und **Beide behalten** lässt sie beiden. Das ist nützlich, wenn die Befehle nie gleichzeitig gelten.
+3. Für ein Kürzel aus zwei Tasten nacheinander klicken Sie auf **Zweite Taste hinzufügen** und drücken Sie sie. Die erste Taste wartet dann auf die zweite; Esc oder ein Klick beendet das Warten.
+4. Gehören die Tasten einem anderen Befehl, nimmt **Trotzdem zuweisen** sie ihm weg, und **Beide behalten** lässt sie beiden. Das ist nützlich, wenn die Befehle nie gleichzeitig gelten.
 
 Die aktuelle Belegung steht unter {table:shortcuts}.
 

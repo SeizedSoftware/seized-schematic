@@ -1021,9 +1021,39 @@ pub fn is_enabled(doc: &Document, id: ObjectId) -> (bool, Option<String>) {
     disabler_result(doc, id)
 }
 
+thread_local! {
+    /// The instances whose activation formula this thread is evaluating, outermost first.
+    static DECIDING: std::cell::RefCell<Vec<ObjectId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// An entry of [`DECIDING`], taken back when dropped.
+struct Deciding;
+
+impl Deciding {
+    /// None when `id` is being decided already.
+    fn start(id: ObjectId) -> Option<Deciding> {
+        DECIDING.with_borrow_mut(|d| {
+            (!d.contains(&id)).then(|| {
+                d.push(id);
+                Deciding
+            })
+        })
+    }
+}
+
+impl Drop for Deciding {
+    fn drop(&mut self) {
+        DECIDING.with_borrow_mut(|d| {
+            d.pop();
+        });
+    }
+}
+
 /// Instance `id`'s activation formula evaluated now (ECC-006, ECA-048): a disabler (enabled
 /// unless it gives true), or, with the model variable of positive logic, an enabler (enabled
 /// when it gives true). Null or no formula is enabled either way.
+/// A formula that counts the components around `id` (ECT-025: a second page only for more
+/// than eight sensors) comes back to `id` itself: there it counts as enabled.
 pub fn disabler_result(doc: &Document, id: ObjectId) -> (bool, Option<String>) {
     let Some(o) = doc.get(id) else {
         return (false, None);
@@ -1032,6 +1062,9 @@ pub fn disabler_result(doc: &Document, id: ObjectId) -> (bool, Option<String>) {
     if f.trim().is_empty() {
         return (true, None);
     }
+    let Some(_deciding) = Deciding::start(id) else {
+        return (true, Some("The formula depends on its own result".into()));
+    };
     let positive =
         crate::config_model_vars::flag(doc, crate::config_model_vars::POSITIVE_LOGIC_KEY);
     match crate::config_formula::evaluate(doc, id, f) {
@@ -1399,6 +1432,29 @@ mod tests {
         m.param(cyc, "Wrong", "Integer", "='text'");
         assert!(value(&m.doc, k, "Wrong").is_err());
         assert!(add_parameter(&m.doc, cyc, "Broken", "Integer", "", "=1 +").is_err());
+    }
+
+    #[test]
+    fn a_disabler_may_count_the_components_around_it() {
+        // ECC-006, ECT-025: the formula meets its own component, which then counts.
+        let mut m = M::new();
+        let parent = m.class("Parent", MECHATRONIC);
+        m.apply(set_levels(parent, &["Child".into()], true));
+        m.class("Child", MECHATRONIC);
+        for n in ["A", "B"] {
+            let (i, c) = add_installed(&m.doc, parent, n, "L.Child").unwrap();
+            m.apply(vec![c]);
+            // Two of them always: B counts itself, and A by A's own count.
+            let limit = if n == "A" { 5 } else { 1 };
+            let c = set_disabler(&m.doc, i, &format!("=mc.rmos.size > {limit}")).unwrap();
+            m.apply(vec![c]);
+        }
+        let root = m.project();
+        let (p, cs) = instantiate(&m.doc, root, "L.Parent", "P", None).unwrap();
+        m.apply(cs);
+        let kid = |n: &str| m.doc.children(p).find(|o| cm::name(o) == n).unwrap().id;
+        assert_eq!(is_enabled(&m.doc, kid("A")), (true, None));
+        assert_eq!(is_enabled(&m.doc, kid("B")), (false, None));
     }
 
     #[test]

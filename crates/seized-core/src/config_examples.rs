@@ -17,6 +17,8 @@ use crate::config_component as cc;
 use crate::config_model::{self as cm, AssemblyKind};
 use crate::object::{Document, ObjectId};
 
+pub mod disciplines;
+
 pub const ARCHITECTURE: &str = "T_Architecture";
 pub const MECHATRONIC: &str = "T_Mechatronic";
 
