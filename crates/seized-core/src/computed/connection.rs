@@ -92,17 +92,26 @@ fn route_end(ctx: &Context<'_>, o: &Object, source: bool, axis: usize) -> Option
     Some(Value::Coord([p.x, p.y, p.z][axis]))
 }
 
-/// The wiring cut-outs a connection's route passes (RTE-017): those with a name by it, the
-/// others by what they lie in.
+/// The wiring cut-outs (RTE-017) and mechanical feedthroughs (CON-014) a connection's route
+/// passes, in order: a cut-out by its name or else by what it lies in, a feedthrough by its
+/// device.
 fn feedthroughs(ctx: &Context<'_>, o: &Object) -> Vec<String> {
     let Some(route) = crate::routing::routing_connection_of(ctx.doc, o.id) else {
         return Vec::new();
     };
+    let devices: Vec<crate::object::ObjectId> = crate::connection::feedthroughs(o)
+        .into_iter()
+        .filter_map(|f| crate::route3d::placement_of(ctx.doc, f.function, &ctx.completion))
+        .map(|(item, _)| item.id)
+        .collect();
     crate::topology::track(route)
         .into_iter()
         .filter_map(|id| ctx.doc.get(id))
-        .filter(|x| x.class == crate::routing_aids3d::CUTOUT_CLASS)
+        .filter(|x| x.class == crate::routing_aids3d::CUTOUT_CLASS || devices.contains(&x.id))
         .map(|x| {
+            if x.class != crate::routing_aids3d::CUTOUT_CLASS {
+                return crate::devices3d::label(ctx.doc, x);
+            }
             let own = x.text(crate::placement3d::NAME_KEY);
             if !own.is_empty() {
                 return own.to_string();
@@ -151,7 +160,7 @@ fn end_rules() -> Rules {
             route_end(c, o, false, 2)
         }),
         one("mechanical_feedthroughs_available", |c, o| {
-            flag(!feedthroughs(c, o).is_empty())
+            flag(!crate::connection::feedthroughs(o).is_empty() || !feedthroughs(c, o).is_empty())
         }),
         one("routed_mechanical_feedthroughs", |c, o| {
             text(feedthroughs(c, o).join("; "))

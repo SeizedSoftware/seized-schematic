@@ -792,16 +792,28 @@ impl PropertyRegistry {
                     )
                     .category("3D"),
                 );
+                self.define(
+                    c,
+                    PropertyDef::new(
+                        rt::FILTER_OFF_KEY,
+                        "Layout space: connection filter off",
+                        ValueType::Bool,
+                    )
+                    .category("3D"),
+                );
             }
-            self.define(
-                crate::connection::CLASS,
-                PropertyDef::new(
-                    rt::ENTRY_KEY,
-                    "Entry point into the routing path network",
-                    ValueType::Text,
-                )
-                .internal(),
-            );
+            for (key, name) in [
+                (rt::ENTRY_KEY, "Entry point into the routing path network"),
+                (
+                    rt::ENTRY_TARGET_KEY,
+                    "Entry point into the routing path network, target",
+                ),
+            ] {
+                self.define(
+                    crate::connection::CLASS,
+                    PropertyDef::new(key, name, ValueType::Text).internal(),
+                );
+            }
             self.define(
                 crate::connection::CLASS,
                 PropertyDef::new(
@@ -824,11 +836,15 @@ impl PropertyRegistry {
                     PropertyDef::new(key, name, ValueType::Bool).internal(),
                 );
             }
-            self.define(
-                crate::routing::CLASS,
-                PropertyDef::new(rt::DIRECTION_KEY, "Routing direction", ValueType::Text)
-                    .category("Routing"),
-            );
+            for (key, name) in [
+                (rt::DIRECTION_KEY, "Routing direction source"),
+                (rt::DIRECTION_TARGET_KEY, "Routing direction target"),
+            ] {
+                self.define(
+                    crate::routing::CLASS,
+                    PropertyDef::new(key, name, ValueType::Text).category("Routing"),
+                );
+            }
         }
         // ADR-0133: routing aids.
         {
@@ -1042,6 +1058,15 @@ impl PropertyRegistry {
             .category("Routing")
             .read_only(),
         );
+        for (key, ty) in [
+            (crate::wiring3d::MESSAGE_NUMBER_KEY, ValueType::Int),
+            (crate::wiring3d::MESSAGE_ARGS_KEY, ValueType::Text),
+        ] {
+            self.define(
+                crate::routing::CLASS,
+                PropertyDef::new(key, key, ty).internal(),
+            );
+        }
         // Device logic (ADR-0128): kind, name and description shown; geometry internal.
         use crate::logic3d as lg;
         for (key, name) in [(lg::NAME_KEY, "Name"), (lg::DESCRIPTION_KEY, "Description")] {
@@ -6110,6 +6135,12 @@ impl PropertyRegistry {
                 r.define(
                     c::CLASS,
                     PropertyDef::new(c::DEFINITION_POINTS_KEY, "Definition points", Text)
+                        .read_only()
+                        .internal(),
+                );
+                r.define(
+                    c::CLASS,
+                    PropertyDef::new(c::FEEDTHROUGHS_KEY, "Mechanical feedthroughs", Text)
                         .read_only()
                         .internal(),
                 );

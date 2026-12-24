@@ -400,7 +400,7 @@ impl AppState {
         self.commit_wiring("Optimize nets", changes)?;
         if route {
             let ids: Vec<ObjectId> = new.into_iter().chain(replaced).collect();
-            self.route_connections_3d(&ids)?;
+            self.route_3d(Some(&ids))?;
         }
         Ok(())
     }
@@ -708,7 +708,7 @@ mod tests {
                 .collect();
         s.selection3d = items;
         // Bundling: the routed wire gets bundle 1.
-        s.route_connections_3d(&[k]).unwrap();
+        s.route_3d(Some(&[k])).unwrap();
         s.wiring_tools.entire_project = true;
         s.run_wiring_tool(WiringAsk::Bundle).unwrap();
         assert_eq!(s.wiring_tools.bundle_preview.len(), 1);

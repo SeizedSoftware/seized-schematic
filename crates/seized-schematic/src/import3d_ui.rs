@@ -342,7 +342,12 @@ impl AppState {
             ));
         }
         // RTE-001: routed connections; RTE-020: the tracked network.
-        aids.extend(crate::routing3d_ui::route_meshes(&s.doc, space));
+        let colors = seized_core::connection_data::parse_color_table(
+            &self
+                .settings
+                .text(seized_core::connection_data::COLOR_TABLE_SETTING),
+        );
+        aids.extend(crate::routing3d_ui::route_meshes(&s.doc, space, &colors));
         for b in &blocks {
             key.push((
                 "block".into(),

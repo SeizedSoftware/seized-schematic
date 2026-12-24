@@ -79,6 +79,16 @@ pub const FILTER_VALUES_SETTING: &str = "project.topology.filter_values";
 /// How many of them there may be.
 pub const MAX_FILTER_VALUES: usize = 100;
 
+/// The property connection filters compare (CAB-054, RTE-018).
+pub fn filter_property(s: &crate::settings::Settings) -> String {
+    let property = s.text(FILTER_PROPERTY_SETTING);
+    if property.trim().is_empty() {
+        cd::COLOR_KEY.into()
+    } else {
+        property.trim().to_string()
+    }
+}
+
 /// The values the project offers for connection filters (CAB-054).
 pub fn offered_filter_values(s: &crate::settings::Settings) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
@@ -265,14 +275,9 @@ impl Default for Options {
 
 impl Options {
     pub fn from_settings(s: &crate::settings::Settings) -> Options {
-        let property = s.text(FILTER_PROPERTY_SETTING);
         Options {
             extra: s.dec(EXTRA_SETTING).max(0.0),
-            filter_property: if property.trim().is_empty() {
-                cd::COLOR_KEY.into()
-            } else {
-                property.trim().to_string()
-            },
+            filter_property: filter_property(s),
         }
     }
 }
@@ -547,12 +552,12 @@ impl<'a> Router<'a> {
         if !specification.is_empty() {
             return self.network.through(s, t, &specification);
         }
-        let value = k.text(&self.options.filter_property).trim();
+        let value = crate::route3d::filter_value(self.doc, k, &self.options.filter_property);
         self.network.way(s, t, &|e| {
             if e.path.is_some_and(|p| joint.contains(&p)) {
                 return Some(0.0);
             }
-            (e.filter.is_empty() || e.filter.iter().any(|v| v == value)).then_some(e.length)
+            (e.filter.is_empty() || e.filter.contains(&value)).then_some(e.length)
         })
     }
 
