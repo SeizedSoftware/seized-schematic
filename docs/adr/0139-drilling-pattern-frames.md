@@ -53,13 +53,21 @@ The 3D view also needs a lighter display for heavy layouts (P3D-011):
 
 ### Simplified representation (P3D-011)
 
-* Two project settings: *simplified terminal strips* and *simplified 3D macros*.
+* Two user settings, both on by default (GED-050): *simplify terminal strips* and *simplify 3D macros, rails and wire
+  ducts*. They say what is reduced. (Amended with T14.13: they were project settings, off by default, and acted on every
+  layout space at once.)
+* A property of the layout space switches its view, for everybody who opens it. The command *Simplified
+  representation* of the layout space navigator and the 3D view sets it.
 * **Strips:** the 3D placements of one strip's terminals are drawn as one cuboid around them, labelled with the strip's
   DT.
-* **Macros:** a placed 3D macro's top items with their children are drawn as one cuboid of their extent.
+* **Macros:** a placed 3D macro's top items with their children are drawn as one cuboid of their extent. A
+  macro with an enclosure or a mounting panel is left alone: the whole cabinet would be one cuboid.
+* **Rails and wire ducts:** each is drawn as the cuboid of its dimensions. What is mounted on it stays.
+* The members of a block are still picked where they are, and a block takes the highlight of a member.
+* While a net is connected by clicks nothing is simplified, because its terminals are clicked one by one.
 * The placements themselves are unchanged. Only the drawing differs, so dependent positions stay.
 
 ## Consequences
 
 * Generation is repeatable. Changing the drawing and generating again replaces the pattern.
-* The simplified cuboids are world-axis boxes. A turned strip is drawn as the box around it.
+* The simplified cuboids are turned as the first of their members is.

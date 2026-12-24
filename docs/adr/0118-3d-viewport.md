@@ -81,6 +81,8 @@ without animation; a cube corner giving an isometric view. Tests run headless, w
   * shading backgrounds 1 and 2;
   * the middle-button mode: "pan, Shift rotates" (default) or "rotate, Shift pans";
   * "rotate when changing viewpoints";
+  * the colours of collisions, of the mounting surface placed on, and of the copper bundle a busbar being placed joins;
+  * what a simplified layout space reduces (ADR-0139);
   * navigation cube visible and its size;
   * the home view.
 * **Per workstation (UI-051):** available graphics performance (Low, Medium, High, Very high = 1, 2, 4, 8 samples)

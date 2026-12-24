@@ -879,6 +879,34 @@ impl SettingsRegistry {
                 "The outline of the mounting surface placed on",
             ),
             def(
+                crate::view3d_settings::ACTIVE_BUNDLE_COLOR_SETTING,
+                Layer::User,
+                "3D",
+                Color,
+                t("#d08a1e"),
+                "Active copper bundle colour",
+                "The outline of the copper bundle the busbar being placed joins",
+            ),
+            // P3D-011 (ADR-0139): what a simplified layout space reduces.
+            def(
+                crate::view3d_settings::SIMPLIFIED_STRIPS_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Simplify terminal strips",
+                "In a simplified layout space a terminal strip is one block with its device tag",
+            ),
+            def(
+                crate::view3d_settings::SIMPLIFIED_MACROS_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Simplify 3D macros, rails and wire ducts",
+                "In a simplified layout space these are cuboids of their dimensions",
+            ),
+            def(
                 crate::view3d_settings::GRID_SNAP_SETTING,
                 Layer::User,
                 "3D",
@@ -3802,25 +3830,6 @@ impl SettingsRegistry {
                 t("NC_OUTLINE"),
                 "Layer for outlines",
                 "The layer a drilling pattern frame's user outlines are drawn on (MFG-038)",
-            ),
-            // P3D-011 (ADR-0139): the simplified representation.
-            def(
-                crate::simplified3d::STRIPS_SETTING,
-                Layer::Project,
-                "3D mounting layout",
-                Bool,
-                Value::Bool(false),
-                "Simplified representation of terminal strips",
-                "A terminal strip's placements are drawn as one block",
-            ),
-            def(
-                crate::simplified3d::MACROS_SETTING,
-                Layer::Project,
-                "3D mounting layout",
-                Bool,
-                Value::Bool(false),
-                "Simplified representation of 3D macros",
-                "Placed 3D macros are drawn as cuboids of their extent",
             ),
             // RTE-033, RTE-034.
             def(

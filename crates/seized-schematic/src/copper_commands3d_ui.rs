@@ -9,6 +9,7 @@ use seized_core::copper_rail::{End, Leg, Rail, Reshaped, Side};
 use seized_core::logic3d as lg;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::view3d_settings as vs;
 use seized_geom::model3d::Rigid;
 use seized_geom::pick3d::Ray;
 use seized_geom::view3d::{Vec3, v3};
@@ -619,9 +620,18 @@ impl AppState {
             let at = p3::world(doc, item).then_inner(&cu::placed_at(s, at, how.behind));
             let mut out = outline_marks(&ready.rail, &at, PREVIEW_COLOR);
             let space = p3::layout_space_of(doc, item);
-            let to = how.bundle.or_else(|| cu::active(doc, space?));
+            let to = how
+                .bundle
+                .or_else(|| cu::active(doc, space?))
+                .filter(|_| !how.new_bundle);
+            // GED-050: the bundle it joins, in the colour of the user's settings.
+            let color = self.colour_setting(vs::ACTIVE_BUNDLE_COLOR_SETTING);
+            for o in to.iter().flat_map(|b| cu::rails_of(doc, *b)) {
+                if let Some(rail) = cu::rail(o) {
+                    out.extend(outline_marks(&rail, &p3::world(doc, o), color));
+                }
+            }
             let name = to
-                .filter(|_| !how.new_bundle)
                 .and_then(|b| doc.get(b))
                 .map_or(self.i18n.tr("New copper bundle").to_string(), |b| {
                     b.text(cu::BUNDLE_NAME_KEY).to_string()

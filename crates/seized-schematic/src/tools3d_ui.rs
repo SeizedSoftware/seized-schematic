@@ -1056,6 +1056,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.only_doors",
             "view3d.only_copper",
             "view3d.show_all",
+            "view3d.simplified",
         ],
     ),
 ];
@@ -2082,11 +2083,7 @@ impl AppState {
         }
         let Some(p) = p else { return out };
         if let Some(s) = p.surface.and_then(|(id, _)| doc.get(id)) {
-            let [r, g, b] = seized_core::config_prefs::parse_colour(
-                &self.settings.text(vs::ACTIVE_SURFACE_COLOR_SETTING),
-            )
-            .unwrap_or_default();
-            let color = egui::Color32::from_rgb(r, g, b);
+            let color = self.colour_setting(vs::ACTIVE_SURFACE_COLOR_SETTING);
             out.extend(surface_marks(doc, s, color));
         }
         if let Some((a, b)) = p.edge {

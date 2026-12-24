@@ -100,6 +100,8 @@ The preview shows where a click places. If a part can be mounted in several ways
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
 
+{cmd:view3d.simplified} makes a full cabinet easier to read and faster to turn: a terminal strip becomes one block with its device tag, and 3D macros, rails and wire ducts become plain cuboids. It applies to the layout spaces chosen in the navigator, or else to the open one, also to what you place there later. Nothing moves, and you can still click every part. Use the command again to see all details. **Simplify terminal strips** and **Simplify 3D macros, rails and wire ducts** in the 3D settings say what is reduced.
+
 <a id="views-3d"></a>
 ### Save a view of a cabinet
 
@@ -303,7 +305,7 @@ Auxiliary lines of the layout space appear dashed. A view of single items shows 
 2. Choose {cmd:insert.copper_busbar}. Give the part, the form and the bending radius. **Flat bending** bends over the wide side, **Edgewise bending** over the narrow side. If the part's 3D macro has a bent busbar in it, the macro gives the form and the radius.
 3. Click where the busbar goes. N puts it into a new copper bundle; on a busbar it joins the bundle of that one. **Turned by 180° behind the surface** in the line above the view puts it on the back.
 
-A click selects the whole copper bundle, with Shift one busbar. The layout space navigator lists the bundles under **Copper bundles**.
+A click selects the whole copper bundle, with Shift one busbar. The layout space navigator lists the bundles under **Copper bundles**. While you place a busbar, the bundle it joins has a coloured outline; **Active copper bundle colour** in the 3D settings changes the colour.
 
 To shape a busbar, choose one of these and click a grip. You can type a value instead of the last click.
 

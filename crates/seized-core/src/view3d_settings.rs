@@ -21,6 +21,12 @@ pub const GRID_SIZES_SETTING: &str = "user.view3d.grid_sizes";
 /// The colours of colliding items and of the surface placed on (GED-050).
 pub const COLLISION_COLOR_SETTING: &str = "user.view3d.collision_color";
 pub const ACTIVE_SURFACE_COLOR_SETTING: &str = "user.view3d.active_surface_color";
+/// The colour of the copper bundle a busbar joins (GED-050).
+pub const ACTIVE_BUNDLE_COLOR_SETTING: &str = "user.view3d.active_bundle_color";
+/// What a simplified layout space reduces (GED-050): terminal strips to a block; 3D macros,
+/// rails and wire ducts to cuboids.
+pub const SIMPLIFIED_STRIPS_SETTING: &str = "user.view3d.simplified_terminal_strips";
+pub const SIMPLIFIED_MACROS_SETTING: &str = "user.view3d.simplified_macros";
 /// What item names show (P3D-003, Configure representation): keys of
 /// [`crate::devices3d::REPRESENTATION`], comma-separated.
 pub const REPRESENTATION_SETTING: &str = "user.view3d.representation";

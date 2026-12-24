@@ -114,8 +114,8 @@ jobs:
           persist-credentials: false
       # The version and components come from rust-toolchain.toml.
       - run: rustup toolchain install
-      # The compiled libraries. Every branch reads main's cache, which cache.yml and the nightly run
-      # keep. Saving one for each branch and system as well goes past the 10 GB a repository has,
+      # The compiled libraries. Every branch reads main's cache, which cache.yml keeps.
+      # Saving one for each branch and system as well goes past the 10 GB a repository has,
       # and main's is thrown out.
       - uses: Swatinem/rust-cache@v2
         with:

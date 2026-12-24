@@ -253,19 +253,13 @@ impl AppState {
         };
         let paths_shown = self.view3d.show_paths;
         // P3D-011: the simplified representation's blocks stand for their members.
-        let blocks = seized_core::simplified3d::blocks(
+        let mut blocks = seized_core::simplified3d::shown(
             &s.doc,
             space,
-            self.settings
-                .bool(seized_core::simplified3d::STRIPS_SETTING),
-            self.settings
-                .bool(seized_core::simplified3d::MACROS_SETTING),
+            self.settings.bool(vs::SIMPLIFIED_STRIPS_SETTING),
+            self.settings.bool(vs::SIMPLIFIED_MACROS_SETTING),
             &self.completion(),
         );
-        let simplified: std::collections::HashSet<seized_core::object::ObjectId> = blocks
-            .iter()
-            .flat_map(|b| b.members.iter().copied())
-            .collect();
         // P3D-012: with one mounting surface activated its item and what stands on it.
         let only: Option<std::collections::HashSet<ObjectId>> = self
             .view3d
@@ -286,7 +280,6 @@ impl AppState {
         let in_net = |id: ObjectId| net.as_ref().is_some_and(|n| n.contains_key(&id));
         let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
             .into_iter()
-            .filter(|o| !simplified.contains(&o.id))
             // DEV-058: fully transparent items are not drawn.
             .filter(|o| {
                 !o.text(p3::MODEL_KEY).is_empty()
@@ -323,6 +316,11 @@ impl AppState {
             // By its id too: a picked item is never one the scene showed before.
             .map(|(id, h, t, sel)| crate::viewport3d::item_key(&format!("{id} {h}"), t, *sel))
             .collect();
+        // A net is connected terminal by terminal: no block hides them then.
+        blocks.retain(|b| {
+            let mut shown = items.iter().filter(|(id, ..)| b.members.contains(id));
+            net.is_none() && shown.next().is_some()
+        });
         let collision = self.settings.text(vs::COLLISION_COLOR_SETTING).to_string();
         key.push((collision.clone(), [0; 7], Highlight::None));
         // DEV-058: items can be made partly transparent, but not while a net is connected.
@@ -470,6 +468,7 @@ impl AppState {
         self.view3d.points = points;
         self.view3d.labels = blocks
             .iter()
+            .filter(|b| !b.label.is_empty())
             .map(|b| (b.front(), b.label.clone()))
             .collect();
         if self.view3d.shows(&key) {
@@ -488,20 +487,29 @@ impl AppState {
                 1.0
             }
         };
+        let simplified: std::collections::HashSet<ObjectId> = blocks
+            .iter()
+            .flat_map(|b| b.members.iter().copied())
+            .collect();
+        let color_of = |highlight: Highlight| match highlight {
+            Highlight::Colliding => collision,
+            Highlight::Selected => SELECTED_COLOR,
+            Highlight::None => ITEM_COLOR,
+            Highlight::Path => PATH_ITEM_COLOR,
+            Highlight::Open => OPEN_COLOR,
+            Highlight::HalfJoined => HALF_JOINED_COLOR,
+            Highlight::Joined => JOINED_COLOR,
+        };
         let mut bodies = Vec::new();
         for (id, hash, t, highlight) in &items {
+            // What a block stands for is still picked, and still carries what stands on it.
             if let Ok(model) = self.model3d(hash) {
                 bodies.push(Body::new(*id, model, *t));
             }
-            let mut color = match highlight {
-                Highlight::Colliding => collision,
-                Highlight::Selected => SELECTED_COLOR,
-                Highlight::None => ITEM_COLOR,
-                Highlight::Path => PATH_ITEM_COLOR,
-                Highlight::Open => OPEN_COLOR,
-                Highlight::HalfJoined => HALF_JOINED_COLOR,
-                Highlight::Joined => JOINED_COLOR,
-            };
+            if simplified.contains(id) {
+                continue;
+            }
+            let mut color = color_of(*highlight);
             color[3] *= alpha(id) * opacity.get(id).copied().unwrap_or(1.0);
             match self.drawn3d(hash) {
                 Ok(model) => models.push(Placed {
@@ -526,11 +534,21 @@ impl AppState {
             });
         }
         for b in &blocks {
+            // Coloured as one of its members is, see-through as the first one shown.
+            let members = || items.iter().filter(|(id, ..)| b.members.contains(id));
+            let highlight = members()
+                .map(|(.., h)| *h)
+                .find(|h| *h != Highlight::None)
+                .unwrap_or(Highlight::None);
+            let mut color = color_of(highlight);
+            if let Some((id, ..)) = members().next() {
+                color[3] *= alpha(id) * opacity.get(id).copied().unwrap_or(1.0);
+            }
             models.push(Placed {
                 model: Arc::new(Drawn::new(&Model::cuboid(b.min, b.max))),
                 at: b.at,
-                color: ITEM_COLOR,
-                own_colors: true,
+                color,
+                own_colors: highlight == Highlight::None,
             });
         }
         if let Some(e) = missing.first() {

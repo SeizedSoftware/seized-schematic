@@ -95,6 +95,8 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
 
+{cmd:view3d.simplified} macht einen vollen Schrank übersichtlicher und lässt ihn schneller drehen: Eine Klemmenleiste wird ein Block mit ihrem BMK, und 3D-Makros, Schienen und Kabelkanäle werden einfache Quader. Der Befehl gilt für die im Navigator gewählten Bauräume, sonst für den geöffneten, auch für alles, was Sie dort später platzieren. Nichts verschiebt sich, und jedes Teil lässt sich weiter anklicken. Rufen Sie den Befehl erneut auf, um alle Einzelheiten zu sehen. **Klemmenleisten vereinfachen** und **3D-Makros, Schienen und Kabelkanäle vereinfachen** in den 3D-Einstellungen legen fest, was vereinfacht wird.
+
 <a id="views-3d"></a>
 ### Eine Ansicht eines Schranks speichern
 
@@ -288,7 +290,7 @@ Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte 
 2. Wählen Sie {cmd:insert.copper_busbar}. Geben Sie Artikel, Form und Biegeradius an. **Flachkant biegen** geht über die breite Seite, **Hochkant biegen** über die schmale. Enthält das 3D-Makro des Artikels eine gebogene Schiene, kommen Form und Radius aus dem Makro.
 3. Klicken Sie auf die Stelle der Schiene. N legt sie in ein neues Kupferbündel; auf einer Schiene kommt sie in deren Bündel. **Um 180° gedreht hinter der Fläche** in der Zeile über der Ansicht setzt sie auf die Rückseite.
 
-Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**.
+Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**. Während Sie eine Schiene setzen, hat das Bündel, in das sie kommt, einen farbigen Umriss; **Farbe des aktiven Kupferbündels** in den 3D-Einstellungen ändert die Farbe.
 
 Um eine Schiene zu formen, wählen Sie einen dieser Befehle und klicken auf einen Griff. Statt des letzten Klicks können Sie einen Wert eingeben.
 
