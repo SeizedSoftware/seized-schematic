@@ -1,6 +1,7 @@
 //! Part models (ADR-0120): tessellated meshes with their face tags and feature edges, the
 //! file format they are stored in, and the rigid transforms placements carry (ADR-0119).
 
+use crate::Point;
 use crate::view3d::{Mesh, Vec3, v3};
 
 /// A rotation as a unit quaternion.
@@ -267,6 +268,115 @@ const MAGIC: &[u8; 8] = b"SZMODEL1";
 const MAGIC_COLORS: &[u8; 8] = b"SZMODEL2";
 
 impl Model {
+    /// The area inside `contours` drawn from x = 0 to `length` (P3D-016 user-defined
+    /// profiles): a contour's x runs along Y, its y along Z. Contours inside another are
+    /// holes in it, contours inside those solid again. Corners sharper than an arc's facets
+    /// give edges along the length.
+    pub fn extrusion(contours: &[Vec<Point>], length: f64) -> Model {
+        /// Facets of an arc turn less than this at their joins.
+        const SHARP: f64 = 15.0;
+        let mut m = Model::default();
+        let inside = |p: Point, c: &[Point]| {
+            let mut inside = false;
+            for i in 0..c.len() {
+                let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
+                {
+                    inside = !inside;
+                }
+            }
+            inside
+        };
+        let depth: Vec<usize> = contours
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let around = |(j, o): (usize, &Vec<Point>)| j != i && inside(c[0], o);
+                contours.iter().enumerate().filter(|o| around(*o)).count()
+            })
+            .collect();
+        for (i, outer) in contours.iter().enumerate() {
+            if depth[i] % 2 == 1 {
+                continue;
+            }
+            let holes: Vec<Vec<Point>> = contours
+                .iter()
+                .enumerate()
+                .filter(|(j, h)| depth[*j] == depth[i] + 1 && inside(h[0], outer))
+                .map(|(_, h)| h.clone())
+                .collect();
+            let walk = crate::fill::with_holes(outer, &holes);
+            let flat = crate::fill::triangulate(&walk);
+            for x in [0.0, length] {
+                let base = m.positions.len() as u32;
+                let first = m.triangles.len() as u32;
+                m.positions.extend(walk.iter().map(|p| v3(x, p.x, p.y)));
+                for [a, b, c] in &flat {
+                    let t = [a, b, c].map(|k| base + *k as u32);
+                    m.triangles
+                        .push(if x == 0.0 { [t[0], t[2], t[1]] } else { t });
+                }
+                m.faces.push(FaceGroup {
+                    first,
+                    count: flat.len() as u32,
+                    kind: FaceKind::Plane {
+                        origin: v3(x, walk[0].x, walk[0].y),
+                        normal: v3(if x == 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0),
+                    },
+                    color: None,
+                });
+            }
+            for (contour, hole) in
+                std::iter::once((outer, false)).chain(holes.iter().map(|h| (h, true)))
+            {
+                m.walls(contour, hole, length, SHARP);
+            }
+        }
+        m
+    }
+
+    /// The sides of contour `c` drawn to `length`, facing out of it, or into it when `hole`.
+    fn walls(&mut self, c: &[Point], hole: bool, length: f64, sharp: f64) {
+        let n = c.len();
+        let area: f64 = (0..n).map(|i| c[i].cross(c[(i + 1) % n])).sum();
+        let mut c = c.to_vec();
+        if (area > 0.0) == hole {
+            c.reverse();
+        }
+        for i in 0..n {
+            let (a, b, next) = (c[i], c[(i + 1) % n], c[(i + 2) % n]);
+            let d = b - a;
+            let base = self.positions.len() as u32;
+            let first = self.triangles.len() as u32;
+            let quad = [
+                v3(0.0, a.x, a.y),
+                v3(0.0, b.x, b.y),
+                v3(length, b.x, b.y),
+                v3(length, a.x, a.y),
+            ];
+            self.positions.extend(quad);
+            self.triangles.push([base, base + 1, base + 2]);
+            self.triangles.push([base, base + 2, base + 3]);
+            self.faces.push(FaceGroup {
+                first,
+                count: 2,
+                kind: FaceKind::Plane {
+                    origin: quad[0],
+                    normal: v3(0.0, d.y, -d.x).normalized(),
+                },
+                color: None,
+            });
+            let turn = ((next - b).angle() - d.angle() + 180.0).rem_euclid(360.0) - 180.0;
+            if turn.abs() > sharp {
+                self.edges.push(vec![quad[1], quad[2]]);
+            }
+        }
+        for x in [0.0, length] {
+            let ring = c.iter().chain(c.first()).map(|p| v3(x, p.x, p.y));
+            self.edges.push(ring.collect());
+        }
+    }
+
     /// The box `lo..hi`, each face two triangles tagged as its plane (cuboid-based
     /// placements, ADR-0120), with its twelve edges.
     pub fn cuboid(lo: Vec3, hi: Vec3) -> Model {
@@ -643,6 +753,31 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-9
+    }
+
+    #[test]
+    fn a_profile_is_drawn_to_length_around_its_hole() {
+        // MD-054: the volume by the divergence theorem is right only when every triangle
+        // faces out.
+        use crate::pt;
+        let rect = |x: f64, y: f64, w: f64, h: f64| {
+            vec![pt(x, y), pt(x, y + h), pt(x + w, y + h), pt(x + w, y)]
+        };
+        let m = Model::extrusion(
+            &[rect(0.0, 0.0, 30.0, 10.0), rect(5.0, 2.0, 10.0, 4.0)],
+            100.0,
+        );
+        let volume: f64 = m
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| m.positions[i as usize]);
+                a.dot(b.cross(c)) / 6.0
+            })
+            .sum();
+        assert!((volume - 26_000.0).abs() < 1e-6, "{volume}");
+        assert_eq!(m.faces.len(), 2 + 8);
+        assert_eq!(m.edges.len(), 8 + 4);
     }
 
     fn tetra() -> Model {
