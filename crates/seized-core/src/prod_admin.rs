@@ -46,6 +46,9 @@ pub struct ProductionSettings {
     pub mail: MailServer,
     #[serde(default)]
     pub help_url: String,
+    /// The page of a part in a parts portal (BLD-035), with `{part}` for its number.
+    #[serde(default)]
+    pub parts_url: String,
     /// The tags feature (BLD-034): on or off, and the tags, at most five.
     #[serde(default)]
     pub tags_enabled: bool,
@@ -126,9 +129,16 @@ impl ProductionSettings {
         }
         self.workplaces.check()?;
         self.schemes.check(&self.workflow, &self.workplaces)?;
-        let url = self.help_url.trim();
-        if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+        let web = |url: &str| {
+            let url = url.trim();
+            url.is_empty() || url.starts_with("https://") || url.starts_with("http://")
+        };
+        if !web(&self.help_url) {
             return Err("The help URL is a web address".into());
+        }
+        let parts = self.parts_url.trim();
+        if !web(parts) || (!parts.is_empty() && !parts.contains("{part}")) {
+            return Err("The parts portal is a web address with {part} in it".into());
         }
         Ok(())
     }

@@ -578,6 +578,8 @@ pub struct AppState {
     pub production_client: Option<crate::prod_client_ui::ProductionClient>,
     /// The production client's 3D view (T12.18, BLD-042).
     pub production3d: crate::prod_view3d::ProductionView3d,
+    /// The schematic page of the order looked at (BLD-036, BLD-037).
+    pub production_schematic: Option<crate::prod_client_ui::schematic::SchematicPage>,
     /// The user ignored the syntax errors: the asking dialog applies again without the
     /// check (and closes when this is true).
     pub syntax_ignored: Option<bool>,
@@ -668,6 +670,8 @@ pub struct AppState {
     pub power_dialog: Option<crate::thermal_ui::PowerDialog>,
     /// The production-planning export dialog (NEWS-019).
     pub production_dialog: Option<crate::thermal_ui::ProductionDialog>,
+    /// The production package dialog (MFG-020).
+    pub package_dialog: Option<crate::production_package_ui::PackageDialog>,
     /// The Export PLC data dialog (PLC-041).
     pub plc_export_dialog: Option<crate::plc_exchange_ui::PlcExportDialog>,
     /// The Import PLC data dialog (PLC-043).
@@ -1355,6 +1359,7 @@ impl AppState {
             production: None,
             production_client: None,
             production3d: Default::default(),
+            production_schematic: None,
             syntax_ignored: None,
             lang: Lang::new("en"),
             lang_override: None,
@@ -1436,6 +1441,7 @@ impl AppState {
             power_dialog: None,
             layout_space_selection: Vec::new(),
             production_dialog: None,
+            package_dialog: None,
             plc_export_dialog: None,
             plc_import_dialog: None,
             cloud_dialog: None,

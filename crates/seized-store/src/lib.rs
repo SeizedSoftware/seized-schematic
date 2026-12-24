@@ -16,6 +16,7 @@ pub mod dictionary_server;
 pub mod dictionary_store;
 pub mod documents;
 pub mod favorites_xml;
+pub mod file_lock;
 pub mod forms_store;
 pub mod harness_bookmarks;
 pub mod harness_files;
@@ -490,6 +491,15 @@ impl ProjectDb {
             [],
             |r| r.get(0),
         )?)
+    }
+
+    /// Removes embedded file `path`, if there is one.
+    pub fn remove_basic_file(&mut self, path: &str) -> Result<()> {
+        if self.has_basic_files()? {
+            self.conn
+                .execute("DELETE FROM basic_files WHERE path = ?1", params![path])?;
+        }
+        Ok(())
     }
 
     /// Adds a file to a basic project (see [`ProjectDb::basic_files`]).

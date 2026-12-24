@@ -266,6 +266,10 @@ pub enum Button {
     Edit,
     PrintLabels,
     SendToMachine,
+    /// The item's part in the parts portal.
+    PartsPortal,
+    /// The schematic page the item is drawn on.
+    ShowPage,
 }
 
 /// The actions step `step` offers to button schemes (BLD-035 to BLD-037, BLD-047), in the
@@ -279,6 +283,9 @@ pub fn buttons(step: WorkStep) -> &'static [Button] {
             Button::Tags,
             Button::Properties,
             Button::Edit,
+            Button::PrintLabels,
+            Button::PartsPortal,
+            Button::ShowPage,
         ],
         WorkStep::Connections => &[
             Button::Install,
@@ -289,6 +296,8 @@ pub fn buttons(step: WorkStep) -> &'static [Button] {
             Button::Edit,
             Button::PrintLabels,
             Button::SendToMachine,
+            Button::PartsPortal,
+            Button::ShowPage,
         ],
         WorkStep::Modifications => &[],
     }
@@ -530,13 +539,14 @@ impl Schemes {
     }
 
     /// The actions shown for the selected item of `step` and those behind "more actions"
-    /// (BLD-047), under the scheme the user chose. Without a scheme every action shows that
-    /// needs no device and no advanced setting.
+    /// (BLD-047), under the scheme the user chose. Without a scheme every action shows that the
+    /// advanced settings and the devices `has` answers for allow.
     pub fn button_scheme(
         &self,
         step: WorkStep,
         chosen: Option<&str>,
         workflow: &Workflow,
+        has: impl Fn(crate::prod_devices::Interface) -> bool,
     ) -> (Vec<Button>, Vec<Button>) {
         let mine = self.buttons.iter().filter(|s| s.step == step);
         pick(mine, chosen, |s| &s.name)
@@ -546,7 +556,10 @@ impl Schemes {
                     .iter()
                     .copied()
                     .filter(|b| match b {
-                        Button::PrintLabels | Button::SendToMachine => false,
+                        Button::PrintLabels => has(crate::prod_devices::Interface::Printer),
+                        Button::SendToMachine => {
+                            has(crate::prod_devices::Interface::WireFabrication)
+                        }
                         Button::Edit => workflow.edit_properties,
                         _ => true,
                     })
@@ -615,6 +628,19 @@ pub struct WorkflowView {
     /// Whether people sign in at a workplace (BLD-048).
     #[serde(default)]
     pub workplaces: bool,
+    /// The page of a part in the parts portal, `{part}` standing for its number; empty
+    /// without a portal.
+    #[serde(default)]
+    pub parts_url: String,
+}
+
+impl WorkflowView {
+    /// The page of part `number` in the parts portal (BLD-035).
+    pub fn part_page(&self, number: &str) -> Option<String> {
+        let (url, number) = (self.parts_url.trim(), number.trim());
+        (!url.is_empty() && !number.is_empty())
+            .then(|| url.replace("{part}", &crate::prod_order::link_escape(number)))
+    }
 }
 
 /// A filter of the work list (BLD-046).
@@ -893,6 +919,7 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
+            groups: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
@@ -1091,7 +1118,7 @@ mod tests {
         const C: WorkStep = WorkStep::Components;
         let mut s = Schemes::default();
         assert_eq!(s.property_list(C, None).len(), 4);
-        let (shown, more) = s.button_scheme(C, None, &Workflow::default());
+        let (shown, more) = s.button_scheme(C, None, &Workflow::default(), |_| false);
         assert!(shown.contains(&Button::Install) && !shown.contains(&Button::Edit));
         assert!(more.is_empty());
         s.properties = vec![PropertyList {
@@ -1109,7 +1136,7 @@ mod tests {
         }];
         assert_eq!(s.property_list(C, Some("Weights"))[1], "Weight");
         assert_eq!(s.property_list_names(C), ["Default", "Weights"]);
-        let (shown, more) = s.button_scheme(C, Some("Gone"), &Workflow::default());
+        let (shown, more) = s.button_scheme(C, Some("Gone"), &Workflow::default(), |_| false);
         assert_eq!((shown.len(), more.len()), (1, 2));
         let foreign = Schemes {
             buttons: vec![ButtonScheme {

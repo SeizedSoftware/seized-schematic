@@ -26,9 +26,12 @@ Ein Fertigungsauftrag ist eine Kopie der Daten, die die Werkstatt braucht: Schie
 ### Einen Schaltplan erzeugen
 
 1. Wählen Sie {cmd:tools.project_generator} und dann **Generierung**.
-2. Wählen Sie die Bibliothek und ihre Version, das Projekt und den Konfigurator.
-3. Beantworten Sie die Fragen. **Nur Pflichtfelder** blendet die aus, die keine Antwort brauchen.
-4. Klicken Sie auf **Erzeugen**. Die Seiten entstehen in einem Schritt, einmal Rückgängig entfernt sie also.
+2. Wählen Sie die Version einer Bibliothek.
+3. Wählen Sie das Projekt: das geöffnete, ein anderes oder mit **Erstellen und weiter** ein neues aus einer Vorlage.
+4. Wählen Sie den Konfigurator und beantworten Sie die Fragen. **Nur Pflichtfelder** blendet die aus, die keine Antwort brauchen. Mit **Instanzen** kommt ein Element mehrmals, jedes Mal mit eigenen Antworten.
+5. Klicken Sie auf **Erzeugen**. Die Seiten entstehen in einem Schritt, einmal Rückgängig entfernt sie also.
+
+**Antworten exportieren…** speichert die Antworten als Tabelle oder XML-Datei. **Antworten importieren…** liest eine solche Datei, zum Beispiel nachdem Sie sie anderswo ausgefüllt haben.
 
 <a id="author"></a>
 ### Eine Generatorbibliothek pflegen
@@ -40,7 +43,27 @@ Für **Erstellung** brauchen Sie die Rolle eines Konstrukteurs.
 3. **Veröffentlichen** hält den Stand der Bibliothek als neue Version für ihre Anwender fest.
 4. **Teilen** legt die Bibliothek mit ihren Versionen in einen Ordner auf dem [Server](collaboration.md). **Freigegebene importieren** übernimmt eine von dort.
 
-Das Fenster zeigt die Makros, Variablen und Elemente eines Typicals. Bearbeiten kann es sie noch nicht. Ein Skript oder die Befehlszeile fügt Makros hinzu, mit dem Befehl `generator.add_macro`; ein Typical mit seinen Regeln kommt mit einer Bibliotheksdatei, mit `generator.import_library`.
+Jede Änderung wird sofort gespeichert. Die Version, die Anwender sehen, bleibt, wie sie war, bis Sie erneut veröffentlichen.
+
+<a id="author-typical"></a>
+### Ein Typical schreiben
+
+1. Erstellen Sie ein Typical unter **Makro-Typicals**. Geben Sie ihm mit **Neue Variable** eine Variable für alles, was ein Anwender entscheiden muss.
+2. Wählen Sie eine Variable, um ihren Typ, ihre **Auswahlwerte**, ihren **Standardwert** und die Bedingung zu ändern, unter der sie abgefragt wird, **Sichtbar, wenn**.
+3. Klicken Sie auf **Makro hinzufügen…** und wählen Sie ein Makro aus dem Makroverzeichnis. Wählen Sie es in der Liste, um seine Regeln zu sehen.
+4. Legen Sie **Status** und **Position** des Makros fest und was seine eigenen Variablen bekommen: einen festen Wert, eine Variable des Typicals oder eine Formel. **Variable erzeugen** macht aus einer Variable des Makros eine des Typicals.
+5. Erstellen Sie einen Konfigurator. **Elemente hinzufügen…** nimmt Typicals in ihn auf.
+
+* Eine Typical-Gruppe enthält andere Typicals, sodass mehrere zusammen kommen. Mit **Variablen in die Gruppe importieren** fragt der Fragebogen ihre Variablen für die Gruppe ab.
+* Ein Bauraum-Typical enthält ein 3D-Makro eines Schranks. Geben Sie jeder Tragschiene die Funktionsdefinitionen der Betriebsmittel, die darauf sitzen.
+* Ein Skript-Typical führt ein Skript aus, nachdem die Seiten generiert sind.
+* **Verwendung der Variablen** und **Verwendung des Makros** zeigen, wo etwas gebraucht wird, bevor Sie es ändern. Bekommt eine Variable einen neuen Namen, gilt er in jeder Formel, die sie liest.
+* Ein Klick mit Strg wählt mehrere Zeilen. **Verschieben** setzt sie an eine andere Position.
+
+<a id="formula-editor"></a>
+### Eine Formel schreiben
+
+Ein Text, der mit `=` beginnt, ist eine Formel, zum Beispiel `='Feeder ' + Motor`. Der **Formeleditor** zeigt lange Formeln auf mehreren Zeilen. Strg+Leertaste listet die Variablen, die Sie verwenden können. Ein Fehler steht schon beim Tippen unter dem Feld.
 
 <a id="create-order"></a>
 ### Fertigungsaufträge anlegen und verwalten
@@ -56,6 +79,11 @@ Stellen Sie den [Schaltschrankaufbau](panel.md) fertig, verlegen Sie die Drähte
 * **Anweisungen…** fügt hinzu, was die Werkstatt lesen muss, für den ganzen Auftrag, einen Arbeitsschritt oder einen Eintrag. Sie können aus einer Datei kommen.
 * **Link kopieren** gibt eine Adresse, die den Auftrag bei seinem Arbeitsschritt öffnet.
 
+<a id="production-package"></a>
+### Ein Paket für eine andere Anwendung exportieren
+
+{cmd:file.export_production_package} schreibt ein Archiv mit den Bauräumen, ihren 3D-Grafiken, den Seiten und den verlegten Drähten. Eine Anwendung zur Montageführung liest es. Ohne **Gesamtes Projekt** enthält das Archiv, was in den Navigatoren gewählt ist.
+
 <a id="work-order"></a>
 ### Einen Auftrag abarbeiten
 
@@ -66,8 +94,19 @@ Stellen Sie den [Schaltschrankaufbau](panel.md) fertig, verlegen Sie die Drähte
 
 * Die Suche findet einen Eintrag über sein [Kennzeichen](glossary.md#device-tag) oder durch Scannen seines Barcodes.
 * Mit **Mehrere markieren** markiert ein Klick Einträge, und eine Aktion gilt dann für alle.
+* Die 3D-Ansicht zeigt die Formen der Artikel, die Drähte und die Bohrungen. Wählen Sie einen Draht, um seinen Weg zu sehen; **Gehe zu Quelle** und **Gehe zu Ziel** zeigen seine Enden.
+* **Schaltplanseite anzeigen** zeigt ein Bild der Seite, auf der der Eintrag gezeichnet ist. Mit Strg und dem Mausrad vergrößern Sie, durch Ziehen verschieben Sie; **Ganze Seite** passt sie wieder ein. Nur Aufträge aus dem geöffneten Projekt haben diese Bilder.
+* **Gruppieren** verbindet nebeneinanderliegende Klemmen mit demselben Artikel. Sie werden dann zusammen bearbeitet.
+* **Artikelportal** öffnet die Webseite eines Artikels, sobald der Administrator die Adresse angegeben hat.
 * Die 3D-Ansicht kann das Fenster füllen oder ein eigenes Fenster sein, zum Beispiel auf einem zweiten Bildschirm.
 * **Fertigung verlassen** kehrt zum normalen Fenster zurück.
+
+<a id="print-labels"></a>
+### Etiketten drucken und Drähte an eine Maschine senden
+
+**Etiketten drucken** druckt ein Etikett für jeden markierten Eintrag oder für alle Einträge des Arbeitsschritts. Unter **Meine Einstellungen** wählen Sie, was ein Drahtetikett zeigt, und die Größe der Etiketten für einen normalen Drucker.
+
+Ein Arbeitsplatz kann einen Etikettendrucker oder eine Maschine haben, die Drähte zuschneidet. Beides richtet der Administrator beim Arbeitsplatz ein. **Markierte Drähte senden** gibt die Drähte an die Maschine. **Datei der Maschine einlesen…** liest, in welchem Halter jeder fertige Draht liegt.
 
 <a id="order-items"></a>
 ### Eigenschaften eines Eintrags nachsehen und ändern
@@ -81,6 +120,7 @@ Stellen Sie den [Schaltschrankaufbau](panel.md) fertig, verlegen Sie die Drähte
 
 **Anmerkungen** zeigt die Kommentare und die Anweisungen des Auftrags.
 
+* Kommentare lassen sich mit ihren Dateien per E-Mail senden. Den Mailserver richtet der Administrator ein.
 * Ein Kommentar kann Dateien tragen. **3D-Ansicht anhängen** fügt ein Bild dessen hinzu, was die 3D-Ansicht zeigt.
 * Manche Anweisungen müssen bestätigt werden. Die Bestätigung wird mit Name und Zeit gespeichert.
 
@@ -106,6 +146,8 @@ Die Einstellungen in der **Administration** gelten für jeden Arbeitsplatz:
 * **Arbeitsablauf**: die Reihenfolge der Arbeit, die Meldungen, die Prüfung und nach wie vielen Minuten ohne Eingabe eine Person abgemeldet wird.
 * **Elemente bearbeiten**: welche Eigenschaften sich in jedem Arbeitsschritt ändern lassen, ihre zulässigen Werte und welche gesperrt sind.
 * **Spaltenschemata**, **Eigenschaftslisten** und **Schaltflächenschemata**: woraus gewählt werden kann. Ziehen Sie eine Spalte, um sie zu verschieben.
+* **Artikelportal**: die Webadresse eines Artikels, mit `{part}` an der Stelle der Artikelnummer.
+* **Mailserver**: der Server, der Kommentare sendet. Das Passwort geht nur über eine verschlüsselte Verbindung. Geben Sie es neu ein, wenn Sie die Adresse oder den Port ändern.
 * **Tags**: die Zeichen, die sich an Einträge setzen lassen, jedes mit einer Farbe oder einer Grafik.
 
 Einige davon ändern sich nur, während niemand an einem Auftrag arbeitet.

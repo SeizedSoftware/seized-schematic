@@ -2,22 +2,22 @@
 //! management, the monitoring and the settings, behind the access code.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use seized_core::cloud::ItemKind;
 use seized_core::prod_check::Monitoring;
+use seized_core::prod_devices::Device;
 use seized_core::prod_notes::INSTRUCTION_HEADER;
 use seized_core::prod_order::{
     Bulk, BulkRequest, DeepLink, NewOrder, NewSeries, Order, OrderSettings, OrderSource,
     OrderStatus, OrderSummary, UpdateRequest, UpdateSummary, template,
 };
 
-use super::{notes, settings_form, step_label};
+use super::{Done, notes, settings_form, step_label};
 use crate::i18n::I18n;
 use crate::picker::FileKind;
 use crate::state::AppState;
-
-type Done = Result<(), String>;
 
 /// The time range the monitoring opens with.
 pub const DEFAULT_DAYS: u32 = 7;
@@ -28,6 +28,17 @@ pub struct Manage {
     /// The orders chosen, by id.
     pub chosen: std::collections::BTreeSet<String>,
     pub dialog: Option<Box<Dialog>>,
+    /// The orders being created in the background (BLD-029): how many, and how it went.
+    pub creating: Option<Creating>,
+    /// The wire-fabrication machines of all workplaces (BLD-048).
+    pub machines: Vec<Device>,
+}
+
+/// Orders on their way to the server.
+#[derive(Debug, Clone)]
+pub struct Creating {
+    count: usize,
+    outcome: Arc<OnceLock<Done>>,
 }
 
 /// Where an order's data comes from (BLD-029, BLD-030).
@@ -150,18 +161,24 @@ impl AppState {
     }
 
     /// The order data `s` names. A backup on this computer is read here: only the order's data
-    /// goes to the server, whatever the size of the project.
-    pub fn production_source(&self, s: &Source) -> Result<OrderSource, String> {
+    /// and the 3D models it draws go to the server `client`, whatever the size of the project.
+    pub fn production_source(
+        &mut self,
+        client: &seized_cloud::Client,
+        s: &Source,
+    ) -> Result<OrderSource, String> {
         Ok(match s {
-            Source::Open => OrderSource::Data {
-                data: self.production_order_data()?,
-            },
+            Source::Open => self.production_order_source(client)?,
             Source::Backup(path) => {
                 let path = path.as_ref().ok_or("Choose the project backup")?;
                 let scratch =
                     std::env::temp_dir().join(format!("seized-order-{}", uuid::Uuid::new_v4()));
                 std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
-                let data = seized_store::orders::of_backup(path, &scratch);
+                let data =
+                    seized_store::orders::of_backup(path, &scratch).and_then(|(data, models)| {
+                        crate::prod_scene::send_models(client, &data, &models)?;
+                        Ok(data)
+                    });
                 // A folder left behind harms nothing; the system clears its temporary folder.
                 let _ = std::fs::remove_dir_all(&scratch);
                 OrderSource::Data { data: data? }
@@ -210,15 +227,36 @@ impl AppState {
                 if name.trim().is_empty() {
                     return Err("Name the order".into());
                 }
-                let source = self.production_source(source)?;
+                let source = self.production_source(&client, source)?;
                 if *series {
-                    client.create_order_series(&NewSeries {
+                    if self
+                        .production_client
+                        .as_ref()
+                        .is_some_and(|p| p.manage.creating.is_some())
+                    {
+                        return Err("A series is still being created".into());
+                    }
+                    let series = NewSeries {
                         base: name.trim().to_string(),
                         count: *count,
                         source,
                         names: names.lines().map(|l| l.trim().to_string()).collect(),
                         workplaces: workplaces.clone(),
-                    })?;
+                    };
+                    let creating = Creating {
+                        count: *count,
+                        outcome: Arc::default(),
+                    };
+                    let outcome = creating.outcome.clone();
+                    std::thread::spawn(move || {
+                        let done = client.create_order_series(&series).map(|_| ());
+                        // Set once, here alone.
+                        let _ = outcome.set(done);
+                    });
+                    if let Some(p) = self.production_client.as_mut() {
+                        p.manage.creating = Some(creating);
+                    }
+                    return Ok(true);
                 } else {
                     client.create_order(&NewOrder {
                         name: name.trim().to_string(),
@@ -254,7 +292,7 @@ impl AppState {
             } => match review.take() {
                 // BLD-030: the changes are reviewed before they are made.
                 None => {
-                    let source = self.production_source(source)?;
+                    let source = self.production_source(&client, source)?;
                     let sum = client.update_order(
                         id,
                         &UpdateRequest {
@@ -286,6 +324,26 @@ impl AppState {
         Ok(true)
     }
 
+    /// Says how the series created in the background went, once it is done.
+    fn production_series_done(&mut self) -> Done {
+        let Some(p) = self.production_client.as_mut() else {
+            return Ok(());
+        };
+        let Some(outcome) = p
+            .manage
+            .creating
+            .as_ref()
+            .and_then(|c| c.outcome.get().cloned())
+        else {
+            return Ok(());
+        };
+        p.manage.creating = None;
+        outcome?;
+        self.production_refresh()?;
+        super::work::say(self, "The series was created");
+        Ok(())
+    }
+
     /// Switches the check or the modification mode of order `id` (BLD-030, BLD-041).
     pub fn production_switch_mode(&mut self, id: &str, s: &OrderSettings) -> Done {
         self.admin_code()?;
@@ -299,6 +357,16 @@ impl AppState {
         let gone = self.production_client_of()?.production_cleanup(&code)?;
         self.production_refresh()?;
         Ok(gone.len())
+    }
+
+    /// Sends the wires of orders `ids` to wire-fabrication machine `d` (BLD-028, BLD-048).
+    pub fn production_send_orders(&mut self, d: &Device, ids: &[String]) -> Done {
+        let client = self.production_client_of()?;
+        for id in ids {
+            super::devices::send_wires(d, &client.order(id)?, None)?;
+        }
+        super::work::say(self, "The wires were sent to the machine");
+        Ok(())
     }
 
     /// The link that opens order `o` (BLD-031).
@@ -319,6 +387,9 @@ impl AppState {
 /// Order management (BLD-028).
 pub(super) fn orders(state: &mut AppState, ui: &mut egui::Ui, result: &mut Done) {
     let i = state.i18n.clone();
+    if let Err(e) = state.production_series_done() {
+        *result = Err(e);
+    }
     let Some(p) = state.production_client.clone() else {
         return;
     };
@@ -331,6 +402,14 @@ pub(super) fn orders(state: &mut AppState, ui: &mut egui::Ui, result: &mut Done)
     // BLD-028: an order someone works on stays as it is.
     let free = any && chosen.iter().all(|o| o.in_use_by.is_none());
     let one = (chosen.len() == 1).then(|| chosen[0]);
+    if let Some(c) = &p.manage.creating {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(format!("{}: {}", i.tr("Orders being created"), c.count));
+        });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
     let mut open = None;
     ui.horizontal_wrapped(|ui| {
         if ui.button(i.tr("New order…")).clicked() {
@@ -389,6 +468,20 @@ pub(super) fn orders(state: &mut AppState, ui: &mut egui::Ui, result: &mut Done)
                 }
                 Err(e) => *result = Err(e),
             }
+        }
+        if !p.manage.machines.is_empty() {
+            ui.add_enabled_ui(any, |ui| {
+                ui.menu_button(i.tr("Send wires to a machine"), |ui| {
+                    for d in &p.manage.machines {
+                        if ui.button(&d.name).clicked() {
+                            *result = state.production_send_orders(
+                                d,
+                                &chosen.iter().map(|o| o.id.clone()).collect::<Vec<_>>(),
+                            );
+                        }
+                    }
+                });
+            });
         }
         if button(ui, one.is_some(), "Open in monitoring")
             && let Some(o) = one

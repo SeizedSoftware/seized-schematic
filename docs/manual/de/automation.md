@@ -72,7 +72,16 @@ Ein Skript oder ein anderes Programm kann Sie bitten, Artikel auszuwählen. Der 
 <a id="lists"></a>
 ### Betriebsmittel- und Verdrahtungslisten importieren
 
-**Gerätedaten importieren** in {cmd:data.mounting_layout_3d_navigator} legt Betriebsmittel aus einer Tabelle an oder ändert sie, zum Beispiel aus einer Liste einer anderen Abteilung. Ordnen Sie jede Spalte einer Eigenschaft zu. Die Vorschau zeigt, welche Zeilen neu, geändert oder gelöscht sind, bevor Sie auf **OK** klicken. **Verbindungsdaten importieren** tut dasselbe für Verbindungen.
+**Gerätedaten importieren** in {cmd:data.mounting_layout_3d_navigator} legt Betriebsmittel aus einer Tabelle an oder ändert sie, zum Beispiel aus einer Liste einer anderen Abteilung. **Verbindungsdaten importieren** tut dasselbe für Verbindungen.
+
+1. Wählen Sie die Art der Datenquelle: eine Excel-Arbeitsmappe, eine Textdatei oder, für Betriebsmittel, eine IFC-Datei eines Gebäudemodells. **Datenquelle wählen** öffnet die Datei. Bei einer Arbeitsmappe wählen Sie unter **Tabelle** das Blatt.
+2. Steht über den Spaltennamen ein Titel, geben Sie an, in welcher Zeile die Namen stehen und wie viele Zeilen über den Daten liegen.
+3. **Bearbeiten…** öffnet die Feldzuordnung. Jede Zeile ordnet eine Spalte der Liste einer Eigenschaft zu. **Neu** nimmt die nächste Spalte ohne Eigenschaft auf. Schemata bewahren eine Zuordnung für die nächste Liste auf.
+4. **Synchronisieren…** vergleicht die Liste mit dem Projekt. **Status** zeigt, welche Zeilen neu, geändert oder zusätzlich sind, also nur im Projekt stehen. Dunklere Zellen weichen ab: Zeigen Sie darauf, um den Wert im Projekt zu sehen. Wählen Sie für jede Zeile eine Aktion und klicken Sie auf **OK**.
+
+Eine hervorgehobene Artikelnummer fehlt in der Artikeldatenbank. **Artikel zuordnen** sucht die fehlenden Artikel nach Bestellnummer und Typnummer, bei Drähten nach Farbe und Querschnitt. Mit der Schaltfläche neben einer Artikelnummer wählen Sie den Artikel selbst.
+
+Die Klemmen einer Leiste haben ein gemeinsames Betriebsmittelkennzeichen. Ordnen Sie auch die Klemmenbezeichnung zu, bei mehrstöckigen Klemmen zudem die Ebene. Geben Sie bei einer Verdrahtungsliste an, wie die Liste die interne und die externe Seite einer Klemme nennt. Ein Draht, der ein Kabel nennt, wird eine Ader dieses Kabels.
 
 <a id="jobs"></a>
 ### Einen Server arbeiten lassen

@@ -348,6 +348,89 @@ pub fn parse(text: &str) -> Result<Expr, String> {
     Ok(e)
 }
 
+/// The variables rule text `text` reads: a formula, or a variable's name alone.
+pub fn references_of(text: &str) -> Vec<String> {
+    let formula = if is_formula(text) {
+        text.to_string()
+    } else {
+        format!("={text}")
+    };
+    parse(&formula).map(|e| references(&e)).unwrap_or_default()
+}
+
+/// Formula `text` as a single line shows it (BLD-020): without comments and line breaks.
+pub fn single_line(text: &str) -> String {
+    let b: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &b[i..];
+        if !quoted && rest.starts_with(&['/', '/']) {
+            i += rest.iter().take_while(|c| **c != '\n').count();
+            continue;
+        }
+        if !quoted && rest.starts_with(&['/', '*']) {
+            let end = (i + 2..b.len()).find(|k| b[*k..].starts_with(&['*', '/']));
+            i = end.map_or(b.len(), |k| k + 2);
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            continue;
+        }
+        if b[i] == '\'' {
+            quoted = !quoted;
+        }
+        let blank = b[i].is_whitespace() && !quoted;
+        if !blank {
+            out.push(b[i]);
+        } else if !out.ends_with(' ') {
+            out.push(' ');
+        }
+        i += 1;
+    }
+    out.trim().to_string()
+}
+
+/// Formula `text` with variable `old` called `new`: texts in quotes and comments stay as they
+/// are, and so does a formula that cannot be read to its end.
+pub fn rename(text: &str, old: &str, new: &str) -> String {
+    let b: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    // The end of what starts at `i` and closes with `end`; the end of the text when it does
+    // not close.
+    let until = |from: usize, end: &[char]| {
+        (from..b.len())
+            .find(|k| b[*k..].starts_with(end))
+            .map_or(b.len(), |k| k + end.len())
+    };
+    while i < b.len() {
+        let rest = &b[i..];
+        let next = if b[i] == '\'' {
+            until(i + 1, &['\''])
+        } else if rest.starts_with(&['/', '/']) {
+            until(i, &['\n'])
+        } else if rest.starts_with(&['/', '*']) {
+            until(i + 2, &['*', '/'])
+        } else if b[i].is_alphanumeric() || b[i] == '_' {
+            let len = rest
+                .iter()
+                .take_while(|c| c.is_alphanumeric() || **c == '_')
+                .count();
+            let word: String = rest[..len].iter().collect();
+            i += len;
+            out.push_str(if word == old { new } else { &word });
+            continue;
+        } else {
+            i + 1
+        };
+        out.extend(&b[i..next]);
+        i = next;
+    }
+    out
+}
+
 /// The variable names `e` reads, each once, in order.
 pub fn references(e: &Expr) -> Vec<String> {
     fn walk(e: &Expr, out: &mut Vec<String>) {
@@ -580,5 +663,22 @@ mod tests {
         assert!(evaluate(&format!("={}1", "1 + ".repeat(999)), &|_| None).is_ok());
         let e = parse(&format!("={}1", "1 + ".repeat(100_000))).unwrap_err();
         assert!(e.contains("Longer"), "{e}");
+    }
+
+    #[test]
+    fn a_renamed_variable_is_renamed_where_it_is_read() {
+        assert_eq!(
+            rename(
+                "=if a == 'a' then a1 else a endif // a\n + a /* a */",
+                "a",
+                "Motor"
+            ),
+            "=if Motor == 'a' then a1 else Motor endif // a\n + Motor /* a */"
+        );
+        assert_eq!(rename("='open", "open", "x"), "='open");
+        assert_eq!(
+            single_line("=a // the motor\n  + 'x  // y' /* and\nmore */ + b"),
+            "=a + 'x  // y' + b"
+        );
     }
 }

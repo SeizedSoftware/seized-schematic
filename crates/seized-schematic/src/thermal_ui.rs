@@ -413,7 +413,7 @@ impl AppState {
             path.set_file_name(crate::export3d_ui::with_extension(typed, "aml"));
         }
         let (_, text) = self.enclosure_machining_aml(d.whole_project)?;
-        Ok((self.export_base(None, output).join(path), text))
+        Ok((self.export_base(None, output).join(path), text.into_bytes()))
     }
 
     /// The production planning dialog with scheme `scheme` (MFG-019).
@@ -452,7 +452,7 @@ impl AppState {
         let (n, text) = self
             .enclosure_machining_aml(whole_project)
             .map_err(ActionError::Failed)?;
-        let files = vec![(file, text)];
+        let files = vec![(file, text.into_bytes())];
         if c.get("OVERWRITE") == Some("1") {
             write_all(files).map_err(ActionError::Failed)?;
         } else if let Err(pending) = Pending::write(files).map_err(ActionError::Failed)? {
@@ -662,7 +662,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
 }
 
 /// The files written, a line each.
-fn shown(files: &[PathBuf]) -> String {
+pub(crate) fn shown(files: &[PathBuf]) -> String {
     files
         .iter()
         .map(|f| f.display().to_string())

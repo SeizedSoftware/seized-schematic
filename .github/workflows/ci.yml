@@ -127,6 +127,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      # Most tests make a project of their own. The usual folder for temporary files is on the slow
+      # system disk of a Windows machine, this one on the disk with the checkout.
+      - name: Temporary files on the fast disk
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: cargo clippy --workspace --all-targets
         if: matrix.part == 'clippy' || matrix.part == 'all'
       # Every test binary runs: a failure in one must not hide those after it on a system that

@@ -117,7 +117,7 @@ pub(crate) async fn read(
 }
 
 /// `PUT /production/settings`: new settings and, if given, a new access code (BLD-050); an
-/// empty mail password keeps the stored one.
+/// empty mail password keeps the stored one for the same mail server.
 pub(crate) async fn write(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -141,7 +141,10 @@ pub(crate) async fn write(
                 ),
             ));
         }
-        if settings.mail.password.is_empty() {
+        // Another server never gets the stored password: who may change the settings may not
+        // read it, and would otherwise have it sent to a server of their own.
+        let same = settings.mail.address == old.mail.address && settings.mail.port == old.mail.port;
+        if settings.mail.password.is_empty() && same {
             settings.mail.password = old.mail.password;
         }
         let access = match &a.request.new_access_code {
@@ -164,6 +167,7 @@ pub(crate) async fn cleanup(
     h: HeaderMap,
     axum::Json(a): axum::Json<Admin<()>>,
 ) -> Result<axum::Json<Vec<String>>, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let (_, settings) = admit(c, &who, &a.code)?;
         let orders = crate::orders::summaries(c, &who)?;
@@ -175,6 +179,7 @@ pub(crate) async fn cleanup(
             )
             .map_err(internal)?;
         }
+        crate::orders::drop_models(c, &dir, &who)?;
         Ok(axum::Json(gone))
     })
     .await
@@ -229,6 +234,7 @@ pub(crate) async fn workflow(
                 Vec::new()
             },
             workplaces: settings.workplaces.enabled,
+            parts_url: settings.parts_url,
         }))
     })
     .await

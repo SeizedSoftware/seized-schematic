@@ -1,5 +1,6 @@
 //! The production client against an order service in the same process.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use super::work::EditDialog;
@@ -9,6 +10,9 @@ use seized_core::cloud::{NewAccount, Transport};
 use seized_core::cloud_access::Role;
 use seized_core::prod_admin::{INITIAL_ACCESS_CODE, ProductionSettings, SettingsChange};
 use seized_core::prod_order::{NewOrder, OrderSource, WorkState, WorkStep, template};
+
+#[path = "../../../seized-server/tests/support/mail_server.rs"]
+mod mail_server;
 
 /// An order service in `dir`, and its administrator's token.
 pub fn service(dir: &std::path::Path) -> (Arc<dyn Transport>, String) {
@@ -280,9 +284,10 @@ fn a_screenshot_attached_to_a_comment_goes_out_with_its_mail() {
             ],
         )
         .unwrap();
+    let (port, talk) = mail_server::mail_server(false);
     configure(&client, |settings| {
-        settings.mail.address = "smtp.example.com".into();
-        settings.mail.port = 25;
+        settings.mail.address = "127.0.0.1".into();
+        settings.mail.port = port;
         settings.mail.from = "orders@example.com".into();
     });
     let mut s = connected(tmp.path(), server, admin);
@@ -301,10 +306,10 @@ fn a_screenshot_attached_to_a_comment_goes_out_with_its_mail() {
         .unwrap();
     s.production_mail_comments(vec![0], "lead@example.com")
         .unwrap();
-    let out = seized_server::take_mails(&tmp.path().join("server")).unwrap();
-    let m = out.iter().find(|m| m.to == "lead@example.com").unwrap();
-    assert_eq!(m.attachments[0].name, "screenshot.png");
-    assert_eq!(m.attachments[0].data, [0x89, b'P', b'N', b'G']);
+    let told = talk.join().unwrap();
+    assert!(told.contains("RCPT TO:<lead@example.com>"), "{told}");
+    assert!(told.contains("filename=\"screenshot.png\""), "{told}");
+    assert!(told.contains("iVBORw=="), "{told}");
 }
 
 #[test]
@@ -405,6 +410,90 @@ fn a_protected_workplace_signs_in_with_its_pin_and_labels_use_the_separator() {
         s.production.as_ref().unwrap().order.data.connections[0].holder,
         "H4"
     );
+}
+
+#[test]
+fn labels_and_wires_go_to_the_workplaces_devices() {
+    // BLD-039: printer, range and copies; BLD-048: the machine's address; BLD-028: orders
+    // sent from the management.
+    use seized_core::prod_devices::{Device, Interface, Workplace};
+    let tmp = tempfile::tempdir().unwrap();
+    let (server, admin) = service(tmp.path());
+    let client = seized_cloud::Client::with(server.clone(), &admin);
+    let folder = |name: &str| {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let (labels, wires) = (folder("labels"), folder("wires"));
+    let device = |interface, name: &str, at: &Path| Device {
+        interface,
+        name: name.into(),
+        address: at.display().to_string(),
+    };
+    configure(&client, |settings| {
+        settings.workplaces.enabled = true;
+        settings.workplaces.list = vec![Workplace {
+            id: 7,
+            name: "Bench 7".into(),
+            pin: String::new(),
+            devices: vec![
+                device(Interface::Printer, "Labels 7", &labels),
+                device(Interface::WireFabrication, "Cutter", &wires),
+            ],
+        }];
+    });
+    let id = client
+        .create_order(&NewOrder {
+            name: "Cabinet 1".into(),
+            source: OrderSource::Rows { rows: template() },
+            workplaces: vec![],
+        })
+        .unwrap()
+        .id;
+    let mut s = connected(tmp.path(), server, admin);
+    s.set_production_mode(true);
+    let sent = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect()
+    };
+    s.spooler = std::rc::Rc::new(crate::spool::testing::Recording::default());
+    s.production_open_order(&id, WorkStep::Connections).unwrap();
+    use seized_core::prod_schemes::Button;
+    assert!(!s.production_buttons().0.contains(&Button::PrintLabels));
+    s.production_sign_in(7, "").unwrap();
+    let (shown, _) = s.production_buttons();
+    assert!(shown.contains(&Button::PrintLabels) && shown.contains(&Button::SendToMachine));
+
+    let mut d = s.production_print_dialog(vec![0]);
+    d.copies = 2;
+    assert_eq!(s.production_print(&d).unwrap(), 2);
+    assert_eq!(sent(&labels), ["-K1:A1;-X1:1\n-K1:A1;-X1:1\n"]);
+    d.range = "2".into();
+    assert!(s.production_print(&d).is_err(), "there is one label");
+    // A printer of the system gets the labels drawn.
+    d.range.clear();
+    d.printer = d.printers.last().cloned();
+    assert_eq!(s.production_print(&d).unwrap(), 2);
+    assert_eq!(sent(&labels).len(), 1);
+
+    let machine = s.production_machines().remove(0);
+    s.production_send_wires(&machine, None).unwrap();
+    assert!(sent(&wires)[0].contains("W1;-K1:A1;-X1:1;"));
+    s.production_unlock(INITIAL_ACCESS_CODE).unwrap();
+    s.open_order_management().unwrap();
+    let machines = s
+        .production_client
+        .as_ref()
+        .unwrap()
+        .manage
+        .machines
+        .clone();
+    assert_eq!(machines, std::slice::from_ref(&machine));
+    s.production_send_orders(&machine, &[id]).unwrap();
+    assert_eq!(sent(&wires).len(), 2);
 }
 
 #[test]

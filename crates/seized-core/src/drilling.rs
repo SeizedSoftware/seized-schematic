@@ -628,7 +628,7 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::Session;
     use crate::props::{PropertyRegistry, class};
@@ -748,7 +748,7 @@ mod tests {
     }
 
     /// A panel with a 400 × 200 device that has a part with a 4-hole pattern.
-    fn panel_with_device() -> (Session, ObjectId, ObjectId, ObjectId) {
+    pub(crate) fn panel_with_device() -> (Session, ObjectId, ObjectId, ObjectId) {
         use crate::mechanics3d as m3;
         use seized_geom::model3d::{Model, Rigid};
         let root = Object::new(class::PROJECT);

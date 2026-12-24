@@ -3042,7 +3042,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::parts_ui::check_window(&mut self.state, &ctx);
         crate::net_ui::window(&mut self.state, &ctx);
         crate::preplanning_import_ui::windows(&mut self.state, &ctx);
-        crate::list_import_ui::window(&mut self.state, &ctx);
+        crate::list_import_ui::windows(&mut self.state, &ctx);
         crate::model_view_ui::window(&mut self.state, &ctx);
         crate::drilling_frame_ui::window(&mut self.state, &ctx);
         crate::machining_ui::window(&mut self.state, &ctx);
@@ -3052,6 +3052,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::thermal_ui::window(&mut self.state, &ctx);
         crate::thermal_ui::power_window(&mut self.state, &ctx);
         crate::thermal_ui::production_window(&mut self.state, &ctx);
+        crate::production_package_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);
         crate::cloud_ui::window(&mut self.state, &ctx);
@@ -3185,6 +3186,7 @@ mod ui_tests {
     mod configurator;
     mod exchange_files;
     mod export3d;
+    mod generator;
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_library;
@@ -3192,6 +3194,7 @@ mod ui_tests {
     mod harness_window3d;
     mod import3d;
     mod large_project;
+    mod list_import;
     mod manual;
     mod manufacturing;
     mod networks;

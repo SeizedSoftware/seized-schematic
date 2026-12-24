@@ -10,7 +10,7 @@ use std::path::Path;
 
 use eframe::egui;
 use seized_core::prod_admin::{ProductionSettings, SettingsChange};
-use seized_core::prod_devices::{HolderResult, Scan, SignedIn};
+use seized_core::prod_devices::{HolderResult, Interface, Scan, SignedIn};
 use seized_core::prod_notes as pn;
 use seized_core::prod_order::{OrderSummary, WorkState, WorkStep};
 use seized_core::prod_schemes::{
@@ -22,12 +22,17 @@ use crate::prod_order_ui::{ListView, ProductionView};
 use crate::state::AppState;
 
 pub mod admin;
+pub mod devices;
 mod mine;
 pub mod notes;
+pub mod schematic;
 mod settings_form;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod work;
+
+/// What a step of the client's window did, or why not.
+type Done = Result<(), String>;
 
 /// What the client shows below its menu.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,6 +101,8 @@ pub struct ProductionClient {
     /// When the mouse or the keyboard was last used, in the window's seconds (BLD-046).
     pub last_input: Option<f64>,
     pub message: Option<String>,
+    /// The label printing dialog (BLD-039).
+    pub print: Option<devices::PrintDialog>,
 }
 
 /// A row of the work list (BLD-051).
@@ -288,7 +295,7 @@ impl AppState {
         let chosen = ProductionClient::chosen(&p.user.workflow.button_scheme, step);
         p.workflow
             .schemes
-            .button_scheme(step, chosen, &p.workflow.workflow)
+            .button_scheme(step, chosen, &p.workflow.workflow, |d| p.has_device(d))
     }
 
     /// The values filter `field` offers in the current step (BLD-046: narrowed by the other
@@ -337,8 +344,18 @@ impl AppState {
 
     /// Opens order management (BLD-028, BLD-051): administrators only.
     pub fn open_order_management(&mut self) -> Result<(), String> {
-        self.admin_code()?;
+        let code = self.admin_code()?;
         self.production_refresh()?;
+        let settings = self.production_client_of()?.production_settings(&code)?;
+        if let Some(p) = self.production_client.as_mut() {
+            p.manage.machines = settings
+                .workplaces
+                .list
+                .into_iter()
+                .flat_map(|w| w.devices)
+                .filter(|d| d.interface == Interface::WireFabrication)
+                .collect();
+        }
         self.production_page(Page::Orders);
         Ok(())
     }
@@ -385,8 +402,10 @@ impl AppState {
         let order = client.open_order(id)?;
         let workflow = client.production_workflow()?;
         self.production = Some(ProductionView::new(order, None, None));
+        self.production3d.models.ask_again();
         let p = self.production_client.get_or_insert_with(Default::default);
         p.workflow = workflow;
+        self.production_schematic = None;
         self.production_page(Page::Dashboard);
         Ok(())
     }
@@ -499,6 +518,42 @@ impl AppState {
     pub fn production_set(&mut self, index: usize, state: WorkState) -> Result<(), String> {
         let items = self.production_targets(index)?;
         self.production_work(WorkAction::Set { items, state })
+    }
+
+    /// Sets components `indexes` to `state` (BLD-036, a door of the multi view).
+    pub fn production_set_all(
+        &mut self,
+        indexes: &[usize],
+        state: WorkState,
+    ) -> Result<(), String> {
+        let items = indexes
+            .iter()
+            .map(|index| ItemRef {
+                step: WorkStep::Components,
+                index: *index,
+            })
+            .collect();
+        self.production_work(WorkAction::Set { items, state })
+    }
+
+    /// Groups the marked terminals around item `index`, or dissolves its group (BLD-036).
+    pub fn production_group(&mut self, index: usize, on: bool) -> Result<(), String> {
+        let items = self.production_targets(index)?;
+        self.production_work(WorkAction::Group { items, on })
+    }
+
+    /// The page of item `index`'s part in the parts portal (BLD-035).
+    pub fn production_part_page(&self, index: usize) -> Option<String> {
+        let v = self.production.as_ref()?;
+        let step = v.step?;
+        let column = match step {
+            WorkStep::Connections => "Type number",
+            _ => "Part number",
+        };
+        self.production_client
+            .as_ref()?
+            .workflow
+            .part_page(&ps::value(&v.order, step, index, column))
     }
 
     /// Sets rail `rail` and everything on it to `state` (BLD-036, the multi view).
@@ -717,18 +772,6 @@ impl AppState {
         p.workplace = Some(w);
         p.pin.clear();
         Ok(())
-    }
-
-    /// The label data of the open order's connections `indexes` (BLD-039), the fields joined
-    /// by the chosen separator, for the label printer vendor's software.
-    pub fn production_label_data(&self, indexes: &[usize]) -> Result<String, String> {
-        let v = self.production.as_ref().ok_or("Open an order")?;
-        let labels = self
-            .production_client
-            .as_ref()
-            .map(|p| p.user.labels.clone())
-            .unwrap_or_default();
-        seized_core::prod_devices::label_data(&v.order, indexes, &labels)
     }
 
     /// Reads the wire-fabrication machine's CSV at `path` into the open order (BLD-048): the

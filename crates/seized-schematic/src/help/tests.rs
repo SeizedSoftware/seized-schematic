@@ -117,6 +117,11 @@ fn contexts_of_the_program() -> BTreeSet<String> {
         out.extend(match_texts(&section(file, titles, "\n}\n")));
     }
     out.extend(
+        match_texts(&section("bld_edit_ui.rs", "fn window_id(", "\n    }\n"))
+            .iter()
+            .map(|id| format!("#{id}")),
+    );
+    out.extend(
         match_texts(&section("dock.rs", "pub fn title(", "\n}\n"))
             .iter()
             .map(|t| format!("panel:{t}")),
@@ -130,6 +135,10 @@ fn contexts_of_the_program() -> BTreeSet<String> {
                 let rest = &text[at + new.len()..];
                 let rest = &rest[..rest.find(".show(").unwrap_or(rest.len())];
                 if name == "app.rs" && rest.starts_with("i.tr(title)") {
+                    continue;
+                }
+                // The generator's questions share a window; their ids are taken above.
+                if name == "bld_edit_ui.rs" && rest.contains("Id::unique(id)") {
                     continue;
                 }
                 // The part chooser's id is its caller's, below.

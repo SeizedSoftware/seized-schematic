@@ -171,10 +171,10 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.25 | Harness: component library | HLIB-024 HLIB-025, 23 gap rows | T14.1 | 2 |
 | [ ] T14.26 | Configurator: workbench, model and forms | 32 gap rows | T14.1 | 2 |
 | [x] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
-| [ ] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
+| [x] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
 | [x] T14.29 | AI agents: remaining tools and views | 11 gap rows | T14.1 | 2 |
 | [ ] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
-| [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 9 gap rows | T14.30 | 4 |
+| [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 10 gap rows | T14.30 | 4 |
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
 | [x] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
@@ -597,7 +597,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** `seized-server`: storage, parts, library, catalog, schemes, viewer, markups; `seized-schematic`: cloud_storage, cloud_parts, cloud_library, cloud_master_data, catalog_ui, viewer_publish, library_migration; `seized-core`: cloud, cloud_library, cloud_access, catalog, viewer, markup.
 
-**Gap rows.** 9, marked `Open T14.31` in section 8 of KNOWN-GAPS.
+**Gap rows.** 10, marked `Open T14.31` in section 8 of KNOWN-GAPS.
 
 **Done when.** Every row is closed; Playwright tests cover the viewer, upload and markups. The common rules hold.
 
@@ -685,7 +685,7 @@ T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-
   P3D-002..003~ P3D-007..008~ P3D-010~ P3D-012..017~ P3D-020~ P3D-027..029~ P3D-031..033~
   P3D-038~ P3D-041~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
-T14.12: API-044~ AUTO-045~ GED-065~ MFG-034~ MFG-035~ P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051~ P3D-053~
+T14.12: API-044~ AUTO-045~ GED-065~ MFG-034 MFG-035 P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051~ P3D-053~
   P3D-054~ P3D-056..058~ PAGE-045~ PAGE-046~ PART-017~
 T14.13: MFG-017~ MFG-030~
   MFG-045~ MFG-047~
@@ -715,10 +715,9 @@ T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009 ECC-013~ ECC-0
   ECM-048..050~ ECM-052~ ECM-053~ ECM-056~ ECM-057~ ECM-059~ ECM-060~ ECM-062~ ECM-065~ ECT-030~ ECU-010 ECU-014
   ECU-015 ECU-018 ECU-019 ECU-021 ECU-022 ECU-029 ECU-032 ECU-034 ECU-036~ ECU-052~ ECU-056~ ECU-061~
 T14.27: ECA-064
-T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-035..039~
-  BLD-042~ BLD-048~ BLD-050~
+T14.28: MFG-020
 T14.30: CLD-001..013 CLD-016..026 NEWS-031 SYS-016 UI-026
-T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ CLD-064..067~ CLD-070~ CLD-072~
+T14.31: BLD-001~ CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ CLD-064..067~ CLD-070~ CLD-072~
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~
 T14.32: CLD-015 ECA-017 HWS-044 SYS-018..034 AUTO-009~
 T14.33: SYS-010
