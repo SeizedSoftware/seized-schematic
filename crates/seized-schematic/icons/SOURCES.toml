@@ -100,6 +100,26 @@
 "config.new_project" = { kind = "own", from = "a folder with a plus" }
 "config.clear_values" = { kind = "own", from = "lines of values with a cross" }
 "config.update_variants" = { kind = "own", from = "two blocks with refresh arrows" }
+"harness.hide" = { kind = "own", from = "a closed eye" }
+"harness.show" = { kind = "own", from = "an open eye over a line" }
+"harness.hide_others" = { kind = "own", from = "a closed eye beside a box" }
+"harness.show_all" = { kind = "own", from = "an open eye over three boxes" }
+"harness.highlight" = { kind = "own", from = "a marker pen drawing a line" }
+"harness.remove_highlight" = { kind = "own", from = "a marker pen with a minus" }
+"harness.remove_highlights" = { kind = "own", from = "a marker pen with a cross" }
+"harness.interactive_visibility" = { kind = "own", from = "an open eye with a cursor" }
+"harness.isolate" = { kind = "own", from = "a box within dashed corners" }
+"harness.select_all" = { kind = "own", from = "two boxes in a dashed frame" }
+"harness.zoom_area" = { kind = "own", from = "a magnifier over a dashed frame" }
+"harness.move" = { kind = "own", from = "a box with an arrow along each of three axes" }
+"harness.rotate" = { kind = "own", from = "a box with a turning arrow" }
+"harness.scale" = { kind = "own", from = "a small box growing into a larger one" }
+"harness.control_point" = { kind = "own", from = "a path with a point and a plus" }
+"harness.show_auxiliary" = { kind = "own", from = "three axes with an eye" }
+"harness.aim_surface" = { kind = "own", from = "a cross on the face of a box" }
+"harness.aim_free" = { kind = "own", from = "a cross in empty space" }
+"harness.aim_key_point" = { kind = "own", from = "a cross on the corner of a box" }
+"harness.manual_route" = { kind = "own", from = "a wire through two segments of a bundle with a cursor" }
 "harness.report_create" = { kind = "own", from = "a table" }
 "harness.report_new" = { kind = "own", from = "a table with a plus" }
 "data.plc_schemes" = { kind = "tabler", from = "settings" }
