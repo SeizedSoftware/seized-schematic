@@ -158,8 +158,6 @@ fn a_style_is_copied_and_deleted_with_the_keyboard() {
     h.run_steps(3);
     h.get_by_label("Style library").click();
     h.run_steps(6);
-    h.get_all_by_label("Style library").last().unwrap().click();
-    h.run_steps(6);
     press(&mut h, "Material");
     fill(&mut h, "Name", "Brass");
     press(&mut h, "OK");
@@ -186,4 +184,39 @@ fn a_style_is_copied_and_deleted_with_the_keyboard() {
     h.run();
     press(&mut h, "OK");
     assert_eq!(st::styles(doc(&h), st::HATCH_CLASS).len(), 1);
+}
+
+#[test]
+fn a_library_style_comes_along_into_the_project() {
+    // HPRJ-075: a protection looks as assigned without the library it was chosen from.
+    use crate::style_ui::{Editing, Home, Target};
+    use seized_core::harness_style as st;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+    let brass = st::Material {
+        diffuse: [0.7, 0.55, 0.15],
+        ..Default::default()
+    };
+    s.save_style(&Editing::Material {
+        target: Target::New,
+        name: "Brass".into(),
+        material: brass.clone(),
+    })
+    .unwrap();
+    let on = seized_core::object::Object::new(seized_core::harness_protection::CLASS);
+    let id = on.id;
+    Home::Project
+        .commit(s, vec![seized_core::command::Change::Insert(on)])
+        .unwrap();
+    for _ in 0..2 {
+        s.assign_style(Home::Project, id, st::MATERIAL_CLASS, "Brass")
+            .unwrap();
+    }
+    s.harness_library = None;
+    let doc = s.project_doc().unwrap();
+    assert_eq!(st::styles(doc, st::MATERIAL_CLASS).len(), 1);
+    assert_eq!(st::material_of(doc, doc.get(id).unwrap()), Some(brass));
 }

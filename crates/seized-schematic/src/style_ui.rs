@@ -338,7 +338,7 @@ impl AppState {
     }
 }
 
-/// The Style library panel (HLIB-038, HLIB-039): its materials and hatches with Edit, Copy
+/// The Style library page (HLIB-038, HLIB-039): its materials and hatches with Edit, Copy
 /// and Delete, Create, and the open editor.
 pub fn library_panel(
     ui: &mut egui::Ui,
@@ -347,55 +347,51 @@ pub fn library_panel(
     p: &mut StylePanel,
     asks: &mut Vec<Ask>,
 ) {
-    egui::CollapsingHeader::new(i.tr("Style library"))
-        .id_salt("style_library")
-        .show(ui, |ui| {
-            for (class, label) in [
-                (st::MATERIAL_CLASS, "Materials"),
-                (st::HATCH_CLASS, "Hatches"),
-            ] {
-                ui.strong(i.tr(label));
-                for o in st::styles(doc, class) {
-                    ui.horizontal(|ui| {
-                        let name = o.text(st::NAME_KEY);
-                        let r = ui.selectable_label(p.selected == Some(o.id), name);
-                        if r.clicked() {
-                            p.selected = Some(o.id);
-                            r.request_focus();
-                        }
-                        let del = r.has_focus()
-                            && p.selected == Some(o.id)
-                            && ui.input(|k| k.key_pressed(egui::Key::Delete));
-                        if r.double_clicked() {
-                            p.editing = editing_for(o, Target::Library(o.id));
-                        }
-                        commands(ui, i, o, p, asks);
-                        r.context_menu(|ui| commands(ui, i, o, p, asks));
-                        if del {
-                            asks.push(delete(o.id));
-                        }
-                    });
-                }
-            }
+    for (class, label) in [
+        (st::MATERIAL_CLASS, "Materials"),
+        (st::HATCH_CLASS, "Hatches"),
+    ] {
+        ui.strong(i.tr(label));
+        for o in st::styles(doc, class) {
             ui.horizontal(|ui| {
-                ui.label(i.tr("Create"));
-                if ui.button(i.tr("Material")).clicked() {
-                    p.editing = Editing::Material {
-                        target: Target::New,
-                        name: String::new(),
-                        material: Material::default(),
-                    };
+                let name = o.text(st::NAME_KEY);
+                let r = ui.selectable_label(p.selected == Some(o.id), name);
+                if r.clicked() {
+                    p.selected = Some(o.id);
+                    r.request_focus();
                 }
-                if ui.button(i.tr("Hatch")).clicked() {
-                    p.editing = Editing::Hatch {
-                        target: Target::New,
-                        name: String::new(),
-                        hatch: Hatch::default(),
-                    };
+                let del = r.has_focus()
+                    && p.selected == Some(o.id)
+                    && ui.input(|k| k.key_pressed(egui::Key::Delete));
+                if r.double_clicked() {
+                    p.editing = editing_for(o, Target::Library(o.id));
+                }
+                commands(ui, i, o, p, asks);
+                r.context_menu(|ui| commands(ui, i, o, p, asks));
+                if del {
+                    asks.push(delete(o.id));
                 }
             });
-            editor(ui, i, Home::Library, p, asks);
-        });
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Create"));
+        if ui.button(i.tr("Material")).clicked() {
+            p.editing = Editing::Material {
+                target: Target::New,
+                name: String::new(),
+                material: Material::default(),
+            };
+        }
+        if ui.button(i.tr("Hatch")).clicked() {
+            p.editing = Editing::Hatch {
+                target: Target::New,
+                name: String::new(),
+                hatch: Hatch::default(),
+            };
+        }
+    });
+    editor(ui, i, Home::Library, p, asks);
 }
 
 fn delete(id: ObjectId) -> Ask {
@@ -403,8 +399,7 @@ fn delete(id: ObjectId) -> Ask {
 }
 
 /// Edit, Copy and Delete of style `o` of the library, beside its name and in its context
-/// menu. The menu closes by itself at a click; `ui.close()` would close the panel's section
-/// for the buttons beside the name.
+/// menu, which closes by itself at a click.
 fn commands(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
