@@ -855,6 +855,15 @@ impl SettingsRegistry {
                 "A mark at the point the view turns about, while the mouse turns it (HDOC-064)",
             ),
             def(
+                crate::view3d_settings::TURN_CENTRE_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Show the centre of rotation of a 3D mouse",
+                "A black dot at the point the view turns about, while a 3D mouse turns it (HLIB-047)",
+            ),
+            def(
                 crate::view3d_settings::CUBE_SIZE_SETTING,
                 Layer::User,
                 "3D",

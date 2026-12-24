@@ -425,6 +425,17 @@ impl CanvasView {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
 
+        // A 3D mouse moves the page and brings it nearer (HLIB-047); a page does not turn.
+        if let Some(m) = crate::mouse3d::take(&response) {
+            let time = ui.input(|i| i.time);
+            if time - self.last_wheel > 0.6 {
+                self.mark();
+            }
+            self.last_wheel = time;
+            self.pan += Vec2::new(m.pan[0] as f32, -m.pan[1] as f32) * rect.height();
+            self.zoom_around(rect, rect.center(), m.zoom.exp() as f32);
+        }
+
         // The wheel scrolls or zooms around the cursor by the scroll style; a pinch zooms.
         if let Some(hover) = response.hover_pos() {
             let (events, time) = ui.input(|i| (i.events.clone(), i.time));

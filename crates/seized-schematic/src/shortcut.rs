@@ -65,9 +65,28 @@ fn steps(text: &str) -> Option<Vec<KeyboardShortcut>> {
     steps.filter(|s| (1..=MAX_STEPS).contains(&s.len()))
 }
 
-/// Normalizes user-typed shortcut text (`ctrl+shift+n` → `Ctrl+Shift+N`), of one key or of a
-/// sequence.
+/// The shortcut that button `n` of a 3D mouse is (HLIB-047), counted as its driver does.
+pub fn button_name(n: u32) -> String {
+    format!("{BUTTON}{n}")
+}
+
+const BUTTON: &str = "Button";
+
+/// The button of a 3D mouse that `text` names.
+pub fn button(text: &str) -> Option<u32> {
+    let (name, n) = text.trim().split_at_checked(BUTTON.len())?;
+    let digits = n.bytes().all(|b| b.is_ascii_digit());
+    (digits && name.eq_ignore_ascii_case(BUTTON))
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+/// Normalizes user-typed shortcut text (`ctrl+shift+n` → `Ctrl+Shift+N`), of one key, of a
+/// sequence or of a 3D mouse's button.
 pub fn normalize(text: &str) -> Option<String> {
+    if let Some(n) = button(text) {
+        return Some(button_name(n));
+    }
     let steps = steps(text)?;
     Some(steps.iter().map(canonical).collect::<Vec<_>>().join(" "))
 }
@@ -500,6 +519,19 @@ mod tests {
         fresh.reset_all();
         assert_eq!(fresh, keymap());
         assert!(k.assign("page.new", "Ctrl+Nope", false).is_err());
+    }
+
+    #[test]
+    fn a_button_of_a_3d_mouse_is_a_shortcut() {
+        // HLIB-047.
+        assert_eq!(normalize("button12").as_deref(), Some("Button12"));
+        assert!(normalize("Button").is_none() && normalize("Button+1").is_none());
+        let mut k = keymap();
+        k.assign("page.new", "Button3", false).unwrap();
+        assert_eq!(k.holders("Button3", KeyScope::Global), ["page.new"]);
+        let mut fresh = keymap();
+        fresh.apply_overrides(&k.overrides());
+        assert_eq!(fresh, k);
     }
 
     #[test]

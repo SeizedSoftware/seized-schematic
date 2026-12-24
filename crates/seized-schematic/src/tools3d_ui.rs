@@ -2886,7 +2886,7 @@ impl AppState {
 
     /// The box in the scene around items `ids` with what is mounted on them; none when they
     /// are not shown.
-    fn bounds_3d(&self, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
+    pub(crate) fn bounds_3d(&self, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
         let doc = &self.session()?.doc;
         let corners = self
             .body_boxes(doc, ids)

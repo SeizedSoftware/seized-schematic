@@ -96,6 +96,7 @@ impl SeizedSchematicApp {
         ));
         let s = &mut app.state;
         s.remote_options = cmd.remote.clone();
+        s.mouse3d.listen(s.wake.clone());
         // AUTO-009: another company's settings, and settings reset to their defaults.
         if let Some(company) = &cmd.company
             && let Err(e) = s.use_company(company)
@@ -492,6 +493,29 @@ impl SeizedSchematicApp {
         let result = self.state.run_action(channel, id, args);
         if let Err(e) = result {
             self.state.report_action_error(e.to_string());
+        }
+    }
+
+    /// Runs the commands on the pressed buttons of a 3D mouse (HLIB-047). They count while a
+    /// field is typed in too: a button types nothing.
+    fn handle_device_buttons(&mut self) {
+        if self.state.mouse3d.buttons.is_empty()
+            || self.state.dialog.is_some()
+            || self.state.keys_ui.recording
+            || self.state.production_client.is_some()
+            || self.state.mcp_running.is_some()
+        {
+            return;
+        }
+        let applies = |id: &str| self.state.harness_key_applies(id);
+        let keys = self.state.keymap.active(self.state.key_scopes(), applies);
+        for n in std::mem::take(&mut self.state.mouse3d.buttons) {
+            let button = shortcut::button_name(n);
+            if let Some((id, _)) = keys.iter().find(|(_, k)| *k == button)
+                && self.state.action_enabled(id)
+            {
+                self.run(id, &mut ActionContext::new());
+            }
         }
     }
 
@@ -2774,6 +2798,7 @@ impl eframe::App for SeizedSchematicApp {
     /// something else.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.state.wake.set(ctx);
+        self.state.mouse3d.poll(ctx);
         seized_core::harness_prefs::use_naming(&self.state.settings);
         // ECU-002: the browser renderer's requests, answered against the open model; MCP-001,
         // API-017: agents' and other programs' requests, never inside a user's edit.
@@ -2893,6 +2918,7 @@ impl SeizedSchematicApp {
         // CON-036: Shift turns an update of connections into a full regeneration.
         self.state.shift_held = ctx.input(|i| i.modifiers.shift);
         crate::help::show(&mut self.state, &ctx);
+        self.handle_device_buttons();
         self.handle_shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         self.state.update_on_page_switch();
@@ -3313,6 +3339,7 @@ mod ui_tests {
     mod generator;
     mod harness_align;
     mod harness_attach;
+    mod harness_build;
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_html;
@@ -3332,6 +3359,7 @@ mod ui_tests {
     mod manual;
     mod manufacturing;
     mod model_views;
+    mod mouse3d;
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;

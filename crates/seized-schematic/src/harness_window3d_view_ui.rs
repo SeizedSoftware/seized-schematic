@@ -77,7 +77,7 @@ impl Shapes {
         })
     }
 
-    fn bounds(&self, doc: &Document, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
+    pub fn bounds(&self, doc: &Document, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
         self.of(doc, ids)
             .filter_map(|s| s.mesh.bounds())
             .reduce(|(a, b), (c, d)| {

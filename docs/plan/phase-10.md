@@ -70,8 +70,8 @@ licensing rules of the data exchange (below).
   Phase 14 (T14.25, ADR-0286).
 * **Licensing** (HWS-044): license types, the Select license dialog and co-installation rules belong to seat and
   rights governance (P12.3). The file-based exchange needs no license in our build.
-* **3D mouse** (HLIB-047 and the 3D-mouse parts of HLIB-040 and HPRJ-024): six-degree-of-freedom devices are read
-  through the vendor's driver SDK under its own licence, with no portable open interface for our three platforms.
+* **3D mouse** (HLIB-047 and the 3D-mouse parts of HLIB-040 and HPRJ-024): the vendor's driver SDK
+  has its own licence. Devices were built in Phase 14 through the open driver, which Windows lacks (T14.23, ADR-0314).
 * **Plugin auto-registration** (the registry-key part of HLIB-073): add-ons register through their descriptor files
   (UI-054) on every system, so no Windows registry keys are read. Loading plugins (ADR-0096) is built in T10.81.
 

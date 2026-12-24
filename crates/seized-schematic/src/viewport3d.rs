@@ -112,6 +112,11 @@ pub struct Viewport3d {
     /// What orbiting turns about instead of the view's centre: the object the mouse was over
     /// when the turn began (HLIB-041).
     pub pivot: Option<Vec3>,
+    /// What a 3D mouse turns the scene about instead of its middle: that of the selected
+    /// objects (HLIB-047).
+    pub turn_centre: Option<Vec3>,
+    /// When a 3D mouse last turned the view.
+    turned: Option<f64>,
     /// The mouse over the scene in the last frame; none while it navigates (ADR-0235).
     pub hover: Option<Click>,
     /// A left drag over the scene, until the frame after its end.
@@ -348,6 +353,8 @@ impl Default for Viewport3d {
             clicked: None,
             secondary: None,
             pivot: None,
+            turn_centre: None,
+            turned: None,
             hover: None,
             dragged: None,
             picker: Default::default(),
@@ -413,6 +420,9 @@ const HARNESS_VIEW_KEYS: [(egui::Key, Viewpoint); 7] = [
     (egui::Key::Num9, Viewpoint::Bottom),
 ];
 
+/// How long the centre of a 3D mouse's turn is shown after it, in seconds.
+const CENTRE_SHOWN: f64 = 0.5;
+
 impl Viewport3d {
     /// Applies a navigation input (P3D-008, GED-050): the middle button pans and Shift
     /// rotates, or the other way round when `middle_rotates`; a left drag orbits in the
@@ -443,6 +453,22 @@ impl Viewport3d {
             }
             Gesture::Scroll { cursor, steps } => self.camera.zoom_at(cursor, steps),
         }
+    }
+
+    /// Follows a 3D mouse (HLIB-047) in a view `height` pixels high.
+    fn follow(&mut self, m: crate::mouse3d::Motion, height: f64) {
+        self.animation = None;
+        self.camera.turn_about(self.turn_centre(), m.turn);
+        self.camera.pan(m.pan[0] * height, -m.pan[1] * height);
+        self.camera
+            .zoom_at((0.0, 0.0), m.zoom / seized_geom::view3d::ZOOM_STEP.ln());
+    }
+
+    /// The point a 3D mouse turns the scene about: the middle of the selected objects, else
+    /// of all.
+    fn turn_centre(&self) -> Vec3 {
+        let all = || self.scene.bounds.map(|(lo, hi)| (lo + hi) * 0.5);
+        self.turn_centre.or_else(all).unwrap_or(self.camera.target)
     }
 
     /// Changes the view (P3D-008): animated when the user wants it, else at once.
@@ -639,8 +665,36 @@ pub fn home_view(s: &Settings) -> View {
 }
 
 impl AppState {
+    /// The middle of the box around the objects selected in the 3D view.
+    fn selection3d_centre(&mut self) -> Option<Vec3> {
+        let bounds = if self.open_window3d_part().is_some() {
+            let selected = self.window3d_selection();
+            let shapes = self.window3d_shapes()?;
+            shapes.bounds(self.library_doc().ok()?, &selected)
+        } else if self.open_harness_document_id().is_some() {
+            let shapes = self.harness_shapes()?;
+            shapes.bounds(&self.selection3d)
+        } else {
+            // A window that is not worked in shows another layout space.
+            let doc = &self.session()?.doc;
+            let space = self.view3d.layout_space;
+            let here = |id: &ObjectId| {
+                doc.get(*id)
+                    .and_then(|o| seized_core::placement3d::layout_space_of(doc, o))
+                    == space
+            };
+            let mut shown = self.selection3d.clone();
+            shown.retain(here);
+            self.bounds_3d(&shown)
+        };
+        bounds.map(|(lo, hi)| (lo + hi) * 0.5)
+    }
+
     /// Draws the 3D view, and does what its home button asked for.
     pub(crate) fn view3d_ui(&mut self, ui: &mut egui::Ui, i: &I18n) -> egui::Response {
+        if crate::mouse3d::waiting(ui.ctx()) {
+            self.view3d.turn_centre = self.selection3d_centre();
+        }
         let resp = self.view3d.ui(ui, &self.settings, i);
         if std::mem::take(&mut self.view3d.keep_home)
             && let Err(e) = self.keep_home_view()
@@ -1076,12 +1130,20 @@ impl Viewport3d {
                 false,
             );
         }
+        let device = crate::mouse3d::take(&resp);
+        if let Some(m) = device {
+            self.follow(m, size.1);
+            if m.turns() {
+                self.turned = Some(ui.input(|inp| inp.time));
+            }
+        }
         self.read_pointer(ui, rect, &resp);
         if self.tick(f64::from(ui.input(|inp| inp.stable_dt))) {
             ui.ctx().request_repaint();
         }
         // HDOC-064: small things are left out while the view moves too slowly.
         let moving = self.animation.is_some()
+            || device.is_some()
             || (resp.hovered() && scroll != 0.0)
             || resp.dragged_by(egui::PointerButton::Middle)
             || (self.rotate_mode && resp.dragged_by(egui::PointerButton::Primary));
@@ -1116,6 +1178,23 @@ impl Viewport3d {
                 [c - egui::vec2(0.0, 10.0), c + egui::vec2(0.0, 10.0)],
                 stroke,
             );
+        }
+        if let Some(left) = self
+            .turned
+            .map(|at| at + CENTRE_SHOWN - ui.input(|inp| inp.time))
+            .filter(|left| *left > 0.0)
+            && settings.bool(vs::TURN_CENTRE_SETTING)
+        {
+            // Over the scene, so that no object hides it; the rim keeps it seen on black.
+            let c = self.on_screen(self.turn_centre());
+            painter.circle(
+                c,
+                5.0,
+                egui::Color32::BLACK,
+                egui::Stroke::new(1.0, egui::Color32::WHITE),
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
         }
         // The status bar below the view first: the overlays placed after it do not move it.
         if self.layout_space.is_none() && !self.own_scene {

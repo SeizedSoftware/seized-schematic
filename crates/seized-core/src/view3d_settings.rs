@@ -12,6 +12,8 @@ pub const CUBE_VISIBLE_SETTING: &str = "user.view3d.cube_visible";
 /// The axes at the origin, and the point the view turns about (HDOC-064).
 pub const TRIAD_SETTING: &str = "user.view3d.axes_visible";
 pub const ROTATION_CENTRE_SETTING: &str = "user.view3d.rotation_centre";
+/// The same point while a 3D mouse turns the view (HLIB-047).
+pub const TURN_CENTRE_SETTING: &str = "user.view3d.rotation_centre_3d_mouse";
 pub const CUBE_SIZE_SETTING: &str = "user.view3d.cube_size";
 /// The 3D grid (GED-018): snapping to it while picking, and its increment in mm.
 pub const GRID_SNAP_SETTING: &str = "user.view3d.grid_snap";
