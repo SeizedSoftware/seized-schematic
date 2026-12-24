@@ -51,7 +51,8 @@ impl Command {
 }
 
 /// What a command in a user-defined group shows besides its label (UI-029): its own image
-/// (an SVG file) instead of the action's icon, and its tooltip's header and second line.
+/// (an SVG file) instead of the action's icon, its tooltip's header and second line, and its
+/// size.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +61,9 @@ pub struct Look {
     pub tooltip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A large button over the height of the group, its label below its icon (NEWS-028).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub large: bool,
 }
 
 /// A command as placed in the ribbon, with an optional label replacing the action's label
@@ -106,6 +110,14 @@ pub enum Item {
 }
 
 impl Item {
+    /// Whether it takes the whole height of its group.
+    pub fn is_large(&self) -> bool {
+        match self {
+            Item::Button(e) | Item::Split { main: e, .. } => e.look.large,
+            Item::Dropdown { .. } => false,
+        }
+    }
+
     /// Every command this control can run.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         let (first, rest): (Option<&Entry>, &[Entry]) = match self {
@@ -125,6 +137,14 @@ pub struct Group {
 }
 
 impl Group {
+    /// Its controls in columns of at most `rows`; a large one has a column of its own.
+    pub fn columns(&self, rows: usize) -> Vec<&[Item]> {
+        self.items
+            .chunk_by(|a, b| !a.is_large() && !b.is_large())
+            .flat_map(|run| run.chunks(rows))
+            .collect()
+    }
+
     pub fn is_user(&self) -> bool {
         is_user_id(&self.id)
     }
@@ -774,6 +794,7 @@ mod tests {
                             image: Some("/icons/doc.svg".into()),
                             tooltip: Some("External page".into()),
                             description: Some("A page for a document".into()),
+                            large: true,
                         },
                     }],
                 }],

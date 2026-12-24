@@ -1,7 +1,8 @@
 //! Enclosure machining as AutomationML (T8.28, ADR-0142; spec AUTO-036): the machining list
 //! of enclosures written as a CAEX instance hierarchy (enclosure, machined items, cut-outs),
-//! in a documented layout of our own, not verified against the RiPanel processing centre.
+//! in a documented layout of our own, valid CAEX 2.15 but not verified against the RiPanel processing centre.
 
+use seized_core::drilling::DrillType;
 use seized_core::format::Choice;
 use seized_core::machining::Field;
 
@@ -22,24 +23,52 @@ pub struct Enclosure<'a> {
     pub fields: Vec<&'a Field>,
 }
 
-/// The AutomationML document of `enclosures` for project `project`.
-pub fn machining(project: &str, enclosures: &[Enclosure<'_>]) -> String {
-    let mut out = format!(
+/// The start of a CAEX 2.15 file for project `project` written at `now` (seconds since the Unix
+/// epoch), up to the end of what AutomationML asks to be told about its writer.
+pub(crate) fn opening(project: &str, project_id: Option<&str>, now: i64) -> String {
+    let (y, m, d, h, min, s) = seized_core::datetime::utc(now);
+    let program = env!("CARGO_PKG_VERSION");
+    let title = esc(project);
+    let id = project_id.map_or_else(String::new, |id| {
+        format!("  <WriterProjectID>{}</WriterProjectID>\n    ", esc(id))
+    });
+    format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!-- Seized Schematic enclosure machining (layout of ADR-0142) -->\n\
-         <CAEXFile FileName=\"{}.aml\" SchemaVersion=\"3.0\">\n  \
-         <InstanceHierarchy Name=\"{}\">\n",
-        esc(project),
+         <CAEXFile xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
+         xsi:noNamespaceSchemaLocation=\"CAEX_ClassModel_V2.15.xsd\" \
+         FileName=\"{title}.aml\" SchemaVersion=\"2.15\">\n  \
+         <AdditionalInformation>\n    <WriterHeader>\n      \
+         <WriterName>Seized Schematic</WriterName>\n      \
+         <WriterID>SeizedSchematic</WriterID>\n      \
+         <WriterVendor>Seized Software</WriterVendor>\n      \
+         <WriterVendorURL>https://seizedsoftware.com</WriterVendorURL>\n      \
+         <WriterVersion>{program}</WriterVersion>\n      \
+         <WriterRelease>{program}</WriterRelease>\n      \
+         <LastWritingDateTime>{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z</LastWritingDateTime>\n      \
+         <WriterProjectTitle>{title}</WriterProjectTitle>\n    {id}\
+         </WriterHeader>\n  </AdditionalInformation>\n  \
+         <AdditionalInformation AutomationMLVersion=\"2.0\"/>\n"
+    )
+}
+
+/// The library of the classes the machining file's elements refer to.
+const LIBRARY: &str = "SeizedSchematicMachining";
+
+/// The AutomationML document of `enclosures` for project `project`, written at `now`.
+pub fn machining(project: &str, enclosures: &[Enclosure<'_>], now: i64) -> String {
+    let mut out = opening(project, None, now);
+    out.push_str(&format!(
+        "  <InstanceHierarchy Name=\"{}\">\n",
         esc(project)
-    );
+    ));
     for e in enclosures {
         out.push_str(&format!(
-            "    <InternalElement Name=\"{}\" RefBaseSystemUnitPath=\"Enclosure\">\n",
+            "    <InternalElement Name=\"{}\" RefBaseSystemUnitPath=\"{LIBRARY}/Enclosure\">\n",
             esc(&e.name)
         ));
         for f in &e.fields {
             out.push_str(&format!(
-                "      <InternalElement Name=\"{}\" RefBaseSystemUnitPath=\"MachinedItem\">\n        \
+                "      <InternalElement Name=\"{}\" RefBaseSystemUnitPath=\"{LIBRARY}/MachinedItem\">\n        \
                  <Attribute Name=\"Width\" Unit=\"mm\"><Value>{}</Value></Attribute>\n        \
                  <Attribute Name=\"Height\" Unit=\"mm\"><Value>{}</Value></Attribute>\n",
                 esc(&f.label),
@@ -49,7 +78,7 @@ pub fn machining(project: &str, enclosures: &[Enclosure<'_>]) -> String {
             for (k, feature) in f.features.iter().enumerate() {
                 let c = &feature.cutout;
                 out.push_str(&format!(
-                    "        <InternalElement Name=\"Cutout{}\" RefBaseSystemUnitPath=\"{}\">\n          \
+                    "        <InternalElement Name=\"Cutout{}\" RefBaseSystemUnitPath=\"{LIBRARY}/{}\">\n          \
                      <Attribute Name=\"X\" Unit=\"mm\"><Value>{}</Value></Attribute>\n          \
                      <Attribute Name=\"Y\" Unit=\"mm\"><Value>{}</Value></Attribute>\n          \
                      <Attribute Name=\"Angle\" Unit=\"deg\"><Value>{}</Value></Attribute>\n",
@@ -75,7 +104,16 @@ pub fn machining(project: &str, enclosures: &[Enclosure<'_>]) -> String {
         }
         out.push_str("    </InternalElement>\n");
     }
-    out.push_str("  </InstanceHierarchy>\n</CAEXFile>\n");
+    out.push_str(&format!(
+        "  </InstanceHierarchy>\n  <SystemUnitClassLib Name=\"{LIBRARY}\">\n"
+    ));
+    for class in ["Enclosure", "MachinedItem"]
+        .into_iter()
+        .chain(DrillType::ALL.iter().map(|t| t.name()))
+    {
+        out.push_str(&format!("    <SystemUnitClass Name=\"{}\"/>\n", esc(class)));
+    }
+    out.push_str("  </SystemUnitClassLib>\n</CAEXFile>\n");
     out
 }
 
@@ -115,10 +153,11 @@ mod tests {
                 name: "S1".into(),
                 fields: vec![&f],
             }],
+            1_793_000_000,
         );
         assert_eq!(
-            text.matches("RefBaseSystemUnitPath=\"Drill hole\"").count()
-                + text.matches("RefBaseSystemUnitPath=\"Drill\"").count(),
+            text.matches("RefBaseSystemUnitPath=\"SeizedSchematicMachining/Drill hole\"")
+                .count(),
             2,
             "{text}"
         );

@@ -33,57 +33,59 @@ data.plc_assignment_list data.plc_export data.plc_generate_schematic data.plc_im
 data.plc_schemes data.plc_start_addresses data.plugs data.potentials data.preplanning_navigator
 data.project_option_section data.project_options data.project_options_navigator
 data.reference_generate data.revision_complete_pages data.revision_complete_project
-data.revision_delete_markers data.revision_deleted_pages data.revision_edit
-data.revision_generate data.segment_definitions data.segment_template_navigator
-data.structure_identifiers data.sync_function_texts data.sync_representations
-data.terminal_strips data.topology_navigator data.user_properties draw.arc draw.arc3 draw.circle
-draw.circle3 draw.complete draw.dim_aligned draw.dim_angular draw.dim_baseline
-draw.dim_continued draw.dim_incremental draw.dim_linear draw.dim_radius draw.dxf draw.ellipse
-draw.ellipse3 draw.hyperlink draw.image draw.line draw.path_function_text draw.polygon
-draw.polyline draw.qr draw.rectangle draw.rectangle_center draw.sector draw.special_text
-draw.spline draw.text edit.block_properties edit.cable edit.chamfer edit.change_length
-edit.copper_rail edit.cut_off edit.direct_editing edit.dock_text edit.duplicate
+data.revision_delete_markers data.revision_deleted_pages data.revision_edit data.revision_generate
+data.segment_definitions data.segment_template_navigator data.structure_identifiers
+data.sync_function_texts data.sync_representations data.terminal_strips data.topology_navigator
+data.user_properties draw.arc draw.arc3 draw.circle draw.circle3 draw.complete draw.dim_aligned
+draw.dim_angular draw.dim_baseline draw.dim_continued draw.dim_incremental draw.dim_linear
+draw.dim_radius draw.dxf draw.ellipse draw.ellipse3 draw.hyperlink draw.image draw.line
+draw.path_function_text draw.polygon draw.polyline draw.qr draw.rectangle draw.rectangle_center
+draw.sector draw.special_text draw.spline draw.text edit.block_properties edit.cable edit.chamfer
+edit.change_length edit.copper_rail edit.cut_off edit.direct_editing edit.dock_text edit.duplicate
 edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find edit.global_editing
 edit.go_to_all_representations edit.go_to_cross_referenced edit.go_to_part_assemblies edit.grid
-edit.grouping edit.history edit.legend_items edit.mirror edit.move edit.multi_level_terminals
-edit.number_pins edit.number_terminals edit.open_hyperlink edit.optimize_distributed edit.paste
-edit.piping_route edit.placeholder_assign_set edit.plug edit.properties edit.properties_global
-edit.protection edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results
-edit.stretch edit.terminal_strip file.export_3d file.export_design_space
-file.export_production_planning harness.cable_drawing_create harness.display_configurations
-harness.draw_bundle harness.draw_twist harness.draw_wire harness.hub harness.library_window
-harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
-harness.place_cable_tray harness.project_structure harness.project_wizard harness.report_create
-harness.translation_editor help.about help.last_action insert.angle insert.break_point
-insert.bundle_connection_point insert.cable insert.cable_planning_object insert.comment_polygon
-insert.comment_rectangle insert.comment_text insert.connection_definition_point
-insert.copper_busbar insert.device_box insert.device_box_polygon insert.diagonal_connection
-insert.distributed_terminal insert.double_junction insert.drilling_pattern_frame
-insert.drilling_pattern_frame_polygon insert.form_area_conditional insert.form_area_data
-insert.form_area_data_footer insert.form_area_data_header insert.form_area_footer
-insert.form_area_header insert.form_next_form insert.form_placeholder insert.form_special_text
-insert.frame_column_text insert.frame_field insert.frame_row_text insert.grafcet_action
-insert.grafcet_connected_action insert.grafcet_convergence insert.grafcet_divergence
-insert.grafcet_step insert.grafcet_step_with_transition insert.grafcet_transition
-insert.insert_center insert.interruption_point insert.jumper insert.locked_area insert.macro
+edit.grouping edit.history edit.legend_items edit.linked_segment edit.mirror edit.move
+edit.multi_level_terminals edit.number_pins edit.number_terminals edit.open_hyperlink
+edit.optimize_distributed edit.paste edit.piping_route edit.placeholder_assign_set edit.plug
+edit.properties edit.properties_global edit.protection edit.rotate edit.save_macro edit.scale
+edit.select_area edit.show_results edit.stretch edit.terminal_strip file.export_3d
+file.export_design_space file.export_production_planning harness.cable_drawing_create
+harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
+harness.hub harness.library_window harness.nailboard_create harness.part_navigator
+harness.place_cable harness.place_cable_duct harness.place_cable_tray harness.project_structure
+harness.project_wizard harness.report_create harness.translation_editor help.about
+help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
+insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
+insert.connection_definition_point insert.container insert.container_box
+insert.container_connection_point insert.copper_busbar insert.device_box insert.device_box_polygon
+insert.diagonal_connection insert.direction_arrow insert.distributed_terminal
+insert.double_junction insert.drilling_pattern_frame insert.drilling_pattern_frame_polygon
+insert.form_area_conditional insert.form_area_data insert.form_area_data_footer
+insert.form_area_data_header insert.form_area_footer insert.form_area_header insert.form_next_form
+insert.form_placeholder insert.form_special_text insert.frame_column_text insert.frame_field
+insert.frame_row_text insert.grafcet_action insert.grafcet_connected_action
+insert.grafcet_convergence insert.grafcet_divergence insert.grafcet_step
+insert.grafcet_step_with_transition insert.grafcet_transition insert.insert_center
+insert.interruption_point insert.jumper insert.junction_gap insert.locked_area insert.macro
 insert.macro_box insert.macro_box_polygon insert.mounting_panel insert.net_definition_point
 insert.partial_routing_path_down insert.partial_routing_path_up insert.phase_busbar insert.pin
-insert.piping_definition_point insert.piping_planning_object insert.place_functional
-insert.place_functional_macro insert.placeholder insert.planning_object_box insert.plc_box
-insert.plc_box_polygon insert.plc_bus_port insert.plc_point_ai insert.plc_point_ao
-insert.plc_point_cps insert.plc_point_di insert.plc_point_do insert.plc_point_ps
-insert.plug_definition insert.potential_connection_point insert.potential_definition_point
-insert.routing_path insert.routing_point insert.sequence_and insert.sequence_arrow
-insert.sequence_or insert.sequence_signal insert.shield insert.structure_box
+insert.piping_definition_point insert.piping_interruption insert.piping_junction
+insert.piping_junction_angular insert.piping_planning_object insert.place_functional
+insert.place_functional_macro insert.placeholder insert.planning_object_box
+insert.planning_object_polygon insert.plc_box insert.plc_box_polygon insert.plc_bus_port
+insert.plc_point_ai insert.plc_point_ao insert.plc_point_cps insert.plc_point_di
+insert.plc_point_do insert.plc_point_ps insert.plug_definition insert.potential_connection_point
+insert.potential_definition_point insert.routing_path insert.routing_point insert.sequence_and
+insert.sequence_arrow insert.sequence_or insert.sequence_signal insert.shield insert.structure_box
 insert.structure_box_polygon insert.structure_routing_point insert.structure_segment_box
-insert.symbol insert.symbol_point insert.symbol_property insert.t_node insert.terminal
-insert.terminal_strip_definition insert.topology_function layout_space.import_design_space
-layout_space.import_step macros.from_dxf macros.prepare master.backup_master_data
-master.close_form_editor master.close_plot_frame_editor master.close_symbol_editor
-master.copy_form master.copy_plot_frame master.copy_symbols master.export_symbols
-master.form_properties master.forms master.function_definitions master.import_symbol
-master.import_symbol_library master.new_form master.new_plot_frame master.new_symbol
-master.new_symbol_library master.new_variant master.outlines master.parts
+insert.structure_segment_polygon insert.symbol insert.symbol_point insert.symbol_property
+insert.t_node insert.terminal insert.terminal_strip_definition insert.topology_function
+layout_space.import_design_space layout_space.import_step macros.from_dxf macros.prepare
+master.backup_master_data master.close_form_editor master.close_plot_frame_editor
+master.close_symbol_editor master.copy_form master.copy_plot_frame master.copy_symbols
+master.export_symbols master.form_properties master.forms master.function_definitions
+master.import_symbol master.import_symbol_library master.new_form master.new_plot_frame
+master.new_symbol master.new_symbol_library master.new_variant master.outlines master.parts
 master.plot_frame_properties master.plot_frames master.print_forms master.print_plot_frames
 master.print_symbol_library master.restore_master_data master.scale_symbol_library
 master.symbol_arrangements master.symbol_contact_image master.symbol_libraries
@@ -103,11 +105,11 @@ tools.machining_export tools.messages tools.model_views tools.number_cables tool
 tools.numbering tools.numbering_formats tools.parts_database tools.production_client
 tools.project_generator tools.property_arrangements tools.remove_translation tools.reports
 tools.sql_server tools.translate tools.translation_settings tools.translation_test
-tools.verify_project topology.change_route view.back view.base_point
-view.cable_connection_points view.connection_directions_3d view.connection_points_3d
-view.coordinate_input view.customize_ribbon view.drilling_view_3d view.edit_background
-view.empty_texts view.external_targets view.form_paths view.forward view.further_navigators
-view.grid view.hide_placeholders view.increment view.insertion_points view.invisible view.layers
+tools.verify_project topology.change_route view.back view.base_point view.cable_connection_points
+view.connection_directions_3d view.connection_points_3d view.coordinate_input
+view.customize_ribbon view.drilling_view_3d view.edit_background view.empty_texts
+view.external_targets view.form_paths view.forward view.further_navigators view.grid
+view.hide_placeholders view.increment view.insertion_points view.invisible view.layers
 view.minimize_ribbon view.mounting_aids view.navigator view.net_tracking view.next_panel
 view.potential_tracking view.power_density_3d view.preview view.properties
 view.properties_as_numbers view.relative_input view.reset_layout view.rotated_placements
@@ -116,53 +118,52 @@ view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_
 view3d.activate_surface view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
 view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars view3d.c_rail
 view3d.change_length view3d.connection_point view3d.connection_point_direction view3d.cutout
-view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces
-view3d.field_size view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro
-view3d.left view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
+view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
+view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.left
+view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
 view3d.next_handle view3d.nw view3d.only_doors view3d.only_mounting_panels view3d.panel
-view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear
-view3d.restricted_area view3d.right view3d.rotate view3d.routing_path
-view3d.routing_path_properties view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2
-view3d.saved_view_3 view3d.saved_view_4 view3d.saved_view_5 view3d.saved_view_6
-view3d.saved_view_7 view3d.saved_view_8 view3d.saved_view_9 view3d.se view3d.set_home
-view3d.show_all view3d.surface_size view3d.sw view3d.top view3d.user_rail view3d.wire_duct
-view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
+view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear view3d.restricted_area
+view3d.right view3d.rotate view3d.routing_path view3d.routing_path_properties view3d.saved_view_1
+view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
+view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
+view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
+view3d.top view3d.user_rail view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
 
 /// Actions that change neither the project nor anything outside it.
 const READ: &str = "\
-ClosePages GetPageProperty GetProjectProperty GetProperty RedrawEditor config.abort_on_error
-config.open config.open_schematic config.progress config.start_cache config.stop_cache
-configurator.navigate draw.cancel edit.copy edit.copy_format edit.go_to_counterpiece
-edit.insert_into_results edit.macro_box_select edit.mark_form_conditional edit.mark_form_data
-edit.mark_form_data_footer edit.mark_form_data_header edit.mark_form_footer
-edit.mark_form_header edit.next_result edit.placeholder_select edit.previous_result
-edit.select_form_area_objects edit.select_same_type jobserver.set_progress_message
-master.check_form master.next_symbol master.previous_symbol master.update_macro_collection
-page.next page.open page.previous production.open_link search selectionset
-textdiscipline.open_internal";
+ClosePages GetPageProperty GetPlaceholderValue GetProjectProperty GetProperty
+GetSubordinateTemplates RedrawEditor config.abort_on_error config.open config.open_schematic
+config.progress config.start_cache config.stop_cache configurator.navigate draw.cancel edit.copy
+edit.copy_format edit.go_to_counterpiece edit.insert_into_results edit.macro_box_select
+edit.mark_form_conditional edit.mark_form_data edit.mark_form_data_footer
+edit.mark_form_data_header edit.mark_form_footer edit.mark_form_header edit.next_result
+edit.placeholder_select edit.previous_result edit.select_form_area_objects edit.select_same_type
+jobserver.set_progress_message master.check_form master.next_symbol master.previous_symbol
+master.update_macro_collection page.next page.open page.previous production.open_link search
+selectionset textdiscipline.open_internal";
 
 /// Actions that change the open project and nothing else, so a dry run can take them back.
 const EDIT: &str = "\
 CalcEnclosureWeight CorrectConnections CreateEngravingText EngravingText FormatComponentTexts
 FormatConnections FormatGraphics FormatText GenerateFunctions GenerateModelViewPages
-InsertBundleConnectionPoint InsertModelView InterconnectDevices NumberFluidItems
-PlacePartsOnPanel RemoveRevisionData RemoveSuperfluousNetPoints RemoveUnusedUserProperties
-Renumber SetFluidCircuit SetProjectLanguage SetReportForm SwitchProjectType Topology
-UniteNetPoints UpdateDetailEngineering UpdateMacros UpdateModelViews UpdateSegmentsFilling
-changelayer check compress config.clear_values config.create_instance config.import_libraries
-config.io_overwrite config.io_regenerate config.io_reset config.io_update config.new_project
-config.remove_extensions config.remove_libraries config.remove_libraries_and_extensions
-config.update_extensions config.update_variants config.write_json data.configure_hose_lines
-data.exchange_devices data.plc_copy_network_names data.plc_fill_data_types data.plc_reuse
-data.plc_use_addresses data.revision_add_markers data.revision_complete_section
-data.revision_delete_permanently data.revision_remove_protection data.sync_device
-data.update_connections edit.align_grid edit.align_horizontally edit.align_vertically
-edit.assign_format edit.assign_main_function edit.assign_to_form_area edit.background edit.block
-edit.break_up edit.convert_to_graphic edit.cut edit.delete edit.delete_placement
-edit.device_protection_off edit.device_protection_on edit.disconnect_multi_level
-edit.exchange_source_target edit.fit_texts edit.flip_horizontal edit.flip_vertical
-edit.foreground edit.generate_drilling_patterns edit.group edit.group_device
+InsertBundleConnectionPoint InsertModelView InterconnectDevices NumberFluidItems PlacePartsOnPanel
+RemoveRevisionData RemoveSuperfluousNetPoints RemoveUnusedUserProperties Renumber SetFluidCircuit
+SetPlaceholderValue SetProjectLanguage SetReportForm SetSubordinateTemplates SwitchProjectType
+Topology UniteNetPoints UpdateDetailEngineering UpdateMacros UpdateModelViews
+UpdateSegmentsFilling changelayer check compress config.clear_values config.create_instance
+config.import_libraries config.io_overwrite config.io_regenerate config.io_reset config.io_update
+config.new_project config.remove_extensions config.remove_libraries
+config.remove_libraries_and_extensions config.update_extensions config.update_variants
+config.write_json data.configure_hose_lines data.exchange_devices data.function_list_properties
+data.plc_copy_network_names data.plc_fill_data_types data.plc_reuse data.plc_use_addresses
+data.revision_add_markers data.revision_complete_section data.revision_delete_permanently
+data.revision_remove_protection data.sync_device data.update_connections edit.align_grid
+edit.align_horizontally edit.align_vertically edit.assign_format edit.assign_main_function
+edit.assign_to_form_area edit.background edit.block edit.break_up edit.convert_to_graphic edit.cut
+edit.delete edit.delete_placement edit.device_protection_off edit.device_protection_on
+edit.disconnect_multi_level edit.exchange_source_target edit.fit_texts edit.flip_horizontal
+edit.flip_vertical edit.foreground edit.generate_drilling_patterns edit.group edit.group_device
 edit.macro_box_assign edit.macro_box_discard edit.multi_level_terminal
 edit.overwrite_bundle_points edit.placeholder_assign_macro edit.placeholder_assign_objects
 edit.replace_path_texts edit.reset_property_arrangement edit.space_horizontally
@@ -174,8 +175,8 @@ insert.window_legends jobserver.put_result layout_space.new layout_space.unite
 master.check_symbols master.complete_project master.delete_variant master.number_symbol_points
 master.update_project page.count_per_property page.update_paths preparemacros reports route
 routing3d.delete_automatic routing3d.delete_routes routing3d.direction_automatic
-routing3d.direction_down routing3d.direction_left routing3d.direction_right
-routing3d.direction_up routing3d.generate routing3d.route synchronize tools.cables_to_manual
+routing3d.direction_down routing3d.direction_left routing3d.direction_right routing3d.direction_up
+routing3d.generate routing3d.route synchronize tools.cables_to_manual
 tools.delete_automatic_cables tools.enclosure_weight tools.power_dissipation
 tools.power_distribution_check tools.project_reports topology.route view3d.align_horizontal
 view3d.align_on_grid view3d.align_vertical view3d.delete view3d.group view3d.line_up_bottom

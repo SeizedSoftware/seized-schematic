@@ -63,3 +63,9 @@ turned up more defects, several of them in every export since Phase 2:
   a layer and colour. The attribute definitions inside the block keep the mapped layer and colour.
 * None of this has been opened in AutoCAD or another commercial CAD system here. ezdxf is the independent check.
 * Ellipses and images are still left out of R12 files, which have no such entities. PAGE-027 allows that.
+
+## Amended 2026-12-23: every DXF file, and pictures (T14.34)
+
+The repair now goes over the NC-DXF and copper files too, which had been written without it. A drawing with a picture could
+not be read by ezdxf: the crate writes one code of the image definition wrongly and leaves out the root dictionary and
+the list of images. The repair adds them. ADR-0313 checks all versions every week.

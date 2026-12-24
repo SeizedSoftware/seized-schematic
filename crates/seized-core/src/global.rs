@@ -17,10 +17,13 @@ use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
 /// The order values are taken in (EDT-060): multi-line first.
-pub const ORDER: [Representation; 9] = [
+pub const ORDER: [Representation; 12] = [
     Representation::MultiLine,
     Representation::Overview,
     Representation::PairCrossReference,
+    Representation::AdditionalMultiLine,
+    Representation::AdditionalFluidPower,
+    Representation::AdditionalPAndI,
     Representation::SingleLine,
     Representation::PAndI,
     Representation::Topology,

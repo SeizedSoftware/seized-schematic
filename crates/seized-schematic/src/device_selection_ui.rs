@@ -1108,15 +1108,9 @@ mod tests {
         let (_, mut ch) = st::create(
             doc,
             root,
-            &st::Template {
-                name: "PN16".into(),
-                description: String::new(),
-                kind: st::Kind::PipeClass,
-                definition: String::new(),
-                values: Default::default(),
-                parts: vec![("V.1".into(), String::new()), ("V.3".into(), String::new())],
-                children: Vec::new(),
-            },
+            &st::Template::new(st::Kind::PipeClass, "PN16", "")
+                .with_parts(&[("V.1", ""), ("V.3", "")])
+                .unwrap(),
         )
         .unwrap();
         ch.push(seized_core::command::Change::set(

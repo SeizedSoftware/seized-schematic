@@ -52,6 +52,18 @@ impl Layer {
     }
 }
 
+/// What the rows of a [`SettingType::Table`] are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableOf {
+    /// Identifiers with descriptions ([`crate::pct::Identifier`], PRE-039).
+    Identifiers,
+    /// Pre-planning depth rules ([`crate::planning_depth::Rule`], PRE-041).
+    DepthRules,
+    /// References across additional representation types
+    /// ([`crate::xref::AdditionalReference`], EDT-006).
+    AdditionalReferences,
+}
+
 /// The kind of value a setting holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingType {
@@ -61,6 +73,8 @@ pub enum SettingType {
         max: i64,
     },
     Dec,
+    /// A length kept in mm, shown and typed in the user's length unit.
+    Length,
     Text,
     /// A text of several lines in several languages, stored as [`translations_text`] writes
     /// it (RPT-021).
@@ -75,12 +89,15 @@ pub enum SettingType {
     Color,
     /// The name of a plot frame (PRJ-007, ADR-0014).
     PlotFrame,
+    /// Rows edited in a table on a page of their own, stored as text.
+    Table(TableOf),
     /// The project group definitions, as text (UI-046).
     ProjectGroups,
     /// The number of a project group, 0 for none (UI-046).
     ProjectGroup,
-    /// A connection definition point symbol of the project, as `library:number` (CAB-019).
-    DefinitionPointSymbol,
+    /// A connection symbol of this kind in the project, as `library:number` (CAB-019,
+    /// PRE-042).
+    ConnectionSymbol(crate::connection_symbol::Kind),
     /// The name of one of the project's interruption point symbol schemes (CON-038).
     InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
@@ -233,7 +250,7 @@ impl SettingDef {
             SettingType::Int { .. } => {
                 Value::Int(text.trim().parse().map_err(|_| wrong("a whole number"))?)
             }
-            SettingType::Dec => Value::Dec(
+            SettingType::Dec | SettingType::Length => Value::Dec(
                 text.trim()
                     .replace(',', ".")
                     .parse()
@@ -265,16 +282,17 @@ impl SettingDef {
                     })
                 }
             }
-            (SettingType::Dec, Value::Dec(_)) => Ok(()),
+            (SettingType::Dec | SettingType::Length, Value::Dec(_)) => Ok(()),
             (
                 SettingType::Text
                 | SettingType::Translated
                 | SettingType::Path
                 | SettingType::Font
-                | SettingType::DefinitionPointSymbol
+                | SettingType::ConnectionSymbol(_)
                 | SettingType::InterruptionScheme
                 | SettingType::Form(_)
                 | SettingType::PlotFrame
+                | SettingType::Table(_)
                 | SettingType::ProjectGroups,
                 Value::Text(_),
             ) => Ok(()),
@@ -306,7 +324,7 @@ impl SettingDef {
             }
             (SettingType::Bool, _) => Err(wrong("yes/no")),
             (SettingType::Int { .. }, _) => Err(wrong("a whole number")),
-            (SettingType::Dec, _) => Err(wrong("a number")),
+            (SettingType::Dec | SettingType::Length, _) => Err(wrong("a number")),
             _ => Err(wrong("text")),
         }
     }
@@ -1041,6 +1059,15 @@ impl SettingsRegistry {
                 t(""),
                 "Never complete page types",
                 "Page types never completed, comma-separated keys (PDAT-052)",
+            ),
+            def(
+                crate::xref::ADDITIONAL_COLOR_SETTING,
+                Layer::User,
+                "Display/2D",
+                Int { min: -1, max: 255 },
+                Value::Int(-1),
+                "Colour of additional representation types",
+                "Palette colour symbols of the representation types additional multi-line, fluid power and P&I are drawn in; -1: as pair cross-references, in their own (EDT-006)",
             ),
             def(
                 crate::options::FADED_COLOR_SETTING,
@@ -4822,12 +4849,85 @@ impl SettingsRegistry {
                 "Colouring with assigned segment",
                 "Components and placements linked to a segment with a colour are drawn in it on P&I pages; off, no segment colours are used (PRE-042)",
             ),
+            def(
+                crate::segment_graphics::PIPING_COLOR_SETTING,
+                Layer::Project,
+                "P&I diagram",
+                Bool,
+                Value::Bool(false),
+                "Colouring in pipings (without assigned segment)",
+                "Components without a segment of their own take the colour of the piping they lie in; works with the colouring with assigned segment only (PRE-042)",
+            ),
+            // PRE-042: pipings on P&I diagrams (ADR-0114).
+            def(
+                crate::piping_drawing::GAPS_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(true),
+                "Gaps where connections cross",
+                "Of two crossing lines of the same width the vertical one is interrupted, else the thinner one (EN ISO 10628-1); off, gaps are placed by hand (PRE-042)",
+            ),
+            def(
+                crate::piping::LOGIC_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(true),
+                "Piping-oriented connection logic",
+                "All connections of a piping run in its flow direction, which arrows and symbols follow; off, source and target follow the device tags (PRE-042, PRE-049)",
+            ),
+            def(
+                crate::piping_drawing::ARROWS_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(false),
+                "Display direction arrows automatically",
+                "Arrows show the flow direction of the pipings; needs the piping-oriented connection logic (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_SYMBOL_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DirectionArrow),
+                t("Special:21"),
+                "Direction arrow symbol",
+                "Library:number of the symbol of the automatic direction arrows (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_PLACEMENT_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Choice(&crate::piping_drawing::PLACEMENTS),
+                t(crate::piping_drawing::PLACEMENTS[1]),
+                "Direction arrow placement",
+                "At which end of a line its arrow stands (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_DISTANCE_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                SettingType::Length,
+                Value::Dec(10.0),
+                "Minimum distance of direction arrows",
+                "Arrows of one piping closer to each other are left out, at angles and junctions first (PRE-042)",
+            ),
+            def(
+                crate::piping::DIAMETER_UNIT_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Choice(&["mm", "inch", "mm²"]),
+                t("mm"),
+                "Unit of new piping diameters",
+                "The unit a diameter entered at a piping definition point has until another one is chosen (PRE-048)",
+            ),
             // PRE-039, PRE-040, NEWS-020: PCT loops (ADR-0113).
             def(
                 crate::pct::MEASURANDS_SETTING,
                 Layer::Project,
-                "Pre-planning/PCT loops",
-                Text,
+                "Pre-planning/PCT loops/Measurands",
+                SettingType::Table(TableOf::Identifiers),
                 Value::Text(String::new()),
                 "Measurands",
                 "The measurand identifiers offered on the PCT loop tab, with their descriptions (PRE-039)",
@@ -4835,50 +4935,65 @@ impl SettingsRegistry {
             def(
                 crate::pct::PROCESSING_SETTING,
                 Layer::Project,
-                "Pre-planning/PCT loops",
-                Text,
+                "Pre-planning/PCT loops/Processing functions",
+                SettingType::Table(TableOf::Identifiers),
                 Value::Text(String::new()),
                 "Processing functions",
                 "The processing function letters offered on the PCT loop tab, with their descriptions (PRE-039)",
             ),
             def(
-                crate::pct::IDENTIFYING_SETTING,
+                crate::pct::IDENTIFYING_SETTINGS[0],
                 Layer::Project,
                 "Pre-planning/PCT loops",
-                Text,
-                Value::Text(String::new()),
-                "Identifying properties of PCT loops besides the number",
-                "Comma-separated: facility, measurand, processing. Loops count per distinct combination (PRE-040)",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loops: technical facility",
+                "Loops count per distinct value of the identifying properties, which also take part in finding duplicates (PRE-040)",
             ),
             def(
-                crate::pct::FUNCTION_IDENTIFYING_SETTING,
+                crate::pct::IDENTIFYING_SETTINGS[1],
                 Layer::Project,
                 "Pre-planning/PCT loops",
-                Text,
-                Value::Text(String::new()),
-                "Identifying properties of PCT loop functions besides the number",
-                "Comma-separated: facility, measurand, processing; used when the loop number is not transferred (NEWS-020)",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loops: measurand",
+                "Loops count per distinct value of the identifying properties, which also take part in finding duplicates (PRE-040)",
             ),
             def(
-                crate::pct::START_SETTING,
+                crate::pct::IDENTIFYING_SETTINGS[2],
                 Layer::Project,
                 "Pre-planning/PCT loops",
-                Int {
-                    min: 0,
-                    max: 999_999,
-                },
-                Value::Int(1),
-                "Start value",
-                "The first number of each numbering group (PRE-040)",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loops: processing function",
+                "Loops count per distinct value of the identifying properties, which also take part in finding duplicates (PRE-040)",
             ),
             def(
-                crate::pct::INCREMENT_SETTING,
+                crate::pct::FUNCTION_IDENTIFYING_SETTINGS[0],
                 Layer::Project,
                 "Pre-planning/PCT loops",
-                Int { min: 1, max: 1000 },
-                Value::Int(1),
-                "Increment",
-                "The step between numbers (PRE-040)",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loop functions: technical facility",
+                "Used when the loop number is not transferred: loop functions count per distinct value (NEWS-020)",
+            ),
+            def(
+                crate::pct::FUNCTION_IDENTIFYING_SETTINGS[1],
+                Layer::Project,
+                "Pre-planning/PCT loops",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loop functions: measurand",
+                "Used when the loop number is not transferred: loop functions count per distinct value (NEWS-020)",
+            ),
+            def(
+                crate::pct::FUNCTION_IDENTIFYING_SETTINGS[2],
+                Layer::Project,
+                "Pre-planning/PCT loops",
+                Bool,
+                Value::Bool(false),
+                "Identifying for PCT loop functions: processing function",
+                "Used when the loop number is not transferred: loop functions count per distinct value (NEWS-020)",
             ),
             def(
                 crate::pct::TRANSFER_SETTING,
@@ -4914,19 +5029,119 @@ impl SettingsRegistry {
                 Bool,
                 Value::Bool(true),
                 "Retain leading zeros during numbering",
-                "Numbering keeps the width of numbers written with leading zeros (PRE-040)",
+                "Numbering keeps the width of numbers written with leading zeros",
             ),
-            // PRE-041: the pre-planning depth rules (ADR-0113), JSON rows.
+            def(
+                crate::segment_import::SCHEMES_SETTING,
+                Layer::User,
+                "Pre-planning import",
+                Text,
+                Value::Text(String::new()),
+                "Field assignment schemes",
+                "Which column of a list fills which property of which segment, managed in the import of pre-planning data (PRE-037)",
+            ),
+            def(
+                crate::segment_import::CURRENT_SETTING,
+                Layer::User,
+                "Pre-planning import",
+                Text,
+                Value::Text(String::new()),
+                "Field assignment scheme",
+                "The scheme the import of pre-planning data used last (PRE-037)",
+            ),
+            // PRE-011: what the pre-planning navigator's tree shows below segments.
+            def(
+                "user.pre_planning.tree.plc",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(true),
+                "PLC addresses",
+                "Show the PLC addresses below their segment",
+            ),
+            def(
+                "user.pre_planning.tree.templates",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(true),
+                "Function templates",
+                "Show the function templates below their segment, those of its part included",
+            ),
+            def(
+                "user.pre_planning.tree.functions",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(false),
+                "Functions",
+                "Show the functions of the detailed planning linked to a segment below it",
+            ),
+            def(
+                "user.pre_planning.tree.structure_boxes",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(true),
+                "Structure boxes",
+                "Show the structure boxes of a segment on P&I diagram pages below it",
+            ),
+            def(
+                "user.pre_planning.tree.connection_links",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(false),
+                "Links to cable and piping planning objects",
+                "Show cable and piping planning objects as links below their source segment",
+            ),
+            def(
+                "user.pre_planning.tree.pages",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(false),
+                "Pages",
+                "Show the pages of a segment below it",
+            ),
+            def(
+                "user.pre_planning.tree.documents",
+                Layer::User,
+                "Pre-planning navigator",
+                Bool,
+                Value::Bool(false),
+                "External documents",
+                "Show the external documents of a segment below it",
+            ),
+            // PRE-041: the pre-planning depth rules (ADR-0113).
             def(
                 crate::planning_depth::SETTING,
                 Layer::Project,
-                "Pre-planning",
-                Text,
+                "Pre-planning/Depth",
+                SettingType::Table(TableOf::DepthRules),
                 Value::Text(String::new()),
                 "Pre-planning depth",
-                "Rows of a name, a segment definition (or basic kind, or empty for all) and up to ten mandatory properties; check runs report segments lacking one (PRE-041)",
+                "Rows of a name, a segment definition (or basic kind, or empty for all) and up to ten mandatory properties; check runs report segments lacking one",
             ),
             // PRE-038: the general pre-planning settings (ADR-0113).
+            def(
+                crate::xref::PREFIX_SETTINGS[3].1,
+                Layer::Project,
+                "Pre-planning",
+                Text,
+                t(""),
+                "Prefix: pre-planning page",
+                "Before each cross-reference to a pre-planning page",
+            ),
+            def(
+                crate::xref::PREFIX_SETTINGS[4].1,
+                Layer::Project,
+                "Pre-planning",
+                Text,
+                t(""),
+                "Prefix: P&I diagram",
+                "Before each cross-reference to a P&I diagram page",
+            ),
             def(
                 crate::planning::DEVICE_PROTECTION_SETTING,
                 Layer::Project,
@@ -4980,6 +5195,24 @@ impl SettingsRegistry {
                 Value::Bool(false),
                 "Place macros below each other",
                 "With several macros on one page, they are stacked downwards and the spacing applies in Y (PRE-038)",
+            ),
+            def(
+                crate::planning::ONLY_STRUCTURE_SETTING,
+                Layer::Project,
+                "Pre-planning",
+                Bool,
+                Value::Bool(false),
+                "Take into account only structure identifiers of structure segments",
+                "A planning object's own structure identifiers go only to the functions matching its templates; off, they name the generated pages and go to every function of its macro as well (PRE-038, PRE-025)",
+            ),
+            def(
+                crate::planning::KEEP_PAGE_NAMES_SETTING,
+                Layer::Project,
+                "Pre-planning",
+                Bool,
+                Value::Bool(false),
+                "Keep page names when inserting page macros",
+                "Pages from the page macros of planning objects keep their names; off, they are named from 1. A name taken already is always numbered on (PRE-038)",
             ),
             // GED-090: operational sequence sheets (ADR-0116).
             def(
@@ -6666,7 +6899,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[0],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol (multi-line)",
                 "Library:number of the symbol of definition points placed by cable definition lines and automatic generation on multi-line pages",
@@ -6675,7 +6908,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[1],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol (single-line)",
                 "Library:number of the symbol of definition points placed by cable definition lines and automatic generation on single-line pages",
@@ -6684,7 +6917,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[2],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol in shields (multi-line)",
                 "Library:number of the symbol of definition points placed by shields on multi-line pages",
@@ -6693,7 +6926,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[3],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol in shields (single-line)",
                 "Library:number of the symbol of definition points placed by shields on single-line pages",
@@ -6702,7 +6935,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[4],
                 Layer::Project,
                 "Devices/Conduit",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Default symbol of conduit definition points",
                 "Library:number of the symbol of definition points placed by conduit definition lines (FLU-033)",
@@ -7234,31 +7467,40 @@ impl SettingsRegistry {
                 "Before each reference between a main function and its part placements on mounting panels (EDT-010)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[0].1,
+                x::ADDITIONAL_SETTING,
                 Layer::Project,
                 DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: multi-line",
-                "The representation type additional multi-line placements and their exact counterparts refer between (EDT-006)",
+                SettingType::Table(TableOf::AdditionalReferences),
+                t(""),
+                "Additional representation types",
+                "Which representation type refers to which exact counterpart in an additional type, or back; without a row there is no reference (EDT-006)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[1].1,
+                x::ADDITIONAL_PREFIX_SETTINGS[0].1,
                 Layer::Project,
-                DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: fluid power",
-                "The representation type additional fluid power placements and their exact counterparts refer between (EDT-006)",
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation multi-line",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[2].1,
+                x::ADDITIONAL_PREFIX_SETTINGS[1].1,
                 Layer::Project,
-                DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: P&I diagram",
-                "The representation type additional P&I placements and their exact counterparts refer between (EDT-006)",
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation fluid power",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
+            ),
+            def(
+                x::ADDITIONAL_PREFIX_SETTINGS[2].1,
+                Layer::Project,
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation P&I diagram",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
             ),
             def(
                 x::OUTSIDE_PAIRS[0].to_mounting_panel,
@@ -7268,6 +7510,33 @@ impl SettingsRegistry {
                 b(false),
                 "Multi-line to mounting panel",
                 "Main functions of this representation type refer to their part placements on mounting panels (EDT-010)",
+            ),
+            def(
+                x::PRE_PLANNING_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "Pre-planning pages",
+                "Segments placed on pre-planning pages refer to their other placements and linked functions, and those refer back",
+            ),
+            def(
+                x::PANDI_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "P&I diagrams",
+                "Segments placed on P&I diagram pages refer to their other placements and linked functions, and those refer back",
+            ),
+            def(
+                x::PRE_PLANNING_REPORTS_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "Pre-planning reports",
+                "The first placement of a segment refers to the report pages it is listed on; the others too, when auxiliary functions refer to the device tag list",
             ),
             def(
                 x::OUTSIDE_PAIRS[1].to_mounting_panel,
@@ -8018,7 +8287,7 @@ impl Declaration {
                 Vec::new(),
                 Some((0, crate::project_groups::GROUPS as i64)),
             ),
-            SettingType::Dec => (DeclaredKind::Double, Vec::new(), None),
+            SettingType::Dec | SettingType::Length => (DeclaredKind::Double, Vec::new(), None),
             SettingType::Choice(c) => (
                 DeclaredKind::String,
                 c.iter().map(|c| c.to_string()).collect(),
@@ -8607,6 +8876,26 @@ impl Settings {
         use crate::connection_symbol as cs;
         if path == cs::PROMPT_SETTING && self.text(cs::DRAW_JUNCTIONS_SETTING) == cs::DRAW_EITHER {
             return Some(Value::Bool(true));
+        }
+        // PRE-042: arrows need the piping-oriented logic, the colours of pipings those of
+        // segments.
+        use crate::piping_drawing as pd;
+        if path == pd::ARROWS_SETTING && !self.bool(crate::piping::LOGIC_SETTING) {
+            return Some(Value::Bool(false));
+        }
+        if [
+            pd::ARROW_SYMBOL_SETTING,
+            pd::ARROW_PLACEMENT_SETTING,
+            pd::ARROW_DISTANCE_SETTING,
+        ]
+        .contains(&path)
+            && !self.bool(crate::piping::LOGIC_SETTING)
+        {
+            return self.get(path).ok().cloned();
+        }
+        use crate::segment_graphics as sg;
+        if path == sg::PIPING_COLOR_SETTING && !self.bool(sg::COLOR_SETTING) {
+            return Some(Value::Bool(false));
         }
         // FLU-018: with the media code as identifier, fluid DTs are checked and take no prefix.
         if self.bool(crate::fluid_tag::MEDIA_CODE_SETTING) {

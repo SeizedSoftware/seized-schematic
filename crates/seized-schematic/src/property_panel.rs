@@ -819,6 +819,16 @@ pub fn property_grid(
         .show(ui, |ui| {
             for ((def, slot), value) in rows.iter().zip(values) {
                 let slot = *slot;
+                let of_project;
+                let def = if def.editor == Editor::Segment {
+                    of_project = PropertyDef {
+                        editor: Editor::Choice(state.structure_segment_choices()),
+                        ..def.clone()
+                    };
+                    &of_project
+                } else {
+                    def
+                };
                 let shown = match &value {
                     Ok(Some(v)) => v.display(&fmt),
                     Ok(None) => String::new(),

@@ -124,7 +124,7 @@ Placeholder texts in an area are filled with the properties of the entry. Specia
 
 1. Copy one with {cmd:master.copy_plot_frame} or start with {cmd:master.new_plot_frame}.
 2. {cmd:master.plot_frame_properties} sets the sheet size and the columns and rows. They are the paths that [cross-references](glossary.md#cross-reference) name.
-3. Draw the title block and place its fields with {cmd:insert.frame_field}, for example the project name or the page description.
+3. Draw the title block and place its fields with {cmd:insert.frame_field}, for example the project name or the page description. **Segment property** shows data of the [pre-planning](preplanning.md) segment the page belongs to.
 4. {cmd:edit.replace_path_texts} puts the column and row texts at the edges again after a change.
 5. {cmd:master.save_plot_frames}.
 

@@ -471,6 +471,7 @@ impl SeizedSchematicApp {
             || self.state.dialog.is_some()
             || self.state.keys_ui.recording
         {
+            self.state.key_pending = None;
             return;
         }
         let mut hits = Vec::new();
@@ -496,6 +497,7 @@ impl SeizedSchematicApp {
         } else {
             self.state.keymap.active(self.state.view3d.hovered)
         };
+        self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
             // A command that cannot run leaves its key to the view under the mouse: Del in a
             // 3D window deletes there while the page editor has nothing selected.
@@ -510,6 +512,87 @@ impl SeizedSchematicApp {
         for id in hits {
             if self.state.action_enabled(&id) {
                 self.run(&id, &mut ActionContext::new());
+            }
+        }
+    }
+
+    /// Shortcuts of two keys pressed one after the other (ECU-088: Alt+E then Alt+M). The
+    /// first key is taken only when a command behind it can run; the next key press then
+    /// belongs to the sequence, whatever it is. Escape or a click ends it.
+    fn key_sequences(
+        &mut self,
+        ctx: &egui::Context,
+        keys: &[(String, String)],
+        hits: &mut Vec<String>,
+    ) {
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.state.key_pending = None;
+        }
+        // Both keys can come within one frame, so the presses are gone through in order.
+        let presses: Vec<(egui::Modifiers, egui::Key, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } if !shortcut::is_modifier(*key) => Some((*modifiers, *key, *repeat)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (modifiers, key, repeat) in presses {
+            let text = shortcut::canonical(&egui::KeyboardShortcut::new(modifiers, key));
+            let used = match self.state.key_pending.take() {
+                // The first key held down is no second key.
+                Some(first) if repeat && first == text => {
+                    self.state.key_pending = Some(first);
+                    true
+                }
+                Some(first) => {
+                    let whole = shortcut::sequence(&first, &text);
+                    let hit = keys.iter().find(|(_, k)| *k == whole);
+                    self.state.status = match hit {
+                        Some((id, _)) => {
+                            hits.push(id.clone());
+                            String::new()
+                        }
+                        None if key == egui::Key::Escape => String::new(),
+                        None => format!("{whole}: {}", self.state.i18n.tr("No command")),
+                    };
+                    true
+                }
+                None => {
+                    let begins = !repeat
+                        && keys.iter().any(|(id, k)| {
+                            k.split_once(' ').is_some_and(|(first, _)| first == text)
+                                && self.state.action_enabled(id)
+                        });
+                    if begins {
+                        self.state.status =
+                            format!("{text}: {}", self.state.i18n.tr("Press the second key…"));
+                        self.state.key_pending = Some(text);
+                    }
+                    begins
+                }
+            };
+            if used {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| match e {
+                        egui::Event::Key {
+                            key: k,
+                            pressed: true,
+                            modifiers: m,
+                            ..
+                        } => (*m, *k) != (modifiers, key),
+                        // What the key would have typed, into the input box for one.
+                        egui::Event::Text(_) => false,
+                        _ => true,
+                    });
+                });
             }
         }
     }
@@ -816,11 +899,14 @@ impl SeizedSchematicApp {
             Dialog::ConfirmDeletePages { .. } => "Delete pages",
             Dialog::ConfirmDeleteFunctions { .. } => "Delete functions",
             Dialog::ConfirmDeleteConnections { .. } => "Delete connections",
+            Dialog::ConfirmDeletePiping { .. } => "Delete piping",
+            Dialog::RegenerateConnections => "Regenerate connections",
             Dialog::NewConnection(_) => "New connection",
             Dialog::PlaceDevice(_) => "Place device",
             Dialog::InterruptionPoint(_) => "Interruption point",
             Dialog::BundlePoint(_) => "Bundle connection point",
             Dialog::PotentialPoint(_) => "Potential definition point",
+            Dialog::PipingPoint(_) => "Piping definition point",
             Dialog::BlockEdit(_) => "Properties",
             Dialog::ObjectSelection(_) => "Object selection",
             Dialog::CarryDesignation { .. } => "Carry over connection designation",
@@ -942,7 +1028,10 @@ impl SeizedSchematicApp {
             Dialog::DeleteStoredProperties(_) => "Delete stored part properties",
             Dialog::AddPart(_) => "Add part",
             Dialog::Reroute(_) => "Change route",
+            Dialog::Segment(d) if d.template.is_some() => "Segment template",
             Dialog::Segment(_) => "Segment",
+            Dialog::MacroPlacement(_) => "Select representation type and variant",
+            Dialog::UpdateDetailed(_) => "Update detailed planning",
             Dialog::SegmentDefinitions(_) => "Configure segment definitions",
             Dialog::Reports(_) => "Reports",
             Dialog::Labeling(_) => "Manufacturing data export / Labeling",
@@ -1592,10 +1681,16 @@ impl SeizedSchematicApp {
                     keep = !crate::routing_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::Segment(d) => {
-                    keep = !crate::preplanning_ui::segment_ui(&mut self.state, ui, &i, d);
+                    keep = !crate::segment_dialog_ui::segment_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::MacroPlacement(d) => {
+                    keep = !crate::planning_place_ui::macro_placement_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::UpdateDetailed(d) => {
+                    keep = !crate::planning_place_ui::update_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::SegmentDefinitions(d) => {
-                    keep = !crate::preplanning_ui::definitions_ui(&mut self.state, ui, &i, d);
+                    keep = !crate::segment_definitions_ui::definitions_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PartsSync(d) => {
                     keep = !crate::parts_sync_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -1728,6 +1823,12 @@ impl SeizedSchematicApp {
                         }
                     });
                 }
+                Dialog::ConfirmDeletePiping { ids } => {
+                    keep = !crate::piping_ui::delete_dialog_ui(&mut self.state, ui, &i, ids);
+                }
+                Dialog::RegenerateConnections => {
+                    keep = !crate::piping_ui::regenerate_dialog_ui(&mut self.state, ui, &i);
+                }
                 Dialog::ConfirmDeleteConnections { ids } => {
                     ui.label(format!(
                         "{} {} {}",
@@ -1763,6 +1864,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::PipingPoint(d) => {
+                    keep = !crate::piping_point_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::ObjectSelection(d) => {
                     keep = !crate::block_edit::object_selection_ui(&mut self.state, ui, &i, d);
@@ -2848,7 +2952,11 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_sync_ui::windows(&mut self.state, &ctx);
         crate::nav_commands::marker_window(&mut self.state, &ctx);
         crate::segment_template_ui::window(&mut self.state, &ctx);
+        crate::segment_nav_ui::windows(&mut self.state, &ctx);
         crate::preplanning_ui::planning_deletion_window(&mut self.state, &ctx);
+        crate::preplanning_ui::drawn_segment_window(&mut self.state, &ctx);
+        crate::preplanning_ui::unplaced_window(&mut self.state, &ctx);
+        crate::structure_sort_ui::window(&mut self.state, &ctx);
         crate::standard_change_ui::window(&mut self.state, &ctx);
         crate::rights_ui::window(&mut self.state, &ctx);
         crate::parts_ui::upgrade_prompt(&mut self.state, &ctx);
@@ -2997,6 +3105,7 @@ mod ui_tests {
 
     mod agents;
     mod configurator;
+    mod exchange_files;
     mod export3d;
     mod harness_library;
     mod harness_window2d;
@@ -3007,8 +3116,15 @@ mod ui_tests {
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;
+    mod pipings;
     mod placement_properties;
     mod plc;
+    mod preplanning;
+    mod preplanning_graphics;
+    mod preplanning_import;
+    mod preplanning_placing;
+    mod preplanning_settings;
+    mod preplanning_templates;
     mod projects;
     mod property_model;
     mod routing3d;

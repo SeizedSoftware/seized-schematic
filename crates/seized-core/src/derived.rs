@@ -301,6 +301,13 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
         let text = f.evaluate(ctx, o);
         return (!text.is_empty()).then_some(Value::Text(text));
     }
+    // PRE-031: a segment template shows what it presets.
+    if o.class == crate::segment_template::CLASS
+        && key != crate::segments::DEFINITION_KEY
+        && !key.starts_with("segment_template")
+    {
+        return crate::segment_template::values(o).get(key).cloned();
+    }
     // PAGE-005: page names padded in reports.
     if ctx.pad_page_names > 0 && o.class == class::PAGE && key == "page_name" {
         let name = PageRef(o).name();

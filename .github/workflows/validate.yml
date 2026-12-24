@@ -1,0 +1,111 @@
+name: Exchange files
+
+# Every week: the files the program writes are opened with other programs (tools/validate,
+# ADR-0313), and the database connections run against a real server. Also when the checks
+# themselves change. A failure on schedule opens an issue; the next good run closes it.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/validate.yml
+      - tools/validate/**
+      - crates/seized-schematic/src/app/ui_tests/exchange_files.rs
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build dependencies and the programs that read the files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
+            fonts-dejavu-core imagemagick libreoffice-calc librsvg2-bin libxml2-utils poppler-utils qpdf
+          pip install -r tools/validate/requirements.txt
+          npm ci --prefix tools/validate
+      - name: Write the files of the pilot cabinet and the sample projects
+        env:
+          SEIZED_EXPORTS: ${{ runner.temp }}/exchange
+        run: cargo test -p seized-schematic --lib exchange_files_of -- --ignored
+      - run: python tools/validate/validate.py "$RUNNER_TEMP/exchange"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: exchange-files
+          path: ${{ runner.temp }}/exchange
+          retention-days: 7
+
+  databases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: PostgreSQL as a data source
+        env:
+          SEIZED_TEST_POSTGRES_URL: postgres://postgres:test@localhost:5432/postgres
+        run: cargo test -p seized-store --lib postgres
+
+  report:
+    needs: [files, databases]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GOOD: ${{ needs.files.result == 'success' && needs.databases.result == 'success' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly run: other programs cannot read our files or databases"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ "$GOOD" = true ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Good again at $GITHUB_SHA: $RUN"
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "Again at $GITHUB_SHA: $RUN"
+          else
+            gh issue create --title "$title" --body "At $GITHUB_SHA: $RUN"
+          fi

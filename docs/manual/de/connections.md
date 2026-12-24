@@ -85,6 +85,7 @@ Die Projekteinstellungen haben unter **Smart Connect** je Gewerk eine Seite; der
 {cmd:data.connections_navigator} listet jede Verbindung mit Quelle, Ziel und Daten auf.
 
 * **Neu…** legt eine Verbindung zwischen zwei Anschlüssen an, ohne sie zu zeichnen, zum Beispiel für Drähte im Schrank. **Platzieren** setzt sie später auf eine Seite.
+* {cmd:insert.connected_functions} platziert alles, womit die ausgewählte Funktion verbunden ist, auf ihrer Seite, samt den Drähten dazwischen.
 * {cmd:data.interconnect_devices} legt viele [unplatzierte](glossary.md#unplaced) Verbindungen zwischen zwei Betriebsmitteln an, mit oder ohne Kabel.
 * {cmd:edit.exchange_source_target} dreht Verbindungen um. Auswertungen und Verdrahtungsautomaten lesen die Richtung.
 

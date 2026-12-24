@@ -127,6 +127,12 @@ impl AppState {
     }
 
     fn open_macro_choice(&mut self, kinds: &[Kind]) {
+        let d = self.macro_choice(kinds);
+        self.dialog = Some(Dialog::ChooseMacro(Box::new(d)));
+    }
+
+    /// A choice of macros of `kinds`, the last one used preselected.
+    pub fn macro_choice(&mut self, kinds: &[Kind]) -> MacroChoice {
         // A macro saved a moment ago is offered: the folder is read again.
         self.macro_collection = None;
         let mut d = MacroChoice::new(kinds);
@@ -136,7 +142,7 @@ impl AppState {
         {
             d.choose(&last, false, &self.lang);
         }
-        self.dialog = Some(Dialog::ChooseMacro(Box::new(d)));
+        d
     }
 
     /// Inserts the macros chosen in `d`: page macros one after another, else the one macro.
@@ -151,6 +157,28 @@ impl AppState {
 
 /// The dialog; true when it closes.
 pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut MacroChoice) -> bool {
+    match choice_ui(state, ui, i, d, "Insert") {
+        Some(true) => match state.insert_chosen_macros(d) {
+            Ok(()) => true,
+            Err(e) => {
+                d.error = Some(e);
+                false
+            }
+        },
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// The list with its preview, and the button `ok` beside Cancel: `Some(true)` once a macro
+/// is chosen, `Some(false)` on Cancel.
+pub fn choice_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut MacroChoice,
+    ok: &str,
+) -> Option<bool> {
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Find:"));
         ui.add(egui::TextEdit::singleline(&mut d.find).desired_width(180.0))
@@ -232,25 +260,15 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Macr
                 .then(|| i.tr("The file holds another kind of macro").to_string());
         }
     });
-    let answer = match crate::app::ok_cancel(ui, i, "Insert") {
+    let answer = match crate::app::ok_cancel(ui, i, ok) {
         None if insert => Some(true),
         a => a,
     };
-    match answer {
-        Some(true) if d.chosen.is_empty() => {
-            d.error = Some(i.tr("Choose a macro").to_string());
-            false
-        }
-        Some(true) => match state.insert_chosen_macros(d) {
-            Ok(()) => true,
-            Err(e) => {
-                d.error = Some(e);
-                false
-            }
-        },
-        Some(false) => true,
-        None => false,
+    if answer == Some(true) && d.chosen.is_empty() {
+        d.error = Some(i.tr("Choose a macro").to_string());
+        return None;
     }
+    answer
 }
 
 /// The macro clicked last: its picture, description, source project and number of pages.

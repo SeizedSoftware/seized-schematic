@@ -105,11 +105,7 @@ const STORED: &[(&str, &[&str])] = &[
     ("property_arrangement", &["type"]),
     (
         "segment_pre_planning",
-        &[
-            "segment_template",
-            "segment_definition_name_identifying",
-            "hook_up",
-        ],
+        &["segment_template", "segment_definition_name_identifying"],
     ),
     ("structure_identifiers", &["identifier_block"]),
     ("symbol", &["name", "number", "tags"]),

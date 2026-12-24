@@ -1501,6 +1501,14 @@ pub fn offer_sync(state: &mut AppState) {
     }
 }
 
+impl crate::state::AppState {
+    /// A chooser of one part of the parts database, for [`choose_part`].
+    pub fn part_chooser(&mut self) -> Result<Box<PartsEditor>, String> {
+        self.parts_database()?;
+        Ok(Box::new(PartsEditor::chooser()))
+    }
+}
+
 /// A chooser's OK and Cancel (FUN-049): OK also when the comparison's Select part
 /// confirmed it (PART-032).
 pub(crate) fn chooser_ok_cancel(ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEditor) -> Option<bool> {

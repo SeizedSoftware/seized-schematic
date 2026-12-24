@@ -1,0 +1,65 @@
+# The macros of the tutorial's schematic chapter, drawn as the delivered circuits are
+# (seized-core/content/circuits.toml describes the columns). The first is the page macro, the
+# others the sensors placed on its sockets.
+#
+# A text, displayed DT, function text or address in angle brackets is a variable: writing the
+# tutorial binds it to the macro's placeholder object. #<Socket:...> and #<Plug:...> mark where
+# a page takes a sensor and where a sensor is taken by.
+
+[[circuit]]
+name = "Page"
+folder = "Page"
+description = "<PageDescription>"
+symbols = [
+  ["plc_connection_point_di", 48, 100, "-<Card>", "1", "<Functiontext1 [5,0]>"],
+  ["plc_connection_point_di", 92, 100, "-<Card>", "2", "<Functiontext2 [5,0]>"],
+  ["plc_connection_point_di", 136, 100, "-<Card>", "3", "<Functiontext3 [5,0]>"],
+  ["plc_connection_point_di", 180, 100, "-<Card>", "4", "<Functiontext4 [5,0]>"],
+  ["plc_connection_point_di", 224, 100, "-<Card>", "5", "<Functiontext5 [5,0]>"],
+  ["plc_connection_point_di", 268, 100, "-<Card>", "6", "<Functiontext6 [5,0]>"],
+  ["plc_connection_point_di", 312, 100, "-<Card>", "7", "<Functiontext7 [5,0]>"],
+  ["plc_connection_point_di", 356, 100, "-<Card>", "8", "<Functiontext8 [5,0]>"],
+]
+texts = [
+  ["#<Socket:Input1>", 48, 132, 2.5],
+  ["#<Socket:Input2>", 92, 132, 2.5],
+  ["#<Socket:Input3>", 136, 132, 2.5],
+  ["#<Socket:Input4>", 180, 132, 2.5],
+  ["#<Socket:Input5>", 224, 132, 2.5],
+  ["#<Socket:Input6>", 268, 132, 2.5],
+  ["#<Socket:Input7>", 312, 132, 2.5],
+  ["#<Socket:Input8>", 356, 132, 2.5],
+]
+
+[[circuit]]
+name = "Sensor_Inductive"
+folder = "PLC_Inputs"
+description = "Inductive proximity switch, three wires"
+library = "IEC_switching"
+symbols = [
+  ["proximity_switch_no_contact_with_power_supply", 96, 212, "-<DT>", "1 3 4", "<Functiontext [5,0]>"],
+]
+links = [["24V", 96, 236, "d"], ["0V", 96, 176, "u"]]
+texts = [["#<Plug:IP>", 100, 132, 2.5]]
+
+[[circuit]]
+name = "Sensor_Optical"
+folder = "PLC_Inputs"
+description = "Light barrier, three wires"
+library = "IEC_switching"
+symbols = [
+  ["light_barrier_no_contact_with_power_supply", 96, 212, "-<DT>", "1 3 4", "<Functiontext [5,0]>"],
+]
+links = [["24V", 96, 236, "d"], ["0V", 96, 176, "u"]]
+texts = [["#<Plug:IP>", 100, 132, 2.5]]
+
+[[circuit]]
+name = "Sensor_Pressure"
+folder = "PLC_Inputs"
+description = "Pressure switch, two wires"
+library = "IEC_switching"
+symbols = [
+  ["digital_pressure_sensor_no_contact", 100, 212, "-<DT>", "1 2", "<Functiontext [5,0]>"],
+]
+links = [["24V", 100, 236, "d"]]
+texts = [["#<Plug:IP>", 100, 132, 2.5]]
