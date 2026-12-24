@@ -227,10 +227,9 @@ pub const LABEL_VARIABLES: [(&str, &str); 11] = [
     ("$PARENT_CABLE$", "Parent cable"),
 ];
 
-/// Label `label`'s text with its variables resolved at `place` (HPRT-032): the external
-/// numbers are the label part's first of each kind; a variable without a value becomes
-/// empty, text that is no variable stays.
-pub fn resolve_label(doc: &Document, label: &Object, place: &LabelPlace) -> String {
+/// What each of [`LABEL_VARIABLES`] is for label part `label` at `place` (HPRT-032): the
+/// external numbers are the part's first of each kind; without a value it is empty.
+pub fn label_values(doc: &Document, label: &Object, place: &LabelPlace) -> [String; 11] {
     use crate::harness_part::{NumberType, external_numbers};
     let numbers = external_numbers(doc, label.id);
     let number = |k: NumberType| {
@@ -240,7 +239,7 @@ pub fn resolve_label(doc: &Document, label: &Object, place: &LabelPlace) -> Stri
             .map(|n| n.number.clone())
             .unwrap_or_default()
     };
-    let values = [
+    [
         place.name.clone(),
         place.version.clone(),
         number(NumberType::CrossReference),
@@ -252,7 +251,13 @@ pub fn resolve_label(doc: &Document, label: &Object, place: &LabelPlace) -> Stri
         place.pin_1.clone(),
         place.pin_2.clone(),
         place.parent_cable.clone(),
-    ];
+    ]
+}
+
+/// Label `label`'s text with its variables resolved at `place` (HPRT-032); text that is no
+/// variable stays.
+pub fn resolve_label(doc: &Document, label: &Object, place: &LabelPlace) -> String {
+    let values = label_values(doc, label, place);
     let mut text = label.text(LABEL_TEXT_KEY).to_string();
     for ((var, _), v) in LABEL_VARIABLES.iter().zip(values) {
         text = text.replace(var, &v);

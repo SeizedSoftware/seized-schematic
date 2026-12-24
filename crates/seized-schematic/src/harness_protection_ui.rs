@@ -14,6 +14,7 @@ use seized_geom::view3d::Mesh;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::style_ui::Painter;
 
 const PROTECTION_COLOR: [f32; 4] = [0.15, 0.55, 0.3, 0.9];
 
@@ -59,10 +60,12 @@ impl AppState {
 }
 
 /// The protections of `document` as tubes over their bundles' segments, a little wider
-/// than the bundles.
-pub fn meshes(doc: &Document, document: ObjectId) -> Vec<Mesh> {
+/// than the bundles, in the material of the protection or else of its part (HLIB-038).
+pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<Mesh> {
     let mut out = Vec::new();
     for p in doc.children(document).filter(|o| o.class == pr::CLASS) {
+        let part =
+            seized_core::part_reference::stored(doc, p.text(pr::PART_KEY), p.text(pr::VARIANT_KEY));
         for s in pr::covers(p) {
             let Some(b) = doc.get(s.organizer) else {
                 continue;
@@ -77,14 +80,23 @@ pub fn meshes(doc: &Document, document: ObjectId) -> Vec<Mesh> {
                 .unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
                 / 2.0
                 + 1.0;
-            out.push(Mesh::tube(&[a.at, c.at], r, 10, PROTECTION_COLOR));
+            let mut m = Mesh::tube(&[a.at, c.at], r, 10, PROTECTION_COLOR);
+            let _ = painter.paint(&mut m, p, &Default::default())
+                || part.is_some_and(|o| painter.paint(&mut m, o, &Default::default()));
+            out.push(m);
         }
     }
     out
 }
 
 /// The document panel's Surface protections section.
-pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks: &mut Vec<Ask>) {
+pub fn section(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    styles: &mut crate::style_ui::StylePanel,
+    asks: &mut Vec<Ask>,
+) {
     let Ok(doc) = state.project_doc() else { return };
     let Some(document) = state.open_harness_document_id() else {
         return;
@@ -138,6 +150,12 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             }));
                         }
                     });
+                    use seized_core::harness_style as st;
+                    for class in [st::MATERIAL_CLASS, st::HATCH_CLASS] {
+                        let home = crate::style_ui::Home::Project;
+                        let edit = Some(&mut *styles);
+                        crate::style_ui::style_row(ui, i, state, home, p, class, edit, asks);
+                    }
                 }
             } else {
                 let salt = egui::Id::unique(("harness_shrink", id));

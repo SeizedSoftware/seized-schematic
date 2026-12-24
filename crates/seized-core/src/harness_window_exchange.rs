@@ -95,24 +95,36 @@ pub fn free_json(props: &[(String, String)]) -> String {
 /// and graphical inserted items, visible ones only; logic and auxiliary objects and pins are
 /// never exported.
 pub fn solids(doc: &Document, part: ObjectId) -> Vec<Solid> {
-    w3::meshes(doc, part, [1.0; 4])
+    solid_bodies(doc, part, [1.0; 4])
         .into_iter()
-        .filter_map(|(id, m)| {
-            let o = doc.get(id).filter(|o| o.class == w3::CLASS)?;
-            let body = w3::primitive(o).is_some()
-                || mesh_body(o).is_some()
-                || crate::harness_part_logic::inserted(o).is_some();
-            body.then(|| Solid {
-                item: Some(id),
-                name: o.text(w3::NAME_KEY).to_string(),
-                device_tag: String::new(),
-                part: String::new(),
-                enclosure: false,
-                positions: m.positions,
-                triangles: m.triangles,
-            })
+        .map(|b| Solid {
+            item: Some(b.id),
+            name: doc
+                .get(b.id)
+                .map(|o| o.text(w3::NAME_KEY).to_string())
+                .unwrap_or_default(),
+            device_tag: String::new(),
+            part: String::new(),
+            enclosure: false,
+            positions: b.mesh.positions,
+            triangles: b.mesh.triangles,
         })
         .collect()
+}
+
+/// The bodies [`solids`] exports, as the window draws them: what a placed part shows.
+pub fn solid_bodies(doc: &Document, part: ObjectId, color: [f32; 4]) -> Vec<w3::Body> {
+    let mut out = w3::bodies(doc, part, color, None);
+    out.retain(|b| {
+        doc.get(b.id)
+            .filter(|o| o.class == w3::CLASS)
+            .is_some_and(|o| {
+                w3::primitive(o).is_some()
+                    || mesh_body(o).is_some()
+                    || crate::harness_part_logic::inserted(o).is_some()
+            })
+    });
+    out
 }
 
 /// An imported part's mesh, placed (used by the window's drawing).

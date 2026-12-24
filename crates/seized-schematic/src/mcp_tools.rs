@@ -161,7 +161,7 @@ pub(crate) fn object_id(v: &J) -> Result<seized_core::object::ObjectId, String> 
 }
 
 /// The curated tools, area by area; the actions of the registry come after them.
-const GROUPS: [&[Tool]; 1] = [&TOOLS];
+const GROUPS: [&[Tool]; 2] = [&TOOLS, &crate::mcp_build::BUILD];
 
 /// Every curated tool.
 pub(crate) fn curated() -> impl Iterator<Item = &'static Tool> {
@@ -273,7 +273,7 @@ impl AppState {
 }
 
 /// The tools of the project, its pages, the user's view and the history.
-const TOOLS: [Tool; 28] = [
+const TOOLS: [Tool; 38] = [
     Tool {
         name: "project.tree",
         title: "Project tree",
@@ -325,7 +325,7 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "object.set_property",
         title: "Set a property",
-        description: "Sets property `key` (value `index`, 0 by default) of object `id` to `value`, parsed as the property grid parses it",
+        description: "Sets property `key` (value `index`, 0 by default) of object `id` to `value`, parsed as the property grid parses it; `unit` says what a number is in, an empty value clears it",
         effect: Effect::Edit,
         dry_run: true,
         input: || {
@@ -334,7 +334,8 @@ const TOOLS: [Tool; 28] = [
                 "properties": {
                     "id": {"type": "string"},
                     "key": {"type": "string"},
-                    "value": {"type": "string"},
+                    "value": {"type": ["string", "number", "boolean"]},
+                    "unit": {"type": "string", "description": "The unit of the value, e.g. mm² or kW; the property's own when not given"},
                     "index": {"type": "integer", "minimum": 0}
                 },
                 "required": ["id", "key", "value"]
@@ -344,11 +345,20 @@ const TOOLS: [Tool; 28] = [
         run: |s, _, a| {
             let id = object_id(&a["id"])?;
             let key = a["key"].as_str().ok_or("Name the property's key")?;
-            let value = a["value"].as_str().ok_or("Give the value as text")?;
+            let mut value = match &a["value"] {
+                J::String(t) => t.clone(),
+                other => other.to_string(),
+            };
             let index =
                 u16::try_from(a["index"].as_u64().unwrap_or(0)).map_err(|e| e.to_string())?;
             let def = s.property_def(&[id], key)?;
-            s.set_property_text(&[id], &def, index, value)?;
+            if let Some(unit) = a["unit"].as_str().filter(|u| !u.is_empty()) {
+                if !matches!(def.value_type, seized_core::value::ValueType::Quantity(_)) {
+                    return Err(format!("{key} has no unit"));
+                }
+                value = format!("{value} {unit}");
+            }
+            s.set_property_text(&[id], &def, index, &value)?;
             Ok(json!({"changed": 1}))
         },
     },
@@ -394,42 +404,19 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "page.add_text",
         title: "Add a text",
-        description: "Places text `text` on page `page` at `x`, `y` (mm); returns the new text's id",
+        description: "Places text `text` at `x`, `y` (mm) on a page or from another object; returns the new text's id",
         effect: Effect::Edit,
         dry_run: true,
-        input: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "page": {"type": "string"},
-                    "text": {"type": "string"},
-                    "x": {"type": "number"},
-                    "y": {"type": "number"}
-                },
-                "required": ["page", "text", "x", "y"]
-            })
-        },
+        input: || crate::mcp_build::place_schema(json!({"text": {"type": "string"}}), &["text"]),
         output: || json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
         run: |s, _, a| {
-            let page = object_id(&a["page"])?;
+            let (page, at) = crate::mcp_build::place_of(s, a)?;
             let text = a["text"].as_str().ok_or("Give the text")?;
-            let (x, y) = (
-                a["x"].as_f64().ok_or("Give x in mm")?,
-                a["y"].as_f64().ok_or("Give y in mm")?,
-            );
             let lang = s.lang.clone();
             let p = s.project.as_mut().ok_or("No project is open")?;
-            if !p
-                .session
-                .doc
-                .get(page)
-                .is_some_and(|o| o.class == seized_core::props::class::PAGE)
-            {
-                return Err(format!("{} is no page", page.0));
-            }
             let (id, c) = seized_core::text::new_text(
                 page,
-                seized_geom::pt(x, y),
+                at,
                 [(
                     seized_core::text::CONTENT_KEY,
                     seized_core::value::Value::MlText(seized_core::value::MlText::single(
@@ -476,22 +463,42 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "symbol.place",
         title: "Place a symbol",
-        description: "Places symbol `number` (variant, A by default) of project library `library` on page `page` at `x`, `y` (mm), as a device with `device_identifier` when given; returns its id and device tag (MCP-005)",
+        description: "Places symbol `number` (variant, A by default) of project library `library` at `x`, `y` (mm) on a page or from another object, as a device with `device_identifier` when given; returns its id, device tag and connection points: points facing each other on one line connect by themselves (MCP-005)",
         effect: Effect::Edit,
         dry_run: true,
         input: crate::mcp_edit::symbol_place_input,
-        output: || json!({"type": "object", "properties": {"id": {"type": "string"}, "device_tag": {"type": ["string", "null"]}}, "required": ["id"]}),
+        output: crate::mcp_build::described_output,
         run: |s, _, a| crate::mcp_edit::symbol_place(s, a),
     },
     Tool {
         name: "page.render",
         title: "Render a page",
-        description: "Page `page`, or a `region` of it in mm, as a PNG image `width` pixels wide; with `identifiers` its devices are boxed and numbered, and the answer maps each number to the device's id, tag and box in pixels and mm (MCP-006)",
+        description: "Page `page`, or a `region` of it in mm, as a PNG image `width` pixels wide; what `identifiers` names (devices, texts, graphics, connections) is boxed and numbered, and the answer maps each number to the object's id and what it is, with its box in pixels and mm (MCP-006)",
         effect: Effect::Read,
         dry_run: false,
         input: crate::mcp_view::render_input,
         output: no_output,
         run: |s, _, a| crate::mcp_view::render_page(s, a),
+    },
+    Tool {
+        name: "view.render_3d",
+        title: "Render a 3D view",
+        description: "Layout space or 3D harness document `space` (id or name) as a PNG image seen from `viewpoint`, whole or fitted to the objects `ids`; its items are numbered unless `identifiers` is false, and the answer maps each number to the item's id, device tag and box in pixels. The user's own view stays as it is (MCP-006)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_view3d::input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_view3d::render(s, a),
+    },
+    Tool {
+        name: "config.render_form",
+        title: "Render a form page",
+        description: "Form page `page` of configurator component `component` as a PNG image, as the form editor shows it to the user; the first page when none is named. Answers the pages the component has (MCP-006)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_form_view::input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_form_view::render(s, a),
     },
     Tool {
         name: "objects.move",
@@ -506,7 +513,7 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "view.show",
         title: "Show the user",
-        description: "Opens page `page` in the user's editor and highlights the objects `ids` there for a few seconds: pointing at what the agent means (MCP-006)",
+        description: "Opens page `page` in the user's editor, zooms to the objects `ids` or to `region`, and highlights the objects for a few seconds: pointing at what the agent means (MCP-006)",
         effect: Effect::Read,
         dry_run: false,
         input: crate::mcp_view::show_input,
@@ -584,6 +591,66 @@ const TOOLS: [Tool; 28] = [
         run: |s, _, a| crate::mcp_config::generate(s, a),
     },
     Tool {
+        name: "config.validate",
+        title: "Check a formula, a form or the model",
+        description: "Checks a `formula`, a `form_ui` document, or without either the open configurator model with its formulas and forms; every problem with its severity, line and column and, in a model, the object and property (MCP-007)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::validate_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::validate(s, a),
+    },
+    Tool {
+        name: "config.form_ui",
+        title: "Read a form UI document",
+        description: "The form UI document of a configurator class with its problems, the classes it inherits forms from and the parameters its fields can show (MCP-008)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::form_ui_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::form_ui(s, a),
+    },
+    Tool {
+        name: "config.set_form_ui",
+        title: "Write a form UI document",
+        description: "Writes the form UI document of a configurator class; one that breaks the schema is refused with every problem's line and column (MCP-008)",
+        effect: Effect::Edit,
+        dry_run: false,
+        input: crate::mcp_model::set_form_ui_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::set_form_ui(s, a),
+    },
+    Tool {
+        name: "config.commands",
+        title: "Configurator commands",
+        description: "The configurator's commands with their parameters in order, the model's own commands, and the sequence actions offered on `component` (MCP-008)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::commands_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::commands(s, a),
+    },
+    Tool {
+        name: "config.run_command",
+        title: "Run a configurator command",
+        description: "Runs a configurator `command` with typed `arguments`, or a sequence `action` on `components`; answers what failed, the message log and the components' values afterwards (MCP-008)",
+        effect: Effect::External,
+        dry_run: false,
+        input: crate::mcp_model::run_command_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::run_command(s, a),
+    },
+    Tool {
+        name: "config.generate_discipline",
+        title: "Generate a discipline",
+        description: "Generates the 3D layout of configurator project `project` into the open project, or a text or PLC discipline's files into the model's output folder; answers what was generated and the message log. With `structure_only` it answers the structure alone (MCP-008)",
+        effect: Effect::External,
+        dry_run: false,
+        input: crate::mcp_model::generate_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::generate(s, a),
+    },
+    Tool {
         name: "changes.since",
         title: "Changes since",
         description: "The objects changed by anyone since feed `position` (0: everything kept) or since `checkpoint`, with the position to ask from next (MCP-009)",
@@ -596,7 +663,7 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "checkpoint.set",
         title: "Set a checkpoint",
-        description: "Names the point the project's history stands at now as checkpoint `name`, for diffs, reverts and the user's review (MCP-011)",
+        description: "Names the project as it is now checkpoint `name`, for diffs, reverts and the user's review; it is saved with the project (MCP-011)",
         effect: Effect::Read,
         dry_run: false,
         input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
@@ -612,6 +679,26 @@ const TOOLS: [Tool; 28] = [
         input: no_input,
         output: no_output,
         run: |s, c, _| Ok(s.checkpoint_list(&c.client)),
+    },
+    Tool {
+        name: "checkpoint.delete",
+        title: "Delete a checkpoint",
+        description: "Deletes your checkpoint `name` with its copy of the project; the project stays as it is (MCP-011)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        output: no_output,
+        run: |s, c, a| s.delete_checkpoint(&c.client, a["name"].as_str().unwrap_or("")),
+    },
+    Tool {
+        name: "checkpoint.review",
+        title: "The user's review",
+        description: "The agents' steps since checkpoint `name` with what the user decided in the review about each: pending, accepted or rejected (MCP-011)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        output: no_output,
+        run: |s, c, a| s.review_status(&c.client, a["name"].as_str().unwrap_or("")),
     },
     Tool {
         name: "checkpoint.diff",

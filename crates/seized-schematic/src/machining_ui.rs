@@ -220,6 +220,7 @@ impl AppState {
                                 out_dir: &base,
                                 copy_linked: false,
                                 copied: Default::default(),
+                                progress: self.progress.clone(),
                             };
                             seized_io::drill_template::pdf(&drawn, s, &mut resolve, &mut res)?
                         }

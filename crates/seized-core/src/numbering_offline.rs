@@ -453,7 +453,7 @@ pub fn changes(
     proposals: &[Proposal],
     inh: &crate::boxes::Inheritance,
 ) -> Vec<Change> {
-    proposals
+    let changes = proposals
         .iter()
         .filter(|p| p.new != p.old)
         .flat_map(|p| {
@@ -465,7 +465,8 @@ pub fn changes(
                 .map(|o| Change::set(o.id, Block::Device.key(), Value::Text(p.new.clone())))
                 .collect::<Vec<_>>()
         })
-        .collect()
+        .collect();
+    crate::cable::carry_connections(doc, changes)
 }
 
 /// The pages the proposals' changes touch: those whose components refresh after numbering,

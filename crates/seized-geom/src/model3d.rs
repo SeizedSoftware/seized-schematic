@@ -463,6 +463,7 @@ impl Model {
             triangles: self.triangles.clone(),
             color,
             vertex_colors: Vec::new(),
+            surface: None,
         }
     }
 

@@ -587,12 +587,12 @@ pub fn is_taken(doc: &Document, id: ObjectId, n: &Numbering) -> bool {
 }
 
 /// Loops (`functions` false) or loop functions with the same designation in the same scope
-/// (PRE-040): each duplicate after the first, with the designation.
+/// (PRE-040): each duplicate after the first, with the first.
 pub fn duplicates<'a>(
     doc: &'a Document,
     n: &Numbering,
     functions: bool,
-) -> Vec<(&'a Object, String)> {
+) -> Vec<(&'a Object, ObjectId)> {
     if functions && n.functions_identical {
         return Vec::new();
     }
@@ -608,18 +608,18 @@ pub fn duplicates<'a>(
         })
         .collect();
     items.sort_by_key(|o| o.id);
-    let mut seen: Vec<(Option<ObjectId>, String)> = Vec::new();
+    let mut seen: Vec<((Option<ObjectId>, String), ObjectId)> = Vec::new();
     let mut out = Vec::new();
     for o in items {
         let d = o.text(sg::DESIGNATION_KEY).trim().to_string();
         if d.is_empty() {
             continue;
         }
-        let key = (scope(doc, o, level), d.clone());
-        if seen.contains(&key) {
-            out.push((o, d));
+        let key = (scope(doc, o, level), d);
+        if let Some((_, first)) = seen.iter().find(|(k, _)| *k == key) {
+            out.push((o, *first));
         } else {
-            seen.push(key);
+            seen.push((key, o.id));
         }
     }
     out
@@ -779,7 +779,7 @@ mod tests {
         set(&mut s, l, &[(MEASURAND_KEY, "T"), (NUMBER_KEY, "3")]);
         let d = duplicates(&s.doc, &n, false);
         assert_eq!(d.len(), 1);
-        assert_eq!(d[0].1, "T 3");
+        assert_eq!(d[0].0.id, l);
     }
 
     #[test]

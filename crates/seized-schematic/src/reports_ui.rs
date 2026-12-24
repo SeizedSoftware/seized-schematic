@@ -600,12 +600,15 @@ impl AppState {
                 .collect();
             (report_template::active_types(doc, &order, &fmt), others)
         };
+        self.progress.expect(others.len() + types.len());
         for t in &order {
             for (_, b) in others.iter().filter(|(x, _)| x == t) {
                 self.update_report(*b)?;
+                self.progress.step(t)?;
             }
             if types.contains(t) {
                 self.generate_templates(t, true)?;
+                self.progress.step(t)?;
             }
         }
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -776,6 +779,16 @@ impl AppState {
             .into_iter()
             .find(|p| pages.contains(p))
             .is_none_or(|p| self.in_section(p))
+    }
+
+    /// Updates each of `blocks`, telling a long run's agent how far it is (MCP-012).
+    pub fn update_reports(&mut self, blocks: &[ObjectId]) -> Result<(), String> {
+        self.progress.expect(blocks.len());
+        for b in blocks {
+            self.update_report(*b)?;
+            self.progress.step("report")?;
+        }
+        Ok(())
     }
 
     /// Updates report block `block` (RPT-022) with the current data.

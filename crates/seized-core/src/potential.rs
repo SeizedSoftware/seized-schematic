@@ -489,15 +489,22 @@ pub fn assign(doc: &Document, options: &Options) -> Assignment {
                     .iter()
                     .find(|o| !o.text(key).is_empty() && Some(o.text(key)) != first_value)
                     .map_or(list[0].id, |o| o.id);
-                out.conflicts.push(crate::check::Issue::new(
-                    other,
-                    crate::check::numbers::POTENTIAL_CONFLICT,
-                    [
-                        name,
-                        key.to_string(),
-                        values.into_iter().collect::<Vec<_>>().join(", "),
-                    ],
-                ));
+                out.conflicts.push(
+                    crate::check::Issue::new(
+                        other,
+                        crate::check::numbers::POTENTIAL_CONFLICT,
+                        [
+                            name,
+                            key.to_string(),
+                            values.into_iter().collect::<Vec<_>>().join(", "),
+                        ],
+                    )
+                    .with(
+                        list.iter()
+                            .filter(|o| !o.text(key).is_empty())
+                            .map(|o| o.id),
+                    ),
+                );
             }
         }
     }
@@ -608,17 +615,20 @@ pub fn assign(doc: &Document, options: &Options) -> Assignment {
                 .and_then(Value::as_text)
                 .filter(|t| !t.is_empty())
                 .map_or_else(|| e.point.to_string(), str::to_string);
-            out.conflicts.push(crate::check::Issue::new(
-                e.function,
-                crate::check::numbers::POINT_TYPE_CONFLICT,
-                [
-                    crate::device_tag::shown(doc, f, completion),
-                    point,
-                    k.label(),
-                    d.potential.clone(),
-                    d.kind.label(),
-                ],
-            ));
+            out.conflicts.push(
+                crate::check::Issue::new(
+                    e.function,
+                    crate::check::numbers::POINT_TYPE_CONFLICT,
+                    [
+                        crate::device_tag::shown(doc, f, completion),
+                        point,
+                        k.label(),
+                        d.potential.clone(),
+                        d.kind.label(),
+                    ],
+                )
+                .with(ends.into_iter().map(|e| e.function)),
+            );
         }
         out.data.insert(c.0.id, d);
     }

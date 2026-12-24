@@ -1282,11 +1282,14 @@ pub fn issues(doc: &Document, c: &Completion, found: &Determination) -> Vec<Issu
         }
         for ((cpu, s), points) in shared {
             if points.len() > 1 && !one_address(doc, c, &found.symbolic, &points) {
-                out.push(Issue::new(
-                    points[1].function,
-                    n::PLC_EXPORT_SYMBOLIC_TWICE,
-                    [s, cpu, points.len().to_string()],
-                ));
+                out.push(
+                    Issue::new(
+                        points[1].function,
+                        n::PLC_EXPORT_SYMBOLIC_TWICE,
+                        [s, cpu, points.len().to_string()],
+                    )
+                    .with(points.iter().map(|p| p.function)),
+                );
             }
         }
         // A logical network lies inside one physical network; a physical one is connected.
@@ -1307,14 +1310,18 @@ pub fn issues(doc: &Document, c: &Completion, found: &Determination) -> Vec<Issu
                     .find(|p| p.logical_network == logical)
                     .map(|p| p.function);
                 if let Some(at) = at {
-                    out.push(Issue::new(
-                        at,
-                        n::PLC_EXPORT_LOGICAL_SPLIT,
-                        [
-                            logical.to_string(),
-                            physical.into_iter().collect::<Vec<_>>().join(", "),
-                        ],
-                    ));
+                    let of_network = ports.iter().filter(|p| p.logical_network == logical);
+                    out.push(
+                        Issue::new(
+                            at,
+                            n::PLC_EXPORT_LOGICAL_SPLIT,
+                            [
+                                logical.to_string(),
+                                physical.into_iter().collect::<Vec<_>>().join(", "),
+                            ],
+                        )
+                        .with(of_network.map(|p| p.function)),
+                    );
                 }
             }
         }
@@ -1329,11 +1336,14 @@ pub fn issues(doc: &Document, c: &Completion, found: &Determination) -> Vec<Issu
                     .filter(|p| !components.contains_key(p))
                     .count();
             if net.ports.len() > 1 && pieces > 1 {
-                out.push(Issue::new(
-                    net.ports[0],
-                    n::PLC_EXPORT_NETWORK_SPLIT,
-                    [net.name.clone(), pieces.to_string()],
-                ));
+                out.push(
+                    Issue::new(
+                        net.ports[0],
+                        n::PLC_EXPORT_NETWORK_SPLIT,
+                        [net.name.clone(), pieces.to_string()],
+                    )
+                    .with(net.ports.iter().copied()),
+                );
             }
         }
     }

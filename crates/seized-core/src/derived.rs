@@ -189,7 +189,7 @@ impl Drop for Nesting<'_> {
 }
 
 /// Whether property `key` of `class` objects is one of the built-in derived properties.
-pub(crate) fn is_builtin_derived(class: &str, key: &str) -> bool {
+pub fn is_builtin_derived(class: &str, key: &str) -> bool {
     // ADR-0034: the change protection indicators of everything that can be protected.
     if crate::protection::PROTECTABLE.contains(&class)
         && matches!(

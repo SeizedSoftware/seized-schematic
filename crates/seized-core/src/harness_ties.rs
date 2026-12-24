@@ -10,7 +10,8 @@ use crate::harness_doc as hd;
 use crate::harness_groups as hg;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_navigator as hn;
-use crate::harness_paths as hpa;
+use crate::harness_paths::{self as hpa, End, EndSide};
+use crate::harness_special::{LabelPlace, resolve_label};
 use crate::object::{Document, Object, ObjectId};
 use crate::parts::Part;
 use crate::value::Value;
@@ -32,6 +33,74 @@ pub fn point_at(doc: &Document, o: &Object, length: f64) -> Option<[f64; 3]> {
         left -= d;
     }
     None
+}
+
+/// Where label `label` sits (HPRT-032): what its text's variables stand for. Without a path
+/// nothing is known.
+pub fn label_place(doc: &Document, label: &Object) -> LabelPlace {
+    let Some(carrier) = ObjectId::parse(label.text(ON_PATH_KEY)).and_then(|p| doc.get(p)) else {
+        return LabelPlace::default();
+    };
+    let name = |o: &Object| o.text(hd::NAME_KEY).to_string();
+    let end = |side| match hpa::end(carrier, side) {
+        End::Pin { placement, pin } => (
+            doc.get(placement).map(name).unwrap_or_default(),
+            doc.get(pin)
+                .map(|p| p.text(crate::harness_pins::DESIGNATION_KEY).to_string())
+                .unwrap_or_default(),
+        ),
+        End::Aux(a) => (doc.get(a).map(name).unwrap_or_default(), String::new()),
+        End::Free(_) => Default::default(),
+    };
+    let ((connector_1, pin_1), (connector_2, pin_2)) = (end(EndSide::A), end(EndSide::B));
+    let cable = crate::harness_cable_place::cable_of(carrier)
+        .filter(|c| *c != carrier.id)
+        .and_then(|c| doc.get(c));
+    // A cable's wire has no version of its own: the cable's.
+    let version = [Some(carrier), cable]
+        .into_iter()
+        .flatten()
+        .map(|o| o.text(hpa::VARIANT_KEY))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    LabelPlace {
+        name: name(carrier),
+        version: version.to_string(),
+        connector_1,
+        connector_2,
+        pin_1,
+        pin_2,
+        parent_cable: cable.map(name).unwrap_or_default(),
+    }
+}
+
+/// The text of placed label `label` with its variables resolved (HPRT-032); empty when its
+/// part has none.
+pub fn label_text(doc: &Document, label: &Object) -> String {
+    crate::part_reference::stored(doc, label.text(hd::PART_KEY), label.text(hd::VARIANT_KEY))
+        .map(|part| resolve_label(doc, part, &label_place(doc, label)))
+        .unwrap_or_default()
+}
+
+/// The variables placed label `label`'s text holds, each with its name and what it stands
+/// for there (HPRT-032).
+pub fn label_values(doc: &Document, label: &Object) -> Vec<(&'static str, String)> {
+    let Some(part) =
+        crate::part_reference::stored(doc, label.text(hd::PART_KEY), label.text(hd::VARIANT_KEY))
+    else {
+        return Vec::new();
+    };
+    let text = part.text(crate::harness_special::LABEL_TEXT_KEY);
+    crate::harness_special::LABEL_VARIABLES
+        .iter()
+        .zip(crate::harness_special::label_values(
+            doc,
+            part,
+            &label_place(doc, label),
+        ))
+        .filter(|((variable, _), _)| text.contains(variable))
+        .map(|((_, name), value)| (*name, value))
+        .collect()
 }
 
 /// How far along path `o` its point nearest `at` lies, mm.
@@ -302,5 +371,35 @@ mod tests {
         // Within the segment only; a tie never on a wire.
         assert!(place_from_point(&doc, document, part(&doc, "L"), cp, false, 150.0).is_err());
         assert!(place(&doc, document, part(&doc, "T"), b, 500.0).is_err());
+    }
+
+    #[test]
+    fn a_placed_label_shows_the_name_and_version_of_what_it_sits_on() {
+        let (mut doc, document, b) = fixture(200.0);
+        let label = part(&doc, "L").id;
+        apply_raw(
+            &mut doc,
+            vec![
+                Change::set(
+                    label,
+                    crate::harness_special::LABEL_TEXT_KEY,
+                    Value::Text("Cable $NAME$ $VERSION$".into()),
+                ),
+                Change::set(b, hd::NAME_KEY, Value::Text("W1".into())),
+                Change::set(b, hpa::VARIANT_KEY, Value::Text("B".into())),
+            ],
+        );
+        let (l, cs) = place(&doc, document, part(&doc, "L"), b, 50.0).unwrap();
+        apply_raw(&mut doc, cs);
+        let o = doc.get(l).unwrap();
+        // HPRT-032 AC.
+        assert_eq!(label_text(&doc, o), "Cable W1 B");
+        assert_eq!(
+            label_values(&doc, o),
+            [
+                ("Object name", "W1".to_string()),
+                ("Version of the cable", "B".to_string())
+            ]
+        );
     }
 }
