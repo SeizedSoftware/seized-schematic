@@ -1,9 +1,9 @@
 name: Nightly
 
-# What is too slow or too dear for every pull request (ADR-0312): all three systems when main
-# has changed since the last night, the advisories of the dependencies every night, and on
-# Mondays the performance baseline and fuzzing. A job that fails opens an issue of its own; its
-# next good run closes it.
+# What is too slow or too dear for every pull request (ADR-0312): the advisories of the
+# dependencies every night, and on Mondays the performance baseline and fuzzing. The systems are
+# not tested again: the merge queue has tested main on Linux and Windows, the push on macOS.
+# A job that fails opens an issue of its own; its next good run closes it.
 on:
   schedule:
     - cron: "0 1 * * *"
@@ -22,33 +22,16 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
     outputs:
-      changed: ${{ steps.plan.outputs.changed }}
       weekly: ${{ steps.plan.outputs.weekly }}
     steps:
       - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?event=schedule&status=completed&per_page=20" \
-            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0].head_sha // ""')
           manual=${{ github.event_name == 'workflow_dispatch' }}
-          [ "$manual" = true ] || [ "$last" != "$GITHUB_SHA" ] && changed=true || changed=false
           [ "$manual" = true ] || [ "$(date -u +%u)" = 1 ] && weekly=true || weekly=false
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
           echo "weekly=$weekly" >> "$GITHUB_OUTPUT"
 
-  systems:
-    needs: plan
-    if: needs.plan.outputs.changed == 'true'
-    uses: ./.github/workflows/ci.yml
-    with:
-      os: '["ubuntu-latest","windows-latest","macos-latest"]'
-
   audit:
-    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,7 +74,7 @@ jobs:
           path: fuzz/artifacts
 
   report:
-    needs: [plan, systems, audit, performance, fuzz]
+    needs: [plan, audit, performance, fuzz]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
