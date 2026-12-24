@@ -470,9 +470,17 @@ pub struct Email {
     pub language: String,
 }
 
-/// The six digits sent to an address.
+/// The answer to [`Email`]: a code is on its way. It holds only together with `request`, so
+/// that nobody uses up, or guesses, a code somebody else asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSent {
+    pub request: String,
+}
+
+/// The code sent to an address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Confirm {
+    pub request: String,
     pub email: String,
     pub code: String,
 }

@@ -77,3 +77,5 @@ Stored projects are not edited together. Whoever uploads last replaces the copy 
 ### For administrators
 
 The server is a separate program, `seized-server`. How to install it, make users and tokens, and make backups is described in `docs/deployment.md` of the program's source.
+
+Before you upgrade a server, stop it and copy its whole data folder to a safe place. The new version converts the database at its first start. An older version cannot read it afterwards, so this copy is the only way back.

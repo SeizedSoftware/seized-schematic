@@ -30,7 +30,7 @@ fn server() -> Server {
     let results = [tmp.path().join("results")];
     std::fs::create_dir(&results[0]).unwrap();
     let options = Options {
-        results: results.to_vec(),
+        results: vec![results[0].clone().into()],
         ..Default::default()
     };
     let server = Arc::new(InProcess::with(&data, options).unwrap());
@@ -78,7 +78,13 @@ impl Server {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        seized_server::cleanup_jobs(&self.data, &self.results, 30, now + 365 * 86_400).unwrap();
+        seized_server::cleanup_jobs(
+            &self.data,
+            &[self.results[0].clone().into()],
+            30,
+            now + 365 * 86_400,
+        )
+        .unwrap();
     }
 }
 
@@ -297,4 +303,39 @@ fn a_callback_no_longer_allowed_is_not_sent() {
     let (_, c, calls) = calling(tmp.path(), &token, &[]);
     run_queued(&c);
     assert_eq!(calls.try_iter().collect::<Vec<_>>(), [""; 0]);
+}
+
+#[test]
+fn several_organizations_name_their_own_result_folders() {
+    let s = server();
+    let folder = s.results[0].join("any_1");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("list.txt"), "Acme's").unwrap();
+    let company = |name: &str| {
+        let provide = seized_server::CompanyCommand::Provide {
+            customer: name.into(),
+        };
+        seized_server::company_command(&s.data, name, &provide).unwrap();
+    };
+    company("Globex");
+    // Whose a folder is that names nobody is not known any more.
+    let job = finish(&s.admin, &folder, &["list.txt"]).unwrap();
+    assert_eq!(s.download(&job, 0), 404);
+    s.clean_up();
+    assert!(folder.join("list.txt").is_file());
+    let me = s.admin.me().unwrap().account.id;
+    let token = s.admin.token_for(&me, None).unwrap().secret;
+    let served = |results: &str| {
+        let results = format!("{results}={}", s.results[0].display());
+        let options = Options {
+            results: vec![seized_server::Results::parse(&results)],
+            ..Default::default()
+        };
+        let named = Arc::new(InProcess::with(&s.data, options).unwrap());
+        let job = finish(&Client::with(named.clone(), &token), &folder, &["list.txt"]).unwrap();
+        let path = format!("/jobs/{job}/downloads/0");
+        named.get(&path, &[]).unwrap().0
+    };
+    assert_eq!(served("Acme"), 200);
+    assert_eq!(served("Globex"), 404, "another organization's");
 }

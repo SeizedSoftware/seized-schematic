@@ -1,5 +1,6 @@
 //! Signing a program in through the browser (CLD-003): the program shows a code, the person
-//! compares it on the page they are signed in on, and the program gets a sign-in of its own.
+//! types it on the page they are signed in on and proves who they are, and the program gets a
+//! sign-in of its own.
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -7,18 +8,33 @@ use axum::response::{IntoResponse, Response};
 use rusqlite::{OptionalExtension, params};
 use seized_core::cloud_accounts::{Device, DeviceName, NewDevice};
 
-use super::{change, count_attempt, db, identity, session};
+use super::{Session, change, count_attempt, db, identity, limit_client, proved_session, session};
 use crate::storage::{bad, not_found};
 use crate::{ApiError, AppState, hash, internal, now, secret};
 
 /// How long the program waits.
 const WAIT: i64 = 600;
 /// Programs that may wait at once: the request needs no sign-in, so it must not fill the disk.
-const MOST: i64 = 1000;
+const MOST: i64 = 10_000;
+/// Programs of one client an hour.
+const CLIENT: i64 = 60;
+
+/// `n` letters nobody guesses; without a vowel they make no word.
+pub(crate) fn letters(n: usize) -> String {
+    const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
+    secret()
+        .as_bytes()
+        .chunks(4)
+        .filter_map(|c| u32::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+        .take(n)
+        .map(|n| char::from(LETTERS[n as usize % LETTERS.len()]))
+        .collect()
+}
 
 /// `POST /identity/devices`: a program that wants to be signed in.
 pub(crate) async fn start(
     State(s): State<AppState>,
+    h: HeaderMap,
     axum::Json(n): axum::Json<NewDevice>,
 ) -> Result<axum::Json<Device>, ApiError> {
     let name = n.name.trim().to_string();
@@ -27,6 +43,7 @@ pub(crate) async fn start(
     }
     let url = s.url.clone();
     db(&s, move |c| {
+        limit_client(c, &h, "device", CLIENT)?;
         c.execute("DELETE FROM devices WHERE expires < ?1", params![now()])
             .map_err(internal)?;
         let waiting: i64 = c
@@ -38,15 +55,8 @@ pub(crate) async fn start(
                 "Too many programs are waiting: try again later".into(),
             ));
         }
-        // Eight letters without a vowel make no word; 20^8 of them are not guessed in time.
-        const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
-        let code: String = secret()
-            .as_bytes()
-            .chunks(4)
-            .filter_map(|c| u32::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
-            .take(8)
-            .map(|n| char::from(LETTERS[n as usize % LETTERS.len()]))
-            .collect();
+        // 20^8 codes are not guessed in time.
+        let code = letters(8);
         let code = format!("{}-{}", &code[..4], &code[4..]);
         let secret = secret();
         let expires = now() + WAIT;
@@ -56,13 +66,23 @@ pub(crate) async fn start(
         )
         .map_err(internal)?;
         Ok(axum::Json(Device {
-            url: format!("{url}/account/#connect={code}"),
+            // Without the code: whoever is sent this address by a stranger has none to type.
+            url: format!("{url}/account/#connect"),
             secret,
             code,
             expires,
         }))
     })
     .await
+}
+
+/// The sign-in that may let programs in: a person's at a browser. A program does not let in
+/// another one, or itself for longer.
+fn at_browser(s: Session) -> Result<Session, ApiError> {
+    if s.program.is_some() {
+        return Err(identity::forbidden("Connect the program in the browser"));
+    }
+    Ok(s)
 }
 
 /// `GET /identity/devices/{code}`: which program waits, for the page to ask about.
@@ -72,7 +92,7 @@ pub(crate) async fn show(
     UrlPath(code): UrlPath<String>,
 ) -> Result<axum::Json<DeviceName>, ApiError> {
     db(&s, move |c| {
-        let s = session(c, &h)?;
+        let s = at_browser(session(c, &h)?)?;
         let key = format!("device:{}", s.identity);
         count_attempt(c, &key)?;
         let name: String = c
@@ -91,14 +111,21 @@ pub(crate) async fn show(
 }
 
 /// `POST /identity/devices/{code}`: signs the program in as the person asking, in the same
-/// way they are signed in themselves.
+/// way they are signed in themselves. It stays signed in for weeks, so it needs a proof.
 pub(crate) async fn approve(
     State(s): State<AppState>,
     h: HeaderMap,
     UrlPath(code): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
+    let h2 = h.clone();
+    // Counted outside the transaction, which a wrong code undoes.
+    db(&s, move |c| {
+        let s = at_browser(proved_session(c, &h2)?)?;
+        count_attempt(c, &format!("device:{}", s.identity))
+    })
+    .await?;
     change(&s, move |c| {
-        let s = session(c, &h)?;
+        let s = proved_session(c, &h)?;
         let (device, name): (String, String) = c
             .query_row(
                 "SELECT hash, name FROM devices
@@ -109,6 +136,7 @@ pub(crate) async fn approve(
             .optional()
             .map_err(internal)?
             .ok_or_else(|| not_found("No program waits with this code"))?;
+        super::clear_attempts(c, &format!("device:{}", s.identity))?;
         let secret = identity::begin(c, &s.identity, &s.provider, &s.tenant, Some(&name), false)?;
         // The organization the person works in here, when the program can work there.
         c.execute(

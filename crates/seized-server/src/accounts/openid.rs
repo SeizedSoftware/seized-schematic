@@ -296,27 +296,44 @@ fn check(
     token: &str,
     nonce: &str,
 ) -> Result<Person, String> {
-    use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+    use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::Jwk};
     let head = decode_header(token).map_err(|e| e.to_string())?;
     // Signatures by the provider's private key only: never `none`, never a shared secret.
     if ![Algorithm::RS256, Algorithm::PS256, Algorithm::ES256].contains(&head.alg) {
         return Err(format!("{:?} signatures are not taken", head.alg));
     }
-    let find = |age: i64| -> Result<Option<jsonwebtoken::jwk::Jwk>, String> {
-        let keys: JwkSet = serde_json::from_slice(&fetched(s, &d.jwks_uri, age)?)
+    // Entra ID says beside each key whose it is: most sign for every tenant, some for one.
+    // Without this check a tenant with a key of its own could sign for the others.
+    #[derive(Clone, Deserialize)]
+    struct Key {
+        #[serde(default)]
+        kid: Option<String>,
+        #[serde(default)]
+        issuer: Option<String>,
+        #[serde(flatten)]
+        rest: serde_json::Map<String, serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Keys {
+        keys: Vec<Key>,
+    }
+    let find = |age: i64| -> Result<Option<Key>, String> {
+        let Keys { mut keys } = serde_json::from_slice(&fetched(s, &d.jwks_uri, age)?)
             .map_err(|e| format!("The provider's keys are not understood: {e}"))?;
         Ok(match &head.kid {
-            Some(kid) => keys.find(kid).cloned(),
+            Some(kid) => keys.into_iter().find(|k| k.kid.as_ref() == Some(kid)),
             // Only a provider with a single key may leave its name out.
-            None if keys.keys.len() == 1 => keys.keys.first().cloned(),
+            None if keys.len() == 1 => keys.pop(),
             None => None,
         })
     };
     // Providers change their keys: an unknown one is looked for afresh.
-    let key = match find(FRESH)? {
+    let published = match find(FRESH)? {
         Some(k) => k,
         None => find(AGAIN)?.ok_or("The answer is signed with an unknown key")?,
     };
+    let key: Jwk = serde_json::from_value(serde_json::Value::Object(published.rest))
+        .map_err(|e| format!("The provider's keys are not understood: {e}"))?;
     let key = DecodingKey::from_jwk(&key).map_err(|e| e.to_string())?;
     let mut v = Validation::new(head.alg);
     v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
@@ -324,12 +341,16 @@ fn check(
     v.validate_nbf = true;
     // The issuer is compared below: Entra ID's depends on the tenant.
     let c: Claims = decode(token, &key, &v).map_err(|e| e.to_string())?.claims;
-    let issuer = match (p.kind, &c.tid) {
-        (ProviderKind::Entra, Some(tid)) => d.issuer.replace("{tenantid}", tid),
-        _ => d.issuer.clone(),
+    let named = |issuer: &str| match (p.kind, &c.tid) {
+        (ProviderKind::Entra, Some(tid)) => issuer.replace("{tenantid}", tid),
+        _ => issuer.to_string(),
     };
+    let issuer = named(&d.issuer);
     if c.iss != issuer {
         return Err(format!("The answer comes from {}, not {issuer}", c.iss));
+    }
+    if published.issuer.is_some_and(|i| named(&i) != issuer) {
+        return Err("The answer is signed with another organization's key".into());
     }
     let others = matches!(&c.aud, Audience::Many(a) if a.len() > 1);
     if (others && c.azp.is_none()) || c.azp.as_ref().is_some_and(|a| *a != p.client) {
@@ -414,22 +435,22 @@ pub(crate) fn callback_url(s: &Shared) -> String {
     format!("{}{API}/identity/external/callback", s.url)
 }
 
+/// `max_age` when somebody proves who they are: a provider given one has to say when they
+/// signed in. Not 0, which some providers also make the lifetime of the answer.
+const PROVED: &str = "300";
+
+/// Ways to a provider one client sets out on in an hour, and all that may be under way.
+const CLIENT: i64 = 300;
+const MOST: i64 = 20_000;
+
 /// The cookie that ties the way back to the browser that set out.
 const FLOW: &str = "seized-flow";
 /// How long somebody takes at the provider.
 const LASTS: i64 = 600;
 
 fn flow_cookie(s: &Shared, state: &str, seconds: i64) -> HeaderValue {
-    let secure = if s.url.starts_with("https://") {
-        "; Secure"
-    } else {
-        ""
-    };
     // Lax, not Strict: the browser comes back from the provider's site with it.
-    HeaderValue::from_str(&format!(
-        "{FLOW}={state}; Path={API}/identity/external; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"
-    ))
-    .unwrap_or_else(|_| HeaderValue::from_static(""))
+    super::kept(s, FLOW, state, "Lax", seconds)
 }
 
 fn purpose_key(p: Purpose) -> &'static str {
@@ -461,6 +482,18 @@ pub(crate) async fn ask(
     let key = n.provider.clone();
     let purpose = n.purpose;
     let (p, session) = db(&s, move |c| {
+        super::limit_client(c, &h, "external", CLIENT)?;
+        let under_way: i64 = c
+            .query_row("SELECT COUNT(*) FROM external_flows", [], |r| r.get(0))
+            .map_err(internal)?;
+        if under_way >= MOST {
+            c.execute(
+                "DELETE FROM external_flows WHERE expires < ?1",
+                params![now()],
+            )
+            .map_err(internal)?;
+            return Err(super::busy());
+        }
         let session = match purpose {
             Purpose::SignIn => None,
             Purpose::Link => Some(proved_session(c, &h)?.hash),
@@ -473,7 +506,7 @@ pub(crate) async fn ask(
         return Err(bad(format!("{} has no directory to read", p.name)));
     }
     let (shared, q) = (s.clone(), p.clone());
-    let d = slowly(&s, move || discover(&shared, &q))
+    let d = slowly(&s.turns.providers, move || discover(&shared, &q))
         .await?
         .map_err(|e| unreachable(&p, &e))?;
     let (state, nonce, verifier) = (secret(), secret(), secret());
@@ -496,7 +529,7 @@ pub(crate) async fn ask(
         ("code_challenge_method", "S256"),
     ];
     match purpose {
-        Purpose::Prove => fields.extend([("prompt", "login"), ("max_age", "0")]),
+        Purpose::Prove => fields.extend([("prompt", "login"), ("max_age", PROVED)]),
         Purpose::Users | Purpose::Groups => {}
         Purpose::SignIn | Purpose::Link => fields.push(("prompt", "select_account")),
     }
@@ -689,7 +722,7 @@ async fn finish(
     }
     let code = b.code.ok_or_else(|| bad("The provider sent no code"))?;
     let shared = s.clone();
-    let (f, got) = slowly(s, move || {
+    let (f, got) = slowly(&s.turns.providers, move || {
         let got = exchange(&shared, &f, &code);
         (f, got)
     })
@@ -776,7 +809,7 @@ fn arrive(
                         "Only invited people can sign in here: ask your administrator for an invitation",
                     ));
                 }
-                let identity = new_identity(c, &p.email, &p.name, &p.profile)?;
+                let identity = new_identity(c, &p.email, &p.name, &p.profile, p.verified)?;
                 link(c, &identity, key, p)?;
                 if p.verified {
                     adopt(c, &identity, &p.email)?;
@@ -815,13 +848,27 @@ fn arrive(
         )));
     }
     if f.purpose == Purpose::Prove {
-        // Whoever says when the person signed in must say that it was just now. Google does
-        // not say and cannot be made to ask again: choosing the account has to do there.
-        if p.auth_time.is_some_and(|t| t + 60 < f.created) {
-            return Err(forbidden(format!(
-                "{} did not ask you to sign in again",
-                f.provider.name
-            )));
+        match p.auth_time {
+            Some(t) if t + 60 >= f.created => {}
+            Some(_) => {
+                return Err(forbidden(format!(
+                    "{} did not ask you to sign in again",
+                    f.provider.name
+                )));
+            }
+            // Google does not say and cannot be made to ask again. Choosing the account has to
+            // do there, for those who have no password to type.
+            None if f.provider.kind == ProviderKind::Google => {
+                if super::credentials::native_email(c, &identity)?.is_some() {
+                    return Err(forbidden("Confirm with your password"));
+                }
+            }
+            None => {
+                return Err(forbidden(format!(
+                    "{} did not say when you signed in: its operator has to add auth_time to the answer",
+                    f.provider.name
+                )));
+            }
         }
         c.execute(
             "UPDATE sessions SET proved = ?2 WHERE hash = ?1",

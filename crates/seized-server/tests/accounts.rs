@@ -110,26 +110,27 @@ fn registering_needs_the_code_and_the_numbers() {
     let serial = s.company("Plant", "4711");
     let b = s.browser();
     let email = "ada@example.com";
-    b.ok("POST", "/identity/register", json!({"email": email}));
+    let request = b.ok("POST", "/identity/register", json!({"email": email}))["request"].clone();
     let code = s.code(email);
+    assert_eq!(code.len(), 6, "CLD-002");
     let wrong = if code == "000000" { "000001" } else { "000000" };
     b.refused(
         403,
         "POST",
         "/identity/confirm",
-        json!({"email": email, "code": wrong}),
+        json!({"request": request, "email": email, "code": wrong}),
     );
     let ticket = b.ok(
         "POST",
         "/identity/confirm",
-        json!({"email": email, "code": code}),
+        json!({"request": request, "email": email, "code": code}),
     )["ticket"]
         .clone();
     b.refused(
         403,
         "POST",
         "/identity/confirm",
-        json!({"email": email, "code": code}),
+        json!({"request": request, "email": email, "code": code}),
     );
     let create = |serial: &str, password: &str| {
         json!({"ticket": ticket, "password": password,
@@ -167,22 +168,23 @@ fn registering_needs_the_code_and_the_numbers() {
 fn five_wrong_codes_end_a_confirmation() {
     let s = Server::open();
     let (b, email) = (s.browser(), "ada@example.com");
-    b.ok("POST", "/identity/register", json!({"email": email}));
+    let request = b.ok("POST", "/identity/register", json!({"email": email}))["request"].clone();
     let code = s.code(email);
+    assert_eq!(code.len(), 6, "CLD-002");
     let wrong = if code == "000000" { "000001" } else { "000000" };
     for _ in 0..5 {
         b.refused(
             403,
             "POST",
             "/identity/confirm",
-            json!({"email": email, "code": wrong}),
+            json!({"request": request, "email": email, "code": wrong}),
         );
     }
     b.refused(
         403,
         "POST",
         "/identity/confirm",
-        json!({"email": email, "code": code}),
+        json!({"request": request, "email": email, "code": code}),
     );
 }
 
@@ -492,32 +494,6 @@ fn a_token_opens_its_product_only() {
         "nor the members, though its owner manages them"
     );
     assert_eq!(get("/identity").0, 401, "nor the person");
-    // It mints no token that opens more.
-    let more = s
-        .server
-        .browse(
-            "POST",
-            &format!("{}/tokens", seized_core::cloud::API),
-            &[
-                ("authorization", &bearer),
-                ("content-type", "application/json"),
-            ],
-            b"{\"expires\":null}".to_vec(),
-        )
-        .unwrap();
-    if more.status == 201 {
-        let t: Value = serde_json::from_slice(&more.body).unwrap();
-        let scope: Option<String> = s
-            .db()
-            .query_row(
-                "SELECT product FROM tokens ORDER BY rowid DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(scope.as_deref(), Some("Viewer"));
-        assert!(!t["expires"].is_null(), "nor one that lasts longer");
-    }
     // The secret is never listed; deleting it ends it at once.
     let list = ada.get("/identity/tokens");
     assert_eq!(list[0]["name"], "script");
@@ -853,18 +829,18 @@ fn passwords_and_addresses_change_after_a_proof() {
     // The new address is confirmed first, and the old one told.
     ada.prove();
     let to = "ada@example.org";
-    ada.ok("POST", "/identity/email", json!({"email": to}));
+    let request = ada.ok("POST", "/identity/email", json!({"email": to}))["request"].clone();
     ada.refused(
         403,
         "POST",
         "/identity/email/confirm",
-        json!({"email": to, "code": "x"}),
+        json!({"request": request, "email": to, "code": "x"}),
     );
     let code = s.code(to);
     ada.ok(
         "POST",
         "/identity/email/confirm",
-        json!({"email": to, "code": code}),
+        json!({"request": request, "email": to, "code": code}),
     );
     assert!(s.mail("ada@example.com").1.contains(to));
     s.browser().sign_in(to);
@@ -896,10 +872,8 @@ fn a_program_is_signed_in_from_the_browser() {
     );
     let code = d["code"].as_str().unwrap();
     assert!(
-        d["url"]
-            .as_str()
-            .unwrap()
-            .ends_with(&format!("/account/#connect={code}"))
+        d["url"].as_str().unwrap().ends_with("/account/#connect"),
+        "the person types the code"
     );
     program.refused(
         401,
@@ -909,6 +883,7 @@ fn a_program_is_signed_in_from_the_browser() {
     );
     let shown = ada.get(&format!("/identity/devices/{}", code.to_lowercase()));
     assert_eq!(shown["name"], "Desktop on ada-pc");
+    ada.prove();
     ada.ok("POST", &format!("/identity/devices/{code}"), Value::Null);
     let got = program.ok("POST", "/identity/devices/poll", poll.clone());
     program.refused(404, "POST", "/identity/devices/poll", poll);
@@ -920,6 +895,7 @@ fn a_program_is_signed_in_from_the_browser() {
     let ben = s.person("ben@example.com", free("Garage"));
     let d = program.ok("POST", "/identity/devices", json!({"name": "Desktop"}));
     let path = format!("/identity/devices/{}", d["code"].as_str().unwrap());
+    ben.prove();
     let why = ben.refused(403, "POST", &path, Value::Null);
     assert!(why.contains("company organizations"), "{why}");
 }

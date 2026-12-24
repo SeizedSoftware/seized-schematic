@@ -7,11 +7,10 @@ use seized_core::cloud::Token;
 use seized_core::cloud_accounts::{AccessToken, NewAccessToken, Product};
 
 use super::identity::{forbidden, language};
-use super::{change, db, mail, organizations, proved_session, role_in, session};
+use super::{DAY, change, db, mail, organizations, proved_session, role_in, session};
 use crate::storage::{bad, not_found};
 use crate::{ApiError, AppState, hash, internal, now, secret};
 
-const DAY: i64 = 86_400;
 /// The longest a token is valid.
 const LONGEST: u32 = 730;
 /// How long before its end the mail goes out.
@@ -28,7 +27,7 @@ pub(crate) async fn list(
             .prepare(
                 "SELECT t.id, t.name, a.organization, t.product, coalesce(t.created, 0), t.expires
                  FROM tokens t JOIN accounts a ON a.id = t.account
-                 WHERE a.identity = ?1 AND t.id IS NOT NULL ORDER BY t.name",
+                 WHERE a.identity = ?1 ORDER BY t.name, t.id",
             )
             .map_err(internal)?;
         q.query_map(params![s.identity], |r| {
@@ -154,7 +153,7 @@ pub(crate) fn remind(c: &Connection, t: i64) -> Result<(), ApiError> {
         .prepare(
             "SELECT t.id, t.name, t.expires, i.id, i.email FROM tokens t
              JOIN accounts a ON a.id = t.account JOIN identities i ON i.id = a.identity
-             WHERE t.id IS NOT NULL AND t.reminded = 0 AND t.expires BETWEEN ?1 AND ?2",
+             WHERE t.reminded = 0 AND t.expires BETWEEN ?1 AND ?2",
         )
         .and_then(|mut q| {
             q.query_map(params![t, t + REMIND], |r| {

@@ -540,6 +540,9 @@ pub(crate) async fn tags(
     .await
 }
 
+/// Mails with comments one organization sends a day.
+const MAILS: i64 = 500;
+
 /// `POST /orders/{id}/comments/mail`: comments `indexes` mailed with their files (BLD-033),
 /// through the outbox the operator relays; refused without a configured mail server.
 pub(crate) async fn mail_comments(
@@ -550,6 +553,14 @@ pub(crate) async fn mail_comments(
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
         may_work(&who)?;
+        // To any address: for organizations the operator knows, and not without end.
+        crate::accounts::organizations::must_company(c, &who.organization, "mails from orders")?;
+        crate::accounts::limit(
+            c,
+            &format!("order-mails:{}", who.organization),
+            MAILS,
+            crate::accounts::DAY,
+        )?;
         let o = load(c, &who, &id)?;
         let settings = crate::production::settings_of(c, &who.organization)?;
         if settings.mail.address.trim().is_empty() {

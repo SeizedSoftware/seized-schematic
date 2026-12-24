@@ -240,7 +240,7 @@ pub(crate) async fn upload(
         Ok(db)
     })
     .await?;
-    let (incoming, sha, size) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, size) = receive(&s, &h, body).await?;
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || PartsDb::open(&path, true).map(drop))
         .await

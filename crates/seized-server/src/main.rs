@@ -4,11 +4,14 @@
 //! seized-server init  --data DIR --org NAME --admin EMAIL [--name NAME]
 //! seized-server serve --data DIR [--addr 127.0.0.1:8650] [--cleanup-days 1-99]
 //!                     [--expose create,status,admin] [--mail-on-success] [--mail-on-failure]
-//!                     [--mail-from ADDRESS] [--mail-templates DIR] [--results DIR]...
+//!                     [--mail-from ADDRESS] [--mail-templates DIR] [--results [ORG=]DIR]...
 //!                     [--callback URL]... [--url https://ADDRESS] [--registration open|invited]
 //!                     [--contact ADDRESS] [--mail-relay "COMMAND ARGS"]
+//!                     [--proxy ADDRESS]... [--free-storage MB]
 //! seized-server company  --data DIR --org NAME --customer NUMBER
 //! seized-server company  --data DIR --org NAME --rename NAME | --delete
+//! seized-server company  --data DIR --org NAME --main-administrator EMAIL
+//! seized-server company  --data DIR --org NAME --disconnect-directory
 //! seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME
 //!                        --client ID --secret-file FILE [--issuer URL] [--directory URL]
 //! seized-server provider --data DIR --remove KEY
@@ -32,7 +35,9 @@
 //! `company` provides an organization for a customer number and shows its serial number: who
 //! registers with both first becomes its main administrator (ADR-0301). `provider` registers a
 //! sign-in provider (ADR-0302). `serve` needs `--url`, the address people reach it at, for
-//! links in mails and the way back from providers, and `--mail-relay` to send the mails.
+//! links in mails and the way back from providers, and `--mail-relay` to send the mails. A
+//! reverse proxy on another computer is named with `--proxy`, so that its word about whom it
+//! speaks for counts in the limits against guessing.
 //!
 //! `serve` is also the job server (ADR-0199): its workers (`seized-schematic-cli worker`)
 //! connect to it, and finished jobs are removed after the clean-up days (30 by default). Only
@@ -95,7 +100,9 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
                 .as_deref()
                 .map(std::path::Path::new),
         )?,
-        results: values(args, "--results").map(PathBuf::from).collect(),
+        results: values(args, "--results")
+            .map(seized_server::Results::parse)
+            .collect(),
         callbacks: values(args, "--callback")
             .map(seized_server::Origin::parse)
             .collect::<Result<_, _>>()?,
@@ -103,6 +110,19 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
         open,
         contact: arg(args, "--contact").unwrap_or_default(),
         relay,
+        proxies: values(args, "--proxy")
+            .map(|p| {
+                p.parse()
+                    .map_err(|_| format!("--proxy {p} is no network address"))
+            })
+            .collect::<Result<_, _>>()?,
+        free_storage: match arg(args, "--free-storage") {
+            None => seized_server::FREE_STORAGE,
+            Some(m) => m
+                .parse::<u64>()
+                .map(|m| m.saturating_mul(1 << 20))
+                .map_err(|_| format!("--free-storage {m} is no number of megabytes"))?,
+        },
         ..Default::default()
     };
     Ok((addr, options))
@@ -131,7 +151,12 @@ fn service(args: &[String], data: Option<PathBuf>) -> Result<(), String> {
             let mut serve = without(&without(&args[2..], "--name"), "--user");
             serve = without(&serve, "--data");
             for k in 1..serve.len() {
-                if matches!(serve[k - 1].as_str(), "--results" | "--mail-templates") {
+                if serve[k - 1] == "--results" {
+                    let mut r = seized_server::Results::parse(&serve[k]);
+                    r.folder = std::path::absolute(&r.folder).map_err(|e| e.to_string())?;
+                    let owner = r.organization.map(|o| o + "=").unwrap_or_default();
+                    serve[k] = format!("{owner}{}", r.folder.display());
+                } else if serve[k - 1] == "--mail-templates" {
                     let dir = std::path::absolute(&serve[k]).map_err(|e| e.to_string())?;
                     serve[k] = dir.display().to_string();
                 }
@@ -189,10 +214,14 @@ fn company(args: &[String], dir: &std::path::Path) -> Result<(), String> {
         CompanyCommand::Provide { customer }
     } else if let Some(name) = arg(args, "--rename") {
         CompanyCommand::Rename(name)
+    } else if let Some(email) = arg(args, "--main-administrator") {
+        CompanyCommand::HandOver(email)
+    } else if args.iter().any(|a| a == "--disconnect-directory") {
+        CompanyCommand::Disconnect
     } else if args.iter().any(|a| a == "--delete") {
         CompanyCommand::Delete
     } else {
-        return Err("seized-server company needs --customer, --rename or --delete".into());
+        return Err("seized-server company needs --customer, --rename, --main-administrator, --disconnect-directory or --delete".into());
     };
     seized_server::company_command(dir, &org, &command).map(|said| println!("{said}"))
 }
@@ -394,7 +423,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
             );
             std::process::exit(2);
         }

@@ -148,7 +148,7 @@ pub(crate) async fn publish(
         Ok(())
     })
     .await?;
-    let (incoming, sha, _) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, _) = receive(&s, &h, body).await?;
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
         let text = std::fs::read_to_string(&path).map_err(internal)?;

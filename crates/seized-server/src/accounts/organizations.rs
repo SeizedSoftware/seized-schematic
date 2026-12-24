@@ -115,7 +115,11 @@ fn person(c: &Connection, identity: &str) -> Result<(String, String), ApiError> 
 /// Makes `identity` the first member and main administrator of `org`, with every role.
 fn take_over(c: &Connection, org: &str, identity: &str) -> Result<String, ApiError> {
     let account = members::join(c, org, identity)?;
-    super::give_roles(c, &account, &roles_from(Role::Admin), "")?;
+    let mut roles = roles_from(Role::Admin);
+    if kind(c, org)? == OrganizationKind::Free {
+        roles.remove(&Product::Worker);
+    }
+    super::give_roles(c, &account, &roles, "")?;
     c.execute(
         "UPDATE organizations SET main_admin = ?2 WHERE id = ?1",
         params![org, account],
@@ -199,6 +203,9 @@ pub(crate) fn join_company(
             "{name} takes members by invitation: ask its main administrator"
         )));
     }
+    if !invited {
+        may_come(c, &org, &name, identity)?;
+    }
     let account = members::join(c, &org, identity)?;
     let (_, person) = person(c, identity)?;
     notices::tell(c, &main, NoticeKind::Joined, &person)?;
@@ -223,6 +230,44 @@ pub(crate) fn join_company(
         },
     )?;
     Ok(account)
+}
+
+/// Refuses who may not join `org` with its numbers alone: somebody who was in it before, and
+/// somebody whose address nobody confirmed. Their own directory writes any address into it,
+/// and the members would take them for that person; the organization's own directory may.
+fn may_come(c: &Connection, org: &str, name: &str, identity: &str) -> Result<(), ApiError> {
+    let before: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM accounts
+             WHERE organization = ?1 AND identity = ?2 AND state = 'left'",
+            params![org, identity],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if before > 0 {
+        return Err(forbidden(format!(
+            "{name} takes members by invitation: ask its main administrator"
+        )));
+    }
+    let known: bool = c
+        .query_row(
+            "SELECT i.confirmed OR EXISTS
+                 (SELECT 1 FROM external_accounts e JOIN organizations o
+                  ON o.directory = e.provider AND o.tenant <> ''
+                  WHERE o.id = ?2 AND e.identity = i.id
+                    AND substr(e.subject, 1, length(o.tenant) + 1) = o.tenant || '/')
+             FROM identities i WHERE i.id = ?1",
+            params![identity, org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if known {
+        Ok(())
+    } else {
+        Err(forbidden(
+            "Confirm your address first: create an account with a password in your settings",
+        ))
+    }
 }
 
 /// `POST /organizations` (CLD-016): a free organization of one's own.
@@ -420,8 +465,9 @@ pub(crate) async fn get_policy(
     .await
 }
 
-/// `PUT /organization/policy` (CLD-022). Directory accounts only: by an administrator who is
-/// signed in with one, whose directory becomes the organization's when it has none.
+/// `PUT /organization/policy` (CLD-022). Directory accounts only: by the main administrator,
+/// signed in with one, whose directory becomes the organization's when it has none. Another
+/// administrator could shut them out with it.
 pub(crate) async fn put_policy(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -431,6 +477,9 @@ pub(crate) async fn put_policy(
         let who = super::caller(c, &h)?;
         who.must_manage()?;
         if n.directory && !policy(c, &who.organization)?.directory {
+            if !who.main_administrator {
+                return Err(forbidden("Only the main administrator may do this"));
+            }
             let s = session(c, &h)?;
             super::directory::connected(c, &who, &s)?;
         }
@@ -472,7 +521,11 @@ fn purge_one(c: &Connection, dir: &Path, org: &str) -> Result<(), ApiError> {
     let files = |c: &Connection| -> Result<Vec<String>, ApiError> {
         c.prepare(
             "SELECT sha256 FROM items UNION SELECT sha256 FROM parts_databases
-             UNION SELECT sha256 FROM scheme_files UNION SELECT sha256 FROM viewer_versions",
+             UNION SELECT sha256 FROM scheme_files UNION SELECT sha256 FROM viewer_versions
+             UNION SELECT json_extract(draft, '$.document') FROM library_elements
+                 WHERE json_extract(draft, '$.document') IS NOT NULL
+             UNION SELECT json_extract(released, '$.document') FROM library_elements
+                 WHERE json_extract(released, '$.document') IS NOT NULL",
         )
         .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>())
         .map_err(internal)
@@ -541,6 +594,11 @@ pub enum CompanyCommand {
         customer: String,
     },
     Rename(String),
+    /// Makes the member with this address its main administrator, for when the one before is
+    /// gone.
+    HandOver(String),
+    /// Forgets its directory and lets every account in again.
+    Disconnect,
     /// Takes the customer number from it and deletes it as a free organization, which its main
     /// administrator can restore.
     Delete,
@@ -602,6 +660,46 @@ pub fn company_command(dir: &Path, name: &str, command: &CompanyCommand) -> Resu
             )
             .map_err(|e| e.to_string())?;
             format!("{name} is called {to}")
+        }
+        CompanyCommand::HandOver(email) => {
+            let id = company(&tx, name)?;
+            let n = tx
+                .execute(
+                    "UPDATE organizations SET main_admin =
+                         (SELECT id FROM accounts WHERE organization = ?1
+                          AND email = ?2 COLLATE NOCASE AND state = 'joined')
+                     WHERE id = ?1 AND EXISTS
+                         (SELECT 1 FROM accounts WHERE organization = ?1
+                          AND email = ?2 COLLATE NOCASE AND state = 'joined')",
+                    params![id, email.trim()],
+                )
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err(format!("{email} is no member of {name}"));
+            }
+            format!("{email} is the main administrator of {name}")
+        }
+        CompanyCommand::Disconnect => {
+            let id = company(&tx, name)?;
+            let policy = Policy {
+                directory: false,
+                ..policy(&tx, &id).map_err(|e| e.1)?
+            };
+            let policy = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE organizations SET policy = ?2, directory = '', tenant = '' WHERE id = ?1",
+                params![id, policy],
+            )
+            .map_err(|e| e.to_string())?;
+            // Its members and teams are managed here from now on.
+            for table in ["accounts", "teams"] {
+                tx.execute(
+                    &format!("UPDATE {table} SET directory = NULL WHERE organization = ?1"),
+                    params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            format!("{name} is connected to no directory")
         }
         CompanyCommand::Delete => {
             let id = company(&tx, name)?;

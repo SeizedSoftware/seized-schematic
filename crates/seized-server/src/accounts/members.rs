@@ -5,8 +5,8 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud_accounts::{
-    Assign, Ids, Invitation, InvitationState, Invite, Invited, Member, NoticeKind, Product, Roles,
-    Source, addresses, check_roles,
+    Assign, Ids, Invitation, InvitationState, Invite, Invited, Member, NoticeKind,
+    OrganizationKind, Product, Roles, Source, addresses, check_roles,
 };
 
 use super::identity::{forbidden, language};
@@ -95,6 +95,20 @@ pub(crate) fn join(c: &Connection, org: &str, identity: &str) -> Result<String, 
             Ok(account)
         }
         None => {
+            // The row of somebody else who has, or had, this address is not theirs to take.
+            let other: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM accounts
+                     WHERE organization = ?1 AND email = ?2 COLLATE NOCASE",
+                    params![org, email],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            if other > 0 {
+                return Err(forbidden(
+                    "Confirm your address first: create an account with a password in your settings",
+                ));
+            }
             let account = add(c, org, &email, &name, "joined")?;
             take_up(c, &account, identity)?;
             Ok(account)
@@ -102,7 +116,7 @@ pub(crate) fn join(c: &Connection, org: &str, identity: &str) -> Result<String, 
     }
 }
 
-/// Member row `account` is `identity`'s from now on.
+/// Member row `account` is `identity`'s from now on, and nobody's tokens act for them.
 pub(crate) fn take_up(c: &Connection, account: &str, identity: &str) -> Result<(), ApiError> {
     c.execute(
         "UPDATE accounts SET identity = ?2, state = 'joined', since = ?3,
@@ -114,8 +128,10 @@ pub(crate) fn take_up(c: &Connection, account: &str, identity: &str) -> Result<(
         "DELETE FROM invitations WHERE account = ?1",
         params![account],
     )
-    .map(drop)
-    .map_err(internal)
+    .map_err(internal)?;
+    c.execute("DELETE FROM tokens WHERE account = ?1", params![account])
+        .map(drop)
+        .map_err(internal)
 }
 
 /// Adds a member row in `state` with the default template's roles; its id. One that left
@@ -265,6 +281,12 @@ pub(crate) async fn accept(
     .await
 }
 
+/// Invitations one address gets a day, from every organization together, and one organization
+/// sends: whoever may make organizations must not mail strangers with them.
+const TO_ONE: i64 = 10;
+const FROM_COMPANY: i64 = 5000;
+const FROM_FREE: i64 = 50;
+
 /// Sends member row `account` a new invitation.
 fn send_invitation(
     c: &Connection,
@@ -274,6 +296,12 @@ fn send_invitation(
     email: &str,
     language: &str,
 ) -> Result<(), ApiError> {
+    let most = match organizations::kind(c, org)? {
+        OrganizationKind::Company => FROM_COMPANY,
+        OrganizationKind::Free => FROM_FREE,
+    };
+    super::limit(c, &format!("invitations:{org}"), most, super::DAY)?;
+    super::limit(c, &format!("invited:{email}"), TO_ONE, super::DAY)?;
     let secret = secret();
     let organization = organizations::name_of(c, org)?;
     let id = mail::send(
@@ -407,7 +435,6 @@ pub(crate) async fn invite_again(
                 format!("{email} has joined already"),
             ));
         }
-        super::count_attempt(c, &format!("mail:{email}"))?;
         send_invitation(
             c,
             &url,

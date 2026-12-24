@@ -148,6 +148,9 @@ impl Text<'_> {
     }
 }
 
+/// The mails that may wait: anybody can ask for a code, and must not fill the disk with them.
+const MOST: i64 = 10_000;
+
 /// Queues `text` to `to` in `language`; the mail's number in the outbox.
 pub(crate) fn send(
     c: &Connection,
@@ -155,24 +158,61 @@ pub(crate) fn send(
     language: &str,
     text: &Text<'_>,
 ) -> Result<i64, ApiError> {
+    // A linked account may come without an address.
+    if to.is_empty() {
+        return Ok(0);
+    }
+    let waiting: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM mail_outbox WHERE sent = 0 AND organization = ?1",
+            params![PERSONAL],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if waiting >= MOST {
+        return Err(super::busy());
+    }
     let (subject, paragraphs) = text.render(language == "de");
     let body: String = paragraphs.iter().map(|p| format!("<p>{p}</p>")).collect();
     // A name with a line break must not add a header to the mail.
     let subject = subject.replace(['\r', '\n'], " ");
     crate::markups::queue_mail(c, PERSONAL, "", to, &subject, &body).map_err(internal)?;
-    Ok(c.last_insert_rowid())
+    let id = c.last_insert_rowid();
+    if matches!(text, Text::Code(_)) {
+        c.execute(
+            "UPDATE mail_outbox SET kind = 'code' WHERE id = ?1",
+            params![id],
+        )
+        .map_err(internal)?;
+    }
+    Ok(id)
 }
 
-/// Whether mail `id` still waits for the relay.
+/// Whether mail `id` still waits for the relay, or was given up.
 pub(crate) fn waits(c: &Connection, id: i64) -> Result<bool, ApiError> {
     c.query_row(
-        "SELECT 1 FROM mail_outbox WHERE id = ?1 AND sent = 0",
+        "SELECT 1 FROM mail_outbox WHERE id = ?1 AND sent <> 1",
         params![id],
         |_| Ok(()),
     )
     .optional()
     .map(|r| r.is_some())
     .map_err(internal)
+}
+
+/// Removes the mails with codes that have run out, and after a month those given up.
+pub(crate) fn forget_late(c: &Connection) -> Result<(), String> {
+    c.execute(
+        "DELETE FROM mail_outbox WHERE organization = ?1 AND
+             ((sent = 0 AND kind = 'code' AND created < ?2) OR (sent = 2 AND created < ?3))",
+        params![
+            PERSONAL,
+            crate::now() - super::identity::CODE,
+            crate::now() - 30 * super::DAY
+        ],
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 /// Removes the sent mails of persons: they hold codes and links.

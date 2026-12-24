@@ -84,7 +84,7 @@ commands:
   job-server --data <folder> [--addr 127.0.0.1:8686] [--cleanup-days 1-99]
       [--public-alias <url>] [--private-alias <url>] [--expose create,status,admin]
       [--mail-on-success] [--mail-on-failure] [--mail-from <address>]
-      [--mail-templates <folder>] [--results <folder>]...
+      [--mail-templates <folder>] [--results [<organization>=]<folder>]...
       [--callback <url>]...
       [--autostart <worker options>]
         run the job server and, with --autostart, a worker in the same process
@@ -581,7 +581,7 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 results: ["results", "success", "failed"]
                     .into_iter()
                     .flat_map(|o| a.values(o))
-                    .map(PathBuf::from)
+                    .map(seized_server::Results::parse)
                     .collect(),
                 callbacks: a
                     .values("callback")

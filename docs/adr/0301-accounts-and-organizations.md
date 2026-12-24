@@ -39,11 +39,25 @@ confirms in the browser, and gets a bearer secret for 30 days. The database hold
 * Passwords are stored with Argon2id. They have at least ten characters and no rules about their composition.
 * What changes the sign-in, deletes something for good or creates a token needs a proof of the person within the last
   five minutes. Switching two factors off always needs the password and a code.
-* After five failures each further try waits, up to a quarter of an hour, counted per address and not per computer.
+* After five failures each further try waits, up to a quarter of an hour, counted per address and client together, so
+  that nobody locks out somebody else. An address takes 200 failures a day from all clients, a client 100 an hour.
+* A code by mail belongs to the request that asked for it, and only that request's failures use it up. A code that opens
+  an existing account has twelve letters; six digits do where there is nothing to take over.
+* A program's sign-in lets no other program in, and approving one needs a proof and the code typed by the person.
 * Ten recovery codes are shown, of which five work, as CLD-011 asks.
 
+**What strangers can use up is limited**, because an open server answers everybody: requests per client, mails per
+address, invitations per organization, waiting mails, and the storage of a free organization. A client is a network
+address (for IPv6 the /64 network), taken from `X-Forwarded-For` only when a known proxy sent it. Slow work (password
+hashes, providers, directories) has a small number of places of its own each; who waits too long is told to try again.
+
+**A token never outlives its reason.** Tokens end when a person takes over the membership they were made for. Members
+without a sign-in ("machines") exist in company organizations only, and those who manage members see and delete all
+their tokens.
+
 **Mails** go into the outbox of ADR-0152 without an organization, so that no administrator reads another person's code,
-and are deleted once sent. `--mail-relay` sends them every five seconds: somebody waits for the code.
+and are deleted once sent. The sender is always the operator's; an organization's own address is where answers go. A mail
+the relay refuses is tried again later and later, and given up after 14 times. `--mail-relay` sends them every five seconds: somebody waits for the code.
 
 **Deleted organizations** stay 30 days and are then removed with everything of theirs. The removal follows the foreign
 keys, so a table added later is not forgotten.
@@ -55,6 +69,8 @@ keys, so a table added later is not forgotten.
 * **Signed tokens instead of rows.** They cannot be ended at once, which leaving, a new password and deleting need.
 * **Locking an account after failures.** Anybody could lock out anybody. With the wait somebody can still delay a person;
   a new password by mail ends the wait.
+* **Waiting per address alone.** This was the first version; the review of T14.30 showed that five wrong passwords every
+  quarter of an hour kept anybody out.
 
 ## Consequences
 
@@ -63,3 +79,9 @@ keys, so a table added later is not forgotten.
 * The mails need `--url` and a relay. Without them invitations show as not sent.
 * Pinning a concurrent licence to a user (CLD-019) has no meaning without licences. The optional seat server (T14.32)
   may bring it back for seats.
+* A directory policy can lock an organization out, so only its main administrator sets it, and the operator can undo it.
+* Known and accepted: many computers together can still use up an address's 200 failures a day. A token made before an
+  organization tightened its policy goes on working until it expires or is deleted. Somebody who gets a former member's
+  mail address, and is invited again, takes over the former membership, as the returning person would.
+* Client secrets of providers and the short-lived directory permission lie in `server.db` in clear text: a key beside
+  the file would protect nothing. The file is the server's user's only.

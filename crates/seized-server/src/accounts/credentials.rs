@@ -8,13 +8,16 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud_accounts::{
-    Code, Confirm, Email, Enrollment, NewPassword, Proof, RecoveryCodes, valid_email,
+    Code, CodeSent, Confirm, Email, Enrollment, NewPassword, Proof, RecoveryCodes, valid_email,
 };
 
-use super::identity::{adopt, check_proof, forbidden, language, send_code, take_code, take_ticket};
+use super::identity::{
+    adopt, check_proof, check_ticket, count_mail, forbidden, language, send_code, take_code,
+    take_ticket,
+};
 use super::{
-    Session, change, count_attempt, db, mail, members, organizations, proved_session,
-    session_cookie, slowly, two_factor,
+    Session, change, db, mail, members, organizations, proved_session, session_cookie, slowly,
+    two_factor,
 };
 use crate::storage::{bad, not_found};
 use crate::{ApiError, AppState, internal};
@@ -43,7 +46,7 @@ pub(crate) fn matches(stored: &str, password: &str) -> bool {
     !stored.is_empty() && seized_core::config_auth::password_matches(stored, password)
 }
 
-fn native_email(c: &Connection, identity: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn native_email(c: &Connection, identity: &str) -> Result<Option<String>, ApiError> {
     c.query_row(
         "SELECT email FROM native_accounts WHERE identity = ?1",
         params![identity],
@@ -91,7 +94,7 @@ pub(crate) async fn change_email(
     State(s): State<AppState>,
     h: HeaderMap,
     axum::Json(n): axum::Json<Email>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<(StatusCode, axum::Json<CodeSent>), ApiError> {
     let email = n.email.trim().to_string();
     if !valid_email(&email) {
         return Err(bad("This is no e-mail address"));
@@ -99,9 +102,9 @@ pub(crate) async fn change_email(
     db(&s, move |c| {
         let s = proved_session(c, &h)?;
         must_native(c, &s)?;
-        count_attempt(c, &format!("mail:{email}"))?;
-        send_code(c, &format!("email:{}", s.identity), &email, &n.language)?;
-        Ok(StatusCode::ACCEPTED)
+        count_mail(c, &h, &email)?;
+        let sent = send_code(c, &format!("email:{}", s.identity), &email, &n.language)?;
+        Ok((StatusCode::ACCEPTED, axum::Json(sent)))
     })
     .await
 }
@@ -116,12 +119,12 @@ pub(crate) async fn confirm_email(
         let s = proved_session(c, &h)?;
         let old = must_native(c, &s)?;
         let new = n.email.trim();
-        take_code(c, &format!("email:{}", s.identity), new, &n.code)?;
+        take_code(c, &h, &format!("email:{}", s.identity), &n)?;
         taken(c, new)?;
         let tx = c.unchecked_transaction().map_err(internal)?;
         for sql in [
             "UPDATE native_accounts SET email = ?2 WHERE identity = ?1",
-            "UPDATE identities SET email = ?2 WHERE id = ?1",
+            "UPDATE identities SET email = ?2, confirmed = 1 WHERE id = ?1",
             // An organization that has the new address already keeps the old one here.
             "UPDATE OR IGNORE accounts SET email = ?2 WHERE identity = ?1 AND directory IS NULL",
         ] {
@@ -157,9 +160,10 @@ fn set_password(c: &Connection, identity: &str, stored: &str) -> Result<(), ApiE
     Ok(())
 }
 
-async fn hashed(s: &AppState, password: String) -> Result<String, ApiError> {
+/// `password` as it is stored.
+pub(crate) async fn hashed(s: &AppState, password: String) -> Result<String, ApiError> {
     check_password(&password)?;
-    slowly(s, move || {
+    slowly(&s.turns.hashing, move || {
         seized_core::config_auth::hash_password(&password)
     })
     .await?
@@ -192,6 +196,8 @@ pub(crate) async fn reset_password(
     State(s): State<AppState>,
     axum::Json(n): axum::Json<NewPassword>,
 ) -> Result<StatusCode, ApiError> {
+    let ticket = n.ticket.clone();
+    db(&s, move |c| check_ticket(c, &ticket)).await?;
     let stored = hashed(&s, n.password).await?;
     change(&s, move |c| {
         let email = take_ticket(c, &n.ticket)?;
@@ -206,7 +212,13 @@ pub(crate) async fn reset_password(
             .ok_or_else(|| not_found("This address has no account"))?;
         set_password(c, &identity, &stored)?;
         end_others(c, &identity, "")?;
-        super::clear_attempts(c, &format!("sign-in:{email}"))?;
+        // The waits of every client: whoever has the mail is the person.
+        c.execute(
+            "DELETE FROM attempts WHERE key = 'sign-ins:' || lower(?1)
+                 OR (key LIKE 'sign-in:%' AND substr(key, -length(?1) - 1) = ':' || lower(?1))",
+            params![email],
+        )
+        .map_err(internal)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -238,7 +250,7 @@ pub(crate) async fn create_native(
         )
         .map_err(internal)?;
         c.execute(
-            "UPDATE identities SET email = ?2 WHERE id = ?1",
+            "UPDATE identities SET email = ?2, confirmed = 1 WHERE id = ?1",
             params![s.identity, email],
         )
         .map_err(internal)?;
@@ -259,7 +271,10 @@ pub(crate) async fn delete_native(
         if s.provider.is_empty() {
             return Err(forbidden("Sign in with a linked account first"));
         }
-        two_factor::disable(c, &s.identity)?;
+        // Else deleting and making it again would switch them off without a code.
+        if two_factor::enabled(c, &s.identity)? {
+            return Err(forbidden("Switch off two factors first"));
+        }
         c.execute(
             "DELETE FROM native_accounts WHERE identity = ?1",
             params![s.identity],

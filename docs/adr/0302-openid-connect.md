@@ -22,6 +22,12 @@ address. A tenant's administrator can write any address into Entra ID, so its ad
 the invitation's mail does. Addresses of other providers count when the provider says that it verified them. An account
 is never linked to an existing person by itself: the person links it, signed in.
 
+**Its address makes nobody a colleague either**: joining an organization by its numbers needs an address the server or a
+trusted provider confirmed, or the organization's own directory. Somebody who left comes back by invitation only.
+
+**A proof needs a fresh sign-in at the provider**: the server asks for one of the last five minutes and refuses an answer
+that does not say when it was. Entra ID says it only with an optional claim the operator adds.
+
 **Private accounts are refused**: Entra ID's consumer tenant, and Google accounts without a Workspace domain.
 
 **The directory is read with the asking administrator's permission**, through Microsoft Graph, for as long as their token
@@ -44,6 +50,6 @@ HTTP client of its own and many more crates for the few requests this needs.
   then on, because Entra ID decides that. A sign-in they already have lasts up to twelve hours in a browser and 30 days
   in a program, unless an administrator deletes them or refreshes.
 * Google does not say when somebody typed their password. For a linked Google account, choosing it again has to do as
-  the proof of ADR-0301.
+  the proof of ADR-0301. It does only for accounts without a password.
 * The tests run against a provider of their own that checks what a real one does. Entra ID and Google themselves were
   not tried: that needs a tenant and a registered program in each.

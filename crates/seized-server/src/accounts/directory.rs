@@ -2,6 +2,8 @@
 //! Graph, always with the permission of the administrator who is asking. The server has no
 //! access of its own, so naming another company's tenant opens nothing.
 
+use std::time::{Duration, Instant};
+
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,6 +21,10 @@ use crate::{ApiError, AppState, Caller, Shared, internal, now};
 
 /// The entries a search shows.
 const SHOWN: &str = "25";
+/// How long one request reads the directory.
+const LONGEST: Duration = Duration::from_secs(120);
+/// Users or groups taken over in one step.
+const AT_ONCE: usize = 200;
 /// The users read of one group.
 const MOST: usize = 5000;
 
@@ -28,6 +34,9 @@ struct Access {
     provider: Registration,
     tenant: String,
     token: String,
+    /// When reading gives up: one administrator's thousands of entries must not hold a turn
+    /// for as long as they like.
+    until: Instant,
 }
 
 /// Why the directory could not be read.
@@ -63,12 +72,20 @@ pub(crate) fn connected(c: &Connection, who: &Caller, s: &Session) -> Result<(),
             "Sign in with your work or school account to choose this",
         ));
     }
-    connect(c, &who.organization, &s.provider, &s.tenant)
+    connect(c, who, &s.provider, &s.tenant)
 }
 
-fn connect(c: &Connection, org: &str, provider: &str, tenant: &str) -> Result<(), ApiError> {
+/// Checks that the organization's directory is this one, or makes it so when it has none. Only
+/// the main administrator does that: whoever's directory it is decides who gets in.
+fn connect(c: &Connection, who: &Caller, provider: &str, tenant: &str) -> Result<(), ApiError> {
+    let org = &who.organization;
     let (p, t) = organizations::directory(c, org)?;
     if p.is_empty() {
+        if !who.main_administrator {
+            return Err(forbidden(
+                "Only the main administrator connects the organization to a directory",
+            ));
+        }
         c.execute(
             "UPDATE organizations SET directory = ?2, tenant = ?3 WHERE id = ?1",
             params![org, provider, tenant],
@@ -105,6 +122,7 @@ fn access(c: &Connection, h: &HeaderMap) -> Result<(Caller, Option<Access>), Api
             provider: openid::provider(c, &key)?,
             tenant,
             token,
+            until: Instant::now() + LONGEST,
         }),
     };
     Ok((who, access))
@@ -170,6 +188,9 @@ const FIELDS: &str = "id,displayName,mail,userPrincipalName";
 
 impl Access {
     fn read<T: serde::de::DeserializeOwned>(&self, s: &Shared, url: &str) -> Result<T, Failed> {
+        if Instant::now() > self.until {
+            return Err(Failed::Other("it takes too long".into()));
+        }
         let (status, body) = (s.web)(&Request {
             url: url.to_string(),
             form: None,
@@ -291,7 +312,7 @@ async fn search(
         return Ok(axum::Json(ask));
     };
     let shared = s.clone();
-    let found = slowly(&s, move || {
+    let found = slowly(&s.turns.directories, move || {
         if purpose == Purpose::Groups {
             access.groups(&shared, &q)
         } else {
@@ -334,6 +355,13 @@ async fn must_access(s: &AppState, h: &HeaderMap) -> Result<Access, ApiError> {
         .ok_or_else(|| Failed::Permission.error())
 }
 
+fn must_be_few(n: usize) -> Result<(), ApiError> {
+    if n > AT_ONCE {
+        return Err(bad(format!("At most {AT_ONCE} entries at once")));
+    }
+    Ok(())
+}
+
 /// Marks member `account` as user `key` of the directory.
 fn mark(c: &Connection, account: &str, key: &str) -> Result<(), ApiError> {
     c.execute(
@@ -350,10 +378,11 @@ pub(crate) async fn add_users(
     h: HeaderMap,
     axum::Json(n): axum::Json<DirectoryUsers>,
 ) -> Result<StatusCode, ApiError> {
+    must_be_few(n.users.len())?;
     let a = must_access(&s, &h).await?;
     let (shared, b) = (s.clone(), a.clone());
     // Read again here: names and addresses are the directory's word, not the page's.
-    let users = slowly(&s, move || {
+    let users = slowly(&s.turns.directories, move || {
         n.users
             .iter()
             .map(|id| b.user(&shared, id))
@@ -363,7 +392,7 @@ pub(crate) async fn add_users(
     .map_err(Failed::error)?;
     change(&s, move |c| {
         let (who, _) = access(c, &h)?;
-        connect(c, &who.organization, &a.provider.key, &a.tenant)?;
+        connect(c, &who, &a.provider.key, &a.tenant)?;
         for u in users {
             if u.email.is_empty() {
                 return Err(bad(format!("{} has no address in the directory", u.name)));
@@ -371,6 +400,8 @@ pub(crate) async fn add_users(
             let key = a.key(&u.id);
             let account = members::add(c, &who.organization, &u.email, &u.name, "joined")?;
             mark(c, &account, &key)?;
+            c.execute("DELETE FROM tokens WHERE account = ?1", params![account])
+                .map_err(internal)?;
             // Somebody who signed in with this account before is in right away.
             let identity: Option<String> = c
                 .query_row(
@@ -391,6 +422,69 @@ pub(crate) async fn add_users(
     .await
 }
 
+/// A member as the directory can know them.
+struct Known {
+    account: String,
+    /// Their ids in directories: the one they were added with, and linked accounts.
+    keys: Vec<String>,
+    /// Their address, when it was confirmed or an administrator wrote it: what somebody's own
+    /// directory says about them finds no teams here.
+    email: Option<String>,
+}
+
+impl Known {
+    fn is_one_of(&self, a: &Access, users: &[DirectoryEntry]) -> bool {
+        users.iter().any(|u| {
+            self.keys.contains(&a.key(&u.id))
+                || self
+                    .email
+                    .as_ref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(&u.email))
+        })
+    }
+}
+
+fn known_members(c: &Connection, org: &str) -> Result<Vec<Known>, ApiError> {
+    type Row = (String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = c
+        .prepare(
+            "SELECT a.id, a.directory, a.identity,
+                    CASE WHEN a.identity IS NULL THEN a.email ELSE n.email END
+             FROM accounts a LEFT JOIN native_accounts n ON n.identity = a.identity
+             WHERE a.organization = ?1 AND a.state <> 'left'",
+        )
+        .and_then(|mut q| {
+            q.query_map(params![org], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<_, _>>()
+        })
+        .map_err(internal)?;
+    let mut linked = c
+        .prepare(
+            "SELECT e.subject FROM external_accounts e JOIN organizations o
+             ON o.directory = e.provider WHERE o.id = ?1 AND e.identity = ?2",
+        )
+        .map_err(internal)?;
+    rows.into_iter()
+        .map(|(account, directory, identity, email)| {
+            let mut keys: Vec<String> = linked
+                .query_map(params![org, identity], |r| r.get(0))
+                .map_err(internal)?
+                .collect::<Result<_, _>>()
+                .map_err(internal)?;
+            // Who has an id is that user, whatever the address says.
+            let email = email.filter(|_| directory.is_none());
+            keys.extend(directory);
+            Ok(Known {
+                account,
+                keys,
+                email,
+            })
+        })
+        .collect()
+}
+
 /// `POST /organization/directory/groups` (CLD-021): invites the users of the groups; with
 /// `team` each group is a team too, which follows the directory.
 pub(crate) async fn invite_groups(
@@ -398,10 +492,11 @@ pub(crate) async fn invite_groups(
     h: HeaderMap,
     axum::Json(n): axum::Json<DirectoryGroups>,
 ) -> Result<axum::Json<Invited>, ApiError> {
+    must_be_few(n.groups.len())?;
     let a = must_access(&s, &h).await?;
     let (shared, b) = (s.clone(), a.clone());
     let ids: Vec<String> = n.groups.iter().map(|g| g.id.clone()).collect();
-    let groups = slowly(&s, move || {
+    let groups = slowly(&s.turns.directories, move || {
         ids.iter()
             .map(|id| Ok((b.group(&shared, id)?, b.users_in(&shared, id)?)))
             .collect::<Result<Vec<_>, Failed>>()
@@ -411,7 +506,7 @@ pub(crate) async fn invite_groups(
     let url = s.url.clone();
     change(&s, move |c| {
         let (who, _) = access(c, &h)?;
-        connect(c, &who.organization, &a.provider.key, &a.tenant)?;
+        connect(c, &who, &a.provider.key, &a.tenant)?;
         let mut people: Vec<&DirectoryEntry> = Vec::new();
         for u in groups.iter().flat_map(|(_, users)| users) {
             if !u.email.is_empty() && !people.iter().any(|p| p.id == u.id) {
@@ -423,21 +518,15 @@ pub(crate) async fn invite_groups(
             .map(|u| (u.email.clone(), u.name.clone()))
             .collect();
         let done = members::invite_all(c, &who, &url, &named)?;
-        let account = |u: &DirectoryEntry| -> Result<Option<String>, ApiError> {
-            c.query_row(
-                "SELECT id FROM accounts
-                 WHERE organization = ?1 AND email = ?2 COLLATE NOCASE AND state <> 'left'",
-                params![who.organization, u.email],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(internal)
-        };
         for u in people.iter().filter(|u| done.invited.contains(&u.email)) {
-            if let Some(id) = account(u)? {
-                mark(c, &id, &a.key(&u.id))?;
-            }
+            c.execute(
+                "UPDATE accounts SET directory = ?3
+                 WHERE organization = ?1 AND email = ?2 COLLATE NOCASE AND state = 'invited'",
+                params![who.organization, u.email, a.key(&u.id)],
+            )
+            .map_err(internal)?;
         }
+        let there = known_members(c, &who.organization)?;
         if n.team {
             for (group, users) in &groups {
                 let edit = TeamEdit {
@@ -449,10 +538,8 @@ pub(crate) async fn invite_groups(
                     .into_iter()
                     .find(|t| t.id == id)
                     .ok_or_else(|| internal("The team is gone"))?;
-                for u in users.iter().filter(|u| !u.email.is_empty()) {
-                    if let Some(m) = account(u)? {
-                        teams::set_member(c, &team, &m, true)?;
-                    }
+                for m in there.iter().filter(|m| m.is_one_of(&a, users)) {
+                    teams::set_member(c, &team, &m.account, true)?;
                 }
             }
         }
@@ -469,7 +556,7 @@ pub(crate) async fn refresh(
 ) -> Result<StatusCode, ApiError> {
     let a = must_access(&s, &h).await?;
     let (h2, tenant) = (h.clone(), a.tenant.clone());
-    let (people, groups) = db(&s, move |c| {
+    let (org, people, groups) = db(&s, move |c| {
         let (who, _) = access(c, &h2)?;
         if organizations::directory(c, &who.organization)?.1 != tenant {
             return Err(forbidden(
@@ -493,7 +580,9 @@ pub(crate) async fn refresh(
                 "SELECT id, directory FROM teams
                  WHERE organization = ?1 AND directory IS NOT NULL",
             )?,
+            who.organization,
         ))
+        .map(|(people, groups, org)| (org, people, groups))
     })
     .await?;
     let (shared, b) = (s.clone(), a.clone());
@@ -505,7 +594,7 @@ pub(crate) async fn refresh(
             Err(e) => Err(e),
         }
     }
-    let (people, groups) = slowly(&s, move || {
+    let (people, groups) = slowly(&s.turns.directories, move || {
         let mut now_people = Vec::new();
         for (account, key) in people {
             let id = key.rsplit('/').next().unwrap_or_default();
@@ -523,6 +612,10 @@ pub(crate) async fn refresh(
     .map_err(Failed::error)?;
     change(&s, move |c| {
         let (who, _) = access(c, &h)?;
+        // The person may have gone on to another organization meanwhile.
+        if who.organization != org {
+            return Err(forbidden("Choose the organization again and repeat this"));
+        }
         for (account, user) in people {
             match user {
                 Some(u) => {
@@ -555,27 +648,11 @@ pub(crate) async fn refresh(
                 params![id, group.name],
             )
             .map_err(internal)?;
-            let shall: Vec<String> = users.iter().map(|u| a.key(&u.id)).collect();
-            let people: Vec<(String, Option<String>, String)> = c
-                .prepare(
-                    "SELECT id, directory, email FROM accounts
-                     WHERE organization = ?1 AND state <> 'left'",
-                )
-                .and_then(|mut q| {
-                    q.query_map(params![who.organization], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                    })?
-                    .collect::<Result<_, _>>()
-                })
-                .map_err(internal)?;
-            for (account, key, email) in people {
-                let is = team.members.contains(&account);
-                let should = match key {
-                    Some(k) => shall.contains(&k),
-                    None => users.iter().any(|u| u.email.eq_ignore_ascii_case(&email)),
-                };
-                if is != should {
-                    teams::set_member(c, team, &account, should)?;
+            for m in known_members(c, &who.organization)? {
+                let is = team.members.contains(&m.account);
+                let shall = m.is_one_of(&a, &users);
+                if is != shall {
+                    teams::set_member(c, team, &m.account, shall)?;
                 }
             }
         }

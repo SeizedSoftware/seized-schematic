@@ -27,6 +27,7 @@ pub use accounts::two_factor::totp;
 pub use callbacks::{Callback, Origin};
 pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
+pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
 pub use storage::older_name;
 pub use viewer::set_tier;
@@ -36,14 +37,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::{
     API, Account, ErrorBody, Folder, LINKS, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
-    NewToken, Team, Token,
+    NewToken, Team, Token, TokenInfo,
 };
 use seized_core::cloud_access::{Op, Role, role_allows};
 use seized_core::cloud_accounts::{Product, roles_from};
@@ -98,12 +99,14 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     // else on the computer reads it.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .mode(0o600)
             .open(&file)
+            // One made by an older version, or restored from a backup, was open to others.
+            .and_then(|f| f.set_permissions(std::fs::Permissions::from_mode(0o600)))
             .map_err(|e| format!("{}: {e}", file.display()))?;
     }
     let c = Connection::open(&file).map_err(|e| e.to_string())?;
@@ -141,8 +144,16 @@ fn new_token(
 ) -> Result<Token, String> {
     let s = secret();
     c.execute(
-        "INSERT INTO tokens (hash, account, expires, product) VALUES (?1, ?2, ?3, ?4)",
-        params![hash(&s), account, expires, scope.map(Product::key)],
+        "INSERT INTO tokens (hash, account, expires, product, id, created)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            hash(&s),
+            account,
+            expires,
+            scope.map(Product::key),
+            uuid::Uuid::new_v4().to_string(),
+            now()
+        ],
     )
     .map_err(|e| e.to_string())?;
     Ok(Token { secret: s, expires })
@@ -185,7 +196,7 @@ pub struct Shared {
     /// The mails finished jobs send (ECS-038).
     mail: JobMails,
     /// The folders job results lie below (ADR-0311).
-    results: Vec<PathBuf>,
+    results: Vec<Results>,
     /// The address people reach the server at, without a slash at its end.
     pub(crate) url: String,
     /// Anyone may register (CLD-002).
@@ -195,12 +206,13 @@ pub struct Shared {
     /// How sign-in providers are reached (ADR-0302), and what they said of themselves.
     pub(crate) web: Web,
     pub(crate) known: accounts::openid::Known,
-    /// The turns of [`accounts::slowly`].
-    pub(crate) slow: tokio::sync::Semaphore,
+    /// The turns of the slow steps.
+    pub(crate) turns: accounts::Turns,
+    /// The reverse proxies believed about their clients, beside those on this computer.
+    pub(crate) proxies: Vec<std::net::IpAddr>,
+    /// What a free organization may store, in bytes.
+    pub(crate) free_storage: u64,
 }
-
-/// Slow steps (hashing a password, asking a provider) done at the same time.
-const SLOW: usize = 4;
 
 impl Shared {
     /// The database. A panic in an earlier request does not keep it from the later ones: a
@@ -226,7 +238,7 @@ pub struct Options {
     /// The folders job results lie below (ADR-0311): only from there does the server offer
     /// downloads and remove the results of old jobs. None by default, so that a worker's
     /// report alone never makes it serve or delete a folder.
-    pub results: Vec<PathBuf>,
+    pub results: Vec<Results>,
     /// Where the callbacks of finished jobs may go (ADR-0294); a request naming another place
     /// is refused. Nowhere by default: the server reaches what its callers do not.
     pub callbacks: Vec<Origin>,
@@ -242,7 +254,15 @@ pub struct Options {
     /// The operator's relay and the sender it mails from: the server hands it the waiting
     /// mails every few seconds. Without one, `seized-server mails` does (ADR-0152).
     pub relay: Option<Relay>,
+    /// Reverse proxies on other computers: what they say about whom they speak for is
+    /// believed, which the limits against guessing need. One on this computer always is.
+    pub proxies: Vec<std::net::IpAddr>,
+    /// What one free organization may store, in bytes: anyone can make one on an open server.
+    pub free_storage: u64,
 }
+
+/// [`Options::free_storage`] without another choice.
+pub const FREE_STORAGE: u64 = 1 << 30;
 
 /// The command that sends mails, with its arguments, and their sender.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +399,8 @@ impl Default for Options {
             open: false,
             contact: String::new(),
             relay: None,
+            proxies: Vec::new(),
+            free_storage: FREE_STORAGE,
         }
     }
 }
@@ -408,10 +430,14 @@ pub(crate) struct Caller {
     /// Their role in the product the request is for (CLD-018); Guest where the request is for
     /// none.
     pub(crate) role: Role,
+    /// They have a role in some product.
+    pub(crate) any_role: bool,
     pub(crate) organization: String,
     /// They may manage the members (CLD-017).
     pub(crate) manages: bool,
     pub(crate) main_administrator: bool,
+    /// By a sign-in, not a token.
+    signed_in: bool,
     /// When the token ends, in seconds since 1970; none for one without end.
     expires: Option<i64>,
     /// The only product the token is for (CLD-012).
@@ -473,6 +499,15 @@ async fn me(State(s): State<AppState>, h: HeaderMap) -> Result<axum::Json<Me>, A
     .await
 }
 
+/// Who the others are is for those who work with them.
+fn must_have_role(who: &Caller) -> Result<(), ApiError> {
+    if who.any_role {
+        Ok(())
+    } else {
+        Err(forbidden("see the members"))
+    }
+}
+
 pub(crate) fn accounts_of(c: &Connection, org: &str) -> Result<Vec<Account>, ApiError> {
     let mut q = c
         .prepare(
@@ -501,6 +536,7 @@ async fn list_accounts(
     h: HeaderMap,
 ) -> Result<axum::Json<Vec<Account>>, ApiError> {
     with(s, h, |c, who| {
+        must_have_role(&who)?;
         accounts_of(c, &who.organization).map(axum::Json)
     })
     .await
@@ -519,6 +555,9 @@ async fn add_account(
         if !who.manages {
             return Err(forbidden("add members"));
         }
+        // Whoever registers with the address takes the member over unasked, so only
+        // organizations the operator knows may put people into themselves.
+        accounts::organizations::must_company(c, &who.organization, "members without invitation")?;
         let email = n.email.trim();
         if !seized_core::cloud_accounts::valid_email(email) {
             return Err(ApiError(
@@ -541,43 +580,89 @@ async fn add_account(
     .await
 }
 
-async fn own_token(
+/// Member `account` of the caller's organization, refused when it is a person who signs in:
+/// they make their own tokens, with a proof and a name, and nobody else acts for them.
+fn machine(c: &Connection, who: &Caller, account: &str) -> Result<String, ApiError> {
+    if !who.manages {
+        return Err(forbidden("manage the tokens of other members"));
+    }
+    let member: Option<(String, bool)> = c
+        .query_row(
+            "SELECT id, identity IS NOT NULL FROM accounts
+             WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
+            params![account, who.organization],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    match member {
+        None => Err(storage::not_found("No such member")),
+        Some((_, true)) => Err(forbidden(
+            "manage the tokens of a member who signs in: they make their own",
+        )),
+        Some((id, false)) => Ok(id),
+    }
+}
+
+/// `GET /accounts/{id}/tokens`: the tokens of a member without a sign-in.
+async fn tokens_of(
     State(s): State<AppState>,
     h: HeaderMap,
-    axum::Json(n): axum::Json<NewToken>,
-) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
+    UrlPath(account): UrlPath<String>,
+) -> Result<axum::Json<Vec<TokenInfo>>, ApiError> {
     with(s, h, move |c, who| {
-        issue_token(c, &who, &who.account.id, n.expires)
+        let member = machine(c, &who, &account)?;
+        c.prepare("SELECT id, created, expires FROM tokens WHERE account = ?1 ORDER BY created, id")
+            .and_then(|mut q| {
+                q.query_map(params![member], |r| {
+                    Ok(TokenInfo {
+                        id: r.get(0)?,
+                        created: r.get(1)?,
+                        expires: r.get(2)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()
+            })
+            .map(axum::Json)
+            .map_err(internal)
     })
     .await
 }
 
+/// `DELETE /accounts/{id}/tokens/{token}`: refused from the next request on.
+async fn delete_token_of(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath((account, token)): UrlPath<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    with(s, h, move |c, who| {
+        let member = machine(c, &who, &account)?;
+        let n = c
+            .execute(
+                "DELETE FROM tokens WHERE id = ?1 AND account = ?2",
+                params![token, member],
+            )
+            .map_err(internal)?;
+        if n == 0 {
+            return Err(storage::not_found("No such token"));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+/// `POST /accounts/{id}/tokens`: a token for a member without a sign-in. Asked by somebody
+/// signed in, it needs a proof as every token does (CLD-012).
 async fn token_for(
     State(s): State<AppState>,
     h: HeaderMap,
     UrlPath(account): UrlPath<String>,
     axum::Json(n): axum::Json<NewToken>,
 ) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
-    with(s, h, move |c, who| {
-        if !who.manages {
-            return Err(forbidden("create tokens for other members"));
-        }
-        let member: Option<(String, bool)> = c
-            .query_row(
-                "SELECT id, identity IS NOT NULL FROM accounts
-                 WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
-                params![account, who.organization],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?;
-        let (member, person) =
-            member.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such member".into()))?;
-        // Who signs in makes their own tokens: nobody else acts in their name.
-        if person && member != who.account.id {
-            return Err(forbidden(
-                "create tokens for a member who signs in: they make their own",
-            ));
+    with(s, h.clone(), move |c, who| {
+        let member = machine(c, &who, &account)?;
+        if who.signed_in {
+            accounts::proved_session(c, &h)?;
         }
         issue_token(c, &who, &member, n.expires)
     })
@@ -614,6 +699,7 @@ async fn list_teams(
     h: HeaderMap,
 ) -> Result<axum::Json<Vec<Team>>, ApiError> {
     with(s, h, |c, who| {
+        must_have_role(&who)?;
         teams_of(c, &who.organization).map(axum::Json)
     })
     .await
@@ -795,14 +881,16 @@ fn shared_with(
         contact: options.contact,
         web,
         known: Mutex::default(),
-        slow: tokio::sync::Semaphore::new(SLOW),
+        turns: accounts::Turns::default(),
+        proxies: options.proxies,
+        free_storage: options.free_storage,
     }))
 }
 
 /// Removes the jobs of data directory `dir` that finished more than `days` days before `now`
 /// (seconds since 1970), with their logs and their result folders below `results` (ECC-040);
 /// how many.
-pub fn cleanup_jobs(dir: &Path, results: &[PathBuf], days: u32, now: i64) -> Result<usize, String> {
+pub fn cleanup_jobs(dir: &Path, results: &[Results], days: u32, now: i64) -> Result<usize, String> {
     jobs::cleanup(&open(dir)?, results, days, now)
 }
 
@@ -930,8 +1018,14 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/accounts"),
             get(list_accounts).post(add_account),
         )
-        .route(&format!("{API}/accounts/{{id}}/tokens"), post(token_for))
-        .route(&format!("{API}/tokens"), post(own_token))
+        .route(
+            &format!("{API}/accounts/{{id}}/tokens"),
+            get(tokens_of).post(token_for),
+        )
+        .route(
+            &format!("{API}/accounts/{{id}}/tokens/{{token}}"),
+            axum::routing::delete(delete_token_of),
+        )
         .route(&format!("{API}/teams"), get(list_teams).post(add_team))
         .route(
             &format!("{API}/folders"),
@@ -1188,7 +1282,10 @@ fn routes(shared: AppState) -> Router {
         ))
         .merge(account_routes())
         .layer(axum::middleware::from_fn(served_versions_only))
-        .layer(axum::middleware::from_fn(accounts::mark_product))
+        .layer(axum::middleware::from_fn_with_state(
+            shared.clone(),
+            accounts::mark_request,
+        ))
         .with_state(shared)
 }
 
@@ -1229,7 +1326,9 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/identity/profile"), put(identity::put_profile))
         .route(
             &at("/identity/picture"),
-            get(identity::get_picture).put(identity::put_picture),
+            get(identity::get_picture)
+                .put(identity::put_picture)
+                .layer(DefaultBodyLimit::max(1 << 20)),
         )
         .route(&at("/identity/settings"), put(identity::put_settings))
         .route(&at("/identity/email"), post(credentials::change_email))
@@ -1328,6 +1427,8 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/members/{id}/hand-over"), post(members::hand_over))
         .route(&at("/notices"), get(notices::list))
         .route(&at("/notices/read"), post(notices::read))
+        // Much of this is asked without a sign-in.
+        .layer(DefaultBodyLimit::max(64 << 10))
 }
 
 /// Refuses parts data to a program of a release that is no longer served (SYS-012). A caller
@@ -1457,7 +1558,10 @@ impl InProcess {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
+        // As a reverse proxy on this computer asks: it may say for whom.
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
         let request = request
+            .extension(axum::extract::ConnectInfo(peer))
             .body(axum::body::Body::from(body))
             .map_err(|e| e.to_string())?;
         self.rt.block_on(async {
@@ -1715,11 +1819,14 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
             }
         });
         rt.block_on(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = rx.await;
-                })
-                .await;
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async {
+                let _ = rx.await;
+            })
+            .await;
         });
     });
     Ok(Running {

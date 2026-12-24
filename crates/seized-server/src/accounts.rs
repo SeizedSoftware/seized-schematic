@@ -31,7 +31,9 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS identities (
     id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL,
     profile TEXT NOT NULL DEFAULT '{}', picture BLOB, settings TEXT NOT NULL DEFAULT '{}',
-    created INTEGER NOT NULL);
+    created INTEGER NOT NULL,
+    -- The address was confirmed, here or by a provider that checks addresses.
+    confirmed INTEGER NOT NULL);
 -- The native accounts: one an identity, one an address.
 CREATE TABLE IF NOT EXISTS native_accounts (
     identity TEXT PRIMARY KEY REFERENCES identities(id) ON DELETE CASCADE,
@@ -66,8 +68,8 @@ CREATE TABLE IF NOT EXISTS devices (
     expires INTEGER NOT NULL, session TEXT);
 -- The codes sent to addresses, and the tickets confirmed ones became.
 CREATE TABLE IF NOT EXISTS confirmations (
-    purpose TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE, code TEXT NOT NULL,
-    expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (purpose, email));
+    request TEXT PRIMARY KEY, purpose TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE,
+    code TEXT NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tickets (
     hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (
@@ -183,6 +185,12 @@ pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    // Every token can be listed and deleted.
+    tx.execute(
+        "UPDATE tokens SET id = lower(hex(randomblob(16))) WHERE id IS NULL",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
 
@@ -271,10 +279,62 @@ fn product_of(path: &str) -> Option<Product> {
 /// The header [`mark_product`] tells the handlers the product with.
 const PRODUCT: &str = "seized-product";
 
+/// The header the handlers read the client's network address from.
+const CLIENT: &str = "seized-client";
+
+/// The header that says the server is reached over HTTPS.
+const SECURE: &str = "seized-secure";
+
+/// The network a request comes from, for the limits: an IPv4 address, or the /64 network an
+/// IPv6 subscriber has to themselves. A reverse proxy is believed about whom it speaks for,
+/// when it is on this computer or named in `proxies`; from anyone else the header is a claim.
+/// Empty when it is not known: the requests of one computer behind a proxy that does not say
+/// must not count against everybody.
+fn client_of(
+    peer: Option<std::net::IpAddr>,
+    headers: &HeaderMap,
+    proxies: &[std::net::IpAddr],
+) -> String {
+    use std::net::IpAddr;
+    let Some(peer) = peer.map(|p| p.to_canonical()) else {
+        return String::new();
+    };
+    let address = if peer.is_loopback() || proxies.contains(&peer) {
+        // The last entry is the one the proxy added.
+        headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(|v| v.trim().parse::<IpAddr>().ok())
+            .map(|a| a.to_canonical())
+    } else {
+        Some(peer)
+    };
+    match address {
+        None => String::new(),
+        Some(IpAddr::V4(a)) => a.to_string(),
+        Some(IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{:x}:{:x}:{:x}:{:x}", s[0], s[1], s[2], s[3])
+        }
+    }
+}
+
+/// The client as [`mark_request`] noted it; empty when it is not known.
+pub(crate) fn client(headers: &HeaderMap) -> &str {
+    headers
+        .get(CLIENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
 /// Notes on each request which product its path belongs to, so that every handler checks the
-/// caller's role in that product and a token of another one is refused (CLD-012, CLD-018).
-/// What a client sends under that name is dropped.
-pub(crate) async fn mark_product(
+/// caller's role in that product and a token of another one is refused (CLD-012, CLD-018),
+/// and which client it comes from. What a client sends under those names is dropped.
+pub(crate) async fn mark_request(
+    axum::extract::State(s): axum::extract::State<AppState>,
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -288,8 +348,21 @@ pub(crate) async fn mark_product(
         }
         p => p,
     };
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|a| a.0.ip());
+    let client = client_of(peer, req.headers(), &s.proxies);
     let headers = req.headers_mut();
     headers.remove(PRODUCT);
+    headers.remove(CLIENT);
+    headers.remove(SECURE);
+    if let Ok(v) = HeaderValue::from_str(&client) {
+        headers.insert(CLIENT, v);
+    }
+    if s.url.starts_with("https://") {
+        headers.insert(SECURE, HeaderValue::from_static("1"));
+    }
     if let Some(p) = product {
         headers.insert(PRODUCT, HeaderValue::from_static(p.key()));
     }
@@ -326,8 +399,17 @@ pub(crate) fn secret_of(headers: &HeaderMap) -> Option<String> {
     cookie(headers, COOKIE)
 }
 
-/// The value of cookie `name`.
+/// What browsers let only this very host set, over HTTPS: a neighbour below the same domain
+/// cannot plant a cookie of that name.
+const HOST: &str = "__Host-";
+
+/// The value of cookie `name`, which [`kept`] made.
 pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    let name = if headers.contains_key(SECURE) {
+        format!("{HOST}{name}")
+    } else {
+        name.to_string()
+    };
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -338,18 +420,29 @@ pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-/// The `Set-Cookie` value keeping `secret` for `seconds` (0 removes it).
-pub(crate) fn session_cookie(s: &AppState, secret: &str, seconds: i64) -> HeaderValue {
-    let secure = if s.url.starts_with("https://") {
-        "; Secure"
+/// The `Set-Cookie` value keeping `value` as cookie `name` for `seconds` (0 removes it).
+pub(crate) fn kept(
+    s: &crate::Shared,
+    name: &str,
+    value: &str,
+    same_site: &str,
+    seconds: i64,
+) -> HeaderValue {
+    let (host, secure) = if s.url.starts_with("https://") {
+        (HOST, "; Secure")
     } else {
-        ""
+        ("", "")
     };
     // A secret is hexadecimal, so the value is always a valid header.
     HeaderValue::from_str(&format!(
-        "{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}"
+        "{host}{name}={value}; Path=/; HttpOnly; SameSite={same_site}; Max-Age={seconds}{secure}"
     ))
     .unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+/// The cookie keeping sign-in `secret` for `seconds`.
+pub(crate) fn session_cookie(s: &AppState, secret: &str, seconds: i64) -> HeaderValue {
+    kept(s, COOKIE, secret, "Strict", seconds)
 }
 
 /// A sign-in as the request carries it.
@@ -474,6 +567,7 @@ pub(crate) fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiE
         )
         .optional()
         .map_err(internal)?;
+    let signed_in = token.is_none();
     let (id, expires, scope) = match token {
         Some((_, Some(e), _)) if e < now() => return Err(unauthorized()),
         Some((account, expires, scope)) => {
@@ -524,6 +618,11 @@ pub(crate) fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiE
                     format!("This token is not for {}", p.label()),
                 ));
             }
+            if p == Product::Worker {
+                // A worker's word is taken for job results and mails: whoever runs one is
+                // somebody the operator made a contract with (ADR-0311).
+                organizations::must_company(c, &organization, "job workers")?;
+            }
             roles
                 .get(&p)
                 .ok_or_else(|| {
@@ -538,6 +637,8 @@ pub(crate) fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiE
     let main = main_admin == id;
     let whole = scope.is_none_or(|s| s == Product::UserManagement);
     Ok(Caller {
+        signed_in,
+        any_role: main || !roles.is_empty(),
         manages: whole && (main || roles.contains_key(&Product::UserManagement)),
         main_administrator: whole && main,
         account,
@@ -573,14 +674,45 @@ pub(crate) async fn change<T: Send + 'static>(
     .await
 }
 
-/// Runs slow `f` (hashing a password, asking a provider) without the database, a few at a
-/// time: each hash takes 19 MiB, so nobody can make the server take all its memory.
+/// The turns of the slow steps, by what they wait for: hashing takes 19 MiB each, a provider
+/// or a directory may be out of reach, and neither holds up the others.
+pub(crate) struct Turns {
+    pub(crate) hashing: tokio::sync::Semaphore,
+    pub(crate) providers: tokio::sync::Semaphore,
+    pub(crate) directories: tokio::sync::Semaphore,
+}
+
+impl Default for Turns {
+    fn default() -> Turns {
+        let of = tokio::sync::Semaphore::new;
+        Turns {
+            hashing: of(4),
+            providers: of(16),
+            directories: of(8),
+        }
+    }
+}
+
+/// How long a request waits for its turn before it is told to come back.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Runs slow `f` without the database when it is its turn in `turns`.
 pub(crate) async fn slowly<T: Send + 'static>(
-    s: &AppState,
+    turns: &tokio::sync::Semaphore,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    let _turn = s.slow.acquire().await.map_err(internal)?;
+    let _turn = tokio::time::timeout(PATIENCE, turns.acquire())
+        .await
+        .map_err(|_| busy())?
+        .map_err(internal)?;
     tokio::task::spawn_blocking(f).await.map_err(internal)
+}
+
+pub(crate) fn busy() -> ApiError {
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "The server is busy: try again in a moment".into(),
+    )
 }
 
 /// Failures of one kind that cost nothing.
@@ -598,11 +730,63 @@ pub(crate) fn check_attempts(c: &Connection, key: &str) -> Result<(), ApiError> 
         .map_err(internal)?;
     match until.map(|u| u - now()).filter(|w| *w > 0) {
         None => Ok(()),
-        Some(wait) => Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!("Too many attempts: try again in {wait} seconds"),
-        )),
+        Some(wait) => Err(too_many(wait)),
     }
+}
+
+fn too_many(wait: i64) -> ApiError {
+    ApiError(
+        StatusCode::TOO_MANY_REQUESTS,
+        format!("Too many attempts: try again in {wait} seconds"),
+    )
+}
+
+pub(crate) const HOUR: i64 = 3600;
+pub(crate) const DAY: i64 = 24 * HOUR;
+
+/// Counts one more use of `key`, of which there are `most` in `seconds` from the first on.
+pub(crate) fn limit(c: &Connection, key: &str, most: i64, seconds: i64) -> Result<(), ApiError> {
+    let (key, t) = (key.to_lowercase(), now());
+    let (count, until): (i64, i64) = c
+        .query_row(
+            "INSERT INTO attempts (key, count, until, last) VALUES (?1, 1, ?2 + ?3, ?2)
+             ON CONFLICT (key) DO UPDATE SET last = ?2,
+                 count = CASE WHEN until <= ?2 THEN 1 ELSE count + 1 END,
+                 until = CASE WHEN until <= ?2 THEN ?2 + ?3 ELSE until END
+             RETURNING count, until",
+            params![key, t, seconds],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(internal)?;
+    if count > most {
+        Err(too_many(until - t))
+    } else {
+        Ok(())
+    }
+}
+
+/// [`limit`] for everything the client of `headers` does of kind `what` without a sign-in.
+/// Nothing is counted when the client is not known.
+pub(crate) fn limit_client(
+    c: &Connection,
+    headers: &HeaderMap,
+    what: &str,
+    most: i64,
+) -> Result<(), ApiError> {
+    match client(headers) {
+        "" => Ok(()),
+        client => limit(c, &format!("{what}@{client}"), most, HOUR),
+    }
+}
+
+/// Takes one use counted by [`limit_client`] back: it was a good one.
+pub(crate) fn good_client(c: &Connection, headers: &HeaderMap, what: &str) -> Result<(), ApiError> {
+    c.execute(
+        "UPDATE attempts SET count = count - 1 WHERE key = ?1 AND count > 0",
+        params![format!("{what}@{}", client(headers)).to_lowercase()],
+    )
+    .map(drop)
+    .map_err(internal)
 }
 
 /// Counts an attempt at `key` before its outcome is known, so that attempts side by side

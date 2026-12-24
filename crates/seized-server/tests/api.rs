@@ -59,7 +59,7 @@ fn members_teams_tokens_and_folders() {
         })
         .is_err()
     );
-    let old = d.new_token(Some(1)).unwrap();
+    let old = admin.token_for(&designer.id, Some(1)).unwrap();
     assert!(client(&old.secret).me().is_err());
     // Teams group members.
     let team = admin

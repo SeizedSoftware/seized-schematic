@@ -516,7 +516,7 @@ pub(crate) async fn upload_document(
         must_design(&who, "add documents")
     })
     .await?;
-    let (incoming, sha, _) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, _) = receive(&s, &h, body).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         incoming.store(&dir, &sha)?;

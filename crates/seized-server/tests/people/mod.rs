@@ -208,12 +208,12 @@ impl Browser {
 
     /// Confirms `email` with the mailed code: the ticket.
     pub fn confirm(&self, s: &Server, email: &str) -> String {
-        self.ok("POST", "/identity/register", json!({"email": email}));
+        let sent = self.ok("POST", "/identity/register", json!({"email": email}));
         let code = s.code(email);
         let c = self.ok(
             "POST",
             "/identity/confirm",
-            json!({"email": email, "code": code}),
+            json!({"request": sent["request"], "email": email, "code": code}),
         );
         c["ticket"].as_str().unwrap().to_string()
     }

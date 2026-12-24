@@ -6,14 +6,15 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud_accounts::{
-    Choose, Code, Confirm, Confirmed, Email, Entrance, External, Identity, OrganizationKind,
-    Profile, Proof, Provider, ProviderKind, Register, Session as SessionInfo, Settings, SignIn,
-    SignedIn, Start, Step, valid_email,
+    Choose, Code, CodeSent, Confirm, Confirmed, Email, Entrance, External, Identity,
+    OrganizationKind, Profile, Proof, Provider, ProviderKind, Register, Session as SessionInfo,
+    Settings, SignIn, SignedIn, Start, Step, valid_email,
 };
 
 use super::{
-    Session, any_session, change, clear_attempts, count_attempt, credentials, db, mail,
-    organizations, secret_of, session, session_cookie, slowly, step_for, two_factor,
+    DAY, Session, any_session, change, clear_attempts, client, count_attempt, credentials, db,
+    devices, good_client, limit, limit_client, mail, organizations, secret_of, session,
+    session_cookie, slowly, step_for, two_factor,
 };
 use crate::storage::{bad, not_found};
 use crate::{ApiError, AppState, hash, internal, now, secret};
@@ -22,7 +23,7 @@ use crate::{ApiError, AppState, hash, internal, now, secret};
 pub(crate) const BROWSER: i64 = 12 * 3600;
 const PROGRAM: i64 = 30 * 86_400;
 /// How long a code sent by mail holds, and the ticket it becomes.
-const CODE: i64 = 900;
+pub(crate) const CODE: i64 = 900;
 /// Wrong codes taken for one mail.
 const TRIES: i64 = 5;
 
@@ -30,56 +31,90 @@ pub(crate) fn forbidden(what: impl Into<String>) -> ApiError {
     ApiError(StatusCode::FORBIDDEN, what.into())
 }
 
-/// Sends a code to `email` that confirms it for `purpose`.
+/// Mails to one address a day, from everyone together, before nobody can ask for more.
+const MAILS: i64 = 100;
+/// The mails one client asks for in an hour, and the codes it gets wrong.
+const CLIENT_MAILS: i64 = 60;
+const CLIENT_CODES: i64 = 60;
+
+/// Counts a mail to `email` that the client of `h` asks for: one client waits longer from
+/// mail to mail, and all together have a limit.
+pub(crate) fn count_mail(c: &Connection, h: &HeaderMap, email: &str) -> Result<(), ApiError> {
+    limit_client(c, h, "mail", CLIENT_MAILS)?;
+    count_attempt(c, &format!("mail:{}:{email}", client(h)))?;
+    limit(c, &format!("mails:{email}"), MAILS, DAY)
+}
+
+/// Sends a code to `email` that confirms it for `purpose`: the request it answers. The code
+/// has six digits (CLD-002) where a guess gains only an account nobody has yet, and letters
+/// nobody guesses where the address stands for somebody already.
 pub(crate) fn send_code(
     c: &Connection,
     purpose: &str,
     email: &str,
     language: &str,
-) -> Result<(), ApiError> {
-    let code = two_factor::six_digits()?;
+) -> Result<CodeSent, ApiError> {
+    let code = if native_of(c, email)?.is_some() || expected(c, email)? {
+        devices::letters(12)
+    } else {
+        two_factor::six_digits()?
+    };
+    let request = secret();
     c.execute(
-        "INSERT INTO confirmations (purpose, email, code, expires) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (purpose, email) DO UPDATE SET code = ?3, expires = ?4, tries = 0",
-        params![purpose, email, hash(&code), now() + CODE],
+        "INSERT INTO confirmations (request, purpose, email, code, expires)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![hash(&request), purpose, email, hash(&code), now() + CODE],
     )
     .map_err(internal)?;
-    mail::send(c, email, language, &mail::Text::Code(&code)).map(drop)
+    mail::send(c, email, language, &mail::Text::Code(&code))?;
+    Ok(CodeSent { request })
 }
 
-/// Checks and uses up the code sent to `email` for `purpose`. Not in a transaction: a wrong
-/// try has to count.
+/// Checks and uses up the code sent for `n.request` and `purpose`. Not in a transaction: a
+/// wrong try has to count.
 pub(crate) fn take_code(
     c: &Connection,
+    h: &HeaderMap,
     purpose: &str,
-    email: &str,
-    code: &str,
+    n: &Confirm,
 ) -> Result<(), ApiError> {
     let wrong = || forbidden("The code is wrong or has expired");
-    c.execute(
-        "UPDATE confirmations SET tries = tries + 1 WHERE purpose = ?1 AND email = ?2",
-        params![purpose, email],
-    )
-    .map_err(internal)?;
+    limit_client(c, h, "code", CLIENT_CODES)?;
+    let request = hash(&n.request);
     let (sent, tries): (String, i64) = c
         .query_row(
-            "SELECT code, tries FROM confirmations
-             WHERE purpose = ?1 AND email = ?2 AND expires >= ?3",
-            params![purpose, email, now()],
+            "UPDATE confirmations SET tries = tries + 1
+             WHERE request = ?1 AND purpose = ?2 AND email = ?3 AND expires >= ?4
+             RETURNING code, tries",
+            params![request, purpose, n.email.trim(), now()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(internal)?
         .ok_or_else(wrong)?;
-    if tries > TRIES || !two_factor::same(&sent, &hash(code.trim())) {
+    let code = n.code.trim().to_uppercase();
+    if tries > TRIES || !two_factor::same(&sent, &hash(&code)) {
         return Err(wrong());
     }
+    good_client(c, h, "code")?;
     c.execute(
-        "DELETE FROM confirmations WHERE purpose = ?1 AND email = ?2",
-        params![purpose, email],
+        "DELETE FROM confirmations WHERE request = ?1",
+        params![request],
     )
     .map(drop)
     .map_err(internal)
+}
+
+/// Refuses a ticket that is none, before anything slow is done for it.
+pub(crate) fn check_ticket(c: &Connection, ticket: &str) -> Result<(), ApiError> {
+    c.query_row(
+        "SELECT 1 FROM tickets WHERE hash = ?1 AND expires >= ?2",
+        params![hash(ticket), now()],
+        |_| Ok(()),
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| forbidden("Confirm your address again"))
 }
 
 /// The address ticket `ticket` confirmed; the ticket is used up.
@@ -131,33 +166,35 @@ pub(crate) async fn entrance(State(s): State<AppState>) -> Result<axum::Json<Ent
     .await
 }
 
-/// `POST /identity/register`: sends the six digits (CLD-002). The answer is the same whether
+/// `POST /identity/register`: sends the code (CLD-002). The answer is the same whether
 /// the address is known, so that nobody finds out who has an account.
 pub(crate) async fn register(
     State(s): State<AppState>,
+    h: HeaderMap,
     axum::Json(e): axum::Json<Email>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<(StatusCode, axum::Json<CodeSent>), ApiError> {
     let email = e.email.trim().to_string();
     if !valid_email(&email) {
         return Err(bad("This is no e-mail address"));
     }
     db(&s, move |c| {
-        count_attempt(c, &format!("mail:{email}"))?;
-        send_code(c, "register", &email, &e.language)?;
-        Ok(StatusCode::ACCEPTED)
+        count_mail(c, &h, &email)?;
+        let sent = send_code(c, "register", &email, &e.language)?;
+        Ok((StatusCode::ACCEPTED, axum::Json(sent)))
     })
     .await
 }
 
-/// `POST /identity/confirm`: the digits for a ticket (CLD-002).
+/// `POST /identity/confirm`: the code for a ticket (CLD-002).
 pub(crate) async fn confirm(
     State(s): State<AppState>,
+    h: HeaderMap,
     axum::Json(n): axum::Json<Confirm>,
 ) -> Result<axum::Json<Confirmed>, ApiError> {
     db(&s, move |c| {
         let email = n.email.trim();
-        take_code(c, "register", email, &n.code)?;
-        clear_attempts(c, &format!("mail:{email}"))?;
+        take_code(c, &h, "register", &n)?;
+        clear_attempts(c, &format!("mail:{}:{email}", client(&h)))?;
         let ticket = secret();
         c.execute(
             "INSERT INTO tickets (hash, email, expires) VALUES (?1, ?2, ?3)",
@@ -172,22 +209,25 @@ pub(crate) async fn confirm(
     .await
 }
 
-/// Makes an identity.
+/// Makes an identity; `confirmed` when the address is known to be theirs.
 pub(crate) fn new_identity(
     c: &Connection,
     email: &str,
     name: &str,
     profile: &Profile,
+    confirmed: bool,
 ) -> Result<String, ApiError> {
     let id = uuid::Uuid::new_v4().to_string();
     c.execute(
-        "INSERT INTO identities (id, email, name, profile, created) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO identities (id, email, name, profile, created, confirmed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             id,
             email,
             name,
             serde_json::to_string(profile).map_err(internal)?,
-            now()
+            now(),
+            confirmed
         ],
     )
     .map_err(internal)?;
@@ -207,7 +247,8 @@ pub(crate) fn expected(c: &Connection, email: &str) -> Result<bool, ApiError> {
     .map_err(internal)
 }
 
-/// Makes the members an administrator added under the confirmed `email` this identity's.
+/// Makes the members an administrator added under the confirmed `email` this identity's. The
+/// tokens made for them end: from now on nobody but this person acts in their name.
 pub(crate) fn adopt(c: &Connection, identity: &str, email: &str) -> Result<(), ApiError> {
     c.execute(
         "UPDATE accounts SET identity = ?1
@@ -215,6 +256,12 @@ pub(crate) fn adopt(c: &Connection, identity: &str, email: &str) -> Result<(), A
            AND directory IS NULL
            AND organization NOT IN
                (SELECT organization FROM accounts WHERE identity = ?1 AND state = 'joined')",
+        params![identity, email],
+    )
+    .map_err(internal)?;
+    c.execute(
+        "DELETE FROM tokens WHERE account IN
+             (SELECT id FROM accounts WHERE identity = ?1 AND email = ?2 COLLATE NOCASE)",
         params![identity, email],
     )
     .map(drop)
@@ -236,14 +283,10 @@ pub(crate) async fn create(
     State(s): State<AppState>,
     axum::Json(n): axum::Json<Register>,
 ) -> Result<Response, ApiError> {
-    credentials::check_password(&n.password)?;
     check_profile(&n.profile)?;
-    let password = n.password.clone();
-    let stored = slowly(&s, move || {
-        seized_core::config_auth::hash_password(&password)
-    })
-    .await?
-    .map_err(internal)?;
+    let ticket = n.ticket.clone();
+    db(&s, move |c| check_ticket(c, &ticket)).await?;
+    let stored = credentials::hashed(&s, n.password.clone()).await?;
     let open = s.open;
     let (secret, info) = change(&s, move |c| {
         let email = take_ticket(c, &n.ticket)?;
@@ -263,7 +306,7 @@ pub(crate) async fn create(
             name if name.is_empty() => email.clone(),
             name => name,
         };
-        let id = new_identity(c, &email, &name, &n.profile)?;
+        let id = new_identity(c, &email, &name, &n.profile, true)?;
         c.execute(
             "INSERT INTO native_accounts (identity, email, password) VALUES (?1, ?2, ?3)",
             params![id, email, stored],
@@ -452,22 +495,38 @@ pub(crate) fn answer(
         .into_response()
 }
 
+fn wrong() -> ApiError {
+    ApiError(
+        StatusCode::UNAUTHORIZED,
+        "The address or the password is wrong".into(),
+    )
+}
+
+/// Wrong passwords for one address a day from everyone together, and from one client in an
+/// hour for any address. One client alone cannot reach the first and lock somebody out: its
+/// own waits come before.
+const GUESSES: i64 = 200;
+const CLIENT_GUESSES: i64 = 100;
+
 /// `POST /identity/sign-in` (CLD-003).
 pub(crate) async fn sign_in(
     State(s): State<AppState>,
+    h: HeaderMap,
     axum::Json(n): axum::Json<SignIn>,
 ) -> Result<Response, ApiError> {
-    let wrong = || {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "The address or the password is wrong".into(),
-        )
-    };
     let email = n.email.trim().to_string();
-    let key = format!("sign-in:{email}");
-    let k = key.clone();
+    if !valid_email(&email) {
+        return Err(wrong());
+    }
+    let keys = [
+        format!("sign-in:{}:{email}", client(&h)),
+        format!("sign-ins:{email}"),
+    ];
+    let (h2, k) = (h.clone(), keys.clone());
     let known: Option<(String, String)> = db(&s, move |c| {
-        count_attempt(c, &k)?;
+        limit_client(c, &h2, "sign-in", CLIENT_GUESSES)?;
+        count_attempt(c, &k[0])?;
+        limit(c, &k[1], GUESSES, DAY)?;
         c.query_row(
             "SELECT identity, password FROM native_accounts WHERE email = ?1",
             params![email],
@@ -483,11 +542,29 @@ pub(crate) async fn sign_in(
         None => (None, credentials::nobody().to_string()),
     };
     let password = n.password;
-    let fits = slowly(&s, move || credentials::matches(&stored, &password)).await?;
+    let read = stored.clone();
+    let fits = slowly(&s.turns.hashing, move || {
+        credentials::matches(&stored, &password)
+    })
+    .await?;
     let identity = identity.filter(|_| fits).ok_or_else(wrong)?;
     let program = n.program.clone();
     let (secret, info) = change(&s, move |c| {
-        clear_attempts(c, &key)?;
+        // A password changed meanwhile ended the sign-ins with the old one: this one too.
+        let same: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM native_accounts WHERE identity = ?1 AND password = ?2",
+                params![identity, read],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if same == 0 {
+            return Err(wrong());
+        }
+        for key in &keys {
+            clear_attempts(c, key)?;
+        }
+        good_client(c, &h, "sign-in")?;
         let code = two_factor::enabled(c, &identity)?;
         let secret = begin(c, &identity, "", "", program.as_deref(), code)?;
         let info = info_of(c, &secret)?;
@@ -532,15 +609,14 @@ pub(crate) async fn sign_out(
     State(s): State<AppState>,
     h: HeaderMap,
 ) -> Result<Response, ApiError> {
+    // Without the page's header it is another site asking, which signs nobody out.
+    let secret = secret_of(&h).ok_or_else(super::unauthorized)?;
     db(&s, move |c| {
-        if let Some(secret) = secret_of(&h) {
-            c.execute(
-                "DELETE FROM sessions WHERE hash = ?1",
-                params![hash(&secret)],
-            )
-            .map_err(internal)?;
-        }
-        Ok(())
+        c.execute(
+            "DELETE FROM sessions WHERE hash = ?1",
+            params![hash(&secret)],
+        )
+        .map_err(internal)
     })
     .await?;
     Ok((
@@ -605,7 +681,11 @@ pub(crate) async fn check_proof(s: &AppState, h: HeaderMap, n: Proof) -> Result<
     })
     .await?;
     let password = n.password;
-    if !slowly(s, move || credentials::matches(&stored, &password)).await? {
+    if !slowly(&s.turns.hashing, move || {
+        credentials::matches(&stored, &password)
+    })
+    .await?
+    {
         return Err(forbidden("The password is wrong"));
     }
     db(s, move |c| {

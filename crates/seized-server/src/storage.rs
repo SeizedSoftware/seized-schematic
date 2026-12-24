@@ -19,6 +19,7 @@ use seized_core::cloud::{
 use seized_core::cloud_access::{
     External, Op, Permission, Reach, Reaching, allowed, effective, may_reshare, role_allows,
 };
+use seized_core::cloud_accounts::OrganizationKind;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -339,13 +340,63 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The largest upload the caller may make now: a free organization has what is left of its
+/// storage, since anybody can make one on an open server.
+async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
+    let (most, whole, dir) = (s.max_upload, s.free_storage, s.dir.clone());
+    with(s.clone(), headers.clone(), move |c, who| {
+        if crate::accounts::organizations::kind(c, &who.organization)? == OrganizationKind::Company
+        {
+            return Ok(most);
+        }
+        let used = stored_bytes(c, &dir, &who.organization)?;
+        let left = whole.saturating_sub(used);
+        if left == 0 {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The organization's storage is full".into(),
+            ));
+        }
+        Ok(most.min(left))
+    })
+    .await
+}
+
+/// The bytes of all files organization `org` keeps here.
+fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
+    let files: Vec<Option<String>> = c
+        .prepare(
+            "SELECT sha256 FROM items WHERE organization = ?1
+             UNION SELECT sha256 FROM parts_databases WHERE organization = ?1
+             UNION SELECT f.sha256 FROM scheme_files f JOIN schemes s ON s.id = f.scheme
+                 WHERE s.organization = ?1
+             UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p
+                 ON p.id = v.project WHERE p.organization = ?1
+             UNION SELECT json_extract(draft, '$.document') FROM library_elements
+                 WHERE organization = ?1
+             UNION SELECT json_extract(released, '$.document') FROM library_elements
+                 WHERE organization = ?1",
+        )
+        .and_then(|mut q| {
+            q.query_map(params![org], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(internal)?;
+    Ok(files
+        .iter()
+        .flatten()
+        .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
+        .map(|m| m.len())
+        .sum())
+}
+
 /// Streams `body` into a new temporary file, hashing it; refused with 413 past `limit`.
 pub(crate) async fn receive(
-    dir: &Path,
+    s: &AppState,
     headers: &HeaderMap,
     mut body: Body,
-    limit: u64,
 ) -> Result<(Incoming, String, u64), ApiError> {
+    let limit = allowance(s, headers).await?;
     let too_large = || {
         ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -359,7 +410,7 @@ pub(crate) async fn receive(
     if announced.is_some_and(|n| n > limit) {
         return Err(too_large());
     }
-    let incoming = Incoming::new(dir)?;
+    let incoming = Incoming::new(&s.dir)?;
     let mut file = tokio::fs::File::create(&incoming.path)
         .await
         .map_err(internal)?;
@@ -472,7 +523,7 @@ pub(crate) async fn upload(
         may_upload(c, &who, &f, kind, &n).map(|_| ())
     })
     .await?;
-    let (incoming, sha, size) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, size) = receive(&s, &h, body).await?;
     if kind == ItemKind::Project {
         let path = incoming.path.clone();
         tokio::task::spawn_blocking(move || seized_store::backup::read_info(&path))

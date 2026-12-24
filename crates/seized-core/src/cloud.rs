@@ -60,6 +60,15 @@ pub struct NewAccount {
     pub role: Role,
 }
 
+/// A token of a member without a sign-in, as those who manage the members see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenInfo {
+    pub id: String,
+    /// None for one made before that was kept.
+    pub created: Option<i64>,
+    pub expires: Option<i64>,
+}
+
 /// A personal access token as created: the secret is shown this once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {

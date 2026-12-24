@@ -326,6 +326,7 @@ pub(crate) fn register(r: &mut ActionRegistry<AppState>) {
         |s: &mut AppState, c| {
             let text = |k: &str| c.get(k).unwrap_or_default().to_string();
             let mail = Mail {
+                reply_to: String::new(),
                 from: text("From"),
                 to: recipients(&text("To")),
                 cc: recipients(&text("Cc")),

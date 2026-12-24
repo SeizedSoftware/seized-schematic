@@ -710,6 +710,66 @@ fn a_verified_address_finds_the_member_who_waits_for_it() {
 }
 
 #[test]
+fn a_key_counts_for_its_own_issuer() {
+    let p = Provider::new(ProviderKind::Entra);
+    let try_with = |issuer: &str| {
+        p.set(|s| s.jwks["keys"][0]["issuer"] = json!(issuer));
+        p.go(&p.server(true).browser(), "ada", "SignIn")
+    };
+    let page = try_with("https://login.example.com/33333333/v2.0");
+    assert!(page.contains("another%20organization"), "{page}");
+    assert_eq!(
+        try_with("https://login.example.com/{tenantid}/v2.0"),
+        "home"
+    );
+}
+
+#[test]
+fn a_proof_needs_a_fresh_sign_in_at_the_provider() {
+    // Without `auth_time` the provider's own old sign-in would do, at any unlocked browser.
+    let silent: fn(&mut Value) = |c| {
+        c.as_object_mut().unwrap().remove("auth_time");
+    };
+    for kind in [ProviderKind::Entra, ProviderKind::OpenId] {
+        let p = Provider::new(kind);
+        let s = p.server(true);
+        let ada = s.browser();
+        p.go(&ada, "ada", "SignIn");
+        p.set(|s| s.forge = Some(silent));
+        let page = p.go(&ada, "ada", "Prove");
+        assert!(page.contains("did%20not%20say%20when"), "{kind:?}: {page}");
+    }
+}
+
+#[test]
+fn a_directorys_word_makes_nobody_a_colleague() {
+    // Eve's own tenant calls her by the address of Ben, who left the plant.
+    let p = Provider::new(ProviderKind::Entra);
+    let s = p.server(true);
+    let serial = s.company("Plant", "4711");
+    let start = json!({"Company": {"serial": serial, "customer": "4711"}});
+    let boss = s.person("boss@example.com", start);
+    boss.ok(
+        "PUT",
+        "/organization/policy",
+        json!({"two_factor": false, "directory": false, "auto_join": true}),
+    );
+    s.member(&boss, "ben@plant.example.com");
+    let member = id(&boss.member("ben@plant.example.com"));
+    boss.ok("DELETE", &format!("/members/{member}"), Value::Null);
+    let eve = s.browser();
+    p.go(&eve, "ben", "SignIn");
+    let numbers = json!({"serial": serial, "customer": "4711"});
+    let why = eve.refused(403, "POST", "/organizations/join", numbers.clone());
+    assert!(why.contains("Confirm your address"), "{why}");
+    // Nor under an address nobody here had.
+    let cleo = s.browser();
+    p.go(&cleo, "cleo", "SignIn");
+    let why = cleo.refused(403, "POST", "/organizations/join", numbers);
+    assert!(why.contains("Confirm your address"), "{why}");
+}
+
+#[test]
 fn providers_are_registered_with_care() {
     let tmp = tempfile::tempdir().unwrap();
     let good = Registration {
