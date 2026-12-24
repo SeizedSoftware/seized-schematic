@@ -302,8 +302,7 @@ fn distance(doc: &Document, document: ObjectId) -> f64 {
 /// The way pin `pin` of placement `p` faces: along the axis of the part on which the pin lies
 /// furthest out of it. None where it is in the middle of the part, as in a rapid prototype.
 fn facing(doc: &Document, p: &Object, pin: &Object) -> Option<[f64; 3]> {
-    let (number, variant) = hh::part_of(p);
-    let part = crate::part_reference::stored(doc, number, variant)?;
+    let part = hd::stored_part(doc, p)?;
     let shown = pin
         .parent
         .and_then(|g| doc.get(g))
@@ -850,10 +849,7 @@ impl<'a> Placer<'a> {
             let step = self
                 .doc
                 .get(id)
-                .and_then(|o| {
-                    let (n, v) = hh::part_of(o);
-                    crate::part_reference::stored(&self.doc, n, v)
-                })
+                .and_then(|o| hd::stored_part(&self.doc, o))
                 .and_then(|p| crate::harness_part_logic::strip_width(&self.doc, p.id))
                 .filter(|w| *w > 0.0)
                 .unwrap_or(ts::ACCESSORY_STEP);
@@ -1395,7 +1391,7 @@ impl<'a> Placer<'a> {
             crate::harness_replace::replace(&self.doc, self.document, id, &part)
                 .map_err(|m| m.join(", "))?
         } else {
-            let (pn_key, v_key) = hh::part_keys(&class);
+            let (pn_key, v_key) = hd::part_keys(&class);
             vec![
                 Change::set(id, pn_key, Value::Text(n.into())),
                 Change::set(id, v_key, Value::Text(v.into())),

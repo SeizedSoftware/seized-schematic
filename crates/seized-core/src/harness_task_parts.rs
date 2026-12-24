@@ -12,7 +12,7 @@ use crate::harness_library::{self as hl, ItemType};
 use crate::harness_paths::{self as hpa, ENDS, End, EndField, EndSide};
 use crate::harness_pins as pn;
 use crate::harness_task_checks::{dec, fmt};
-use crate::harness_task_more_checks::{part_of, side_name};
+use crate::harness_task_more_checks::side_name;
 use crate::harness_tasks::{Context, Found, Said, all_said, name};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -39,7 +39,7 @@ fn placements<'a>(ctx: &'a Context) -> impl Iterator<Item = (&'a Object, &'a Obj
     ctx.doc
         .children(ctx.document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS)
-        .filter_map(|o| Some((o, part_of(ctx.doc, o)?)))
+        .filter_map(|o| Some((o, hd::stored_part(ctx.doc, o)?)))
 }
 
 /// Whether `part` requires an attached part of `kind`: flagged on it, or by an accessory of
@@ -225,7 +225,7 @@ pub(crate) fn sizes(ctx: &Context) -> Vec<Found> {
         let totals = at::totals(ctx.doc, &ends);
         let id = |k| ObjectId::parse(a.text(k)).and_then(|i| ctx.doc.get(i));
         let cavity = id(at::PLACEMENT_KEY)
-            .and_then(|p| part_of(ctx.doc, p))
+            .and_then(|p| hd::stored_part(ctx.doc, p))
             .zip(id(at::PIN_KEY))
             .and_then(|(host, pin)| pn::setting(host, pin, pn::CAVITY_SIZE_KEY))
             .and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()));
@@ -397,7 +397,7 @@ fn parted<'a>(ctx: &'a Context) -> impl Iterator<Item = (&'a Object, &'a Object)
         .children(ctx.document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS)
         .filter(|o| o.text(crate::harness_cable_place::CABLE_KEY).is_empty())
-        .filter_map(|o| Some((o, part_of(ctx.doc, o)?)))
+        .filter_map(|o| Some((o, hd::stored_part(ctx.doc, o)?)))
 }
 
 /// Check for highest library version (HWS-040): objects of parts the open library holds
@@ -467,7 +467,7 @@ pub(crate) fn newer_models(ctx: &Context) -> Vec<Found> {
             let path = o.text(hx::SOURCE_PATH_KEY);
             changed(path, o.text(hx::SOURCE_HASH_KEY)).then_some(path)
         } else {
-            part_of(ctx.doc, o).and_then(|part| {
+            hd::stored_part(ctx.doc, o).and_then(|part| {
                 ctx.doc.children(part.id).find_map(|n| {
                     let path = n.text(hwx::SOURCE_PATH_KEY);
                     changed(path, n.text(hwx::SOURCE_HASH_KEY)).then_some(path)

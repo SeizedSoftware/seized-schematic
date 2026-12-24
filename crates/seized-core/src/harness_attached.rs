@@ -123,8 +123,7 @@ pub fn applicators<'d>(doc: &'d Document, t: &Object) -> Vec<&'d Object> {
     if !is_terminal(t) {
         return Vec::new();
     }
-    let (n, v) = crate::harness_report_cells::part_of(t);
-    crate::part_reference::stored(doc, &n, &v)
+    hd::stored_part(doc, t)
         .map(|p| crate::harness_cable::applicators(doc, p))
         .unwrap_or_default()
 }

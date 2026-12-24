@@ -99,11 +99,6 @@ fn ends_on(doc: &Document, document: ObjectId, host: ObjectId) -> Vec<(ObjectId,
         .collect()
 }
 
-/// The part placement `host` is of, in the project's copy.
-fn part_of<'a>(doc: &'a Document, host: &Object) -> Option<&'a Object> {
-    crate::part_reference::stored(doc, host.text(hd::PART_KEY), host.text(hd::VARIANT_KEY))
-}
-
 /// The connections editor (HPRJ-073) of placement `host` in `document`: its virtual pins
 /// with the wire ends on each, and the wire ends on its grouped pin itself.
 pub fn connections(
@@ -112,7 +107,7 @@ pub fn connections(
     host: ObjectId,
 ) -> Result<Connections, String> {
     let h = doc.get(host).ok_or("No such object")?;
-    let part = part_of(doc, h).ok_or("The part is not in the project")?;
+    let part = hd::stored_part(doc, h).ok_or("The part is not in the project")?;
     let group = pn::container(doc, part.id)
         .map(|g| g.id)
         .ok_or_else(|| format!("{} has no grouped pin", h.text(hd::NAME_KEY)))?;
@@ -268,7 +263,7 @@ pub fn reconnect(
     match to {
         End::Pin { placement, pin } => {
             let p = doc.get(placement).ok_or("No such part")?;
-            let part = part_of(doc, p).ok_or("The part is not in the project")?;
+            let part = hd::stored_part(doc, p).ok_or("The part is not in the project")?;
             if !pn::pins(doc, part.id).iter().any(|q| q.id == pin)
                 && pn::container(doc, part.id).map(|g| g.id) != Some(pin)
             {

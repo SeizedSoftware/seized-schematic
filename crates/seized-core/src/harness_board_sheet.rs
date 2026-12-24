@@ -68,18 +68,14 @@ pub fn of_board(doc: &Document, board: ObjectId) -> Vec<&Object> {
     all
 }
 
-fn part_of<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-}
-
 /// Whether `o` is a border: it bounds the background (HDOC-033).
 pub(crate) fn is_border(doc: &Document, o: &Object) -> bool {
-    part_of(doc, o).and_then(crate::harness_library::item_type)
+    hd::stored_part(doc, o).and_then(crate::harness_library::item_type)
         == Some(crate::harness_library::ItemType::DrawingBorder)
 }
 
 fn window_of<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    w2::default_window(doc, part_of(doc, o)?.id, w2::Use::Nailboard).map(|(w, _)| w)
+    w2::default_window(doc, hd::stored_part(doc, o)?.id, w2::Use::Nailboard).map(|(w, _)| w)
 }
 
 fn bounds_in(doc: &Document, window: ObjectId) -> Option<Rect> {
@@ -104,7 +100,7 @@ pub fn background(doc: &Document, board: ObjectId) -> Option<Rect> {
     of_board(doc, board)
         .into_iter()
         .filter(|o| is_border(doc, o))
-        .filter_map(|o| covers(doc, part_of(doc, o)?.id, &Lies::of(o)))
+        .filter_map(|o| covers(doc, hd::stored_part(doc, o)?.id, &Lies::of(o)))
         .reduce(Rect::union)
 }
 
@@ -225,7 +221,7 @@ fn env<'a>(
     crate::formula::Env {
         doc,
         object: None,
-        part: part_of(doc, o),
+        part: hd::stored_part(doc, o),
         document: Some(board),
         project: doc
             .of_class(crate::props::class::PROJECT)

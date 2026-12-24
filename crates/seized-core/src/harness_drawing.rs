@@ -46,11 +46,6 @@ const BOX: [f64; 2] = [14.0, 10.0];
 /// The size of a part without a symbol of its own on a path, mm.
 const MARK: f64 = 6.0;
 
-/// The part stored in the project for placement `o`.
-fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
-    crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-}
-
 fn dec(o: &Object, key: &str) -> f64 {
     o.get(key)
         .and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()))
@@ -148,7 +143,7 @@ fn default_mark(doc: &Document, o: &Object, set: &DisplaySet) -> Vec<Shape> {
     let rect = |w: f64, h: f64| Shape::rect(pt(-w / 2.0, -h / 2.0), pt(w / 2.0, h / 2.0));
     match hl::mark_kind(o) {
         "cable_tie" => {
-            let w = part_of(doc, o)
+            let w = hd::stored_part(doc, o)
                 .map(|p| dec(p, crate::harness_special::TIE_WIDTH_KEY))
                 .filter(|w| *w > 0.0)
                 .unwrap_or(3.0);
@@ -191,7 +186,7 @@ fn mark_shapes(
     let kind = hl::mark_kind(o);
     let has = |s: &str| kind == "part" || set.flag(&format!("{kind}.{s}"));
     let symbol = if has("symbol") {
-        part_of(doc, o)
+        hd::stored_part(doc, o)
             .map(|p| hw::symbol_shapes(doc, p.id, hw::Use::Nailboard, at, direction))
             .unwrap_or_default()
     } else {
@@ -372,7 +367,7 @@ impl<'a> Draw<'a> {
     ) -> Option<seized_geom::Rect> {
         // A wire symbol's formulas read the wire's part, not the symbol's.
         let of = if role == "wire_symbol" {
-            part_of(self.doc, object)
+            hd::stored_part(self.doc, object)
         } else {
             Some(part)
         };
@@ -1049,7 +1044,7 @@ impl<'a> Draw<'a> {
             let keep = moved.map(|t| hbm::moved_value(&t, at));
             let first = self.drawn();
             let [symbol, drawing] = mark_shapes(self.doc, o, &self.set, at, dir);
-            if let Some(p) = part_of(self.doc, o).filter(|_| !symbol.is_empty()) {
+            if let Some(p) = hd::stored_part(self.doc, o).filter(|_| !symbol.is_empty()) {
                 let placed = self.placed(p, hw::Use::Nailboard, at, dir);
                 self.symbol(p, o, placed, kind, &[]);
                 if kind == "special" && self.set.flag("special.pins") {
@@ -1116,7 +1111,7 @@ impl<'a> Draw<'a> {
         if !self.cable || !self.set.flag(&format!("{kind}.views")) {
             return;
         }
-        let Some(part) = part_of(self.doc, o) else {
+        let Some(part) = hd::stored_part(self.doc, o) else {
             return;
         };
         let role = format!("{kind}{}", hdi::VIEW);
@@ -1481,13 +1476,7 @@ impl<'a> Draw<'a> {
         let set = self.set.clone();
         for (kind, id, at, half) in self.decorated() {
             let Some(o) = self.doc.get(id) else { continue };
-            let part = part_of(self.doc, o).or_else(|| {
-                crate::part_reference::stored(
-                    self.doc,
-                    o.text(hpa::PART_KEY),
-                    o.text(hpa::VARIANT_KEY),
-                )
-            });
+            let part = hd::stored_part(self.doc, o);
             let decorations = set.decorate(kind, &self.env(Some(o), part));
             let mut stacked: BTreeMap<Orientation, f64> = BTreeMap::new();
             for (d, shown) in decorations {
@@ -1572,7 +1561,7 @@ pub fn symbol_points(doc: &Document, board: &Object, l: &Layout) -> Vec<SymbolPo
             .filter_map(move |p| Some((o, n, p.part?, (p.used, p.at, p.direction))))
     });
     let marks = l.marks.iter().filter_map(|(o, n)| {
-        let part = part_of(doc, doc.get(*o)?)?.id;
+        let part = hd::stored_part(doc, doc.get(*o)?)?.id;
         let at = (hw::Use::Nailboard, l.point(*n), l.direction(*n));
         Some((*o, *n, part, at))
     });
@@ -1661,7 +1650,7 @@ pub(crate) fn symbol_places(
             boxed,
         }
     };
-    let part = doc.get(pl).and_then(|o| part_of(doc, o));
+    let part = doc.get(pl).and_then(|o| hd::stored_part(doc, o));
     let inside: Vec<Option<ObjectId>> = part
         .filter(|p| crate::harness_report_types::is_assembly(p))
         .filter(|p| !crate::harness_board_tables::prefers_symbol(p))
@@ -2024,7 +2013,7 @@ mod tests {
         use crate::formula::{Formula, Scope, Step, Type};
         use crate::harness_points2d as p2;
         let mut s = sample::build(Document::new());
-        let six = part_of(&s.doc, s.doc.get(s.connectors[0]).unwrap())
+        let six = hd::stored_part(&s.doc, s.doc.get(s.connectors[0]).unwrap())
             .unwrap()
             .id;
         let store = s.doc.get(six).unwrap().parent.unwrap();
@@ -2087,7 +2076,7 @@ mod tests {
         let e = s.doc.get(e).unwrap();
         let c = crate::harness_symbol::set_formula(e, "fill_color", Some(color)).unwrap();
         let w1 = s.wires[0];
-        let of_part = Change::set(w1, hd::PART_KEY, Value::Text("FLRY".into()));
+        let of_part = Change::set(w1, hpa::PART_KEY, Value::Text("FLRY".into()));
         apply_raw(&mut s.doc, vec![c, of_part]);
         with(
             &mut s,
@@ -2152,7 +2141,7 @@ mod tests {
         use crate::harness_points2d as p2;
         let mut s = sample::build(Document::new());
         let x1 = s.connectors[0];
-        let six = part_of(&s.doc, s.doc.get(x1).unwrap()).unwrap().id;
+        let six = hd::stored_part(&s.doc, s.doc.get(x1).unwrap()).unwrap().id;
         let store = s.doc.get(six).unwrap().parent.unwrap();
         let (front, c) = hw::add_window(&s.doc, six);
         apply_raw(&mut s.doc, vec![c]);
@@ -2239,7 +2228,7 @@ mod tests {
         use crate::harness_cable_units as hcu;
         let mut s = sample::build(Document::new());
         let far = s.connectors[3];
-        let six = part_of(&s.doc, s.doc.get(far).unwrap()).unwrap().id;
+        let six = hd::stored_part(&s.doc, s.doc.get(far).unwrap()).unwrap().id;
         let store = s.doc.get(six).unwrap().parent.unwrap();
         let number = (crate::parts::NUMBER_KEY, Value::Text("T-1".into()));
         let part = put(&mut s.doc, store, crate::parts::CLASS, &[number]);
@@ -2330,7 +2319,7 @@ mod tests {
         use crate::harness_board_dims::{DIM_A_KEY, dimension};
         use crate::harness_points2d as p2;
         let mut s = sample::build(Document::new());
-        let two = part_of(&s.doc, s.doc.get(s.connectors[3]).unwrap())
+        let two = hd::stored_part(&s.doc, s.doc.get(s.connectors[3]).unwrap())
             .unwrap()
             .id;
         let window = hw::windows(&s.doc, two)[0].id;

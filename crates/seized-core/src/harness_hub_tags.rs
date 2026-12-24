@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::harness_attached as at;
 use crate::harness_doc as hd;
-use crate::harness_hub::{self as hh, Item, Kind, Source};
+use crate::harness_hub::{Item, Kind, Source};
 use crate::harness_hub_placed::Placed;
 use crate::harness_hub_views::HubFilter;
 use crate::harness_pins as pn;
@@ -51,7 +51,7 @@ fn object(doc: &Document, it: &Item) -> Object {
         }
     };
     if let Some((number, variant)) = it.part() {
-        let (n, v) = hh::part_keys(&class);
+        let (n, v) = hd::part_keys(&class);
         set(n, number);
         set(v, variant);
     }
@@ -78,7 +78,7 @@ pub fn tags(
 ) -> Vec<Shown> {
     let o = object(doc, it);
     let path = o.class == hd::PATH_CLASS;
-    let (number, variant) = hh::part_of(&o);
+    let (number, variant) = hd::part_of(&o);
     let part = crate::part_reference::stored(doc, number, variant);
     let t = it
         .item_type(doc)
@@ -189,12 +189,12 @@ mod tests {
         let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
         let document = d.id;
         crate::command::apply_raw(&mut doc, vec![crate::command::Change::Insert(d)]);
-        let f = hh::Filter {
+        let f = crate::harness_hub::Filter {
             all: true,
             unassigned: true,
             ..Default::default()
         };
-        let items = hh::items(&source, &f, &doc, document);
+        let items = crate::harness_hub::items(&source, &f, &doc, document);
         let mut s = Scheme::default();
         s.templates.insert(
             Group::Part,

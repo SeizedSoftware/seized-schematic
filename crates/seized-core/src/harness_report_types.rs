@@ -15,7 +15,7 @@ use crate::harness_nailboard::{Source, source_members, source_objects};
 use crate::harness_pins as pn;
 use crate::harness_project::{self as hpj, DocKind};
 use crate::harness_protection as pr;
-use crate::harness_report_cells::{self as cells, Entry, cell, part_of};
+use crate::harness_report_cells::{self as cells, Entry, cell};
 use crate::harness_reports::{ReportType, RowKind, natural};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -60,11 +60,6 @@ pub fn whole_variant(doc: &Document, variant: ObjectId, units: bool) -> Vec<Sour
             })
         })
         .collect()
-}
-
-fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    let (n, v) = part_of(o);
-    crate::part_reference::stored(doc, &n, &v)
 }
 
 fn is_path(o: &Object, kind: &str) -> bool {
@@ -123,7 +118,7 @@ pub fn bill(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
     let counted = |p: Option<&Object>| p.is_none_or(crate::harness_part::in_bill_of_materials);
     let mut out = Vec::new();
     for o in objects {
-        let part = stored(doc, o);
+        let part = hd::stored_part(doc, o);
         if o.class == hd::PLACEMENT_CLASS {
             if let Some(p) = part.filter(|p| breaks_up(p)) {
                 out.extend(
@@ -145,7 +140,7 @@ pub fn bill(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
             || o.class == pr::SHRINK_CLASS
             // A cable's wires are the cable's.
             || o.class == hd::PATH_CLASS && cp::cable_of(o).is_none())
-            && !part_of(o).0.is_empty()
+            && !hd::part_of(o).0.is_empty()
             && counted(part)
         {
             out.push(Entry::of(doc, RowKind::Main, o));
@@ -165,7 +160,7 @@ pub fn is_assembly(p: &Object) -> bool {
 /// The accessories the parts of assembly or device `p` have inside it: the non-graphical
 /// items of its content.
 pub fn accessories_inside(doc: &Document, p: &Object) -> Vec<Entry> {
-    stored(doc, p)
+    hd::stored_part(doc, p)
         .filter(|part| is_assembly(part))
         .map(|part| contents(doc, part, p, RowKind::Main))
         .unwrap_or_default()
@@ -191,7 +186,9 @@ fn accessories(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
     let mut out: Vec<Entry> = own
         .map(|a| {
             let host = ObjectId::parse(a.text(ha::HOST_KEY)).and_then(|h| doc.get(h));
-            let replaced = host.and_then(|h| stored(doc, h)).is_some_and(breaks_up);
+            let replaced = host
+                .and_then(|h| hd::stored_part(doc, h))
+                .is_some_and(breaks_up);
             let category = if replaced {
                 OTHERS.to_string()
             } else {
@@ -284,7 +281,7 @@ fn aggregated(doc: &Document, objects: &[&Object], separately: bool) -> Vec<Entr
 /// The rows below cable `cable`: its wires and its other content, in the order of its
 /// part's tree. A wire laid in the document is that wire, with its ends and lengths.
 fn cable_content(doc: &Document, cable: &Object, wires: bool, other: bool) -> Vec<Entry> {
-    let Some(part) = stored(doc, cable) else {
+    let Some(part) = hd::stored_part(doc, cable) else {
         return Vec::new();
     };
     let laid = cable
@@ -315,7 +312,7 @@ fn cable_content(doc: &Document, cable: &Object, wires: bool, other: bool) -> Ve
 /// Placed part `p` with a row per pin after it when `pins`.
 fn with_pins(doc: &Document, p: &Object, pins: bool) -> Vec<Entry> {
     let mut out = vec![Entry::of(doc, RowKind::Main, p)];
-    if let Some(part) = stored(doc, p).filter(|_| pins) {
+    if let Some(part) = hd::stored_part(doc, p).filter(|_| pins) {
         for pin in pn::top_pins(doc, part.id) {
             let mut e = Entry::new(RowKind::Sub, Some(pin.id));
             e.host = Some(p.id);
@@ -335,7 +332,7 @@ fn assembly(doc: &Document, p: &Object, parts: bool, accessories: bool) -> Vec<E
         e.host = Some(p.id);
         e.with("assembly_name", name).with("part_of", name)
     };
-    let contents: Vec<Entry> = stored(doc, p)
+    let contents: Vec<Entry> = hd::stored_part(doc, p)
         .map(|part| contents(doc, part, p, RowKind::Sub))
         .unwrap_or_default()
         .into_iter()
@@ -448,7 +445,8 @@ pub fn entries(doc: &Document, q: &Query) -> Vec<Entry> {
             // HWS-004: what a prefabricated cable carries is a part of the cable.
             !t.is_special_component()
                 && p.text(crate::harness_cable_map::PREFAB_KEY).is_empty()
-                && stored(doc, p).is_some_and(|part| !pn::top_pins(doc, part.id).is_empty())
+                && hd::stored_part(doc, p)
+                    .is_some_and(|part| !pn::top_pins(doc, part.id).is_empty())
         })
         .into_iter()
         .flat_map(|p| with_pins(doc, p, q.on("show_pins")))

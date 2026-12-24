@@ -72,8 +72,7 @@ pub fn adopt(doc: &Document, document: ObjectId, source: &Source) -> Vec<Change>
 }
 
 fn prototype(doc: &Document, o: &Object) -> bool {
-    let (n, v) = hh::part_of(o);
-    crate::part_reference::stored(doc, n, v).is_some_and(crate::harness_prototypes::is_prototype)
+    hd::stored_part(doc, o).is_some_and(crate::harness_prototypes::is_prototype)
 }
 
 /// Whether placed part `o` is one of a harness and not a device: a tie, a duct, a housing.
@@ -129,8 +128,7 @@ fn definition_of(role: ReportRole) -> &'static str {
 /// The function definition the schematic makes device `o` with when it has none: its part's
 /// template, else what its item type is there.
 fn definition(doc: &Document, o: &Object) -> String {
-    let (n, v) = hh::part_of(o);
-    let template = crate::part_reference::stored(doc, n, v)
+    let template = hd::stored_part(doc, o)
         .and_then(|p| crate::part_reference::main_template(doc, p))
         .map(|t| t.text(crate::function_template::DEFINITION_KEY).to_string());
     template.unwrap_or_else(|| {
@@ -193,7 +191,7 @@ fn part(doc: &Document, o: &Object) -> (String, String) {
     if prototype(doc, o) {
         return Default::default();
     }
-    let (n, v) = hh::part_of(o);
+    let (n, v) = hd::part_of(o);
     (n.into(), v.into())
 }
 

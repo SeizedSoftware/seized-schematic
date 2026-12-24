@@ -42,6 +42,34 @@ pub const HIGHLIGHTED_KEY: &str = "harness.highlighted";
 /// A 3D document's revision text (HPRJ-025).
 pub const REVISION_KEY: &str = "harness_document.revision";
 
+/// Where an object of `class` keeps its part number and variant.
+pub fn part_keys(class: &str) -> (&'static str, &'static str) {
+    use crate::{
+        harness_accessories as ac, harness_attached as at, harness_paths as hpa,
+        harness_protection as pr,
+    };
+    match class {
+        PATH_CLASS => (hpa::PART_KEY, hpa::VARIANT_KEY),
+        at::CLASS => (at::PART_KEY, at::VARIANT_KEY),
+        ac::CLASS => (ac::PART_KEY, ac::VARIANT_KEY),
+        // Shrink tubing keeps its part where the other protections do.
+        pr::CLASS | pr::SHRINK_CLASS => (pr::PART_KEY, pr::VARIANT_KEY),
+        _ => (PART_KEY, VARIANT_KEY),
+    }
+}
+
+/// The part number and variant object `o` uses, whatever it is; empty without a part.
+pub fn part_of(o: &Object) -> (&str, &str) {
+    let (number, variant) = part_keys(&o.class);
+    (o.text(number), o.text(variant))
+}
+
+/// The part object `o` uses, as the project stores it.
+pub fn stored_part<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
+    let (number, variant) = part_of(o);
+    crate::part_reference::stored(doc, number, variant)
+}
+
 fn flag(o: &Object, key: &str) -> bool {
     o.get(key).and_then(Value::as_bool) == Some(true)
 }
