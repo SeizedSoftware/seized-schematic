@@ -239,23 +239,26 @@ impl AppState {
         })
     }
 
-    /// The marks of an exchange with surface `under` picked next: the first surface light
+    /// The marks of an exchange with surface `under` under the mouse: the first surface light
     /// green with its items in a darker green, the second one and its items yellow, and
     /// where all of them go.
     pub(crate) fn exchange_marks(
         &self,
         doc: &Document,
         r: &Running,
-        under: ObjectId,
+        under: Option<ObjectId>,
     ) -> Vec<Mark3d> {
-        let first = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        let picked = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        let (first, second) = picked.map_or((under, None), |a| (Some(a), under));
         let mut out = Vec::new();
         let chosen = [
-            (first.unwrap_or(under), SOURCE_COLOR, SOURCE_ITEMS_COLOR),
-            (under, TARGET_COLOR, TARGET_COLOR),
+            (first, SOURCE_COLOR, SOURCE_ITEMS_COLOR),
+            (second, TARGET_COLOR, TARGET_COLOR),
         ];
-        for (id, color, items) in chosen.into_iter().take(1 + usize::from(first.is_some())) {
-            let Some(s) = doc.get(id) else { continue };
+        for (id, color, items) in chosen {
+            let Some(s) = id.and_then(|id| doc.get(id)) else {
+                continue;
+            };
             out.extend(surface_marks(doc, s, color));
             let on: Vec<ObjectId> = seized_core::arrange3d::standing_on(doc, s)
                 .into_iter()
@@ -263,7 +266,10 @@ impl AppState {
             let boxes = self.body_boxes(doc, &on).into_iter();
             out.extend(boxes.flat_map(|(t, lo, hi)| box_marks(&t, lo, hi, items)));
         }
-        if let Some(moved) = first.and_then(|a| c3::exchanged(doc, a, under).ok()) {
+        if let Some(moved) = first
+            .zip(second)
+            .and_then(|(a, b)| c3::exchanged(doc, a, b).ok())
+        {
             let ids: Vec<ObjectId> = moved.iter().map(|m| m.0).collect();
             out.extend(self.relocated_marks(doc, moved, &ids));
         }

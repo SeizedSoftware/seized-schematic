@@ -1970,6 +1970,11 @@ impl AppState {
                 filled: true,
             });
         }
+        if r.command == Command::Exchange {
+            let under = p.and_then(|p| p.surface).map(|s| s.0);
+            out.extend(self.exchange_marks(doc, r, under));
+            return out;
+        }
         let Some(p) = p else { return out };
         if let Some(s) = p.surface.and_then(|(id, _)| doc.get(id)) {
             let [r, g, b] = seized_core::config_prefs::parse_colour(
@@ -2103,7 +2108,6 @@ impl AppState {
             (Command::Move | Command::Copy, _, _) if first.is_some() => {
                 out.extend(self.moved_marks(doc, r, p));
             }
-            (Command::Exchange, Some(s), _) => out.extend(self.exchange_marks(doc, r, s.id)),
             (Command::Rotate, _, _) => {
                 let turned = p
                     .edge
