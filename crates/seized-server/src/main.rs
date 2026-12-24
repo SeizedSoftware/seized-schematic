@@ -8,6 +8,7 @@
 //!                     [--callback URL]... [--url https://ADDRESS] [--registration open|invited]
 //!                     [--contact ADDRESS] [--mail-relay "COMMAND ARGS"]
 //!                     [--proxy ADDRESS]... [--free-storage MB]
+//!                     [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]
 //! seized-server company  --data DIR --org NAME --customer NUMBER
 //! seized-server company  --data DIR --org NAME --rename NAME | --delete
 //! seized-server company  --data DIR --org NAME --main-administrator EMAIL
@@ -50,8 +51,9 @@
 //! directory DIR. Its account has to read that directory and to write the libraries and their
 //! master data.
 //!
-//! The server speaks plain HTTP; put a TLS-terminating reverse proxy in front of it whenever it
-//! is reached from other machines.
+//! The server speaks plain HTTP on `--addr`, and HTTPS on `--https-addr` with the certificate of
+//! a PKCS#12 key store (ECA-013). Whenever it is reached from other machines, open only the
+//! second to them, or put a TLS-terminating reverse proxy in front of it.
 
 use std::path::PathBuf;
 
@@ -73,7 +75,10 @@ fn values<'a>(args: &'a [String], name: &str) -> impl Iterator<Item = &'a str> {
 fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), String> {
     let addr = arg(args, "--addr").unwrap_or_else(|| seized_server::DEFAULT_ADDR.into());
     let url = match arg(args, "--url") {
-        None => format!("http://{addr}"),
+        None => match arg(args, "--https-addr") {
+            Some(secure) => format!("https://{secure}"),
+            None => format!("http://{addr}"),
+        },
         Some(u) if u.starts_with("https://") || u.starts_with("http://") => u,
         Some(u) => return Err(format!("--url {u} is no address")),
     };
@@ -106,6 +111,15 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
         callbacks: values(args, "--callback")
             .map(seized_server::Origin::parse)
             .collect::<Result<_, _>>()?,
+        https: seized_server::Https::from_options(
+            arg(args, "--https-addr").as_deref(),
+            arg(args, "--key-store")
+                .as_deref()
+                .map(std::path::Path::new),
+            arg(args, "--key-store-password-file")
+                .as_deref()
+                .map(std::path::Path::new),
+        )?,
         url,
         open,
         contact: arg(args, "--contact").unwrap_or_default(),
@@ -156,7 +170,10 @@ fn service(args: &[String], data: Option<PathBuf>) -> Result<(), String> {
                     r.folder = std::path::absolute(&r.folder).map_err(|e| e.to_string())?;
                     let owner = r.organization.map(|o| o + "=").unwrap_or_default();
                     serve[k] = format!("{owner}{}", r.folder.display());
-                } else if serve[k - 1] == "--mail-templates" {
+                } else if matches!(
+                    serve[k - 1].as_str(),
+                    "--mail-templates" | "--key-store" | "--key-store-password-file"
+                ) {
                     let dir = std::path::absolute(&serve[k]).map_err(|e| e.to_string())?;
                     serve[k] = dir.display().to_string();
                 }
@@ -342,8 +359,11 @@ fn main() {
             });
             let days = options.cleanup_days;
             seized_server::start_with(&dir, &addr, options).map(|running| {
+                let secure = running
+                    .https
+                    .map_or(String::new(), |a| format!(" and https://{a}"));
                 println!(
-                    "Serving on http://{} (finished jobs kept {days} days)",
+                    "Serving on http://{}{secure} (finished jobs kept {days} days)",
                     running.addr
                 );
                 // Runs until the process is stopped.
@@ -423,7 +443,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
             );
             std::process::exit(2);
         }

@@ -5694,6 +5694,14 @@ pub fn category(id: &str) -> &'static str {
     }
 }
 
+/// One button for command `main` with `more` in its menu.
+fn split(main: &str, more: &[&str]) -> Item {
+    Item::Split {
+        main: Entry::new(main),
+        more: more.iter().map(|id| Entry::new(id)).collect(),
+    }
+}
+
 fn button(id: &str) -> Item {
     Item::Button(Entry::new(id))
 }
@@ -6226,6 +6234,28 @@ pub fn default_ribbon() -> Ribbon {
                         ],
                     ),
                     group(
+                        "view.view3d",
+                        "3D view",
+                        vec![
+                            split(
+                                "view3d.front",
+                                &[
+                                    "view3d.rear",
+                                    "view3d.left",
+                                    "view3d.right",
+                                    "view3d.top",
+                                    "view3d.bottom",
+                                ],
+                            ),
+                            split("view3d.sw", &["view3d.se", "view3d.ne", "view3d.nw"]),
+                            split("view3d.rotate_mode", &["view3d.turn_cw", "view3d.turn_ccw"]),
+                            split(
+                                "view3d.home",
+                                &["view3d.set_home", "view3d.zoom_in", "view3d.zoom_out"],
+                            ),
+                        ],
+                    ),
+                    group(
                         "view.workspace",
                         "Workspace",
                         vec![
@@ -6464,6 +6494,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("JobWorkerStart"),
                             button("JobWorkerStop"),
                             button("JobServerOpen"),
+                            button("JobServerBrowser"),
                         ],
                     ),
                 ],

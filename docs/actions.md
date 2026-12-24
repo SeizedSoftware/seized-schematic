@@ -662,9 +662,15 @@ Channels: menus, command line, scripts.
 | `TargetPoints` | Connection point designations, separated by semicolons; empty: every free point | yes |  |  |
 | `Cable` | The cable DT; empty: wire connections | yes |  |  |
 
+## `JobServerBrowser`
+
+Job server in the browser: Open the job server's workers, jobs and logs in the browser (ECC-042)
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `JobServerOpen`
 
-Job server: Open the job server's workers, jobs and logs in the browser (ECC-042)
+Job server: Show the job server's workers, jobs and logs (ECC-030, ECC-042)
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -1382,6 +1388,9 @@ Channels: menus, command line, scripts.
 | `Description` | How to reproduce the problem | yes |  |  |
 | `Priority` | low, medium or high | yes | low |  |
 | `IncludeModel` | true: the model file goes into the archive | yes | true |  |
+| `IncludeResources` | true: the files of the global resource path go into it | yes | true |  |
+| `IncludePlugins` | true: the plug-ins go into it | yes | true |  |
+| `IncludeQueries` | true: the recorded database queries go into it | yes | true |  |
 | `SendViaEmail` | true: a mail draft to support is opened | yes | false |  |
 | `Folder` | Where the archive is written; none: the model's folder | yes |  |  |
 
@@ -6593,7 +6602,7 @@ Channels: menus, command line, scripts.
 
 Bottom: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+7 (in the 3D view).
 
 ## `view3d.busbars`
 
@@ -6749,7 +6758,7 @@ Channels: menus, command line, scripts.
 
 Front: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.group`
 
@@ -6767,7 +6776,7 @@ Channels: menus, command line, scripts.
 
 Home view: Go to the home view of the 3D view
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Home (in the 3D view).
 
 ## `view3d.insert_macro`
 
@@ -6779,7 +6788,7 @@ Channels: menus, command line, scripts.
 
 Left: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+3 (in the 3D view).
 
 ## `view3d.line_up_bottom`
 
@@ -6869,7 +6878,7 @@ Channels: menus, command line, scripts.
 
 NE isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+6 (in the 3D view).
 
 ## `view3d.new_bend`
 
@@ -6887,7 +6896,7 @@ Channels: menus, command line, scripts. Shortcut: A (in the 3D view).
 
 NW isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+4 (in the 3D view).
 
 ## `view3d.only_copper`
 
@@ -6947,7 +6956,7 @@ Channels: menus, command line, scripts.
 
 Rear: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+1 (in the 3D view).
 
 ## `view3d.restricted_area`
 
@@ -6959,7 +6968,7 @@ Channels: menus, command line, scripts.
 
 Right: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.rotate`
 
@@ -6972,6 +6981,12 @@ Channels: menus, command line, scripts.
 Rotate by 90°: Turn the selected items, or the devices or the point in hand, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
+
+## `view3d.rotate_mode`
+
+Rotate viewing angle: Rotate the 3D view by dragging with the left mouse button
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.routing_connection`
 
@@ -7061,13 +7076,13 @@ Channels: menus, command line, scripts.
 
 SE isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+5 (in the 3D view).
 
 ## `view3d.set_home`
 
 Set as home view: Make the current viewpoint of the 3D view the home view
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Home (in the 3D view).
 
 ## `view3d.show_all`
 
@@ -7103,7 +7118,7 @@ Channels: menus, command line, scripts.
 
 SW isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.tie`
 
@@ -7115,13 +7130,25 @@ Channels: menus, command line, scripts.
 
 Top: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.track_network`
 
 Track routing path network: Show everything wires can reach from a wire duct, routing path or curve
 
 Channels: menus, command line, scripts.
+
+## `view3d.turn_ccw`
+
+Rotate 90° counter-clockwise: Turn the 3D view on the screen
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+2 (in the 3D view).
+
+## `view3d.turn_cw`
+
+Rotate 90° clockwise: Turn the 3D view on the screen
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+8 (in the 3D view).
 
 ## `view3d.ungroup`
 
@@ -7157,11 +7184,11 @@ Channels: menus, command line, scripts.
 
 Zoom in: Zoom the 3D view about the coordinate origin
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.zoom_out`
 
 Zoom out: Zoom the 3D view about the coordinate origin
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 

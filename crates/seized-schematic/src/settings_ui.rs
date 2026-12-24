@@ -415,6 +415,9 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         return;
     }
     settings_grid(state, ui, page);
+    if page == "User/Harness projects/Paths" {
+        electrical_paths(state, ui, &i);
+    }
     let tables: Vec<(&'static str, seized_core::settings::TableOf)> = defs_on_page(state, page)
         .into_iter()
         .filter_map(|d| match d.kind {
@@ -430,6 +433,43 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
 /// The settings of page `page`, each with its editor: for the settings dialog, and for a
 /// navigator's own (GED-086).
 pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
+    let defs: Vec<SettingDef> = defs_on_page(state, page)
+        .into_iter()
+        .filter(|d| seized_core::harness_project_prefs::applies(&state.settings, d.path))
+        .cloned()
+        .collect();
+    settings_rows(state, ui, page, defs);
+}
+
+/// The settings of the program's electrical side harness work uses (HDOC-061).
+const ELECTRICAL_PATHS: [&str; 3] = [
+    "user.parts.database",
+    "user.projects_dir",
+    "user.macros_dir",
+];
+
+/// Where the electrical side has its data, documents and macros (HDOC-061): the same
+/// settings as on its own pages, so that both always mean the same folders.
+fn electrical_paths(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n) {
+    ui.separator();
+    ui.strong(i.tr("Data of the electrical projects"));
+    crate::master_data_ui::directories(state, ui, i);
+    let defs: Vec<SettingDef> = ELECTRICAL_PATHS
+        .iter()
+        .filter_map(|p| state.settings.registry.get(p).cloned())
+        .collect();
+    settings_rows(state, ui, "electrical", defs);
+    if ui
+        .button(i.tr("Load from installation"))
+        .on_hover_text(i.tr("The folders and the parts database as the installation sets them"))
+        .clicked()
+        && let Err(e) = state.load_installed_paths(&ELECTRICAL_PATHS)
+    {
+        state.report_error(e);
+    }
+}
+
+fn settings_rows(state: &mut AppState, ui: &mut egui::Ui, id: &str, defs: Vec<SettingDef>) {
     // What was typed into a field that is no longer shown is given up.
     let pass = ui.ctx().cumulative_pass_nr();
     state
@@ -437,13 +477,8 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         .editing
         .retain(|_, (shown, _)| *shown + 1 >= pass);
     let i = state.i18n.clone();
-    let defs: Vec<SettingDef> = defs_on_page(state, page)
-        .into_iter()
-        .filter(|d| seized_core::harness_project_prefs::applies(&state.settings, d.path))
-        .cloned()
-        .collect();
     let read_only_project = state.project.as_ref().is_some_and(|p| p.is_read_only());
-    egui::Grid::new(("settings_page", page))
+    egui::Grid::new(("settings_page", id))
         .num_columns(2)
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
@@ -693,6 +728,39 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             let stored = current.as_text().unwrap_or_default();
                             let (r, texts) = translated_ui(state, ui, d.path, stored);
                             new_value = texts.map(Value::Text);
+                            r
+                        }
+                        SettingType::Secret => {
+                            let stored = !current.as_text().unwrap_or_default().is_empty();
+                            let typed = state.settings_ui.editing.get(d.path);
+                            let is_editing = typed.is_some();
+                            let mut text = typed.map(|(_, t)| t.clone()).unwrap_or_default();
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut text)
+                                    .password(true)
+                                    .hint_text(if stored {
+                                        "••••••••"
+                                    } else {
+                                        ""
+                                    })
+                                    .desired_width(320.0),
+                            );
+                            if r.has_focus() {
+                                let edit = (pass, text);
+                                state.settings_ui.editing.insert(d.path.to_string(), edit);
+                            } else if is_editing {
+                                state.settings_ui.editing.remove(d.path);
+                                // Left empty, the stored one stays; its menu resets it.
+                                if !text.is_empty() {
+                                    let sealed = state
+                                        .config_key()
+                                        .and_then(|k| seized_core::config_secret::seal(&k, &text));
+                                    match sealed {
+                                        Ok(s) => new_value = Some(Value::Text(s)),
+                                        Err(e) => state.settings_ui.message = Some(e),
+                                    }
+                                }
+                            }
                             r
                         }
                         SettingType::Dec

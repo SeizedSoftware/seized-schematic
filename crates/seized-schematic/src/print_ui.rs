@@ -14,6 +14,7 @@ use seized_io::pdf::{self, Margins, OutputSize, Position};
 
 use crate::i18n::I18n;
 use crate::output_ui::OutputResources;
+use crate::spool::{SheetPaper, SystemDialog};
 use crate::state::AppState;
 
 /// Which pages print (PAGE-054).
@@ -196,11 +197,14 @@ pub struct PrintSheet {
     pub sheet: Option<Sheet>,
     /// The printer and its driver's choices, where the print frame names them.
     pub to: Option<(String, crate::spool::DriverChoices)>,
+    /// The print frame's paper; for a whole page the driver's own settings say.
+    pub paper: Option<SheetPaper>,
 }
 
 impl PrintSheet {
     /// The sheets of print frame `f` on `page`.
     pub fn of_frame(page: ObjectId, f: &seized_core::harness_board_print::PrintFrame) -> Vec<Self> {
+        let paper = SheetPaper::of(f);
         let to = (!f.printer.is_empty()).then(|| (f.printer.clone(), f.driver.clone()));
         Sheet::of(f)
             .into_iter()
@@ -208,6 +212,7 @@ impl PrintSheet {
                 page,
                 sheet: Some(s),
                 to: to.clone(),
+                paper: Some(paper),
             })
             .collect()
     }
@@ -409,6 +414,7 @@ impl AppState {
                     page: *page,
                     sheet: None,
                     to: None,
+                    paper: None,
                 });
                 continue;
             }
@@ -489,7 +495,8 @@ impl AppState {
         (printer, driver): (&str, &crate::spool::DriverChoices),
         (copies, collate): (u32, bool),
     ) -> Result<(), String> {
-        let mut jobs: Vec<(String, crate::spool::DriverChoices, Vec<PrintSheet>)> = Vec::new();
+        type Job = (String, crate::spool::DriverChoices, Option<SheetPaper>);
+        let mut jobs: Vec<(Job, Vec<PrintSheet>)> = Vec::new();
         for sheet in sheets {
             let (p, d) = sheet
                 .to
@@ -498,12 +505,19 @@ impl AppState {
             if p.is_empty() {
                 return Err(self.i18n.tr("Choose a printer").to_string());
             }
-            match jobs.iter_mut().find(|j| j.0 == p && j.1 == d) {
-                Some(j) => j.2.push(sheet),
-                None => jobs.push((p, d, vec![sheet])),
+            let job = (p, d, sheet.paper);
+            match jobs.iter_mut().find(|j| j.0 == job) {
+                Some(j) => j.1.push(sheet),
+                None => jobs.push((job, vec![sheet])),
             }
         }
-        for (n, (printer, driver, sheets)) in jobs.into_iter().enumerate() {
+        for (n, ((printer, mut driver, paper), sheets)) in jobs.into_iter().enumerate() {
+            if let Some(p) = paper {
+                driver = self
+                    .spooler
+                    .with_paper(&printer, &driver, p)?
+                    .ok_or_else(|| p.refused_by(&printer))?;
+            }
             let bytes = self.print_pdf(&sheets, s)?;
             let file = std::env::temp_dir().join(format!(
                 "seized-schematic-print-{}-{}-{n}.pdf",
@@ -762,9 +776,10 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
             {
                 // PAGE-054: the system's own dialog where it has one, else the driver's
                 // options listed here.
-                match state.spooler.system_dialog(&d.printer) {
-                    Ok(true) => {}
-                    Ok(false) => d.properties = !d.properties,
+                match state.spooler.system_dialog(&d.printer, &d.driver, None) {
+                    Ok(SystemDialog::None) => d.properties = !d.properties,
+                    Ok(SystemDialog::Cancelled) => {}
+                    Ok(SystemDialog::Chosen { options, .. }) => d.driver = options,
                     Err(e) => d.error = Some(e),
                 }
             }

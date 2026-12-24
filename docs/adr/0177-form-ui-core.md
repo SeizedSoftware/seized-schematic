@@ -197,8 +197,7 @@ and renderer.
   attribute.
 * **Mnemonics**: `&` before a character in an action's, an open's or a mailto's caption underlines it and makes
   Alt+character press it; `&&` is an ampersand.
-* **Web pages** (`browser`): on the desktop a link opening the URL in the system browser; there is no web client to
-  embed it in.
+* **Web pages** (`browser`): the page itself in the form; see the amendment on web pages below.
 * **Mail** (`mailto`): a link or button opening a `mailto:` URL with to (several separated by commas or
   semicolons), cc, bcc, subject and body percent-encoded; the body may be the content.
 * **Tooltips**: text (`tooltip` attribute or child) on labels, inputs, actions, opens, mailtos and images; a page
@@ -253,3 +252,23 @@ and renderer.
   component to evaluate on (`config_assist`): `mc` is the class a component is installed in, else those that can hold
   it; the variable of a block or of a surrounding loop is an item of its list.
 * The source view's five colours are preferences.
+
+## Amendment (T14.26): web pages in a form
+
+* **The web view of the system** (ECU-036, crate `seized-webview`): WebView2 on Windows and WKWebView on macOS through
+  `wry`; WebKitGTK on Linux. A browser engine of our own would add more to the program than all the rest of it, and
+  would need security updates of its own. `type` is accepted and means nothing: each system has one engine.
+* **Linux: a process of its own.** The program starts itself a second time with `--web-view`; that process loads
+  WebKitGTK when it runs, puts its X11 window into the program's and ends with it. Linking to the library would keep the
+  program from starting where it is not installed, and GTK wants the main thread and changes the locale of its process.
+  Under Wayland no program can put its window into another's: there, and without WebKitGTK, the form shows the address
+  as a link that opens the browser, and why.
+* **On top.** Such a view is a window of the system's above all the program draws. So it is as large as the seen part of
+  its place, and hidden while a window, menu or tooltip of the program lies over it. A click beside it gives the keys
+  back to the program.
+* **What a page may do.** Addresses are `http`, `https` and `file`; `javascript:` and others stay text. A page gets
+  no camera, microphone or position, and a link to a new window opens in the browser. `readonly` keeps clicks and keys
+  from it. The program and the page exchange nothing.
+* **Size.** Without attributes a page takes the width there is and is 300 pixels high.
+* **The web configurator** shows the page in a frame without the right to steer the form's page, with the link below,
+  since many sites forbid being framed.

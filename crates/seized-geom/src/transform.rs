@@ -154,6 +154,13 @@ impl Transform {
         self.mirrors() || self.m[1][0].abs() > 1e-9 * self.scale_factor() || self.m[0][0] < 0.0
     }
 
+    /// Whether it keeps forms: a move, turn, mirror and even scale, no stretch or skew.
+    pub fn is_similarity(&self) -> bool {
+        let [[a, c], [b, d]] = self.m;
+        let near = 1e-9 * (a * a + b * b).max(c * c + d * d).max(f64::MIN_POSITIVE);
+        (a * a + b * b - c * c - d * d).abs() <= near && (a * c + b * d).abs() <= near
+    }
+
     fn determinant(&self) -> f64 {
         self.m[0][0] * self.m[1][1] - self.m[0][1] * self.m[1][0]
     }

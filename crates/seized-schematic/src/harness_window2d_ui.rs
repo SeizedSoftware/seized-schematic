@@ -739,6 +739,9 @@ impl AppState {
             symbols: Default::default(),
             invisible_attributes: false,
             frame_block: false,
+            exact_text_colors: !self
+                .settings
+                .bool(seized_core::harness_exchange_prefs::INDEXED_COLORS_SETTING),
         };
         let maps = dxf::Maps::default();
         // HLIB-063: the 2010 format.
@@ -1576,6 +1579,30 @@ mod tests {
             4
         );
         assert!(s.export_window2d(&tmp.path().join("c1.dwg")).is_err());
+
+        // HLIB-069: with the setting off a text of its own colour has that colour exactly.
+        let text = s.add_window2d_text(pt(1.0, 20.0), "Red").unwrap();
+        s.library_commit(
+            "Color",
+            vec![Change::set(
+                text,
+                seized_core::format::COLOR_KEY,
+                Value::Int(1),
+            )],
+        )
+        .unwrap();
+        let exact = |s: &mut crate::actions::tests::Checked| {
+            s.export_window2d(&file).unwrap();
+            let bytes = std::fs::read(&file).unwrap();
+            let d = dxf_crate::Drawing::load(&mut bytes.as_slice()).unwrap();
+            let v: Vec<i32> = d.entities().map(|e| e.common.color_24_bit).collect();
+            v.into_iter().filter(|c| *c != 0).collect::<Vec<_>>()
+        };
+        assert!(exact(&mut s).is_empty(), "indexed only");
+        let setting = seized_core::harness_exchange_prefs::INDEXED_COLORS_SETTING;
+        s.set_setting(setting, Value::Bool(false)).unwrap();
+        let [r, g, b] = seized_core::color::rgb(1, seized_core::color::Background::White);
+        assert_eq!(exact(&mut s), [i32::from_be_bytes([0, r, g, b])]);
     }
 
     #[test]

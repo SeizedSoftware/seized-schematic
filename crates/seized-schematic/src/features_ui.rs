@@ -64,7 +64,7 @@ mod tests {
             .unwrap();
         assert!(shown(&s).iter().any(|id| id == "JobServerOpen"));
         assert!(shown(&s).iter().any(|id| id == "JobWorkerStart"));
-        // A working job server: its administration page (the perspective) opens.
+        // A working job server: its view and its page in the browser open.
         s.settings
             .set(
                 "user.jobserver.server",
@@ -73,6 +73,11 @@ mod tests {
             .unwrap();
         let mut c = ActionContext::new();
         s.run_action(None, "JobServerOpen", &mut c).unwrap();
+        assert!(crate::dock::contains(
+            &s.dock,
+            crate::dock::Tab::ConfigJobServer
+        ));
+        s.run_action(None, "JobServerBrowser", &mut c).unwrap();
         assert_eq!(s.launch.as_deref(), Some("http://jobs:8686/jobs/admin"));
         // ECC-047 AC: a disabled module hides its menu entries.
         assert!(s.offers("ExecuteScript"));

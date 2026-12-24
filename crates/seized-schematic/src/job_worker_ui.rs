@@ -1,7 +1,7 @@
 //! The job server in the desktop (T11.56, ADR-0199; spec ECC-041, ECA-030): the worker
 //! started and stopped from the program (and at start when its setting says so), its
-//! settings closed to changes while it runs, and the job server's administration page opened
-//! in the browser.
+//! settings closed to changes while it runs, and the job server's view and its page in the
+//! browser.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,8 +12,11 @@ use crate::config_jobs::ServerFolders;
 use crate::job_worker::{Background, WorkerOptions};
 use crate::state::AppState;
 
-/// The prefix of the worker's settings, closed while it runs (ECA-030).
+/// The prefix of the job server's settings.
 pub const WORKER_SETTINGS: &str = "user.jobserver.";
+
+/// The prefix of those a worker has nothing to do with: a job server's certificate (ECA-013).
+const HTTPS_SETTINGS: &str = "user.jobserver.https.";
 
 impl AppState {
     /// The worker's options from the settings (ECA-030).
@@ -59,7 +62,7 @@ impl AppState {
     }
 
     /// Starts the worker (ECC-041): it registers with the job server of the settings and
-    /// takes jobs. The token is the environment's `SEIZED_TOKEN`.
+    /// takes jobs, with the token its view was given or the environment's `SEIZED_TOKEN`.
     pub fn start_job_worker(&mut self) -> Result<(), String> {
         if self.job_worker.is_some() {
             return Err("The worker runs already".into());
@@ -72,10 +75,9 @@ impl AppState {
         if server.is_empty() {
             return Err("Set the job server in the settings (Job server)".into());
         }
-        let token = std::env::var("SEIZED_TOKEN")
-            .ok()
-            .filter(|t| !t.trim().is_empty())
-            .ok_or("Give the job server's token in the environment variable SEIZED_TOKEN")?;
+        let token = self.job_server.token().ok_or(
+            "Give the job server's token in its view, or in the environment variable SEIZED_TOKEN",
+        )?;
         let options = self.job_worker_options()?;
         self.job_worker = Some(Background::start(
             seized_cloud::Client::new(&server, &token),
@@ -92,11 +94,28 @@ impl AppState {
         }
     }
 
+    /// The key store of the settings (ECA-013) and its password.
+    pub(crate) fn job_server_key_store(&self) -> Result<(PathBuf, String), String> {
+        let file = self.settings.text(&format!("{HTTPS_SETTINGS}key_store"));
+        if file.trim().is_empty() {
+            return Err(
+                "Give the key store with the server's certificate: --key-store, or the settings (Job server)"
+                    .into(),
+            );
+        }
+        let sealed = self.settings.text(&format!("{HTTPS_SETTINGS}password"));
+        let key = self.config_env(seized_core::config_secret::KEY_VARIABLE);
+        let password = seized_core::config_secret::open(key.as_deref(), &sealed)
+            .map_err(|e| format!("The key store: {e}"))?;
+        Ok((PathBuf::from(file.trim()), password))
+    }
+
     /// Why setting `path` cannot change now (ECA-030): the worker's settings stay as they are
     /// while it runs.
     pub(crate) fn setting_locked(&self, path: &str) -> Option<String> {
         let w = self.job_worker.as_ref()?;
-        path.starts_with(WORKER_SETTINGS).then(|| {
+        let own = path.starts_with(WORKER_SETTINGS) && !path.starts_with(HTTPS_SETTINGS);
+        own.then(|| {
             format!(
                 "Stop the worker before changing its settings ({} job(s) running)",
                 w.busy()
@@ -107,11 +126,18 @@ impl AppState {
     /// Starts the worker at program start when its setting says so (ECA-030); a failure goes
     /// to the system messages.
     pub(crate) fn autostart_job_worker(&mut self) {
-        if self.settings.bool("user.jobserver.worker.autostart")
-            && self.feature_on(seized_core::features::JOB_SERVER)
-            && let Err(e) = self.start_job_worker()
+        if !self.settings.bool("user.jobserver.worker.autostart")
+            || !self.feature_on(seized_core::features::JOB_SERVER)
         {
-            self.report_error(format!("Job server worker: {e}"));
+            return;
+        }
+        match self.start_job_worker() {
+            Ok(()) => crate::dock::show_panel(
+                &mut self.dock,
+                &mut self.flyouts,
+                crate::dock::Tab::ConfigJobServer,
+            ),
+            Err(e) => self.report_error(format!("Job server worker: {e}")),
         }
     }
 }
@@ -138,6 +164,22 @@ pub(crate) fn register(r: &mut ActionRegistry<AppState>) {
         ActionDef::new(
             "JobServerOpen",
             "Job server",
+            "Show the job server's workers, jobs and logs (ECC-030, ECC-042)",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            crate::dock::show_panel(
+                &mut s.dock,
+                &mut s.flyouts,
+                crate::dock::Tab::ConfigJobServer,
+            );
+            Ok(())
+        },
+    );
+    r.register(
+        ActionDef::new(
+            "JobServerBrowser",
+            "Job server in the browser",
             "Open the job server's workers, jobs and logs in the browser (ECC-042)",
         )
         .effect(seized_core::action::Effect::External),

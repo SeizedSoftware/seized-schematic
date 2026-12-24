@@ -42,3 +42,4 @@ pub mod u3d;
 pub mod wirefab;
 pub mod workbook_names;
 pub mod workbook_template;
+mod xls;

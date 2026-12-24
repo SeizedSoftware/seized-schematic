@@ -231,6 +231,7 @@ mod insert_center;
 mod interconnect_ui;
 mod interpret3d_ui;
 mod interruption_ui;
+mod job_server_ui;
 pub mod job_worker;
 mod job_worker_ui;
 mod keys_ui;
@@ -349,6 +350,7 @@ mod prod_scene;
 mod prod_view3d;
 mod support_ui;
 pub mod web_config;
+mod web_page;
 /// The plug-in conformance checklist (ECT-004), for `seized-schematic-cli plugin check`.
 pub use plugins::{Check as PluginCheck, check_plugin_file};
 mod bundling3d_ui;
@@ -479,6 +481,8 @@ pub fn read_startup(startup_args: &[String]) -> Result<seized_core::startup::Sta
 pub fn run() {
     platform::attach_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // ECU-036: a web page in a window runs in a process of its own on Linux.
+    seized_webview::run_helper(&args);
     // ADR-0182: the startup file and the batch invocation's startup options, before
     // anything else; an unresolved %NAME% or an unreadable file ends the start.
     let (startup_args, args) = seized_core::startup::split_command_line(&args);

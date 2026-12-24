@@ -471,8 +471,10 @@ pub fn commands(doc: &Document, n: &Node, open: bool) -> Vec<Command> {
     match n {
         Node::Project => vec![Add, Update, SaveAsTemplate],
         Node::Variant(_) => vec![Add, Copy, Rename, Delete, Update],
-        Node::Group(_, DocKind::Attached | DocKind::Report) => vec![Add],
-        Node::Group(_, DocKind::Nailboard | DocKind::CableDrawing) => vec![Add, Update],
+        Node::Group(_, DocKind::Attached) => vec![Add],
+        Node::Group(_, DocKind::Nailboard | DocKind::CableDrawing | DocKind::Report) => {
+            vec![Add, Update]
+        }
         Node::Group(_, _) => vec![Add, Import],
         Node::Revision(_) => vec![Delete],
         Node::Document(id) => {
@@ -522,30 +524,34 @@ pub fn commands(doc: &Document, n: &Node, open: bool) -> Vec<Command> {
     }
 }
 
-/// The out-of-date drawings HPRJ-013's Update at `n` updates: the nailboards and cable
-/// drawings below it, not revised ones. Reports are derived when shown and never out of date.
+/// The out-of-date documents HPRJ-013's Update at `n` updates: the nailboards, cable
+/// drawings and reports below it, not revised ones.
 pub fn out_of_date(doc: &Document, n: &Node) -> Vec<ObjectId> {
-    let drawings = |parent: ObjectId, kinds: &[DocKind]| -> Vec<ObjectId> {
+    let old = |d: &Object| match kind(d) {
+        Some(DocKind::Report) => crate::harness_report_content::outdated(doc, d),
+        _ => crate::harness_nailboard::outdated(doc, d),
+    };
+    let below = |parent: ObjectId, kinds: &[DocKind]| -> Vec<ObjectId> {
         kinds
             .iter()
             .flat_map(|k| documents(doc, parent, *k))
-            .filter(|d| crate::harness_nailboard::outdated(doc, d))
+            .filter(|d| old(d))
             .map(|d| d.id)
             .collect()
     };
-    let both = [DocKind::Nailboard, DocKind::CableDrawing];
+    let derived = [DocKind::Nailboard, DocKind::CableDrawing, DocKind::Report];
     match n {
         Node::Project => variants(doc)
             .iter()
-            .flat_map(|v| drawings(v.id, &both))
+            .flat_map(|v| below(v.id, &derived))
             .collect(),
-        Node::Variant(v) => drawings(*v, &both),
-        Node::Group(v, k) if both.contains(k) => drawings(*v, &[*k]),
+        Node::Variant(v) => below(*v, &derived),
+        Node::Group(v, k) if derived.contains(k) => below(*v, &[*k]),
         Node::Document(id) => doc
             .get(*id)
-            .filter(|d| kind(d).is_some_and(|k| both.contains(&k)))
+            .filter(|d| kind(d).is_some_and(|k| derived.contains(&k)))
             .filter(|d| !crate::harness_revisions::in_revision(doc, d.id))
-            .filter(|d| crate::harness_nailboard::outdated(doc, d))
+            .filter(|d| old(d))
             .map(|d| vec![d.id])
             .unwrap_or_default(),
         _ => Vec::new(),
@@ -907,7 +913,7 @@ mod tests {
         assert_eq!(Flavour::of(&doc).groups().len(), 6);
         assert_eq!(
             commands(&doc, &Node::Group(v, DocKind::Report), false),
-            vec![Command::Add]
+            vec![Command::Add, Command::Update]
         );
         assert_eq!(
             commands(&doc, &Node::Group(v, DocKind::Workspace), false),

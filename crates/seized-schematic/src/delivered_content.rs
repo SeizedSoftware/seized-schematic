@@ -107,6 +107,20 @@ pub fn install(target: &Target) -> Result<usize, String> {
 }
 
 impl AppState {
+    /// Puts the settings `paths` and the folders of master data back to what the installation
+    /// sets, the delivered sample parts among them while they are there (HDOC-061).
+    pub fn load_installed_paths(&mut self, paths: &[&str]) -> Result<(), String> {
+        self.activate_directory_scheme(seized_core::scheme::DEFAULT_SCHEME)?;
+        for p in paths {
+            self.reset_settings(p)?;
+        }
+        let parts = self.content_target()?.parts;
+        if parts.is_file() {
+            self.open_parts_database(&parts)?;
+        }
+        Ok(())
+    }
+
     /// Where the delivered content goes for this user.
     fn content_target(&self) -> Result<Target, String> {
         let parts = self
@@ -648,6 +662,16 @@ mod tests {
         assert_eq!(s.install_delivered_content().unwrap(), 1);
         assert_eq!(std::fs::read(kept).unwrap(), b"mine");
         assert!(gone.exists());
+        // HDOC-061: Load from installation finds the way back to it.
+        let paths = [crate::parts_ui::DATABASE_SETTING, "user.macros_dir"];
+        let set = |s: &AppState| paths.map(|p| s.settings.text(p));
+        let installed = set(&s);
+        s.set_setting(paths[0], Value::Text(String::new())).unwrap();
+        s.set_setting(paths[1], Value::Text("/tmp/other".into()))
+            .unwrap();
+        s.load_installed_paths(&paths).unwrap();
+        assert_eq!(set(&s), installed);
+        assert_eq!(s.parts_database().unwrap().name(), "Sample parts");
     }
 
     #[test]

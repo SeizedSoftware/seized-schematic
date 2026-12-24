@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copies what every package holds into one folder: the three programs, the sample startup file,
-# the compatibility table and the licences (ADR-0226).
+# the compatibility table, the schema of the configurator's forms and the licences (ADR-0226).
 #
 #   packaging/stage.sh <folder with the built programs> <target folder> [.exe]
 set -eu
@@ -18,6 +18,8 @@ if [ -n "$exe" ]; then
 fi
 cp crates/seized-schematic/seized-schematic.ini.sample "$to/"
 cp crates/seized-core/defs/compatibility.toml CHANGELOG.md "$to/"
+# For other XML editors (ECU-001).
+cp crates/seized-io/schemas/formui.xsd "$to/"
 # Written by `cargo about` (docs/release.md); a package without the notices is not made.
 cp target/packaging/THIRD-PARTY-LICENSES.html "$to/"
 cp crates/seized-schematic/icons/LICENSE-tabler.txt "$to/LICENSE-icons-tabler.txt"
