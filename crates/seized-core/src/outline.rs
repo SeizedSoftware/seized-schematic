@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::machining::Vertex;
+use crate::milling::{self, Step};
 use seized_geom::{ArcSpan, Point, Shape, Transform, bulge_arc, bulge_of, pt};
 
 /// How close two element ends must be to chain, mm.
@@ -441,6 +443,18 @@ impl Outline {
     pub fn contours(&self) -> Vec<Contour> {
         contours(&self.elements)
     }
+
+    /// The vertices of its first contour as a cut-out has them: from its origin (MD-055).
+    pub fn vertices(&self) -> Option<Vec<Vertex>> {
+        let c = self.contours().into_iter().next()?;
+        let from = |(x, y, b): Vertex| (x - self.origin.x, y - self.origin.y, b);
+        Some(c.vertices().into_iter().map(from).collect())
+    }
+
+    /// The contour that is milled: its first closed one.
+    pub fn closed(&self) -> Option<Contour> {
+        self.contours().into_iter().find(|c| c.closed)
+    }
 }
 
 // --- Contours ---------------------------------------------------------------------------------
@@ -504,6 +518,51 @@ pub struct Contour {
 }
 
 impl Contour {
+    /// The closed contour through `vertices`, each with the bulge of the segment after it.
+    pub fn of_vertices(vertices: &[Vertex]) -> Contour {
+        let n = vertices.len();
+        let pieces = (0..n).filter_map(|k| {
+            let (x, y, bulge) = vertices[k];
+            let (x2, y2, _) = vertices[(k + 1) % n];
+            let (a, b) = (pt(x, y), pt(x2, y2));
+            if a.distance(b) < 1e-9 {
+                return None;
+            }
+            let Some(arc) = bulge_arc(a, b, bulge) else {
+                return Some(Piece::Straight(a, b));
+            };
+            let sweep = arc.sweep.copysign(bulge);
+            let from = (a - arc.center).angle();
+            Some(Piece::Arc(arc.center, arc.radius, from, sweep))
+        });
+        Contour {
+            pieces: pieces.collect(),
+            closed: true,
+        }
+    }
+
+    /// Its vertices, each with the bulge of the segment after it: exact for arcs.
+    pub fn vertices(&self) -> Vec<Vertex> {
+        let mut out = Vec::new();
+        for p in &self.pieces {
+            let a = p.start();
+            match *p {
+                Piece::Straight(..) => out.push((a.x, a.y, 0.0)),
+                Piece::Arc(c, r, from, sweep) => {
+                    // A segment of a full turn would begin where it ends.
+                    let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+                    let part = sweep / f64::from(parts);
+                    let bulge = bulge_of(part);
+                    for k in 0..parts {
+                        let at = c.polar(r, from + part * f64::from(k));
+                        out.push((at.x, at.y, bulge));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Its polyline.
     pub fn polyline(&self) -> Vec<Point> {
         let mut out: Vec<Point> = Vec::new();
@@ -555,7 +614,7 @@ impl Contour {
     }
 }
 
-fn on_segment(q: Point, a: Point, b: Point) -> bool {
+pub(crate) fn on_segment(q: Point, a: Point, b: Point) -> bool {
     let d = b - a;
     let len = d.length();
     if len < 1e-12 {
@@ -770,7 +829,7 @@ fn record_issues(o: &Outline) -> Vec<String> {
             ));
         }
         let Some(c) = &closed else { continue };
-        if let Err(e) = check_start(o, r.start, r.cutter) {
+        if let Err(e) = check_start(o, r.start, start_distance(r.cutter)) {
             out.push(format!("NC record {}: {e}", r.machine));
         }
         let off = r.fins.iter().filter(|f| c.straight_at(f.at).is_none());
@@ -1017,21 +1076,16 @@ pub fn start_distance(cutter: f64) -> f64 {
     START_DISTANCE.max(cutter / 2.0)
 }
 
-/// Whether `start` may begin `o`'s milling (MFG-006): on a straight segment, far enough
+/// Whether `start` may begin `o`'s milling (MFG-006): on a straight segment, at least `min`
 /// from its ends (corners, arcs, roundings). The status bar's message when not.
-pub fn check_start(o: &Outline, start: Point, cutter: f64) -> Result<(), String> {
-    let contour = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
+pub fn check_start(o: &Outline, start: Point, min: f64) -> Result<(), String> {
+    let contour = o.closed().ok_or("The NC outline has no closed outline")?;
     let k = contour.straight_at(start).ok_or(
         "The start point must lie on a straight segment of the outline; pick another point",
     )?;
     let Piece::Straight(a, b) = contour.pieces[k] else {
         unreachable!("straight_at finds straight pieces");
     };
-    let min = start_distance(cutter);
     if start.distance(a) < min || start.distance(b) < min {
         return Err(format!(
             "The start point lies within {min} mm of a corner or rounding; pick another point"
@@ -1060,7 +1114,7 @@ pub fn add_record(o: &mut Outline, r: NcRecord) -> Result<(), String> {
             "Generate NC records only for one closed outline without illegal elements".into(),
         );
     }
-    check_start(o, r.start, r.cutter)?;
+    check_start(o, r.start, start_distance(r.cutter))?;
     o.records.push(r);
     Ok(())
 }
@@ -1087,11 +1141,7 @@ pub fn add_drill(
 
 /// Generate fin (MFG-006): a fin of `width` on a straight segment of record `machine`.
 pub fn add_fin(o: &mut Outline, machine: &str, at: Point, width: f64) -> Result<(), String> {
-    let contour = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
+    let contour = o.closed().ok_or("The NC outline has no closed outline")?;
     if width <= 0.0 {
         return Err("A fin needs a width".into());
     }
@@ -1107,109 +1157,14 @@ pub fn add_fin(o: &mut Outline, machine: &str, at: Point, width: f64) -> Result<
     Ok(())
 }
 
-/// A step of a milling path: where the cutter goes, along a line or an arc about `center`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Step {
-    /// Plunge at the start.
-    Plunge(Point),
-    Line(Point),
-    /// To the point, counter-clockwise when `ccw`.
-    Arc {
-        to: Point,
-        center: Point,
-        ccw: bool,
-    },
-    /// Lift over a fin to the point.
-    Lift(Point),
-    Retract(Point),
-}
-
-/// The tool path of record `r` (ADR-0125): the contour from the start point round to it,
-/// offset outwards by the cutter radius, corners rounded about their vertex, the fins
-/// lifted over.
+/// The tool path of record `r` (ADR-0251): along the contour from the start point round to
+/// it, inside by the cutter radius, the fins lifted over.
 pub fn tool_path(o: &Outline, r: &NcRecord) -> Result<Vec<Step>, String> {
-    let c = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
-    let k = c
-        .straight_at(r.start)
-        .ok_or("The start point is not on the outline")?;
-    // The pieces from the start point round to it.
-    let Piece::Straight(a, b) = c.pieces[k] else {
-        unreachable!("straight_at finds straight pieces");
-    };
-    let mut pieces = vec![Piece::Straight(r.start, b)];
-    pieces.extend(c.pieces[k + 1..].iter().copied());
-    pieces.extend(c.pieces[..k].iter().copied());
-    pieces.push(Piece::Straight(a, r.start));
-    let ccw = !c.clockwise();
-    let off = r.cutter / 2.0;
-    // Outward normal of a straight piece: right of the direction on a ccw contour.
-    let normal = |p: Point, q: Point| {
-        let d = q - p;
-        let l = d.length().max(1e-12);
-        if ccw {
-            pt(d.y / l, -d.x / l)
-        } else {
-            pt(-d.y / l, d.x / l)
-        }
-    };
-    let offset = |p: &Piece| -> Piece {
-        match *p {
-            Piece::Straight(s, e) => {
-                let n = normal(s, e) * off;
-                Piece::Straight(s + n, e + n)
-            }
-            Piece::Arc(center, radius, start, sweep) => {
-                let convex = (sweep > 0.0) == ccw;
-                let rr = if convex {
-                    radius + off
-                } else {
-                    (radius - off).max(0.0)
-                };
-                Piece::Arc(center, rr, start, sweep)
-            }
-        }
-    };
-    let mut steps = Vec::new();
-    let first = offset(&pieces[0]);
-    steps.push(Step::Plunge(first.start()));
-    let mut at = first.start();
-    for p in &pieces {
-        let q = offset(p);
-        // Round the corner about the original vertex.
-        if q.start().distance(at) > 1e-6 {
-            steps.push(Step::Arc {
-                to: q.start(),
-                center: p.start(),
-                ccw,
-            });
-        }
-        // Fins on this straight piece: lift over them.
-        if let Piece::Straight(s, e) = *p {
-            let mut fins: Vec<&Fin> = r.fins.iter().filter(|f| on_segment(f.at, s, e)).collect();
-            fins.sort_by(|x, y| s.distance(x.at).total_cmp(&s.distance(y.at)));
-            let n = normal(s, e) * off;
-            let d = (e - s) * (1.0 / (e - s).length().max(1e-12));
-            for f in fins {
-                steps.push(Step::Line(f.at - d * (f.width / 2.0) + n));
-                steps.push(Step::Lift(f.at + d * (f.width / 2.0) + n));
-            }
-        }
-        match q {
-            Piece::Straight(_, e) => steps.push(Step::Line(e)),
-            Piece::Arc(center, _, _, sweep) => steps.push(Step::Arc {
-                to: q.end(),
-                center,
-                ccw: sweep > 0.0,
-            }),
-        }
-        at = q.end();
+    let c = o.closed().ok_or("The NC outline has no closed outline")?;
+    if c.straight_at(r.start).is_none() {
+        return Err("The start point is not on the outline".into());
     }
-    steps.push(Step::Retract(at));
-    Ok(steps)
+    milling::path(&c, r.start, r.cutter / 2.0, &r.fins)
 }
 
 /// What a mark of a record's drawing says about the cutter (MFG-006), which gives its
@@ -1506,8 +1461,8 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_path_runs_outside_the_contour_from_the_start_point() {
-        // ADR-0125: offset by the cutter radius, corners rounded, fins lifted over.
+    fn the_tool_path_runs_inside_the_contour_from_the_start_point() {
+        // ADR-0251: inside by the cutter radius, corner to corner, fins lifted over.
         let mut o = Outline::new(Kind::Nc);
         o.elements = rect_lines(false);
         add_record(
@@ -1527,16 +1482,26 @@ mod tests {
         )
         .unwrap();
         let steps = tool_path(&o, &o.records[0]).unwrap();
-        assert_eq!(steps[0], Step::Plunge(pt(50.0, -2.0)));
-        assert!(
-            matches!(steps.last(), Some(Step::Retract(p)) if p.distance(pt(50.0, -2.0)) < 1e-9)
-        );
-        let corners = steps
-            .iter()
-            .filter(|s| matches!(s, Step::Arc { .. }))
-            .count();
-        assert_eq!(corners, 4, "{steps:?}");
-        assert!(steps.contains(&Step::Lift(pt(102.0, 27.0))), "{steps:?}");
+        assert_eq!(steps[0], Step::Plunge(pt(50.0, 2.0)));
+        assert!(matches!(steps.last(), Some(Step::Retract(p)) if p.distance(pt(50.0, 2.0)) < 1e-9));
+        assert!(!steps.iter().any(|s| matches!(s, Step::Arc { .. })));
+        assert!(steps.contains(&Step::Lift(pt(98.0, 29.0))), "{steps:?}");
+    }
+
+    #[test]
+    fn a_contour_keeps_its_arcs_as_bulges() {
+        let mut o = Outline::new(Kind::Nc);
+        o.elements.push(Element::Circle {
+            center: pt(5.0, 5.0),
+            radius: 10.0,
+        });
+        let c = o.closed().unwrap();
+        let v = c.vertices();
+        assert_eq!(v.len(), 2);
+        assert!((v[0].2 - 1.0).abs() < 1e-9);
+        let back = Contour::of_vertices(&v);
+        assert!((back.area() - c.area()).abs() < 1.0);
+        assert!((back.length() - c.length()).abs() < 1e-6);
     }
 
     #[test]

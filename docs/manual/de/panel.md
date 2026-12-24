@@ -71,7 +71,7 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen
 
-Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
+Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:insert.cut_out_legends} macht dasselbe für die Bohransichten der Seite: Deren Legende listet jeden Ausschnitt mit Lage und Größe auf. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
@@ -269,7 +269,8 @@ Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
 <a id="machining"></a>
 ### Daten an die Fertigung geben
 
-* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu.
+* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu. Der Export rechnet mit den Werten im Fenster; ein gespeichertes Schema behält sie für das nächste Mal.
+* Der Fräser läuft innerhalb der Kante eines Ausschnitts. Eine NC-Kontur wird nach ihrem NC-Satz für die Maschine gefräst; fehlt er, sagt die Meldung nach dem Export, dass sie wie ein normaler Ausschnitt gefräst wurde. Mit **Stege nachbearbeiten** nimmt ein zweites Programm weg, was das Blech hält.
 * {cmd:file.export_3d} schreibt Bauräume als STEP, VRML, IFC oder glTF. Die Einstellungen eines Formats lassen sich als **Schema** aufheben. **Auf gesamtes Projekt anwenden** nimmt alle Bauräume.
 * {cmd:file.export_design_space} schreibt eine STEP-Datei je Artikel und eine XML-Liste, wo die Artikel stehen, für ein mechanisches CAD-System.
 * {cmd:file.export_production_planning} schreibt die Bearbeitung von Gehäusen als AutomationML.

@@ -297,7 +297,10 @@ mod tests {
         let ch = mv::update(
             &s.doc,
             view,
-            &|_: &Object| None,
+            mv::Sources {
+                models: &|_: &Object| None,
+                outline: &|_| None,
+            },
             &fmt,
             &Lang::new("en"),
             &Look::default(),

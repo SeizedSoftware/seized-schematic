@@ -345,7 +345,7 @@ pub fn production_window(state: &mut AppState, ctx: &egui::Context) {
                 let by = &[seized_core::props::class::PROJECT];
                 let output = &mut d.scheme.values;
                 su::naming_ui(ui, &i, "File names", "Project name", &mut output.naming, by);
-                su::subdirectories_ui(ui, &i, output, by);
+                su::subdirectories_ui(ui, &i, output, by, false);
             });
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Target file"));

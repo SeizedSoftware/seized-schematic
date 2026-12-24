@@ -15,6 +15,7 @@ use seized_core::drilling::{self as dr, Cutout, DrillType, Group, Subtype};
 use seized_core::format::Choice;
 use seized_core::logic3d::{self as lg, Kind, Limits};
 use seized_core::object::{Document, Object, ObjectId};
+use seized_core::outline::Outline;
 use seized_core::units::{Quantity, Unit, UnitGroup};
 use seized_geom::model3d::Model;
 use seized_geom::view3d::{Mesh, v3};
@@ -23,7 +24,7 @@ use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
 
 /// A user outline's points, as read from its file at that time.
-type Shapes = HashMap<String, (Instant, Option<Vec<(f64, f64)>>)>;
+type Shapes = HashMap<String, (Instant, Option<Outline>)>;
 
 /// The options of placing cut-outs (P3D-019).
 #[derive(Debug)]
@@ -129,9 +130,9 @@ fn surface_of(doc: &Document, id: ObjectId) -> Result<&Object, String> {
 }
 
 impl AppState {
-    /// The points of the user outline `name`, from the macros folder. The file is read again
+    /// The user outline `name`, from the macros folder. The file is read again
     /// after a moment, so one edited meanwhile shows.
-    pub(crate) fn outline_shape(&self, name: &str) -> Option<Vec<(f64, f64)>> {
+    pub(crate) fn outline_shape(&self, name: &str) -> Option<Outline> {
         const KEPT: Duration = Duration::from_secs(2);
         let mut shapes = self.cutout_ui.shapes.borrow_mut();
         let entry = shapes
@@ -140,14 +141,14 @@ impl AppState {
                 if e.0.elapsed() > KEPT {
                     *e = (
                         Instant::now(),
-                        crate::machining_ui::outline_polyline(&self.macros_dir, name),
+                        crate::machining_ui::user_outline(&self.macros_dir, name),
                     );
                 }
             })
             .or_insert_with(|| {
                 (
                     Instant::now(),
-                    crate::machining_ui::outline_polyline(&self.macros_dir, name),
+                    crate::machining_ui::user_outline(&self.macros_dir, name),
                 )
             });
         entry.1.clone()
@@ -340,7 +341,7 @@ impl AppState {
     /// The lines of cut-out `c` on its surface.
     pub(crate) fn cutout_symbol(&self, c: &Cutout) -> Vec<Vec<seized_geom::Point>> {
         let outline = (c.kind == DrillType::Outline).then(|| self.outline_shape(&c.outline));
-        dr::symbol(c, outline.flatten().as_deref())
+        dr::symbol(c, outline.flatten().as_ref())
     }
 
     /// Cut-out `c` of `surface` as a prism; an outline without its file as a cross.

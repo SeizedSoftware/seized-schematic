@@ -103,9 +103,12 @@ impl AppState {
     pub fn update_model_view(&mut self, id: ObjectId) -> Result<(), String> {
         let changes = {
             let doc = &self.session().ok_or("no project is open")?.doc;
-            let models = |o: &Object| self.view_model(o);
             let look = mv::Look::of(&self.settings);
-            mv::update(doc, id, &models, &self.display_format(), &self.lang, &look)?
+            let from = mv::Sources {
+                models: &|o| self.view_model(o),
+                outline: &|name| self.outline_shape(name),
+            };
+            mv::update(doc, id, from, &self.display_format(), &self.lang, &look)?
         };
         self.commit_views("Update model view", changes)
     }
@@ -115,12 +118,15 @@ impl AppState {
         let Some(s) = self.session() else {
             return Vec::new();
         };
-        let models = |o: &Object| self.view_model(o);
+        let from = mv::Sources {
+            models: &|o| self.view_model(o),
+            outline: &|name| self.outline_shape(name),
+        };
         let fmt = self.display_format();
         s.doc
             .children(page)
             .filter(|o| o.class == mv::CLASS && !mv::frozen(o))
-            .filter(|o| mv::outdated(&s.doc, o, &models, &fmt))
+            .filter(|o| mv::outdated(&s.doc, o, from, &fmt))
             .map(|o| o.text(mv::NAME_KEY).to_string())
             .collect()
     }
@@ -512,7 +518,10 @@ pub fn window(state: &mut AppState, ctx: &eframe::egui::Context) {
         let Some(s) = state.session() else {
             return;
         };
-        let models = |o: &Object| state.view_model(o);
+        let from = mv::Sources {
+            models: &|o| state.view_model(o),
+            outline: &|name| state.outline_shape(name),
+        };
         let fmt = state.display_format();
         mv::views(&s.doc)
             .into_iter()
@@ -532,7 +541,7 @@ pub fn window(state: &mut AppState, ctx: &eframe::egui::Context) {
                     space,
                     page,
                     mv::frozen(o),
-                    mv::outdated(&s.doc, o, &models, &fmt),
+                    mv::outdated(&s.doc, o, from, &fmt),
                 )
             })
             .collect()
@@ -1307,6 +1316,20 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         assert_eq!(seized_core::drilling_view::cut_outs(doc, view).len(), 1);
         assert_eq!(seized_core::drilling_view::records(doc).len(), 1);
+        // MFG-018: its legend hangs on the cursor, once.
+        s.selected_page = Some(page);
+        s.start_cut_out_legends().unwrap();
+        s.pick_with(page, pt(210.0, 200.0), 1.0, false).unwrap();
+        assert_eq!(s.tools.active, crate::tools::Tool::Idle);
+        let doc = &s.session().unwrap().doc;
+        let legend = seized_core::report::report_blocks(doc)
+            .into_iter()
+            .find(|b| {
+                b.text(seized_core::report::TYPE_KEY) == seized_core::drilling_view::CUT_OUT_LEGEND
+            })
+            .unwrap();
+        assert_eq!(seized_core::report::embedded_page(legend), Some(page));
+        assert!(s.start_cut_out_legends().is_err(), "the view has one");
     }
 
     #[test]

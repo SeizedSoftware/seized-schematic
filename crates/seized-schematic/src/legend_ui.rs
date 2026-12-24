@@ -59,14 +59,6 @@ impl AppState {
             .ok_or("Open a panel layout page first")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let syntax = self.completion().syntax;
-        let existing: Vec<Vec<String>> = report::report_blocks(doc)
-            .into_iter()
-            .filter(|b| {
-                b.text(report::TYPE_KEY) == rp::ENCLOSURE_LEGEND
-                    && report::embedded_page(b) == Some(page)
-            })
-            .map(|b| report::ReportSettings::of_block(b).selection)
-            .collect();
         let mut panels: Vec<&seized_core::object::Object> = doc
             .children(page)
             .filter(|o| pl::is_panel(o) && !rp::suppressed(o))
@@ -84,16 +76,54 @@ impl AppState {
         if tags.iter().any(String::is_empty) {
             return Err("Give each mounting panel of the page a device tag first".into());
         }
-        let legends: Vec<NewReport> = tags
+        let legends = tags.into_iter().map(|dt| (dt, None)).collect();
+        self.start_legends(page, rp::ENCLOSURE_LEGEND, legends)?
+            .ok_or("No mounting panel of this page needs a window legend".into())
+    }
+
+    /// MFG-018: hangs the cut-out legends of the drilling views of the page being edited on
+    /// the cursor, one after the other, each in its view's form. Views that suppress theirs,
+    /// show no cut-out or have one on the page get none.
+    pub fn start_cut_out_legends(&mut self) -> Result<(), String> {
+        let page = self.selected_page.ok_or("Open a page first")?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut legends: Vec<(String, Option<String>)> = Vec::new();
+        for r in seized_core::drilling_view::records(doc) {
+            let here = r.record.header.is_some_and(|v| v.parent == Some(page));
+            if here && !legends.iter().any(|(name, _)| *name == r.record.device) {
+                legends.push((r.record.device, r.record.form));
+            }
+        }
+        self.start_legends(page, seized_core::drilling_view::CUT_OUT_LEGEND, legends)?
+            .ok_or("No drilling view of this page needs a cut-out legend".into())
+    }
+
+    /// Hangs legends of type `report_type` on the cursor, one per name in `of` that has none
+    /// on `page`, each about that one alone and in its form; none if all have theirs.
+    fn start_legends(
+        &mut self,
+        page: ObjectId,
+        report_type: &str,
+        of: Vec<(String, Option<String>)>,
+    ) -> Result<Option<()>, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let existing: Vec<Vec<String>> = report::report_blocks(doc)
             .into_iter()
-            .filter(|dt| !existing.iter().any(|s| *s == [dt.clone()]))
-            .map(|dt| NewReport {
-                report_type: rp::ENCLOSURE_LEGEND.into(),
+            .filter(|b| {
+                b.text(report::TYPE_KEY) == report_type && report::embedded_page(b) == Some(page)
+            })
+            .map(|b| report::ReportSettings::of_block(b).selection)
+            .collect();
+        let legends: Vec<NewReport> = of
+            .into_iter()
+            .filter(|(name, _)| !existing.iter().any(|s| *s == [name.clone()]))
+            .map(|(name, form)| NewReport {
+                report_type: report_type.into(),
                 start: String::new(),
                 structure: Vec::new(),
-                form: None,
+                form,
                 settings: report::ReportSettings {
-                    selection: vec![dt],
+                    selection: vec![name],
                     ..Default::default()
                 },
                 template: None,
@@ -102,9 +132,9 @@ impl AppState {
             })
             .collect();
         if legends.is_empty() {
-            return Err("No mounting panel of this page needs a window legend".into());
+            return Ok(None);
         }
-        self.start_placing_reports(legends)
+        self.start_placing_reports(legends).map(Some)
     }
 
     /// Opens the Edit legend item dialog (GED-083, P3D-043) of `id`: a mounting panel, a
@@ -429,6 +459,21 @@ fn rows_ui(
             }
         });
     })
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    r.register(
+        seized_core::action::ActionDef::new(
+            "insert.cut_out_legends",
+            "Place cut-out legends",
+            "Place the cut-out legend of each drilling view of the page, one after the other",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| s.start_cut_out_legends().map_err(crate::actions::fail),
+    );
+    r.enabled_when("insert.cut_out_legends", |s| {
+        s.can_edit() && s.selected_page.is_some()
+    });
 }
 
 #[cfg(test)]

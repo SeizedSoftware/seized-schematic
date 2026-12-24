@@ -1,6 +1,6 @@
 # ADR-0125: Outlines
 
-**Status:** accepted (2026-11-20) · **Spec:** MD-054…059, MFG-006, MFG-036 (T8.22) · **Builds on:** ADR-0085 (master
+**Status:** accepted (2026-11-20), the tool path changed by ADR-0251 · **Spec:** MD-054…059, MFG-006, MFG-036 (T8.22) · **Builds on:** ADR-0085 (master
 data), ADR-0133 (wiring combs and cut-outs)
 
 ## Context
@@ -95,8 +95,8 @@ are master data: files in the macros folder, edited in an editor of their own. T
   * It must lie on a straight segment of the contour.
   * It must be at least the minimum distance (2 mm, or the cutter radius if larger) away from every corner and every
     arc or rounding. Otherwise it is refused with the message the status bar shows.
-* **The tool path** is the contour from the start point round to it again, offset outwards by the cutter radius for
-  the outer contour. Its program steps are the segment end points.
+* **The tool path** is the contour from the start point round to it again. Which side of it
+  the cutter runs on is ADR-0251's: inside, by its radius. Its program steps are the segment end points.
   * Plunge and retract are at the start point.
   * A fin is the gap where the path lifts over the fin's width on a straight segment, with an automatic pilot hole.
 * **Output:** the record is stored in the outline file. Converting it to a machine's program is the NC export's job

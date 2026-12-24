@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::drilling::{Cutout, DrillType, Subtype};
 use crate::format::Choice;
 use crate::machining::{self as mc, Feature, Vertex};
+use crate::milling::{self, Step};
+use crate::outline::{Contour, Fin, Outline, Piece};
+use seized_geom::pt;
 
 // --- Drill exceptions (MFG-004) -----------------------------------------------------------
 
@@ -177,6 +180,16 @@ impl Tool {
         ToolKind::from_code(self.kind)
     }
 
+    /// Whether it is for material number `material`: one it has a designation for, or any
+    /// when it has none at all.
+    pub fn takes(&self, material: Option<usize>) -> bool {
+        let Some(material) = material else {
+            return true;
+        };
+        let named = |m: &String| !m.trim().is_empty();
+        self.materials.get(material).is_some_and(named) || !self.materials.iter().any(named)
+    }
+
     /// The checks of the tool table (MFG-008 AC: "3.5" or a positive Z low is refused).
     pub fn check(&self) -> Result<(), String> {
         if self.number == 0 {
@@ -257,11 +270,12 @@ fn exact(tools: &[Tool], kind: ToolKind, d: f64) -> Option<&Tool> {
         .find(|t| t.kind() == kind && (t.diameter - d).abs() < 1e-6)
 }
 
-/// The cutter milled cut-outs use: the active milling cutter of the smallest diameter.
-pub fn cutter(tools: &[Tool]) -> Option<&Tool> {
+/// The cutter milled cut-outs use: the active milling cutter of the smallest diameter that
+/// is for material number `material`, counted from 0 (MFG-007).
+pub fn cutter(tools: &[Tool], material: Option<usize>) -> Option<&Tool> {
     tools
         .iter()
-        .filter(|t| t.kind() == ToolKind::MillingCutter && t.active)
+        .filter(|t| t.kind() == ToolKind::MillingCutter && t.active && t.takes(material))
         .min_by(|a, b| a.diameter.total_cmp(&b.diameter))
 }
 
@@ -285,6 +299,33 @@ pub struct Fins {
     pub height: f64,
     /// One, two and three fins above these side lengths.
     pub thresholds: [f64; 3],
+    /// Mill the fins off afterwards (Perforex BC).
+    #[serde(default)]
+    pub rework: Option<Rework>,
+}
+
+/// Rework fins (MFG-010): a second program mills the fins of rectangles off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rework {
+    /// How much smaller than the cut-out the first program mills all round.
+    pub thickness: f64,
+    /// Appended to the names of the second program and its outlines.
+    pub suffix: String,
+    /// The machine finishes the fins itself, coming in at the middle of each edge.
+    pub m50: bool,
+    /// The machine reworks within the milling program: no second one.
+    pub integrated: bool,
+}
+
+impl Default for Rework {
+    fn default() -> Self {
+        Rework {
+            thickness: 0.0,
+            suffix: "_NA".into(),
+            m50: false,
+            integrated: false,
+        }
+    }
 }
 
 impl Default for Fins {
@@ -293,6 +334,7 @@ impl Default for Fins {
             width: 1.0,
             height: 0.0,
             thresholds: [100.0, 250.0, 500.0],
+            rework: None,
         }
     }
 }
@@ -314,8 +356,9 @@ impl Fins {
 
 /// The fins of a milled rectangle (MFG-010): their centres in field coordinates, evenly
 /// along each straight side; none when the shorter side is under 20 mm; one fewer on a side
-/// whose straight length is shorter than the fin width plus twice `width` (the cutter).
-pub fn rectangle_fins(c: &Cutout, fins: &Fins, width: f64) -> Vec<(f64, f64)> {
+/// whose straight length is shorter than the fin width plus twice `width` (the cutter). A
+/// piece that would hang on one fin at each of two parallel sides gets two there.
+pub fn rectangle_fins(c: &Cutout, fins: &Fins, width: f64) -> Vec<Fin> {
     if c.kind != DrillType::Rectangle || c.dimensions[0].min(c.dimensions[1]) < 20.0 {
         return Vec::new();
     }
@@ -329,20 +372,34 @@ pub fn rectangle_fins(c: &Cutout, fins: &Fins, width: f64) -> Vec<(f64, f64)> {
         .filter(|k| !corner || k % 2 == 0)
         .map(|k| (v[k], v[(k + 1) % v.len()]))
         .collect();
-    let mut out = Vec::new();
-    for (a, b) in sides {
-        let side = c.dimensions[0].max(c.dimensions[1]).min(
+    let mut counts: Vec<usize> = sides
+        .iter()
+        .map(|(a, b)| {
+            let straight = (b.0 - a.0).hypot(b.1 - a.1);
             // The side's full length: its straight part plus the corners.
-            ((b.0 - a.0).hypot(b.1 - a.1)) + if corner { 2.0 * c.dimensions[2] } else { 0.0 },
-        );
-        let straight = (b.0 - a.0).hypot(b.1 - a.1);
-        let mut n = fins.count(side);
-        if corner && n > 0 && straight < fins.width + 2.0 * width {
-            n -= 1;
-        }
+            let side = straight + if corner { 2.0 * c.dimensions[2] } else { 0.0 };
+            let n = fins.count(side);
+            if corner && straight < fins.width + 2.0 * width {
+                n.saturating_sub(1)
+            } else {
+                n
+            }
+        })
+        .collect();
+    if let [a, b, a2, b2] = counts[..]
+        && (a, a2).max((b, b2)) == (1, 1)
+        && (a, a2).min((b, b2)) == (0, 0)
+    {
+        counts.iter_mut().for_each(|n| *n *= 2);
+    }
+    let mut out = Vec::new();
+    for ((a, b), n) in sides.into_iter().zip(counts) {
         for i in 1..=n {
             let t = i as f64 / (n + 1) as f64;
-            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            out.push(Fin {
+                at: pt(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t),
+                width: fins.width,
+            });
         }
     }
     out
@@ -363,17 +420,40 @@ pub enum Work {
         diameter: f64,
         tool: u32,
     },
-    Mill {
-        contour: Vec<Vertex>,
-        tool: u32,
-        fins: Vec<(f64, f64)>,
-        /// A laser's pierce point (Perforex LC).
-        pierce: Option<(f64, f64)>,
-    },
+    Mill(Milled),
     Program {
         at: (f64, f64),
         name: String,
     },
+}
+
+/// A contour milled, or cut by a laser.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Milled {
+    /// The edge the cut-out gets.
+    pub contour: Vec<Vertex>,
+    /// 0 for a laser.
+    pub tool: u32,
+    pub fins: Vec<Fin>,
+    /// Where on the contour it begins.
+    pub start: (f64, f64),
+    /// The way of the tool's middle (ADR-0251).
+    pub path: Vec<Step>,
+    /// The pilot drill, and where it drills before the cutter goes down.
+    pub pilots: Option<(u32, Vec<(f64, f64)>)>,
+    /// A laser's pierce point (Perforex LC).
+    pub pierce: Option<(f64, f64)>,
+}
+
+/// The rework of a milled rectangle (MFG-010): its exact contour, traced only where fins
+/// stood, from the first point to the second of each place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reworked {
+    /// Which of the field's milled contours, counted from 0.
+    pub of: usize,
+    pub contour: Vec<Vertex>,
+    pub tool: u32,
+    pub places: Vec<((f64, f64), (f64, f64))>,
 }
 
 /// What the stages made of a field: the work, the alternative exports and what was not
@@ -381,6 +461,7 @@ pub enum Work {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
     pub work: Vec<Work>,
+    pub rework: Vec<Reworked>,
     pub alternatives: Vec<String>,
     pub not_exported: Vec<String>,
 }
@@ -388,6 +469,12 @@ pub struct Plan {
 /// The machine family's rules the plan follows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rules<'s> {
+    /// The machine whose records of user outlines are taken (MD-058).
+    pub machine: &'s str,
+    /// The material number milled, counted from 0; none when the tools are for any.
+    pub material: Option<usize>,
+    /// A record's start point lies at least this far from the next corner (MFG-005).
+    pub start_distance: f64,
     pub exceptions: &'s [Exception],
     pub tools: &'s [Tool],
     pub selection: &'s Selection,
@@ -438,7 +525,7 @@ pub fn plan(
         alternatives,
         ..Plan::default()
     };
-    let mill = cutter(rules.tools);
+    let mill = cutter(rules.tools, rules.material);
     for e in excepted {
         let f = match e {
             Excepted::Program { at, name } => {
@@ -571,7 +658,7 @@ pub fn plan(
             (None, Some(m)) => (m.number, milling_width(rules.tools, m)),
             (None, None) => {
                 p.not_exported.push(format!(
-                    "{}: the machine has no active milling cutter",
+                    "{}: the machine has no active milling cutter for the material",
                     at_text(&c)
                 ));
                 continue;
@@ -605,7 +692,7 @@ pub fn plan(
         } else {
             None
         };
-        let Some(contour) = mc::contour(&c, f.mirrored, resolved.as_deref()) else {
+        let Some(contour) = mc::contour(&c, f.mirrored, resolved.as_ref()) else {
             p.not_exported.push(format!(
                 "{}: the outline file {} was not found",
                 at_text(&c),
@@ -613,16 +700,200 @@ pub fn plan(
             ));
             continue;
         };
-        let fins = rectangle_fins(&c, rules.fins, width);
-        let pierce = rules.laser.and_then(|d| pierce_point(&contour, d));
-        p.work.push(Work::Mill {
-            contour,
-            tool,
-            fins,
-            pierce,
+        let record = resolved.as_ref().and_then(|o| {
+            let mut records = o.records.iter();
+            records.find(|r| r.machine == rules.machine)
         });
+        let milled = match (record, &resolved) {
+            (Some(r), Some(o)) => recorded(&f, o, r, rules, &mut p),
+            (None, Some(_)) => {
+                p.alternatives.push(format!(
+                    "{}: the outline {} has no record for this machine, milled like a standard \
+                     cut-out",
+                    at_text(&c),
+                    c.outline
+                ));
+                Ok(standard(&c, contour, tool, width, rules, &mut p))
+            }
+            _ => Ok(standard(&c, contour, tool, width, rules, &mut p)),
+        };
+        match milled.and_then(|m| m.with_path(rules)) {
+            Ok(m) => p.work.push(Work::Mill(m)),
+            Err(e) => {
+                let of = p.work.iter().filter(|w| matches!(w, Work::Mill(_))).count();
+                p.rework.retain(|r| r.of != of);
+                p.not_exported.push(format!("{}: {e}", at_text(&c)));
+            }
+        }
     }
     p
+}
+
+impl Milled {
+    /// With the tool's way and its pilot holes, once the rest is known.
+    fn with_path(mut self, rules: &Rules<'_>) -> Result<Milled, String> {
+        let number = |n: u32| rules.tools.iter().find(move |t| t.number == n);
+        let cutter = number(self.tool).filter(|_| rules.laser.is_none());
+        let diameter = cutter.map_or(0.0, |t| t.diameter);
+        let c = Contour::of_vertices(&self.contour);
+        let start = pt(self.start.0, self.start.1);
+        self.path = milling::path(&c, start, diameter / 2.0, &self.fins)?;
+        let pilot = cutter.and_then(|t| number(t.pilot));
+        if let Some(t) = pilot.filter(|t| t.kind() == ToolKind::Drill) {
+            // A pilot drill wider than the cutter keeps off the edge as well.
+            let wide = diameter.max(t.diameter) / 2.0;
+            let holes = milling::plunges(&milling::path(&c, start, wide, &self.fins)?);
+            self.pilots = Some((t.number, holes.iter().map(|p| (p.x, p.y)).collect()));
+        }
+        Ok(self)
+    }
+}
+
+/// Where milling round `contour` begins without a record: on its first straight edge, clear
+/// of `fins`, else in the middle of its first arc.
+fn start_on(contour: &[Vertex], fins: &[Fin]) -> (f64, f64) {
+    let c = Contour::of_vertices(contour);
+    let straight = c.pieces.iter().find_map(|p| match *p {
+        Piece::Straight(a, b) => Some((a, b)),
+        Piece::Arc(..) => None,
+    });
+    let at = match (straight, c.pieces.first()) {
+        (Some((a, b)), _) => {
+            // They stand evenly: half way to the first one.
+            let on = fins
+                .iter()
+                .filter(|f| crate::outline::on_segment(f.at, a, b));
+            a.lerp(b, 0.5 / (on.count() + 1) as f64)
+        }
+        (None, Some(Piece::Arc(k, r, from, sweep))) => k.polar(*r, from + sweep / 2.0),
+        _ => pt(0.0, 0.0),
+    };
+    (at.x, at.y)
+}
+
+/// A cut-out milled without a record: with fins if it is a rectangle, and their rework.
+fn standard(
+    c: &Cutout,
+    contour: Vec<Vertex>,
+    tool: u32,
+    width: f64,
+    rules: &Rules<'_>,
+    p: &mut Plan,
+) -> Milled {
+    let mut contour = contour;
+    let mut fins = rectangle_fins(c, rules.fins, width);
+    if let Some(rework) = rules.fins.rework.as_ref().filter(|_| !fins.is_empty()) {
+        let places = fins.iter().map(|f| {
+            let on = |piece: &Piece| match *piece {
+                Piece::Straight(a, b) if crate::outline::on_segment(f.at, a, b) => Some(b - a),
+                _ => None,
+            };
+            let along = Contour::of_vertices(&contour).pieces.iter().find_map(on);
+            let along = along.unwrap_or(pt(1.0, 0.0));
+            let half = along * ((f.width + width) / 2.0 / along.length());
+            let (a, b) = (f.at - half, f.at + half);
+            ((a.x, a.y), (b.x, b.y))
+        });
+        let places = places.collect();
+        let mills = p.work.iter().filter(|w| matches!(w, Work::Mill(_)));
+        let of = mills.count();
+        let mut smaller = c.clone();
+        let t = rework.thickness;
+        smaller.dimensions[0] -= 2.0 * t;
+        smaller.dimensions[1] -= 2.0 * t;
+        smaller.dimensions[2] = (smaller.dimensions[2] - t).max(0.0);
+        let exact = contour.clone();
+        if let Some(v) = mc::contour(&smaller, false, None) {
+            contour = v;
+            fins = rectangle_fins(&smaller, rules.fins, width);
+        }
+        p.rework.push(Reworked {
+            of,
+            contour: exact,
+            tool,
+            places,
+        });
+    }
+    let pierce = rules.laser.and_then(|d| pierce_point(&contour, d));
+    Milled {
+        start: start_on(&contour, &fins),
+        contour,
+        tool,
+        fins,
+        path: Vec::new(),
+        pilots: None,
+        pierce,
+    }
+}
+
+/// A user outline milled as record `r` of outline `o` says (MD-058, MFG-006): its cutter,
+/// start point, fins and drill holes, placed as cut-out `f`.
+fn recorded(
+    f: &Feature,
+    o: &Outline,
+    r: &crate::outline::NcRecord,
+    rules: &Rules<'_>,
+    p: &mut Plan,
+) -> Result<Milled, String> {
+    let place = |at: seized_geom::Point| {
+        let own = at - o.origin;
+        mc::in_field(&f.cutout, f.mirrored, (own.x, own.y))
+    };
+    let tool = if rules.laser.is_some() {
+        0
+    } else {
+        let mut cutters = rules
+            .tools
+            .iter()
+            .filter(|t| t.kind() == ToolKind::MillingCutter && t.active && t.takes(rules.material));
+        cutters
+            .find(|t| (t.diameter - r.cutter).abs() < 1e-6)
+            .ok_or_else(|| format!("the machine has no active {} mm milling cutter", r.cutter))?
+            .number
+    };
+    let corner = rules
+        .start_distance
+        .max(crate::outline::start_distance(r.cutter));
+    crate::outline::check_start(o, r.start, corner)?;
+    let mut drills = Vec::new();
+    for (at, d) in &r.drills {
+        let t = exact(rules.tools, ToolKind::Drill, *d)
+            .ok_or_else(|| format!("the machine has no {d} mm drill"))?;
+        drills.push(Work::Drill {
+            at: place(*at),
+            diameter: *d,
+            tool: t.number,
+        });
+    }
+    // Milled as drawn; the contour is that of the record, the outline's closed one.
+    let closed = o.closed().ok_or("the outline is not closed")?;
+    let flipped = f.mirrored;
+    let contour: Vec<Vertex> = closed
+        .vertices()
+        .into_iter()
+        .map(|(x, y, b)| {
+            let (x, y) = place(pt(x, y));
+            (x, y, if flipped { -b } else { b })
+        })
+        .collect();
+    let fins = r.fins.iter().map(|fin| {
+        let (x, y) = place(fin.at);
+        Fin {
+            at: pt(x, y),
+            width: fin.width,
+        }
+    });
+    let pierce = rules.laser.and_then(|d| pierce_point(&contour, d));
+    p.work.extend(drills);
+    Ok(Milled {
+        contour,
+        tool,
+        fins: fins.collect(),
+        start: place(r.start),
+        path: Vec::new(),
+        pilots: None,
+        pierce,
+    })
 }
 
 // --- Machine schemes (MFG-007, MFG-011, MFG-012, MFG-013) ---------------------------------
@@ -747,6 +1018,13 @@ pub struct PerforexScheme {
     pub fields: Vec<FieldRow>,
     /// The laser (Perforex LC): the start-hole distance (MFG-012); none for the BC.
     pub laser: Option<f64>,
+    /// A record's start point lies at least this far from the next corner (MFG-005).
+    #[serde(default = "start_distance")]
+    pub start_distance: f64,
+}
+
+fn start_distance() -> f64 {
+    crate::outline::START_DISTANCE
 }
 
 impl PerforexScheme {
@@ -784,6 +1062,7 @@ impl PerforexScheme {
             exceptions: Vec::new(),
             fields: Vec::new(),
             laser: None,
+            start_distance: start_distance(),
         }
     }
 
@@ -829,11 +1108,44 @@ impl PerforexScheme {
         if self.laser.is_some_and(|d| d <= 0.0) {
             return Err("Enter a start-hole distance".into());
         }
+        if let Some(r) = &self.fins.rework {
+            if r.thickness < 0.0 {
+                return Err("The reworking thickness is not negative".into());
+            }
+            let itself = r.m50 || r.integrated;
+            if itself && (self.format() != BcFormat::WindowsFrom19 || r.thickness > 0.0) {
+                return Err(format!(
+                    "The machine reworks fins itself only in the {} format and without a \
+                     reworking thickness",
+                    BcFormat::WindowsFrom19.name()
+                ));
+            }
+            let mut cutters = self
+                .tools
+                .iter()
+                .filter(|t| t.kind() == ToolKind::MillingCutter && t.active);
+            if r.m50
+                && let Some(t) = cutters.find(|t| t.z_high < 6.0)
+            {
+                return Err(format!(
+                    "Tool {}: the M50 function needs a Z high of at least 6 mm",
+                    t.number
+                ));
+            }
+        }
         Ok(())
     }
 
-    pub fn rules(&self) -> Rules<'_> {
+    /// The rules for material number `material`, counted from 0; formats before 1.9x know
+    /// no materials of single tools (MFG-007).
+    pub fn rules(&self, material: usize) -> Rules<'_> {
         Rules {
+            machine: match self.laser {
+                Some(_) => mc::ExportKind::PerforexLc.key(),
+                None => mc::ExportKind::PerforexBc.key(),
+            },
+            material: Some(material).filter(|_| self.format() == BcFormat::WindowsFrom19),
+            start_distance: self.start_distance,
             exceptions: &self.exceptions,
             tools: &self.tools,
             selection: &self.selection,
@@ -901,6 +1213,9 @@ impl SteinhauerScheme {
 
     pub fn rules(&self) -> Rules<'_> {
         Rules {
+            machine: mc::ExportKind::Steinhauer.key(),
+            material: None,
+            start_distance: start_distance(),
             exceptions: &self.exceptions,
             tools: &self.tools,
             selection: &self.selection,
@@ -944,8 +1259,30 @@ mod tests {
         }
     }
 
-    fn none(_: &str) -> Option<Vec<(f64, f64)>> {
+    fn none(_: &str) -> Option<Outline> {
         None
+    }
+
+    fn rules_of<'a>(tools: &'a [Tool], selection: &'a Selection, fins: &'a Fins) -> Rules<'a> {
+        Rules {
+            machine: "perforex_bc",
+            material: None,
+            start_distance: 2.0,
+            exceptions: &[],
+            tools,
+            selection,
+            fins,
+            protect: true,
+            laser: None,
+        }
+    }
+
+    fn milled(p: &Plan) -> &Milled {
+        let mut mills = p.work.iter().filter_map(|w| match w {
+            Work::Mill(m) => Some(m),
+            _ => None,
+        });
+        mills.next().unwrap()
     }
 
     #[test]
@@ -996,14 +1333,7 @@ mod tests {
         let tools = [tool(2, ToolKind::MillingCutter, 6.0)];
         let selection = Selection::default();
         let fins = Fins::default();
-        let rules = Rules {
-            exceptions: &[],
-            tools: &tools,
-            selection: &selection,
-            fins: &fins,
-            protect: true,
-            laser: None,
-        };
+        let rules = rules_of(&tools, &selection, &fins);
         let p = plan(
             &[feature(DrillType::Slot, [20.0, 6.1, 0.0])],
             &rules,
@@ -1031,14 +1361,7 @@ mod tests {
         let tools = [tool(1, ToolKind::Drill, 6.0), tool(2, ToolKind::Drill, 8.0)];
         let selection = Selection::default();
         let fins = Fins::default();
-        let rules = Rules {
-            exceptions: &[],
-            tools: &tools,
-            selection: &selection,
-            fins: &fins,
-            protect: true,
-            laser: None,
-        };
+        let rules = rules_of(&tools, &selection, &fins);
         let p = plan(
             &[feature(DrillType::Drill, [7.0, 0.0, 0.0])],
             &rules,
@@ -1091,6 +1414,139 @@ mod tests {
             rectangle_fins(&small, &f, 6.0).is_empty(),
             "shorter side under 20"
         );
+    }
+
+    #[test]
+    fn a_piece_on_two_fins_only_gets_four() {
+        // MFG-010: one fin on each of two parallel sides and none on the others would let
+        // the piece tip out.
+        let of = |w: f64, h: f64| {
+            let c = feature(DrillType::Rectangle, [w, h, 0.0]).cutout;
+            rectangle_fins(&c, &Fins::default(), 6.0).len()
+        };
+        assert_eq!((of(200.0, 50.0), of(50.0, 200.0)), (4, 4));
+        assert_eq!(
+            (of(200.0, 200.0), of(300.0, 50.0), of(90.0, 90.0)),
+            (4, 4, 0)
+        );
+    }
+
+    #[test]
+    fn fins_are_reworked_by_a_second_program() {
+        // MFG-010: first a smaller cut-out with fins, then the exact one where they stood.
+        let tools = [tool(1, ToolKind::Drill, 7.0), {
+            let mut t = tool(2, ToolKind::MillingCutter, 6.0);
+            t.pilot = 1;
+            t
+        }];
+        let fins = Fins {
+            rework: Some(Rework {
+                thickness: 0.5,
+                ..Rework::default()
+            }),
+            ..Fins::default()
+        };
+        let selection = Selection::default();
+        let rules = rules_of(&tools, &selection, &fins);
+        let small = feature(DrillType::Rectangle, [60.0, 60.0, 0.0]);
+        let large = feature(DrillType::Rectangle, [200.0, 200.0, 0.0]);
+        let p = plan(&[small, large], &rules, &mut none);
+        assert_eq!(p.rework.len(), 1);
+        let r = &p.rework[0];
+        assert_eq!((r.of, r.places.len()), (1, 4));
+        assert_eq!(r.contour[0], (0.0, 0.0, 0.0));
+        let Work::Mill(m) = &p.work[1] else {
+            panic!("{p:?}")
+        };
+        assert_eq!(m.contour[0], (0.5, 0.5, 0.0));
+        // The 7 mm drill keeps 3.5 mm off the edge: four fins and the start.
+        let (number, holes) = m.pilots.as_ref().unwrap();
+        assert_eq!((*number, holes.len()), (1, 5));
+        assert!((holes[0].1 - 4.0).abs() < 1e-9, "{holes:?}");
+        // The machine's own rework needs the newest format, no thickness and Z high 6 mm.
+        let mut s = PerforexScheme::bc();
+        let mut check = |thickness: f64, z_high: f64, format: BcFormat| {
+            s.tools[1].z_high = z_high;
+            s.format = format.code();
+            s.fins.rework = Some(Rework {
+                thickness,
+                m50: true,
+                ..Rework::default()
+            });
+            s.check().is_ok()
+        };
+        assert!(check(0.0, 6.0, BcFormat::WindowsFrom19));
+        assert!(!check(0.1, 6.0, BcFormat::WindowsFrom19));
+        assert!(!check(0.0, 5.0, BcFormat::WindowsFrom19));
+        assert!(!check(0.0, 6.0, BcFormat::Dos));
+    }
+
+    #[test]
+    fn a_cutter_is_for_its_materials() {
+        // MFG-007: from 1.9x each milling cutter names the materials it is for.
+        let mut s = PerforexScheme::bc();
+        s.format = BcFormat::WindowsFrom19.code();
+        s.tools[1].materials = vec!["Steel".into(), String::new()];
+        let hole = [feature(DrillType::Rectangle, [60.0, 60.0, 0.0])];
+        assert_eq!(plan(&hole, &s.rules(0), &mut none).work.len(), 1);
+        assert_eq!(plan(&hole, &s.rules(1), &mut none).not_exported.len(), 1);
+        s.format = BcFormat::Dos.code();
+        assert_eq!(plan(&hole, &s.rules(1), &mut none).work.len(), 1);
+    }
+
+    #[test]
+    fn a_user_outline_is_milled_as_its_record_says() {
+        // MD-058, MFG-006: the record's start point, cutter, fin and drill hole, turned and
+        // moved with the cut-out; without a record it is milled like a standard one.
+        use crate::outline::{Approach, Element, Kind, NcRecord};
+        let mut o = Outline::new(Kind::Nc);
+        o.elements.push(Element::Rectangle {
+            corner: pt(0.0, 0.0),
+            width: 100.0,
+            height: 50.0,
+        });
+        o.origin = pt(50.0, 0.0);
+        let record = NcRecord {
+            machine: "perforex_bc".into(),
+            description: String::new(),
+            cutter: 6.0,
+            approach: Approach::TangentialArc,
+            start: pt(20.0, 0.0),
+            drills: vec![(pt(50.0, 25.0), 5.0)],
+            fins: vec![Fin {
+                at: pt(60.0, 0.0),
+                width: 4.0,
+            }],
+        };
+        crate::outline::add_record(&mut o, record).unwrap();
+        let tools = [
+            tool(1, ToolKind::Drill, 5.0),
+            tool(2, ToolKind::MillingCutter, 4.0),
+            tool(3, ToolKind::MillingCutter, 6.0),
+        ];
+        let (selection, fins) = (Selection::default(), Fins::default());
+        let mut rules = rules_of(&tools, &selection, &fins);
+        let mut f = feature(DrillType::Outline, [0.0; 3]);
+        f.cutout.angle = 90.0;
+        f.cutout.outline = "Window".into();
+        let run = |rules: &Rules<'_>, o: &Outline| {
+            plan(std::slice::from_ref(&f), rules, &mut |_| Some(o.clone()))
+        };
+        let p = run(&rules, &o);
+        let m = milled(&p);
+        assert_eq!(m.tool, 3);
+        // 30 mm left of the origin, turned a quarter: 30 mm below.
+        assert!((m.start.0 - 100.0).abs() < 1e-9 && (m.start.1 - 70.0).abs() < 1e-9);
+        assert!((m.fins[0].at.y - 110.0).abs() < 1e-9, "{:?}", m.fins);
+        assert!(matches!(p.work[0], Work::Drill { at, .. } if (at.0 - 75.0).abs() < 1e-9));
+        // The scheme's own distance to the next corner, and a cutter the machine lacks.
+        rules.start_distance = 25.0;
+        assert_eq!(run(&rules, &o).not_exported.len(), 1);
+        rules.start_distance = 2.0;
+        rules.tools = &tools[..2];
+        assert!(run(&rules, &o).not_exported[0].contains("6 mm milling cutter"));
+        rules.machine = "steinhauer";
+        assert_eq!(milled(&run(&rules, &o)).tool, 2);
     }
 
     #[test]

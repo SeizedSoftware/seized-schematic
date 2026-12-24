@@ -704,6 +704,13 @@ impl PropertyRegistry {
                     ValueType::Bool,
                 ),
                 (mv::DRILLING_KEY, "Drilling view", ValueType::Bool),
+                (
+                    mv::SILHOUETTES_KEY,
+                    "Display item silhouettes",
+                    ValueType::Bool,
+                ),
+                (mv::EDGE_WIDTH_KEY, "Edge width", ValueType::Coord),
+                (mv::LEGEND_FORM_KEY, "Legend form", ValueType::Text),
                 (mv::UNFOLD_KEY, "Copper unfold", ValueType::Text),
             ] {
                 let d = PropertyDef::new(key, label, t).category("Model view");

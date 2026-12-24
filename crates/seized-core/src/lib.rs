@@ -270,6 +270,7 @@ pub mod mail;
 pub mod markup;
 pub mod master_data;
 pub mod mechanics3d;
+pub mod milling;
 pub mod model_view;
 pub mod mounting_list;
 pub mod multi_line;

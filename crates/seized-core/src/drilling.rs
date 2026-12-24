@@ -8,6 +8,7 @@ use crate::arrange3d as ar;
 use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::object::{Document, Object, ObjectId};
+use crate::outline::Outline;
 use crate::part_structure::Rows;
 use crate::placement3d as p3;
 use crate::value::Value;
@@ -172,7 +173,7 @@ fn upright(degrees: f64) -> f64 {
 /// The lines cut-out `c` is drawn with (P3D-019), in the coordinates it is given in: its
 /// contour, for a thread the core hole as well, for a user outline whose file is missing a
 /// cross at its origin.
-pub fn symbol(c: &Cutout, outline: Option<&[(f64, f64)]>) -> Vec<Vec<Point>> {
+pub fn symbol(c: &Cutout, outline: Option<&Outline>) -> Vec<Vec<Point>> {
     /// How far a drawn arc may be from the true one, mm.
     const FINE: f64 = 0.05;
     let of = |c: &Cutout| {
@@ -219,7 +220,7 @@ impl Group {
         let mut drawn = Vec::new();
         for c in &cutouts {
             let user = (c.kind == DrillType::Outline).then(|| outline(&c.outline));
-            drawn.extend(symbol(c, user.flatten().as_deref()).into_iter().flatten());
+            drawn.extend(symbol(c, user.flatten().as_ref()).into_iter().flatten());
         }
         let first = *drawn.first()?;
         let (lo, hi) = drawn.iter().fold((first, first), |(lo, hi), p| {
@@ -515,7 +516,7 @@ pub fn restricts_cutouts(o: &Object) -> bool {
 /// The restricted cut-out areas acting on `surface`, in its coordinates: its own and those
 /// of the other mounting surfaces of the same item, mirrored through it (P3D-021: they pass
 /// through the whole item).
-fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
+pub(crate) fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
     let Some(s) = doc.get(surface) else {
         return Vec::new();
     };

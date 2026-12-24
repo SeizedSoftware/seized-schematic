@@ -244,7 +244,7 @@ pub(crate) fn cutouts(
             .chain(placed)
         {
             let user = outline(&c.outline);
-            let Some(contour) = mc::contour(&c, false, user.as_deref()) else {
+            let Some(contour) = mc::contour(&c, false, user.as_ref()) else {
                 continue;
             };
             let points = flat(&contour)

@@ -75,7 +75,7 @@ Double-click a placed part or a mounting panel.
 <!-- help: Edit legend item -->
 ### Create an enclosure legend
 
-A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
+A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:insert.cut_out_legends} does the same for the drilling views of the page: their legend lists each cut-out with its position and size. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
 <a id="panel-3d"></a>
 <!-- help: panel:Layout spaces; panel:3D mounting layout -->
@@ -286,7 +286,8 @@ The values come from the parts. A part without a value counts as nothing.
 <!-- help: Machining export; #export3d; Production planning -->
 ### Give data to production
 
-* {cmd:tools.machining_export} writes holes and cut-outs of panels and doors as DXF or for a machine. A machine scheme assigns drills to diameters.
+* {cmd:tools.machining_export} writes holes and cut-outs of panels and doors as DXF or for a machine. A machine scheme assigns drills to diameters. The export uses the values in the window; saving the scheme keeps them for the next time.
+* The cutter runs inside the edge of a cut-out. An NC outline is milled by its record for the machine; without one the message after the export says that it was milled like a standard cut-out. With **Rework fins** a second program takes off what holds the sheet.
 * {cmd:file.export_3d} writes layout spaces as STEP, VRML, IFC or glTF. The settings of a format are kept as a **Scheme**. **Apply to entire project** takes all layout spaces.
 * {cmd:file.export_design_space} writes one STEP file per part and an XML list of where the parts stand, for a mechanical CAD system.
 * {cmd:file.export_production_planning} writes the machining of enclosures as AutomationML.

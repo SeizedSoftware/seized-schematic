@@ -5527,6 +5527,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::model_view_ui::register(&mut r);
     crate::outline_ui::register(&mut r);
     crate::drilling_frame_ui::register(&mut r);
+    crate::legend_ui::register(&mut r);
     crate::machining_ui::register(&mut r);
     crate::copper_ui::register(&mut r);
     crate::thermal_ui::register(&mut r);
@@ -5852,6 +5853,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
                             button("insert.window_legends"),
+                            button("insert.cut_out_legends"),
                             button("edit.legend_items"),
                             button("edit.update_main_elements"),
                             button("edit.swap_representation"),
