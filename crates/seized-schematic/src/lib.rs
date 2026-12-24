@@ -80,6 +80,7 @@ mod connection_symbols_ui;
 mod construct;
 mod content;
 mod coord_input;
+mod copper_commands3d_ui;
 mod copper_ui;
 mod crash;
 mod curves;

@@ -31,6 +31,44 @@ pub const LAYER_SETTINGS: [(&str, &str); 4] = [
     ("project.nc_dxf.layer_outlines", "NC_OUTLINE"),
 ];
 
+/// What the property arrangements of drilling pattern frames are bound to (MFG-037).
+pub fn arrangement_subject() -> crate::component::SymbolRef {
+    crate::component::SymbolRef {
+        library: "<drilling pattern frame>".into(),
+        number: 0,
+        variant: crate::symbol::VariantName::A,
+    }
+}
+
+/// What frame `o` shows of its properties, from its upper left corner on: its name; the
+/// predefined sets show its description too, or nothing.
+pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangements {
+    use crate::outline_page::arranged;
+    let predefined = vec![
+        (
+            "Name and description".to_string(),
+            arranged(&[NAME_KEY, DESCRIPTION_KEY]),
+        ),
+        ("Hidden".to_string(), arranged(&[])),
+    ];
+    crate::component::resolve(
+        doc,
+        o,
+        arrangement_subject(),
+        arranged(&[NAME_KEY]),
+        predefined,
+    )
+}
+
+/// The custom origin of frame `f`, if it is active (MFG-037).
+pub fn custom_origin(f: &Object) -> Option<Point> {
+    let (x, y) = f
+        .text(ORIGIN_KEY)
+        .split_once(',')
+        .filter(|_| flag(f, ORIGIN_ACTIVE_KEY))?;
+    Some(Point::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 /// Whether `o` is a drilling pattern frame.
 pub fn is(o: &Object) -> bool {
     o.class == CLASS
@@ -108,13 +146,9 @@ pub fn assign(f: ObjectId, ids: Option<&[ObjectId]>) -> Vec<Change> {
 
 /// The frame's origin (MFG-037): the custom one when active, else its bottom-left corner.
 pub fn origin(f: &Object) -> Point {
-    if flag(f, ORIGIN_ACTIVE_KEY)
-        && let Some((x, y)) = f.text(ORIGIN_KEY).split_once(',')
-        && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
-    {
-        return Point::new(x, y);
-    }
-    crate::boxes::area(f).map_or(Point::ORIGIN, |a| a.bounds().min)
+    custom_origin(f)
+        .or_else(|| Some(crate::boxes::area(f)?.bounds().min))
+        .unwrap_or(Point::ORIGIN)
 }
 
 /// Move origin (MFG-037): the custom origin at `at`, made active.
@@ -240,20 +274,14 @@ pub fn generate(doc: &Document, f: &Object, layers: [Option<i64>; 4]) -> Result<
                         center: Point::new(center.x - corner.x, center.y - corner.y),
                         radius: *radius,
                     },
-                    Shape::Polyline { points, bulges, .. } => {
-                        if bulges.iter().any(|b| *b != 0.0) {
-                            g.messages.push(
-                                "Arc segments of an outline polyline are taken as straight".into(),
-                            );
-                        }
-                        ol::Element::Polyline {
-                            points: points
-                                .iter()
-                                .map(|p| Point::new(p.x - corner.x, p.y - corner.y))
-                                .collect(),
-                            closed: true,
-                        }
-                    }
+                    Shape::Polyline { points, bulges, .. } => ol::Element::Polyline {
+                        points: points
+                            .iter()
+                            .map(|p| Point::new(p.x - corner.x, p.y - corner.y))
+                            .collect(),
+                        closed: true,
+                        bulges: bulges.clone(),
+                    },
                     _ => {
                         g.messages.push(
                             "An outline shape the outline editor cannot take was skipped".into(),
@@ -289,6 +317,32 @@ pub fn generate(doc: &Document, f: &Object, layers: [Option<i64>; 4]) -> Result<
         ));
     }
     Ok(g)
+}
+
+/// A pattern of drill holes read from a machine's item file (MFG-036): positions and
+/// diameters, a hole of one of the `threads` diameters as a threaded hole.
+pub fn of_holes(name: &str, holes: &[(Point, f64)], threads: &[f64]) -> Generated {
+    let cutout = |(at, d): &(Point, f64)| Cutout {
+        kind: if threads.iter().any(|t| (t - d).abs() < 1e-6) {
+            DrillType::Thread
+        } else {
+            DrillType::Drill
+        },
+        subtype: Subtype::Square,
+        at: (at.x, at.y),
+        angle: 0.0,
+        dimensions: [*d, 0.0, 0.0],
+        outline: String::new(),
+        always: false,
+    };
+    Generated {
+        name: name.to_string(),
+        description: String::new(),
+        cutouts: holes.iter().map(cutout).collect(),
+        outlines: Vec::new(),
+        ignored: 0,
+        messages: Vec::new(),
+    }
 }
 
 /// The changes writing `g` into parts database `doc` under `root` (MFG-038): a pattern of

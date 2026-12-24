@@ -3,6 +3,7 @@
 //! rows: New, Delete, Up, Down and Go to, the selected row's values edited in a property grid
 //! beside it.
 
+use seized_core::drilling as dr;
 use seized_core::object::{Document, ObjectId};
 use seized_core::part_structure::{self as ps, Rows};
 use seized_core::parts;
@@ -27,6 +28,7 @@ enum Go {
     /// A part by number and variant, or an accessory list by that name.
     PartOrList(&'static str, &'static str),
     Placement(&'static str),
+    Pattern(&'static str),
 }
 
 const ACCESSORIES: Table = Table {
@@ -154,30 +156,26 @@ const KEEP_OUT: Table = Table {
 
 /// PART-027: a variant's drilling patterns and a pattern's cut-outs.
 const MANUFACTURING: Table = Table {
-    rows: seized_core::drilling::REFS,
-    columns: &[
-        seized_core::drilling::REF_NAME_KEY,
-        seized_core::drilling::REF_X_KEY,
-        seized_core::drilling::REF_Y_KEY,
-    ],
-    go: &[],
+    rows: dr::REFS,
+    columns: &[dr::REF_NAME_KEY, dr::REF_X_KEY, dr::REF_Y_KEY],
+    go: &[Go::Pattern(dr::REF_NAME_KEY)],
 };
 const CUTOUTS: Table = Table {
-    rows: seized_core::drilling::ITEMS,
+    rows: dr::ITEMS,
     columns: &[
-        seized_core::drilling::DRILL_TYPE_KEY,
-        seized_core::drilling::SUBTYPE_KEY,
-        seized_core::drilling::OUTLINE_KEY,
-        seized_core::drilling::X_KEY,
-        seized_core::drilling::Y_KEY,
-        seized_core::drilling::ANGLE_KEY,
-        seized_core::drilling::DIMENSION_KEYS[0],
-        seized_core::drilling::DIMENSION_KEYS[1],
-        seized_core::drilling::DIMENSION_KEYS[2],
-        seized_core::drilling::SPACING_KEY,
-        seized_core::drilling::END_SPACING_KEY,
-        seized_core::drilling::EVERY_KEY,
-        seized_core::drilling::ALWAYS_KEY,
+        dr::DRILL_TYPE_KEY,
+        dr::SUBTYPE_KEY,
+        dr::OUTLINE_KEY,
+        dr::X_KEY,
+        dr::Y_KEY,
+        dr::ANGLE_KEY,
+        dr::DIMENSION_KEYS[0],
+        dr::DIMENSION_KEYS[1],
+        dr::DIMENSION_KEYS[2],
+        dr::SPACING_KEY,
+        dr::END_SPACING_KEY,
+        dr::EVERY_KEY,
+        dr::ALWAYS_KEY,
     ],
     go: &[],
 };
@@ -230,7 +228,7 @@ pub fn tabs(doc: &Document, o: ObjectId) -> Vec<(Tab, &'static str)> {
         }
         ps::LIST_CLASS => vec![(Tab::Entries, "Parts")],
         ps::PLACEMENT_CLASS => vec![(Tab::Placement, "Placement")],
-        seized_core::drilling::PATTERN_CLASS => vec![(Tab::Cutouts, "Cut-outs")],
+        dr::PATTERN_CLASS => vec![(Tab::Cutouts, "Cut-outs")],
         _ => Vec::new(),
     }
 }
@@ -590,6 +588,10 @@ pub fn tab(
                         row.text(k).to_string(),
                         ps::placement(doc, row.text(k)).map(|o| o.id),
                     ),
+                    Go::Pattern(k) => (
+                        row.text(k).to_string(),
+                        dr::pattern(doc, row.text(k)).map(|o| o.id),
+                    ),
                 };
                 if let Some(target) = target
                     && ui.button(format!("{} {label}", i.tr("Go to"))).clicked()
@@ -650,11 +652,22 @@ pub fn tab(
     if changed && t.rows == ps::POSITIONS {
         ed.message = state.summarize_automatically(record).err();
     }
+    if t.rows == dr::ITEMS
+        && let Some(db) = &state.parts
+        && let Some(o) = db.session.doc.get(record)
+    {
+        // MFG-038: the pattern as it looks from above.
+        let cutouts = dr::holes(&db.session.doc, o, (0.0, 0.0), None);
+        crate::drilling3d_ui::pattern_picture(state, ui, &cutouts, 140.0);
+    }
     // The selected row's values.
     let Some(s) = ed.template else {
         return;
     };
     ui.separator();
+    if editable && let Err(e) = manufacturing_choice(state, ui, i, t.rows, s) {
+        ed.message = Some(e);
+    }
     let objs = [s];
     let grid_rows = crate::property_panel::rows_for(
         state,
@@ -682,6 +695,71 @@ pub fn tab(
     if let Some(m) = state.prop_ui.message.take() {
         ed.message = Some(m);
     }
+}
+
+/// Above the values of row `row` of a Manufacturing or Cut-outs table (PART-027): the
+/// drilling patterns of the database, or the NC outlines of the macros folder, to choose
+/// from, and Clear contents.
+fn manufacturing_choice(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    rows: Rows,
+    row: ObjectId,
+) -> Result<(), String> {
+    let Some(db) = &state.parts else {
+        return Ok(());
+    };
+    let doc = &db.session.doc;
+    let Some(o) = doc.get(row) else { return Ok(()) };
+    let (key, label) = if rows == dr::REFS {
+        (dr::REF_NAME_KEY, "Drilling pattern")
+    } else if rows == dr::ITEMS && dr::is_user_outline(o) {
+        (dr::OUTLINE_KEY, "Outline file")
+    } else {
+        return Ok(());
+    };
+    let now = o.text(key).to_string();
+    let mut names: Vec<String> = if key == dr::REF_NAME_KEY {
+        doc.of_class(dr::PATTERN_CLASS)
+            .map(|p| p.text(dr::NAME_KEY).to_string())
+            .collect()
+    } else {
+        state.nc_outline_names()
+    };
+    names.sort_unstable();
+    let mut set = None;
+    let mut clear = false;
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr(label));
+        egui::ComboBox::from_id_salt(("manufacturing_choice", key))
+            .selected_text(&now)
+            .show_ui(ui, |ui| {
+                for n in names {
+                    if ui.selectable_label(n == now, &n).clicked() {
+                        set = Some(n);
+                    }
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        clear = rows == dr::REFS && ui.button(i.tr("Clear contents")).clicked();
+    });
+    if let Some(n) = set {
+        state.set_part_property(&[row], key, 0, Some(Value::Text(n)))?;
+    }
+    if clear {
+        let changes = [dr::REF_NAME_KEY, dr::REF_X_KEY, dr::REF_Y_KEY].map(|k| {
+            seized_core::command::Change::SetProp {
+                id: row,
+                key: k.into(),
+                slot: 0,
+                value: None,
+            }
+        });
+        state.parts_step("Clear contents", changes.into())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

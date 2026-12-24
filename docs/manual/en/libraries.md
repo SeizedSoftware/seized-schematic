@@ -131,10 +131,42 @@ Placeholder texts in an area are filled with the properties of the entry. Specia
 The project settings choose the plot frame for new pages. A page can have its own.
 
 <a id="outlines"></a>
-<!-- help: Outline editor -->
-### Create outlines for machining
+<!-- help: Open outline; New outline; Copy outline; Outline properties -->
+### Create outlines for machining and profiles
 
-{cmd:master.outlines} draws the outline of a cut-out or a profile in millimetres. Parts use outlines in their [drilling patterns](parts.md#technical), and profiles for rails and ducts. **Check** finds gaps, **Clean up** removes doubled elements. Outlines can also be read from NC files.
+An outline is a closed drawing in millimetres, a file of the macros folder. It opens beside your project like a plot frame, and all drawing tools work on it.
+
+1. Choose {cmd:master.new_outline}. The type stays: **Outline (extrusion)** for the profile of a rail or a wiring comb, **Outline (NC record generation)** for a cut-out a machine mills, **Form (copper)** for the path of a [bent copper rail](panel.md#busbars).
+2. Draw it with lines, polylines, rectangles, circles and arcs. The red circle is the origin: the point that lies on the line you place a rail along. {cmd:edit.move_outline_origin} moves it.
+3. {cmd:master.check_outline} finds gaps, doubled elements and outlines nested too deep. {cmd:master.clean_up_outline} removes what an outline must not have and dissolves blocks.
+4. {cmd:master.close_outline_editor} saves all open outlines and returns to your project.
+
+You can also drop outline files on the program window. Parts name outlines in their [drilling patterns](parts.md#technical).
+
+<a id="outline-points"></a>
+<!-- help: Outline definition point -->
+### Say what a profile carries
+
+Definition points tell the 3D view what can be mounted on an extrusion outline. Place them with the snap on, clockwise around the outside:
+
+* {cmd:insert.outline_mounting_surface}: two points on one straight edge give a surface along the rail.
+* {cmd:insert.outline_mounting_surface_nc} gives a surface that is machined. {cmd:insert.outline_field_size} beside it sets the size the machine sees.
+* {cmd:insert.outline_guide_rail} gives a line devices clip on. {cmd:insert.outline_guide_rail_aligned} takes a second click for the direction.
+* {cmd:insert.outline_comb_front} (two points) and {cmd:insert.outline_comb_rear} (one point) say where wires pass through a wiring comb.
+
+A double-click on a point changes its number and what it shows. Then choose the outline under **Outline** in the options of {cmd:view3d.user_rail} or {cmd:view3d.wiring_comb}.
+
+<a id="nc-records"></a>
+<!-- help: NC outline record; Generate drill hole; Generate fin; Generate drilling patterns/outlines -->
+### Prepare an outline for a milling machine
+
+1. {cmd:insert.nc_record}: choose the machine, the cutter and how it approaches, then click the start point on a straight edge, at least 2 mm from a corner. Each machine has one record per outline.
+2. {cmd:insert.nc_drill} adds drill holes. The list offers the diameters of the machine's scheme.
+3. {cmd:insert.nc_fin} leaves a bridge in the cut that holds the piece.
+
+Red is the cutter in the sheet, green the cutter above it, blue a pilot hole. {cmd:view.next_nc_record} and {cmd:view.previous_nc_record} switch between the machines. Look at the path before you close the outline: the program does not check whether the machine can mill it.
+
+{cmd:master.import_nc_file} reads a Perforex/Secarex file: a milled outline becomes an outline file, drill cycles become a drilling pattern of the parts database.
 
 <a id="function-definitions"></a>
 <!-- help: Function definitions -->

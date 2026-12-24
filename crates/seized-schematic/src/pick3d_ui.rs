@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Color32};
 use seized_core::arrange3d as ar;
+use seized_core::copper as cu;
 use seized_core::edit3d as e3;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d as m3;
@@ -61,6 +62,8 @@ pub enum Want {
     ConnectionPoint,
     /// A path, aid, grip or arrow of the routing commands (ADR-0243).
     Wiring(crate::wiring_commands3d_ui::Target),
+    /// A grip, arrow or place of the copper commands (ADR-0252).
+    Copper(crate::copper_commands3d_ui::Target),
 }
 
 /// Something picked.
@@ -83,6 +86,9 @@ pub struct Pick {
     /// it is itself (P3D-018).
     pub aid: Option<ObjectId>,
 }
+
+/// How far something can be moved at once along a line, mm.
+pub(crate) const FAR: f64 = 1e5;
 
 impl Pick {
     /// Point `at`, on nothing.
@@ -301,6 +307,26 @@ fn aids(
 const AXIS_ARM: f64 = 50.0;
 
 impl AppState {
+    /// The point nearest the mouse on the line through `from` along `axis`: a snap point's
+    /// projection, else on the grid.
+    pub(crate) fn pick_along(&self, from: Vec3, axis: Vec3, c: &Click) -> Option<Pick> {
+        let snapped = self
+            .pick_3d(Want::Point, c, &Limits::default())
+            .filter(|p| p.snap.is_some());
+        let by = match &snapped {
+            Some(p) => (p.at - from).dot(axis),
+            None => {
+                let at = c.ray().nearest_on(from - axis * FAR, from + axis * FAR);
+                let by = (at - from).dot(axis);
+                self.grid_3d().map_or(by, |step| (by / step).round() * step)
+            }
+        };
+        Some(Pick {
+            snap: snapped.and_then(|p| p.snap),
+            ..Pick::at(from + axis * by)
+        })
+    }
+
     /// The lines of `space` that count as edges though no item has them (P3D-023, P3D-039):
     /// auxiliary lines, and while the mounting aids show the axes of mounting and base points.
     pub(crate) fn axes_3d(&self, doc: &Document, space: ObjectId) -> Vec<(Vec3, Vec3)> {
@@ -408,7 +434,12 @@ impl AppState {
             self.wiring_ui.marked.clear();
         }
         let hit = self.view3d.picker.face(&c.ray()).map(|h| h.id);
-        self.select_3d(hit.as_slice(), c.ctrl);
+        // MFG-025: a busbar stands for its copper bundle; with Shift it is taken alone.
+        let ids = match (hit, self.session()) {
+            (Some(id), Some(s)) if !c.shift => cu::with_bundle(&s.doc, id),
+            _ => hit.into_iter().collect(),
+        };
+        self.select_3d(&ids, c.ctrl);
     }
 
     /// Selects items `ids` with their groups; `toggle` adds them or, when all are selected,
@@ -823,8 +854,8 @@ impl AppState {
                 .iter()
                 .find(|h| doc.get(h.id).and_then(m3::length_kind).is_some())
                 .map(from_face),
-            // `wiring_pick` picks these: they depend on the running command.
-            Want::Wiring(_) => None,
+            // `wiring_pick` and `copper_pick` pick these: they depend on the running command.
+            Want::Wiring(_) | Want::Copper(_) => None,
         }
     }
 

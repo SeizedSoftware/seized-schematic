@@ -11,6 +11,7 @@ use crate::format::Choice;
 use crate::machining as mc;
 use crate::model_view::{self as mv, Look, Settings};
 use crate::object::{Document, Object, ObjectId};
+use crate::placement3d as p3;
 use crate::value::Value;
 
 /// The cut-out legend report type (MFG-018, RPT-016).
@@ -62,9 +63,35 @@ pub fn fields(doc: &Document, s: &Settings) -> Vec<mc::Field> {
         .collect()
 }
 
-/// What a drilling view's content depends on, for its signature (MFG-017).
-pub fn signature_text(doc: &Document, s: &Settings) -> String {
-    format!("{:?}", fields(doc, s))
+/// What a drilling view's content depends on, for its signature (MFG-017): the fields, the
+/// user outlines cut out and the items mounted there.
+pub fn signature_text(doc: &Document, s: &Settings, from: mv::Sources<'_>) -> String {
+    let fields = fields(doc, s);
+    let mut outlines: Vec<&str> = fields
+        .iter()
+        .flat_map(|f| &f.features)
+        .filter(|f| f.cutout.kind == DrillType::Outline)
+        .map(|f| f.cutout.outline.as_str())
+        .collect();
+    outlines.sort_unstable();
+    outlines.dedup();
+    let outlines: Vec<_> = outlines
+        .into_iter()
+        .map(|name| (name, (from.outline)(name).and_then(|o| o.vertices())))
+        .collect();
+    let mounted: Vec<_> = fields
+        .iter()
+        .filter_map(|f| doc.get(f.surface?))
+        .flat_map(|surface| crate::collision3d::items_on(doc, surface))
+        .flat_map(|id| doc.subtree(id))
+        .filter_map(|id| doc.get(id))
+        .filter(|o| p3::is_item(o) && !crate::devices3d::hidden(doc, o))
+        .map(|o| {
+            let box_of = crate::collision3d::stored_bounds(doc, o);
+            (o.text(p3::MODEL_KEY), p3::world(doc, o), box_of)
+        })
+        .collect();
+    format!("{fields:?}{outlines:?}{mounted:?}")
 }
 
 fn polyline(points: Vec<Point>, bulges: Vec<f64>) -> Shape {
@@ -76,8 +103,10 @@ fn polyline(points: Vec<Point>, bulges: Vec<f64>) -> Shape {
 }
 
 /// The generated elements of drilling view `id` (MFG-017): fields side by side, each its
-/// rectangle and its cut-outs' contours (a user outline as a cross at its origin), and for
-/// each cut-out a record of its data in field coordinates for the legend.
+/// rectangle, the items mounted on it and its cut-outs' contours (a user outline whose file
+/// is missing as a cross at its origin), with automatic dimensioning the places of its
+/// cut-outs, and for each cut-out a record of its data in field coordinates for the legend.
+#[allow(clippy::too_many_arguments)]
 pub fn generate(
     doc: &Document,
     id: ObjectId,
@@ -86,6 +115,7 @@ pub fn generate(
     frame: Rect,
     offset: (f64, f64),
     look: &Look,
+    from: mv::Sources<'_>,
 ) -> Vec<Change> {
     let fields = fields(doc, s);
     if fields.is_empty() {
@@ -101,17 +131,22 @@ pub fn generate(
         (frame.min.x + frame.max.x) / 2.0 + offset.0,
         (frame.min.y + frame.max.y) / 2.0 + offset.1,
     );
-    let tag = |mut c: Change| {
+    let drawn = |mut c: Change, color: i64, width: f64| {
         if let Change::Insert(o) = &mut c {
             o.props
                 .insert_raw(mv::OF_KEY, 0, Value::Text(id.to_string()));
             if o.class == crate::props::class::GRAPHICAL_ELEMENT {
                 o.props
-                    .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(look.line));
+                    .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(color));
+                if width > 0.0 {
+                    let key = crate::graphics::LINE_THICKNESS_KEY;
+                    o.props.insert_raw(key, 0, Value::Coord(width));
+                }
             }
         }
         c
     };
+    let tag = |c: Change| drawn(c, look.line, s.edge_width);
     let mut changes = Vec::new();
     let mut left = 0.0;
     let mut position = 0i64;
@@ -134,9 +169,38 @@ pub fn generate(
             polyline(rect, Vec::new()),
         )
         .1));
+        for (a, b) in mc::silhouettes(doc, f, from.models, mv::PAPER_CELL * n, s.silhouettes) {
+            let shape = Shape::Line {
+                a: to_paper(a.0, a.1),
+                b: to_paper(b.0, b.1),
+            };
+            let line = crate::graphics::new_element(page, shape).1;
+            changes.push(drawn(line, look.hidden, 0.0));
+        }
+        if s.auto_dimension {
+            // Along the lower and the left edge of the field: where its cut-outs lie.
+            let places = |of: fn(&dr::Cutout) -> f64, end: f64| {
+                let own = f.features.iter().map(|x| of(&x.cutout));
+                let mut v: Vec<f64> = own.chain([0.0, end]).collect();
+                v.sort_by(f64::total_cmp);
+                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+                v
+            };
+            let quarter = f64::from(s.rotation % 4) * 90.0;
+            let below = places(|c| c.at.0, w).into_iter().map(|x| to_paper(x, 0.0));
+            let left_of = places(|c| c.at.1, h).into_iter().map(|y| to_paper(0.0, y));
+            for (points, angle, gap) in [
+                (below.collect(), quarter, -mv::DIMENSION_GAP),
+                (left_of.collect(), quarter + 90.0, mv::DIMENSION_GAP),
+            ] {
+                let d = mv::dimension(page, points, angle, gap, n);
+                changes.push(tag(Change::Insert(d)));
+            }
+        }
         for feature in &f.features {
             let c = &feature.cutout;
-            match mc::contour(c, feature.mirrored, None) {
+            let outline = (c.kind == DrillType::Outline).then(|| (from.outline)(&c.outline));
+            match mc::contour(c, feature.mirrored, outline.flatten().as_ref()) {
                 Some(v) => {
                     let points = v.iter().map(|(x, y, _)| to_paper(*x, *y)).collect();
                     // A quarter turn keeps bulges; the view never mirrors.
@@ -216,6 +280,7 @@ pub fn records(doc: &Document) -> Vec<crate::report::Item<'_>> {
             r.objects.insert("cut_out".into(), vec![o]);
             r.objects.insert("3d_model_view".into(), vec![view]);
             r.header = Some(view);
+            r.form = mv::legend_form(view);
             r.group = name.clone();
             r.device = name.clone();
             r.name = format!(
@@ -331,14 +396,17 @@ mod tests {
         };
         let (view, c) = mv::new(&s.doc, page, frame, &set);
         s.commit("view", vec![c]).unwrap();
-        let models = |_: &Object| None;
+        let from = mv::Sources {
+            models: &|_| None,
+            outline: &|_| None,
+        };
         let fmt = crate::value::DisplayFormat::new(
             crate::value::Lang::new("en"),
             crate::value::Lang::new("en"),
         );
         let lang = crate::value::Lang::new("en");
         let look = Look::default();
-        let ch = mv::update(&s.doc, view, &models, &fmt, &lang, &look).unwrap();
+        let ch = mv::update(&s.doc, view, from, &fmt, &lang, &look).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         assert_eq!(records(&s.doc).len(), 4);
@@ -350,10 +418,10 @@ mod tests {
         assert_eq!(drawn, 5);
         // A change: the view is out of date but unchanged until Update.
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(!mv::outdated(&s.doc, &vo, &models, &fmt));
+        assert!(!mv::outdated(&s.doc, &vo, from, &fmt));
         s.commit("del", vec![Change::Remove(rect)]).unwrap();
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(mv::outdated(&s.doc, &vo, &models, &fmt));
+        assert!(mv::outdated(&s.doc, &vo, from, &fmt));
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         // Frozen: Update is refused and the view stays.
         s.commit(
@@ -361,13 +429,13 @@ mod tests {
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(true))],
         )
         .unwrap();
-        assert!(mv::update(&s.doc, view, &models, &fmt, &lang, &look).is_err());
+        assert!(mv::update(&s.doc, view, from, &fmt, &lang, &look).is_err());
         s.commit(
             "thaw",
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(false))],
         )
         .unwrap();
-        let ch = mv::update(&s.doc, view, &models, &fmt, &lang, &look).unwrap();
+        let ch = mv::update(&s.doc, view, from, &fmt, &lang, &look).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 3);
         // Suppressed: no legend.
@@ -381,5 +449,102 @@ mod tests {
         )
         .unwrap();
         assert!(records(&s.doc).is_empty());
+    }
+
+    #[test]
+    fn a_drilling_view_draws_outlines_items_and_dimensions() {
+        // MFG-017: a user outline from its file, the mounted item by its edges or as a
+        // rectangle, the places of the cut-outs and the edge width.
+        let (mut s, space, surface, page) = session();
+        let sf = s.doc.get(surface).unwrap().clone();
+        let c = Cutout {
+            kind: DrillType::Outline,
+            subtype: Subtype::Square,
+            at: (300.0, 200.0),
+            angle: 0.0,
+            dimensions: [0.0; 3],
+            outline: "Window".into(),
+            always: false,
+        };
+        let o = dr::insert(&s.doc, &sf, &c).unwrap();
+        s.commit("cut", vec![Change::Insert(o)]).unwrap();
+        let mut store = |_: &Model| Ok("f".repeat(64));
+        let points = ((100.0, 100.0), (400.0, 100.0));
+        let (kind, center) = (m3::LengthKind::MountingRail, m3::LengthHandle::Center);
+        let (_, c) = m3::length_item(&sf, kind, (35.0, 7.5), points, center, &mut store).unwrap();
+        s.commit("rail", c).unwrap();
+        let mut outline = crate::outline::Outline::new(crate::outline::Kind::Nc);
+        outline.elements.push(crate::outline::Element::Circle {
+            center: pt(0.0, 0.0),
+            radius: 20.0,
+        });
+        let rail = std::sync::Arc::new(Model::cuboid(
+            seized_geom::view3d::v3(0.0, 0.0, 0.0),
+            seized_geom::view3d::v3(300.0, 35.0, 7.5),
+        ));
+        let from = mv::Sources {
+            models: &|_| Some(rail.clone()),
+            outline: &|name| (name == "Window").then(|| outline.clone()),
+        };
+        let mut set = Settings::new(space);
+        set.drilling = true;
+        set.auto_dimension = true;
+        set.edge_width = 0.5;
+        let frame = Rect {
+            min: pt(0.0, 0.0),
+            max: pt(600.0, 400.0),
+        };
+        let of = |set: &Settings, from: mv::Sources<'_>| -> Vec<Object> {
+            let id = ObjectId::new();
+            let look = Look::default();
+            generate(&s.doc, id, set, page, frame, (0.0, 0.0), &look, from)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Change::Insert(o) => Some(o),
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = of(&set, from);
+        let dimensions = all.iter().filter(|o| o.class == class::DIMENSION);
+        assert_eq!(dimensions.count(), 2);
+        let bulged = |o: &&Object| {
+            matches!(crate::graphics::shape_of(o), Some(Shape::Polyline { bulges, .. })
+                if bulges.iter().any(|b| *b != 0.0))
+        };
+        let ring = all.iter().find(bulged).unwrap();
+        assert_eq!(
+            ring.get(crate::graphics::LINE_THICKNESS_KEY),
+            Some(&Value::Coord(0.5))
+        );
+        let lines = |v: &[Object]| -> Vec<(Point, Point)> {
+            v.iter()
+                .filter_map(|o| match crate::graphics::shape_of(o)? {
+                    Shape::Line { a, b } => Some((*a, *b)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Drawn at 1:1 in the middle of the frame: the rail's edges where it lies.
+        let rail_lines = lines(&all);
+        assert!(!rail_lines.is_empty());
+        for (a, b) in &rail_lines {
+            for p in [a, b] {
+                assert!((99.9..=400.1).contains(&p.x), "{p:?}");
+                assert!((82.4..=117.6).contains(&p.y), "{p:?}");
+            }
+        }
+        set.silhouettes = false;
+        assert_eq!(lines(&of(&set, from)).len(), 4);
+        // Its file gone, the outline is a cross and the view out of date.
+        let gone = mv::Sources {
+            outline: &|_| None,
+            ..from
+        };
+        assert_eq!(lines(&of(&set, gone)).len(), 6);
+        assert_ne!(
+            signature_text(&s.doc, &set, from),
+            signature_text(&s.doc, &set, gone)
+        );
     }
 }
