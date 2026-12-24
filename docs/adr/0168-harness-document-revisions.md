@@ -33,7 +33,7 @@ deleting a nailboard leaves its page behind.
 * **Promote copies the revised document into its variant's group**, with a free name `<name>_<n>`, and drops the
   suffix. The revision stays.
 * **Batch Update** updates every out-of-date nailboard and cable drawing below the chosen node. Revised documents
-  are skipped. Reports are derived when shown (T10.13), so they are never out of date.
+  are skipped. Reports are updated with them (ADR-0159).
 * **Document export is a JSON file of the document's objects, its pages and the parts they use.** It is written
   with the complex-entity entries and the parts copying of HWS-034. Import gives fresh ids and the name
   `<name>_<n>`. It lands in the group of the document's kind; a revised document lands in the group of its own

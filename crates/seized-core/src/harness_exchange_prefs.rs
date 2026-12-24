@@ -23,6 +23,8 @@ pub const SHARED_SETTING: &str = "user.harness.export.shared_geometry";
 /// How an exported 3D document's paths are written ([`PATHS`]).
 pub const PATHS_SETTING: &str = "user.harness.export.paths";
 pub const PATHS: [&str; 3] = ["one solid", "one per stretch", "none"];
+/// DXF texts have indexed colours only.
+pub const INDEXED_COLORS_SETTING: &str = "user.harness.export.indexed_colors";
 pub const PREFIX_SETTING: &str = "user.harness.export.file_prefix";
 pub const SUFFIX_SETTING: &str = "user.harness.export.file_suffix";
 /// What draws the 3D view of an HTML file ([`HTML_ENGINES`]).
@@ -178,6 +180,14 @@ pub fn defs() -> Vec<SettingDef> {
             t(PATHS[0]),
             "Paths in 3D exports",
             "Whether wires, cables, bundles and ducts of a 3D document are exported, each whole or one solid per stretch between its control points (HDOC-067)",
+        ),
+        def(
+            INDEXED_COLORS_SETTING,
+            OUT,
+            Bool,
+            Value::Bool(true),
+            "Text colours as indexed colours",
+            "DXF and DWG files hold the nearest indexed colour of each text, which older programs can read; off: the exact colour too (HDOC-067, HLIB-069)",
         ),
         def(
             PREFIX_SETTING,
