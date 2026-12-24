@@ -83,7 +83,7 @@ pub(crate) fn read_macro(path: &Path, letter: Option<char>) -> Result<Stored, St
 }
 
 /// Reads variant `letter` (else the first one) of 3D macro `path` as a device's body.
-fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
+pub(crate) fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
     let Stored {
         letter,
         objects,

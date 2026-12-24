@@ -136,6 +136,8 @@ Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigensc
 
 Hat ein Artikel neue Maße oder ein anderes 3D-Makro, klicken Sie seine Platzierungen im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikelplatzierung aktualisieren**. Das aktualisiert auch, was unter dem Eintrag liegt. Das Programm listet die Betriebsmittel zuerst auf. Jedes wird an derselben Ecke neu gezeichnet, und was darauf montiert ist, bleibt. Haben Sie die Artikel zuerst im 3D-Aufbau gewählt, gibt **Hauptelemente aktualisieren** im Menü des Bauraums sie an die Betriebsmittel mit demselben vollständigen Kennzeichen auf den Schaltplanseiten weiter.
 
+Um ein Gehäuse zu ersetzen, klicken Sie es im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikel austauschen…**. Wählen Sie den neuen Artikel und, wenn sein 3D-Makro mehrere hat, die Variante. Was im Gehäuse montiert ist, bleibt an der gleichen Stelle der gleichen Platte. Was im neuen Gehäuse keine Montagefläche hat, steht unter **Falsch platziert**, bis Sie es auf eine Fläche verschieben. Zubehör bleibt, wenn auch der neue Artikel es nennt. Lücken zu den Gehäusen daneben schließen Sie von Hand.
+
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 
 Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.

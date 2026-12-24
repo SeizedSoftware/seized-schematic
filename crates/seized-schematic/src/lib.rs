@@ -93,6 +93,7 @@ mod egui_surface;
 mod element_edit;
 pub mod engine;
 mod engineering_actions;
+mod exchange3d_ui;
 mod export3d_scheme_ui;
 mod export3d_ui;
 mod external_edit_ui;

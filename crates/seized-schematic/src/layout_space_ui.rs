@@ -135,6 +135,8 @@ enum Ask {
     Track(Option<ObjectId>),
     /// T8.12.
     UpdatePlacement(Vec<ObjectId>),
+    /// P3D-042.
+    ExchangeParts(Vec<ObjectId>),
     EditLegend,
     /// T8.13.
     Copy(ObjectId),
@@ -524,6 +526,14 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ask = Some(Ask::UpdatePlacement(these.clone()));
                         ui.close();
                     }
+                    if seized_core::exchange3d::is_enclosure(item)
+                        && ui
+                            .add_enabled(edit, egui::Button::new(i.tr("Exchange parts…")))
+                            .clicked()
+                    {
+                        ask = Some(Ask::ExchangeParts(these.clone()));
+                        ui.close();
+                    }
                     // P3D-046: a mounting list of its own.
                     let mut listed = seized_core::mounting_list::flagged(item);
                     if ui
@@ -840,6 +850,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             Ok(())
         }
         Some(Ask::UpdatePlacement(ids)) => state.ask_update_placements(&ids),
+        Some(Ask::ExchangeParts(ids)) => state.ask_exchange_enclosures(&ids),
         Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
         Some(Ask::Activate(surface)) => {
             state.activate_surface(surface);

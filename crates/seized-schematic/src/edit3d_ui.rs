@@ -61,9 +61,17 @@ impl AppState {
     }
 
     /// Commits changes to the 3D layout as `label`; nothing to change is no step to undo.
-    pub(crate) fn commit_3d(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
+    pub(crate) fn commit_3d(
+        &mut self,
+        label: &str,
+        mut changes: Vec<Change>,
+    ) -> Result<(), String> {
         if changes.is_empty() {
             return Ok(());
+        }
+        // P3D-042: with the last placement put right, the entry that listed them goes.
+        if let Some(s) = self.session() {
+            changes.extend(seized_core::exchange3d::emptied(&s.doc, &changes));
         }
         let label = self.i18n.tr(label).to_string();
         self.project

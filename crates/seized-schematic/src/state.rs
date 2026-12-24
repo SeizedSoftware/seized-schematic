@@ -930,6 +930,8 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    /// Exchange parts of enclosures while it asks (P3D-042).
+    pub exchange3d: Option<crate::exchange3d_ui::Exchange>,
     pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
@@ -1370,6 +1372,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            exchange3d: None,
             mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,

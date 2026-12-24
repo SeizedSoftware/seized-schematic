@@ -110,7 +110,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
-<!-- help: #view3d_measurement; Update part placement -->
+<!-- help: #view3d_measurement; Update part placement; #enclosure_part; Choose the macro variant -->
 ### Change a 3D layout
 
 1. Select the items in the 3D view.
@@ -141,6 +141,8 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 A double click on a handle in the layout space navigator opens its properties, as on every mounting aid. They have the tab **Handle logic**. Untick **All mounting points permitted** and assign the mounting points the handle may go to. The list on the left holds the points of the project. **New** adds the name of a point that the project does not have yet. Do this before you save the 3D macro.
 
 When a part has got new dimensions or another 3D macro, right-click its placements in the layout space navigator and choose **Update part placement**. This also updates what is below the entry. The program lists the devices first. Each is drawn anew on the same corner, and what is mounted on it stays. When you chose parts in the 3D layout first, **Update main elements** in the menu of the layout space gives them to the devices on the schematic pages with the same full device tag.
+
+To replace an enclosure, right-click it in the layout space navigator and choose **Exchange parts…**. Choose the new part and, when its 3D macro has several, the variant. What is mounted in the enclosure stays on the same spot of the same panel. What has no mounting surface in the new enclosure is listed below **Incorrectly placed** until you move it to a surface. Accessories stay when the new part names them too. Close gaps to the enclosures beside it by hand.
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 

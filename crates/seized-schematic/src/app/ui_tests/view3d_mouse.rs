@@ -1560,3 +1560,73 @@ fn a_panel_is_hung_below_the_one_it_is_put_on_only_when_asked_to() {
     assert!((moved - v3(5.0, -10.0, 0.0)).length() < 1e-6, "{moved:?}");
     assert!(h.state().state.tools3d.running.is_none());
 }
+
+#[test]
+fn an_enclosure_is_exchanged_for_the_macro_variant_chosen() {
+    // P3D-042: the part, the variant of its macro, and the list of what has no place.
+    use seized_core::command::Change;
+    use seized_core::{exchange3d as x3, part_macro as pm, parts};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    let space = s.new_layout_space().unwrap();
+    // Variant A without a mounting panel, variant B whole.
+    let size = (600.0, 300.0, 700.0);
+    let enclosure = s
+        .place_enclosure(space, size, EnclosureType::Component)
+        .unwrap();
+    let file = tmp.path().join("macros").join("Box.sschlm");
+    let handle = seized_geom::model3d::Rigid::IDENTITY;
+    s.write_3d_macro(space, &[enclosure], &file, &handle, ('B', "Whole"), false)
+        .unwrap();
+    let panels = |s: &crate::state::AppState| -> Vec<ObjectId> {
+        let doc = &s.session().unwrap().doc;
+        let items = p3::items_in(doc, space).into_iter();
+        let panels = items.filter(|o| m3::panel_size(o).is_some());
+        panels.map(|o| o.id).collect()
+    };
+    let panel = panels(s)[0];
+    s.delete_items_3d(&[panel]).unwrap();
+    s.write_3d_macro(space, &[enclosure], &file, &handle, ('A', "Bare"), false)
+        .unwrap();
+    s.delete_items_3d(&[enclosure]).unwrap();
+
+    let size = (800.0, 300.0, 1000.0);
+    let enclosure = s
+        .place_enclosure(space, size, EnclosureType::Component)
+        .unwrap();
+    let on = crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0;
+    let points = ((100.0, 200.0), (300.0, 200.0));
+    let rail = LengthKind::MountingRail;
+    let rail = s.place_length_item(on, rail, (35.0, 7.5), points).unwrap();
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    let db = s.parts.as_mut().unwrap();
+    let (part, c) = parts::new_part(&db.session.doc, db.root, "Box", "").unwrap();
+    let file = Value::Text(file.display().to_string());
+    let c = vec![c, Change::set(part, pm::GRAPHICAL_KEY, file)];
+    db.session.commit("p", c).unwrap();
+
+    let mut exchange = |variant: &str| {
+        let s = &mut h.state_mut().state;
+        s.ask_exchange_enclosures(&[enclosure, rail]).unwrap();
+        let chooser = s.exchange3d.as_mut().unwrap().chooser.as_mut().unwrap();
+        chooser.sel = Some(crate::parts_editor::Sel::Record(part));
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+        h.get_by_label(variant).click();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+        let s = &h.state().state;
+        assert!(s.exchange3d.is_none());
+        let doc = &s.session().unwrap().doc;
+        let holder = doc.get(doc.get(rail).unwrap().parent.unwrap()).unwrap();
+        (x3::is_misplaced(holder), panels(s).len(), s.status.clone())
+    };
+    assert_eq!(exchange("B  Whole"), (false, 1, String::new()));
+    let (misplaced, panels, status) = exchange("A  Bare");
+    assert!(misplaced && panels == 0);
+    assert!(status.contains("Mounting rail"), "{status}");
+}

@@ -432,6 +432,15 @@ impl PropertyRegistry {
             crate::function::CLASS,
             PropertyDef::new(m3::ENCLOSURE_SIZE_KEY, "Enclosure size", ValueType::Text).internal(),
         );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::exchange3d::MISPLACED_KEY,
+                "Incorrectly placed",
+                ValueType::Bool,
+            )
+            .internal(),
+        );
         // DEV-058: the 3D format, and a mounting panel's dimensions, read-only because
         // only Resize (a free panel's) writes them, with the model.
         self.define(

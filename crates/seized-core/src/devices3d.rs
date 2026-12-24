@@ -27,7 +27,7 @@ const SUPPORT_DEFINITION: &str = "mechanics/current_distribution/busbar/support/
 const FRAME_PROFILE_DEFINITION: &str =
     "mechanics/enclosure_system/enclosure/frame_profile/frame_profile";
 
-const PART_DEPTH_KEY: &str = "part.depth";
+pub const PART_DEPTH_KEY: &str = "part.depth";
 /// A busbar system's geometry, kept on it so its supports can be changed later (P3D-017):
 /// poles, length, spacing, profile width and thickness, support height.
 pub const BUSBAR_KEYS: [&str; 6] = [
@@ -59,13 +59,19 @@ pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
 /// Which of width, height and depth function `f`'s first part has: what the Dimensions
 /// dialog is filled with (P3D-018).
 pub fn known_dimensions(doc: &Document, f: ObjectId) -> [Option<f64>; 3] {
-    let part = doc.get(f).and_then(|o| p3::part_of(doc, o));
+    doc.get(f)
+        .and_then(|o| p3::part_of(doc, o))
+        .map_or([None; 3], dimensions)
+}
+
+/// The width, height and depth of part `part`, as far as it has them.
+pub fn dimensions(part: &Object) -> [Option<f64>; 3] {
     [
         crate::part_data::WIDTH_KEY,
         crate::part_data::HEIGHT_KEY,
         PART_DEPTH_KEY,
     ]
-    .map(|k| number(part?, k).filter(|v| *v > 0.0))
+    .map(|k| number(part, k).filter(|v| *v > 0.0))
 }
 
 /// The mechanical devices whose missing dimensions are asked for.
@@ -160,11 +166,11 @@ pub struct Body {
     pub source: (String, char),
 }
 
-/// The changes placing `body` with its lower left corner at `at` of `surface`, and the item
-/// that is the device: the macro's first one, which carries any others.
+/// The changes placing `body` below `parent` with its lower left corner at `at` there, and the
+/// item that is the device: the macro's first one, which carries any others.
 fn place_body(
     doc: &Document,
-    surface: &Object,
+    parent: ObjectId,
     body: &Body,
     at: &Rigid,
 ) -> Result<(ObjectId, Vec<Change>), String> {
@@ -174,7 +180,7 @@ fn place_body(
     });
     let source = (body.source.0.as_str(), body.source.1);
     let (tops, mut changes) =
-        crate::macro3d::place_at(doc, &body.elements, surface, &handle, source)?;
+        crate::macro3d::place_in(doc, &body.elements, parent, &handle, source);
     let id = *tops.first().ok_or("The 3D macro is empty")?;
     let frames: Vec<(ObjectId, Rigid)> = changes
         .iter()
@@ -195,6 +201,37 @@ fn place_body(
         }
     }
     Ok((id, changes))
+}
+
+/// The changes standing enclosure `body` free below `parent`, the front left corner of its
+/// base at `at` there (P3D-042); its first item is the enclosure.
+pub(crate) fn stand_body(
+    doc: &Document,
+    parent: ObjectId,
+    body: &Body,
+    at: &Rigid,
+) -> Result<Vec<Change>, String> {
+    let (_, mut placed) = place_body(doc, parent, body, at)?;
+    mark_corner(&mut placed, at);
+    Ok(placed)
+}
+
+/// Notes on each item of a drawing where its corner is, `corner` seen from what it is placed
+/// below; parents come first.
+fn mark_corner(placed: &mut [Change], corner: &Rigid) {
+    let mut above: std::collections::HashMap<ObjectId, Rigid> = Default::default();
+    for c in placed {
+        let Change::Insert(o) = c else { continue };
+        if !p3::is_item(o) {
+            continue;
+        }
+        let from = o.parent.and_then(|p| above.get(&p)).copied();
+        let t = from
+            .unwrap_or(Rigid::IDENTITY)
+            .then_inner(&p3::placement(o));
+        above.insert(o.id, t);
+        p3::put_corner(o, &t.inverse().then_inner(corner));
+    }
 }
 
 /// Places devices `devices` on mounting surface `surface` one after another from `start`
@@ -256,7 +293,7 @@ pub fn place_devices_at(
         let name = f.text(crate::identifier::Block::Device.key());
         let definition = f.text(function::DEFINITION_KEY);
         let (id, mut placed) = if let Some(body) = &d.body {
-            place_body(doc, surface, body, at)?
+            place_body(doc, parent, body, &p3::placement(surface).then_inner(at))?
         } else {
             let frame = p3::placement(surface).then_inner(at);
             let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
@@ -291,21 +328,7 @@ pub fn place_devices_at(
                 }
             }
         }
-        // Where its corner is, seen from each item of its drawing, parents coming first.
-        let corner = p3::placement(surface).then_inner(at);
-        let mut above: std::collections::HashMap<ObjectId, Rigid> = Default::default();
-        for c in &mut placed {
-            let Change::Insert(o) = c else { continue };
-            if !p3::is_item(o) {
-                continue;
-            }
-            let from = o.parent.and_then(|p| above.get(&p)).copied();
-            let t = from
-                .unwrap_or(Rigid::IDENTITY)
-                .then_inner(&p3::placement(o));
-            above.insert(o.id, t);
-            p3::put_corner(o, &t.inverse().then_inner(&corner));
-        }
+        mark_corner(&mut placed, &p3::placement(surface).then_inner(at));
         changes.append(&mut placed);
         ids.push(id);
     }
@@ -314,7 +337,7 @@ pub fn place_devices_at(
 
 /// The items below device `o` that draw it, with their transforms relative to it: those
 /// that share its corner, not what was mounted on them later.
-fn drawing_of(doc: &Document, o: &Object) -> Vec<(ObjectId, Rigid)> {
+pub(crate) fn drawing_of(doc: &Document, o: &Object) -> Vec<(ObjectId, Rigid)> {
     let mut out = vec![(o.id, Rigid::IDENTITY)];
     let Some(corner) = p3::corner(o) else {
         return out;
