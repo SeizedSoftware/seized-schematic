@@ -461,6 +461,23 @@ pub fn list<'a>(doc: &'a Document, name: &str) -> Option<&'a Object> {
         .find(|o| o.text(LIST_NAME_KEY) == name)
 }
 
+/// The part numbers of what can be mounted on `part`: its accessories and the entries of the
+/// accessory lists it names (PART-022).
+pub fn accessory_parts(doc: &Document, part: &Object) -> Vec<String> {
+    let mut out = Vec::new();
+    for row in ACCESSORIES.of(doc, part.id) {
+        let name = row.text(ACC_PART_KEY);
+        match list(doc, name) {
+            Some(l) => {
+                let entries = ENTRIES.of(doc, l.id).into_iter();
+                out.extend(entries.map(|e| e.text(ENTRY_PART_KEY).to_string()));
+            }
+            None => out.push(name.to_string()),
+        }
+    }
+    out
+}
+
 /// The accessory placement named `name`.
 pub fn placement<'a>(doc: &'a Document, name: &str) -> Option<&'a Object> {
     doc.of_class(PLACEMENT_CLASS)

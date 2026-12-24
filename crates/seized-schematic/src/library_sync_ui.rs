@@ -808,7 +808,7 @@ mod tests {
         }
         assert_eq!(s.parts.as_ref().and_then(number).unwrap(), "PLUG-1");
         let h = sync::history(&s.config.root, sync::HISTORY);
-        assert_eq!((h.len(), h[0].what), (1, sync::What::ToMaster));
+        assert_eq!((h.len(), h[0].what), (1, sync::What::ToMaster), "{h:?}");
         // Listed for the synchronizer in the background too, and ended with the setting.
         assert_eq!(Settings::load(&s.config.root).unwrap().libraries.len(), 1);
         s.set_setting(hs::INTEGRATED_SETTING, Value::Bool(false))

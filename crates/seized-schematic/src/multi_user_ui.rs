@@ -312,6 +312,7 @@ impl AppState {
         keep.extend(self.open_harness_document_id());
         // PRJ-054: a layout space is one user's while it is open.
         keep.extend(self.view3d.layout_space);
+        keep.extend(self.views3d.values().filter_map(|v| v.layout_space));
         if let Some(l) = &self.dialog_lock
             && let Some(s) = self.session()
         {

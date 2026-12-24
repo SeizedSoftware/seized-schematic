@@ -233,6 +233,8 @@ Ein Werkstoff sagt, wie ein Körper in 3D aussieht. Eine Schraffur sagt, wie ein
 3. Schalten Sie für eine Schraffur die **Kontur** für Formen neben dem Pfad ein und die Linien, die quer über ihn laufen. Die Vorschau zeigt einen geraden Pfad.
 4. Wählen Sie einen Körper im 3D-Fenster eines Teils oder ein Objekt im 3D-Dokument aus, und wählen Sie den Stil. Ein Oberflächenschutz hat beides in seinen Teildaten.
 
+Ein Pfad oder ein Schutz kann in nur einer Zeichnung anders aussehen: Wählen Sie ihn dort aus, und schalten Sie im Fenster der Zeichnung **Eigene Schraffur auf dieser Zeichnung** ein.
+
 In einem Projekt ändert **Bearbeiten** neben der Auswahl nur das Aussehen dieses Objekts; die Bibliothek bleibt, wie sie ist. **Zurücksetzen** nimmt den Stil weg. Klicken Sie einen Stil in der Liste mit der rechten Maustaste an, um ihn zu kopieren oder zu löschen; auch Entf löscht ihn.
 
 <a id="harness-library-search"></a>

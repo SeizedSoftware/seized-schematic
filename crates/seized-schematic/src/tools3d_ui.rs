@@ -11,6 +11,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::route3d;
 use seized_core::routing3d as r3;
 use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
@@ -314,6 +315,17 @@ pub struct Tools3d {
     /// The mounting surface with grids that was clicked, and the grid to whose crossings
     /// devices on it are kept; none to place them freely (P3D-030).
     pub snap_on: Option<(ObjectId, Option<ObjectId>)>,
+    /// The placements to update that wait for the user's answer, and whether to go on without
+    /// asking (P3D-041).
+    pub updating: Option<Vec<ObjectId>>,
+    pub update_unasked: bool,
+    /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
+    pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+    pub asking: Option<crate::devices3d_ui::AskDimensions>,
+    /// Where the connections of the devices in hand end on those placed already, by device
+    /// (P3D-006), and whether they are not to be shown.
+    ends: std::collections::HashMap<ObjectId, Vec<Vec3>>,
+    pub hide_connections: bool,
     /// Panels and enclosures are hung below the item they are put on, else they stand free in
     /// the layout space (P3D-013).
     pub in_hierarchy: bool,
@@ -327,9 +339,11 @@ pub struct Tools3d {
     pub offset: (f64, f64, f64),
     /// The designation of the next connection point; empty: the next free one.
     pub designation: String,
-    /// The typed value of the current step.
-    pub typed: String,
-    focus: bool,
+    /// The input box with the value typed for the current step, and where the mouse was last.
+    pub input: Option<crate::coord_input::InputBox>,
+    input_at: Option<egui::Pos2>,
+    /// The mounting surface chosen with Tab for an exchange (P3D-042).
+    pub(crate) previewed: Option<ObjectId>,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
     /// The list to choose from where several mounting surfaces were clicked (P3D-018).
@@ -993,7 +1007,7 @@ fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// Whether item `id` stands in the layout space itself and stays there when it is moved.
-fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
+pub(crate) fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
     ids.iter().filter_map(|id| doc.get(*id)).any(|o| {
         let d = o.text(seized_core::function::DEFINITION_KEY);
         d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION
@@ -1122,6 +1136,11 @@ impl AppState {
         let handle = moves
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
             .flatten();
+        self.cancel_tool3d();
+        self.tools3d.sizes.clear();
+        if self.ask_dimensions(&devices, None) {
+            return Ok(());
+        }
         if let Command::Wiring(w) = command {
             self.wiring_started(w);
         }
@@ -1148,9 +1167,9 @@ impl AppState {
             && self
                 .session()
                 .is_some_and(|s| items.iter().any(|id| hangs(&s.doc, *id)));
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
         self.tools3d.bodies = self.device_bodies(&devices);
-        self.busbar_picked_up(&devices);
+        self.connections_in_hand(&devices);
         self.tools3d.running = Some(Running {
             command,
             picks: Vec::new(),
@@ -1161,6 +1180,22 @@ impl AppState {
             held,
             under: None,
         });
+    }
+
+    /// Goes on placing `devices` once their `sizes` are typed: with the next click, or at
+    /// `dropped`.
+    pub(crate) fn place_sized_3d(
+        &mut self,
+        devices: Vec<ObjectId>,
+        sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+        dropped: Option<Pick>,
+    ) {
+        self.tools3d.sizes = sizes;
+        let held = dropped.map_or(Held::Not, |_| Held::Dropped);
+        self.run_tool3d(Command::Devices, Vec::new(), devices, held);
+        if let Some(p) = dropped {
+            self.tool3d_pick(p);
+        }
     }
 
     /// Moves or duplicates what the running command holds by the offset from where it is,
@@ -1191,8 +1226,10 @@ impl AppState {
 
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
+        self.tools3d.asking = None;
         self.tools3d.coinciding = None;
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
+        self.tools3d.previewed = None;
         self.wiring_cancelled();
     }
 
@@ -1254,12 +1291,20 @@ impl AppState {
         }
         if want == Want::Drop && !hangs && has_structure(doc, &r.items) {
             // A panel or enclosure is hung on another one only when asked to.
-            let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
             p = Pick {
-                at: v3(at.x, at.y, r.picks.first()?.at.z),
+                at: self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at,
                 surface: None,
                 ..p
             };
+        }
+        if let Some((s, _)) = p.surface.filter(|_| r.command == Command::Exchange) {
+            // On a device: the spot of the surface below it.
+            let below = doc.get(crate::collision3d_ui::below_device(doc, s))?;
+            let w = lg::world(doc, below);
+            let at = w.inverse().apply(p.at);
+            p.item = below.parent;
+            p.surface = Some((below.id, (at.x, at.y)));
+            p.at = w.apply(v3(at.x, at.y, 0.0));
         }
         if let (Command::Length(_), Some((_, from)), Some((s, at))) = (
             r.command,
@@ -1334,12 +1379,17 @@ impl AppState {
         let Some(mut r) = self.tools3d.running.take() else {
             return;
         };
+        // Dragged into the view, their size could not be asked for before.
+        if r.held == Held::Dropped && self.ask_dimensions(&r.devices, Some(p)) {
+            return;
+        }
         r.picks.push(p);
+        self.tools3d.previewed = None;
         if r.command.moves_sides() {
             // A side dragged is put down, the command goes on.
             r.held = Held::Not;
         }
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
         let complete = match r.command {
             Command::Wiring(w) => self.wiring_complete(w, &r),
             c => r.picks.len() >= c.steps().len(),
@@ -1362,6 +1412,7 @@ impl AppState {
                     // The next side is one of the same surface.
                     r.picks.truncate(usize::from(r.command.moves_sides()));
                     r.picks.extend(last);
+                    self.connections_in_hand(&r.devices);
                     self.tools3d.running = Some(r);
                 }
             }
@@ -1427,7 +1478,6 @@ impl AppState {
             if let Some(r) = &mut self.tools3d.running {
                 r.picks.truncate(1);
             }
-            self.tools3d.typed.clear();
             return Ok(());
         }
         // The axes the values count in: the surface's, else the layout space's.
@@ -1654,13 +1704,12 @@ impl AppState {
             .iter()
             .take(n)
             .map(|f| {
-                let fallback = self.place_ui.dimensions;
                 crate::devices3d_ui::to_place(
                     doc,
                     *f,
                     &self.tools3d.bodies,
                     &self.tools3d.patterns,
-                    fallback,
+                    |f| self.fallback_size(doc, f),
                 )
             })
             .collect()
@@ -1713,13 +1762,12 @@ impl AppState {
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let functions: Vec<ObjectId> = self
-                    .next_devices(doc, r)
-                    .iter()
-                    .map(|d| d.function)
-                    .collect();
+                let next = self.next_devices(doc, r);
+                let functions: Vec<ObjectId> = next.iter().map(|d| d.function).collect();
+                let sizes: std::collections::HashMap<_, _> =
+                    next.iter().map(|d| (d.function, d.size)).collect();
                 let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
-                self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
+                self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
                 self.mounting_nav
                     .selected
                     .retain(|id| !functions.contains(id));
@@ -1899,6 +1947,16 @@ impl AppState {
         Ok(())
     }
 
+    /// Finds where the connections of `devices` end in the open layout space.
+    fn connections_in_hand(&mut self, devices: &[ObjectId]) {
+        let (Some(s), Some(space)) = (self.session(), self.view3d.layout_space) else {
+            return;
+        };
+        let c = self.completion();
+        let ends = |f: &ObjectId| (*f, route3d::connected_ends(&s.doc, *f, space, &c));
+        self.tools3d.ends = devices.iter().map(ends).collect();
+    }
+
     /// What the running command would do with pick `p`, drawn over the scene.
     fn preview_3d(&self, r: &Running, p: Option<&Pick>) -> Vec<Mark3d> {
         let Some(doc) = self.session().map(|s| &s.doc) else {
@@ -1911,6 +1969,11 @@ impl AppState {
                 color: PREVIEW_COLOR,
                 filled: true,
             });
+        }
+        if r.command == Command::Exchange {
+            let under = p.and_then(|p| p.surface).map(|s| s.0);
+            out.extend(self.exchange_marks(doc, r, under));
+            return out;
         }
         let Some(p) = p else { return out };
         if let Some(s) = p.surface.and_then(|(id, _)| doc.get(id)) {
@@ -1951,6 +2014,13 @@ impl AppState {
                     })
                     .collect();
                 out.extend(self.placed_marks(doc, &boxes, s.parent, &[]));
+                if !self.tools3d.hide_connections {
+                    for ((t, lo, hi), d) in boxes.iter().zip(&devices) {
+                        let from = t.apply((*lo + *hi) * 0.5);
+                        let ends = self.tools3d.ends.get(&d.function).into_iter().flatten();
+                        out.extend(ends.map(|to| line(vec![from, *to], PREVIEW_COLOR, 1.5)));
+                    }
+                }
             }
             (Command::Length(kind), Some(s), Some(w)) => {
                 let Some((_, a)) = first.and_then(|p| p.surface) else {
@@ -2228,7 +2298,7 @@ impl AppState {
     }
 
     /// The boxes of the drawn items `ids` and of all mounted on them.
-    fn body_boxes(&self, doc: &Document, ids: &[ObjectId]) -> Vec<(Rigid, Vec3, Vec3)> {
+    pub(crate) fn body_boxes(&self, doc: &Document, ids: &[ObjectId]) -> Vec<(Rigid, Vec3, Vec3)> {
         ids.iter()
             .flat_map(|id| doc.subtree(*id))
             .filter_map(|id| self.view3d.picker.body(id))
@@ -2251,6 +2321,18 @@ impl AppState {
         };
         let by = target.from(doc, base).unwrap_or_default();
         let aids = carried_marks(doc, &r.aids, &e3::shift(by));
+        let mut out = self.relocated_marks(doc, moved, without);
+        out.extend(aids);
+        out
+    }
+
+    /// Items at new places: each with its superior item and the placement on it.
+    pub(crate) fn relocated_marks(
+        &self,
+        doc: &Document,
+        moved: Vec<(ObjectId, ObjectId, Rigid)>,
+        without: &[ObjectId],
+    ) -> Vec<Mark3d> {
         let items = moved.into_iter().flat_map(|(id, parent, t)| {
             let world = |id: ObjectId| {
                 doc.get(id)
@@ -2267,7 +2349,7 @@ impl AppState {
                 .collect();
             self.placed_marks(doc, &boxes, Some(parent), without)
         });
-        items.chain(aids).collect()
+        items.collect()
     }
 
     /// The axis items `ids` and aids `aids` turn about when the line `edge` is picked for it
@@ -2378,13 +2460,16 @@ impl AppState {
     /// The mouse over the view in this frame: the running command's picks and preview, else
     /// selecting and moving the selection by dragging it.
     fn mouse_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        let box_closed = self.input_box_3d(ui, resp);
         let typing = ui.ctx().egui_wants_keyboard_input();
         self.refresh_wiring();
         if !typing && resp.hovered() {
             self.wiring_keys(ui);
+            self.exchange_keys(ui);
         }
         if self.tools3d.running.is_some()
             && !typing
+            && !box_closed
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
             // The list closes first, the command goes on.
             && self.tools3d.coinciding.take().is_none()
@@ -2434,6 +2519,7 @@ impl AppState {
             }
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
+            let listed = listed.or(self.previewed_surface());
             r.under = listed.or(r.under);
             if let (Some(aid), Some(s)) = (r.under.and_then(|p| p.aid), self.session())
                 && let Some(o) = s.doc.get(aid)
@@ -2472,15 +2558,10 @@ impl AppState {
             {
                 marks.extend(self.grid_lines(surface));
             }
-            let released = ui.input(|i| i.pointer.any_released());
-            if r.held == Held::Dropped && released && self.asks_dimensions() {
-                // It hangs on the mouse until its size is given and a place is clicked.
-                r.held = Held::Not;
-            }
             let ended = match r.held {
                 Held::Not => false,
                 Held::Dragged => dragged.is_none_or(|d| d.done),
-                Held::Dropped => released,
+                Held::Dropped => ui.input(|i| i.pointer.any_released()),
             };
             marks.extend(self.preview_3d(
                 &r,
@@ -2494,8 +2575,6 @@ impl AppState {
                 }
             } else if let Some(c) = clicked {
                 self.tool3d_click(&c);
-            } else if !typing && resp.hovered() {
-                self.start_typing(ui);
             }
         } else {
             if let Some(d) = dragged {
@@ -2571,6 +2650,7 @@ impl AppState {
         if devices.is_empty() {
             return;
         }
+        self.tools3d.sizes.clear();
         self.run_tool3d(Command::Devices, Vec::new(), devices, Held::Dropped);
     }
 
@@ -2843,27 +2923,74 @@ impl AppState {
         self.tools3d.measure_hidden = !open;
     }
 
-    /// A digit typed over the view while a command runs goes into its value.
-    fn start_typing(&mut self, ui: &egui::Ui) {
-        let typed = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Text(t)
-                    if t.starts_with(|c: char| c.is_ascii_digit() || "+-.,".contains(c)) =>
-                {
-                    Some(t.clone())
-                }
-                _ => None,
-            })
-        });
-        if let Some(t) = typed {
-            self.tools3d.typed = t;
-            self.tools3d.focus = true;
+    /// The input box beside the mouse while a command runs (GED-013): a value for its step.
+    /// Whether it took the Esc key.
+    fn input_box_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) -> bool {
+        use crate::coord_input::{Answer, InputBox};
+        let Some(r) = self.tools3d.running.clone() else {
+            self.tools3d.input = None;
+            return false;
+        };
+        // Dragged things follow the mouse, there is nothing to type.
+        let Some((_, prompt)) = self.step_3d(&r).filter(|_| r.held == Held::Not) else {
+            return false;
+        };
+        if let Some(p) = resp.hover_pos() {
+            self.tools3d.input_at = Some(p);
         }
+        let always = self.settings.bool(INPUT_BOX_SETTING);
+        if !ui.ctx().egui_wants_keyboard_input() && (always || resp.hovered()) {
+            InputBox::type_into(&mut self.tools3d.input, ui, always);
+        }
+        let Some(mut b) = self.tools3d.input.take() else {
+            return false;
+        };
+        let at = self.tools3d.input_at.filter(|p| resp.rect.contains(*p));
+        let i = self.i18n.clone();
+        let entry = COMMANDS.iter().find(|c| c.4 == r.command);
+        let label = i.tr(entry.map_or("Input box", |c| c.1)).to_string();
+        let prompt = i.tr(prompt).to_string();
+        let picked = r.picks.len();
+        let answer = b.show(
+            ui.ctx(),
+            at.unwrap_or(resp.rect.center()),
+            (&label, &prompt),
+            &self.settings,
+            &i,
+        );
+        if answer == Some(Answer::Closed) {
+            return true;
+        }
+        self.tools3d.input = Some(b);
+        if let Some(Answer::Entered { text, .. }) = answer
+            && let Err(e) = self.tool3d_type(&text)
+        {
+            self.status = i.tr(&e).to_string();
+            // To be put right.
+            if let Some(b) = &mut self.tools3d.input {
+                b.text = text;
+            }
+        }
+        // The next value can follow at once where the next step is a point.
+        let point = |r: &Running| {
+            let next = self.step_3d(r).map(|(want, _)| want);
+            matches!(
+                next,
+                Some(Want::Surface | Want::Drop | Want::Point | Want::Ground)
+            ) && r.picks.len() > picked
+        };
+        if self.tools3d.running.as_ref().is_some_and(point) {
+            self.tools3d.input = Some(InputBox {
+                focus: true,
+                ..InputBox::default()
+            });
+        }
+        false
     }
 }
 
-/// The 3D view with its menus and what the mouse does in it.
-pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
+/// Brings what the view shows up to date with the project.
+fn refresh(state: &mut AppState, ctx: &egui::Context) {
     // A layout space deleted (or undone away) closes in the view.
     if let Some(id) = state.view3d.layout_space
         && state.session().is_none_or(|s| s.doc.get(id).is_none())
@@ -2872,7 +2999,23 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     }
     state.forget_gone_3d();
     state.sync_view3d();
-    state.set_label_font(ui.ctx());
+    state.set_label_font(ctx);
+}
+
+/// The 3D view of a window that is not worked in: it can be looked around in, and the lines
+/// above it are there so that nothing moves when it is clicked.
+pub fn show_waiting(state: &mut AppState, ui: &mut egui::Ui) {
+    refresh(state, ui.ctx());
+    let i = state.i18n.clone();
+    if state.mouse_space().is_some() {
+        bar(state, ui, &i);
+    }
+    state.view3d.ui(ui, &state.settings, &i);
+}
+
+/// The 3D view with its menus and what the mouse does in it.
+pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
+    refresh(state, ui.ctx());
     let i = state.i18n.clone();
     if state.mouse_space().is_none() {
         state.cancel_tool3d();
@@ -2881,6 +3024,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     bar(state, ui, &i);
+    let running = state.tools3d.running.as_ref();
+    state.view3d.digits_taken = running.is_some_and(|r| r.held == Held::Not);
     let resp = state.view3d.ui(ui, &state.settings, &i);
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
@@ -2967,6 +3112,15 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         if ui.checkbox(&mut snap, i.tr("Snap to grid")).changed() {
             state.keep_setting_3d(vs::GRID_SNAP_SETTING, seized_core::value::Value::Bool(snap));
         }
+        // GED-013: in the settings and here.
+        let mut always = state.settings.bool(INPUT_BOX_SETTING);
+        if ui
+            .checkbox(&mut always, i.tr("Input box"))
+            .on_hover_text(i.tr("Show the input box whenever a command runs"))
+            .changed()
+        {
+            state.keep_setting_3d(INPUT_BOX_SETTING, seized_core::value::Value::Bool(always));
+        }
         let mut step = state.settings.dec(vs::GRID_SIZE_SETTING);
         let before = step;
         ui.add(
@@ -3044,8 +3198,11 @@ fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.add(egui::Label::new(text).truncate());
 }
 
-/// How wide the field for a typed value is.
-const VALUE_WIDTH: f32 = 130.0;
+/// The room kept for the coordinates beside the prompt.
+const COORDINATES_WIDTH: f32 = 150.0;
+
+/// Whether the input box shows while a command runs, not only once a number is typed.
+const INPUT_BOX_SETTING: &str = "user.graphics.input_box_3d";
 
 fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if ui.button(i.tr("Cancel")).clicked() {
@@ -3064,38 +3221,11 @@ fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if let Some((_, prompt)) = state.step_3d(r) {
         // Cut off, whole under the mouse, where the view is narrow: a line wider than the view
         // would widen it in the middle of a command, and the scene would not fit it any more.
-        let room = (ui.available_width() - VALUE_WIDTH - 60.0).max(80.0);
+        let room = (ui.available_width() - COORDINATES_WIDTH).max(80.0);
         ui.scope(|ui| {
             ui.set_max_width(room);
             ui.add(egui::Label::new(egui::RichText::new(i.tr(prompt)).strong()).truncate());
         });
-    }
-    // The value of the step: optional, the mouse picks as well.
-    let l = ui.label(i.tr("Value"));
-    let field = ui
-        .add(
-            egui::TextEdit::singleline(&mut state.tools3d.typed)
-                .desired_width(VALUE_WIDTH)
-                .hint_text(i.tr("X Y, or angle<length")),
-        )
-        .labelled_by(l.id);
-    if std::mem::take(&mut state.tools3d.focus) {
-        field.request_focus();
-        let mut s = egui::text_edit::TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
-        let end = egui::text::CCursor::new(state.tools3d.typed.chars().count());
-        s.cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(end)));
-        s.store(ui.ctx(), field.id);
-    }
-    if field.lost_focus()
-        && ui.input(|x| x.key_pressed(egui::Key::Enter))
-        && !state.tools3d.typed.trim().is_empty()
-    {
-        let text = std::mem::take(&mut state.tools3d.typed);
-        if let Err(e) = state.tool3d_type(&text) {
-            state.status = e;
-            state.tools3d.typed = text;
-        }
     }
     if let Some((_, (x, y))) = r.under.and_then(|p| p.surface) {
         // GED-003: where the mouse is on the surface.
@@ -3247,6 +3377,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
                 ui.add(egui::DragValue::new(v));
             }
+            let mut shown = !state.tools3d.hide_connections;
+            ui.checkbox(&mut shown, i.tr("Connection preview"));
+            state.tools3d.hide_connections = !shown;
             pattern_options(state, ui, i);
             grid_options(state, ui, i);
         }

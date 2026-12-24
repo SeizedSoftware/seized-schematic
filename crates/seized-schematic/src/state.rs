@@ -748,6 +748,8 @@ pub struct AppState {
     pub board_tree: crate::harness_board_tree_ui::TreeView,
     pub board_sources: crate::harness_nailboard_ui::SourcesView,
     pub board_props: crate::harness_board_props_ui::PropsView,
+    /// The hatch being edited for the open drawing alone (HDOC-045).
+    pub board_styles: crate::style_ui::StylePanel,
     pub board_views: crate::harness_board_views_ui::ViewsView,
     pub board_print: crate::harness_board_print_ui::PrintView,
     /// The open nailboard's comparison (HDOC-039).
@@ -929,8 +931,14 @@ pub struct AppState {
     pub parts_upgrade_prompt: bool,
     /// The check after an abnormal end of the parts editor (NEWS-002).
     pub parts_check: Option<crate::parts_ui::PartsCheck>,
-    /// The 3D view (ADR-0118).
+    /// The 3D view worked in (ADR-0118).
     pub view3d: crate::viewport3d::Viewport3d,
+    /// Whose view that is, and the views of the other windows (P3D-004).
+    pub active_view3d: crate::view_windows3d_ui::Slot,
+    pub views3d:
+        std::collections::BTreeMap<crate::view_windows3d_ui::Slot, crate::viewport3d::Viewport3d>,
+    /// The focused tab the 3D commands followed last.
+    pub focused_view3d: Option<crate::dock::Tab>,
     /// Part models loaded for the 3D view, by hash (ADR-0120: stored files never change, so
     /// a loaded model stays valid).
     /// The 3D items selected in the layout space navigator (P3D-026).
@@ -942,6 +950,8 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    /// Exchange parts of enclosures while it asks (P3D-042).
+    pub exchange3d: Option<crate::exchange3d_ui::Exchange>,
     pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
@@ -1388,11 +1398,15 @@ impl AppState {
             parts_upgrade_prompt: false,
             parts_check: None,
             view3d: Default::default(),
+            active_view3d: None,
+            views3d: Default::default(),
+            focused_view3d: None,
             models3d: Default::default(),
             drawn3d: Default::default(),
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            exchange3d: None,
             mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,
@@ -1471,6 +1485,7 @@ impl AppState {
             board_tree: Default::default(),
             board_sources: Default::default(),
             board_props: Default::default(),
+            board_styles: Default::default(),
             board_views: Default::default(),
             board_print: Default::default(),
             board_compare: BTreeMap::new(),

@@ -331,7 +331,7 @@ impl AppState {
                     &ids,
                     (x, (profile - height) / 2.0),
                     &Default::default(),
-                    (0.0, 0.0, 0.0),
+                    |_| (0.0, 0.0, 0.0),
                 )?;
                 x += width + l.spacing;
                 k += run.len();
