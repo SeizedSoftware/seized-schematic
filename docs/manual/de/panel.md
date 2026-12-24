@@ -234,6 +234,15 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 
 Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
 
+<a id="cut-outs"></a>
+### Bohrungen und Ausbrüche platzieren
+
+1. Wählen Sie {cmd:view3d.cutout} oder {cmd:view3d.cutout_pattern}. In der Zeile über der Ansicht stehen Typ und Maße oder das Bohrbild.
+2. Klicken Sie auf die Stelle der Bohrung. {cmd:view3d.next_handle} wechselt die Ecke oder Seite, die an der Maus hängt. Mehrere Ausbrüche lassen sich in einer Reihe mit gleichem Abstand platzieren.
+3. Doppelklicken Sie auf einen Ausbruch, um Typ, Maße oder Lage als Zahlen zu ändern.
+
+{cmd:view3d.area_size} verschiebt die Seiten einer Sperrfläche. Eine Sperrfläche nimmt keine Geräte auf, eine Ausschnitt-Sperrfläche keine Bohrungen.
+
 <a id="machining"></a>
 ### Daten an die Fertigung geben
 

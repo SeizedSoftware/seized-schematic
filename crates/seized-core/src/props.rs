@@ -426,6 +426,10 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
+            PropertyDef::new(m3::OUTLINE_KEY, "Outline", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
             PropertyDef::new(m3::ENCLOSURE_SIZE_KEY, "Enclosure size", ValueType::Text).internal(),
         );
         // DEV-058: the 3D format, and a mounting panel's dimensions, read-only because
@@ -5727,6 +5731,47 @@ impl PropertyRegistry {
                     .internal()
                     .category("Plot frame"),
             );
+        }
+        // ADR-0250: the outline editor's own elements and the outline on its page.
+        {
+            use crate::outline_page as op;
+            for c in op::CLASSES {
+                r.define(
+                    c,
+                    PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int)
+                        .editor(Editor::Layer)
+                        .category("Outline"),
+                );
+            }
+            for c in [op::RECORD_CLASS, op::DRILL_CLASS, op::FIN_CLASS] {
+                r.define(
+                    c,
+                    PropertyDef::new(op::NC_KEY, "NC data", Text)
+                        .internal()
+                        .category("Outline"),
+                );
+            }
+            for d in [
+                PropertyDef::new(op::KIND_KEY, "Definition point kind", Text).internal(),
+                PropertyDef::new(op::COUNTER_KEY, "Counter", Int),
+                PropertyDef::new(op::SUBCOUNTER_KEY, "Subcounter", Int),
+                PropertyDef::new(op::DIRECTION_KEY, "Direction", Dec),
+                PropertyDef::new(crate::arrangement::KEY, "Property arrangement", Text).internal(),
+                PropertyDef::new(
+                    crate::project_arrangements::REF_KEY,
+                    "Property arrangement name",
+                    Text,
+                )
+                .internal(),
+            ] {
+                r.define(op::POINT_CLASS, d.category("Outline"));
+            }
+            for d in [
+                PropertyDef::new(op::OUTLINE_KEY, "Outline", Text),
+                PropertyDef::new(op::SHOWN_KEY, "NC record shown", Text),
+            ] {
+                r.define(class::PAGE, d.internal().category("Outline"));
+            }
         }
         // ADR-0075: the form editor's own elements and the form on its page.
         {

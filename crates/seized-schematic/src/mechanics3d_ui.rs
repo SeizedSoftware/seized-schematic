@@ -3,6 +3,8 @@
 
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
 use seized_core::object::ObjectId;
+use seized_core::outline::Outline;
+use seized_core::profile3d::Profile;
 use seized_geom::model3d::Rigid;
 
 use crate::state::AppState;
@@ -17,6 +19,9 @@ pub struct MechanicsUi {
     pub panel: (f64, f64, f64),
     /// Profile width and height of each kind of length-variable item (mm).
     profiles: [(f64, f64); LengthKind::ALL.len()],
+    /// The extrusion outline user-defined rails and wiring combs are drawn from (MD-054,
+    /// MD-057), with its file's name; none for a box of the profile's size.
+    outlines: [Option<(String, Outline)>; LengthKind::ALL.len()],
     /// Where a length-variable item hangs on its start and end point.
     pub length_handle: LengthHandle,
 }
@@ -41,6 +46,41 @@ impl MechanicsUi {
     pub fn set_profile(&mut self, kind: LengthKind, profile: (f64, f64)) {
         self.profiles[Self::index(kind)] = profile;
     }
+
+    /// Whether items of `kind` can be drawn from an outline.
+    pub fn takes_outline(kind: LengthKind) -> bool {
+        matches!(kind, LengthKind::UserRail | LengthKind::WiringComb)
+    }
+
+    pub fn outline_of(&self, kind: LengthKind) -> Option<&(String, Outline)> {
+        self.outlines[Self::index(kind)].as_ref()
+    }
+
+    /// Draws items of `kind` from `outline`; the profile's size becomes the outline's.
+    pub fn set_outline(
+        &mut self,
+        kind: LengthKind,
+        outline: Option<(String, Outline)>,
+    ) -> Result<(), String> {
+        if let Some((_, o)) = &outline {
+            self.set_profile(kind, Profile::new(o)?.size());
+        }
+        self.outlines[Self::index(kind)] = outline;
+        Ok(())
+    }
+
+    /// Where the low edge of an item of `kind` lies across the line it is placed on.
+    pub fn low_edge(&self, kind: LengthKind) -> f64 {
+        let width = self.profile_of(kind).0;
+        let origin = self
+            .outline_of(kind)
+            .and_then(|(_, o)| Some(Profile::new(o).ok()?.origin_across()));
+        match self.length_handle {
+            LengthHandle::Center => -origin.unwrap_or(width / 2.0),
+            LengthHandle::Top => -width,
+            LengthHandle::Bottom => 0.0,
+        }
+    }
 }
 
 impl Default for MechanicsUi {
@@ -55,6 +95,7 @@ impl Default for MechanicsUi {
                 LengthKind::CRail => (30.0, 15.0),
                 _ => RAIL,
             }),
+            outlines: Default::default(),
             length_handle: LengthHandle::Center,
         }
     }
@@ -110,7 +151,9 @@ impl AppState {
         })
     }
 
-    /// A length-variable item (P3D-016) on mounting surface `surface` by two points.
+    /// A length-variable item (P3D-016) on mounting surface `surface` by two points: a
+    /// user-defined rail or wiring comb from the outline chosen for its kind, a wiring comb
+    /// with its cut-out (MD-057).
     pub fn place_length_item(
         &mut self,
         surface: ObjectId,
@@ -119,11 +162,23 @@ impl AppState {
         points: ((f64, f64), (f64, f64)),
     ) -> Result<ObjectId, String> {
         let handle = self.logic_ui.mechanics.length_handle;
+        let outline = self
+            .logic_ui
+            .mechanics
+            .outline_of(kind)
+            .map(|(_, o)| o.clone());
         self.place_built(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            m3::length_item(s, kind, profile, points, handle, store)
+            let outline = outline.as_ref();
+            match outline {
+                _ if kind == LengthKind::WiringComb => seized_core::routing_aids3d::wiring_comb(
+                    doc, s, profile, outline, points, handle, store,
+                ),
+                Some(o) => m3::outlined_item(s, kind, o, points, handle, store),
+                None => m3::length_item(s, kind, profile, points, handle, store),
+            }
         })
     }
 

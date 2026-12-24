@@ -513,25 +513,23 @@ pub fn paths(doc: &Document, space: ObjectId) -> Vec<Path> {
 
 /// A wiring comb (RTE-011) from `start` to `end` on mounting surface `surface`: the rail, and
 /// below it a wiring cut-out through its whole length, leading connections from the front to
-/// the rear: the profile's width and height, or the width and depth its comb outline
-/// defines (`cutout`, MD-057). Its id and the changes.
+/// the rear, of the profile's width and height, or of the width and depth the wiring comb
+/// points of the comb's `outline` define (MD-057). Its id and the changes.
 pub fn wiring_comb(
     doc: &Document,
     surface: &Object,
     profile: (f64, f64),
-    cutout: Option<(f64, f64)>,
+    outline: Option<&crate::outline::Outline>,
     points: ((f64, f64), (f64, f64)),
+    handle: crate::mechanics3d::LengthHandle,
     store: &mut crate::mechanics3d::Store<'_>,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     use crate::mechanics3d as m3;
-    let (comb, mut changes) = m3::length_item(
-        surface,
-        m3::LengthKind::WiringComb,
-        profile,
-        points,
-        m3::LengthHandle::Center,
-        store,
-    )?;
+    let kind = m3::LengthKind::WiringComb;
+    let (comb, mut changes) = match outline {
+        Some(o) => m3::outlined_item(surface, kind, o, points, handle, store)?,
+        None => m3::length_item(surface, kind, profile, points, handle, store)?,
+    };
     let item = changes
         .iter()
         .find_map(|c| match c {
@@ -544,13 +542,20 @@ pub fn wiring_comb(
         .and_then(|p| doc.get(p))
         .map(|p| crate::placement3d::world(doc, p))
         .unwrap_or(Rigid::IDENTITY);
-    let (width, depth) = cutout.unwrap_or(profile);
+    let ((y, z), (width, depth)) = outline
+        .and_then(|o| crate::profile3d::Profile::new(o).ok()?.comb_cutout())
+        .unwrap_or_else(|| ((0.0, 0.0), m3::profile_of(&item)));
     let size = v3(dec(&item, m3::LENGTH_KEY).unwrap_or(0.0), width, depth);
     let mut cut = cuboid_object(
         CUTOUT_CLASS,
         comb,
         &Cuboid {
-            frame: parent.then_inner(&crate::placement3d::placement(&item)),
+            frame: parent
+                .then_inner(&crate::placement3d::placement(&item))
+                .then_inner(&Rigid {
+                    translation: v3(0.0, y, z),
+                    ..Rigid::IDENTITY
+                }),
             size,
         },
     )?;

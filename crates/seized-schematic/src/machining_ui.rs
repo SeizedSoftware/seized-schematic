@@ -94,7 +94,10 @@ pub(crate) fn outline_polyline(dir: &Path, name: &str) -> Option<Vec<(f64, f64)>
         })?;
     let o = seized_store::outline_file::load(&path).ok()?;
     let c = o.contours().into_iter().next()?;
-    Some(c.polyline().iter().map(|p| (p.x, p.y)).collect())
+    // MD-055: positions count from the outline's origin.
+    let polyline = c.polyline();
+    let from = polyline.iter().map(|p| *p - o.origin);
+    Some(from.map(|p| (p.x, p.y)).collect())
 }
 
 impl AppState {
@@ -106,7 +109,7 @@ impl AppState {
         set
     }
 
-    fn machining_scheme(&self, kind: ExportKind, name: &str) -> Result<Scheme, String> {
+    pub(crate) fn machining_scheme(&self, kind: ExportKind, name: &str) -> Result<Scheme, String> {
         let name = if name.trim().is_empty() {
             DEFAULT_SCHEME
         } else {

@@ -67,6 +67,8 @@ pub struct Viewport3d {
     pub show_directions: bool,
     /// The connection points of the items shown while either is on, kept with the scene.
     pub points: Vec<(ObjectId, seized_core::routing3d::Point)>,
+    /// What stands written on the simplified blocks (P3D-011).
+    pub labels: Vec<(Vec3, String)>,
     /// The routing path network shown (RTE-013).
     pub show_network: bool,
     /// Routing path network tracking from this duct or path (RTE-020).
@@ -274,6 +276,7 @@ impl Default for Viewport3d {
             show_points: false,
             show_directions: false,
             points: Vec::new(),
+            labels: Vec::new(),
             show_network: false,
             tracking: None,
             collisions: Vec::new(),

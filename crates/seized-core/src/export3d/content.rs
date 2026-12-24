@@ -346,7 +346,7 @@ pub(crate) fn block_solid(b: &Block) -> Solid {
     Solid {
         item: Some(b.members[0]),
         name: b.label.clone(),
-        positions,
+        positions: positions.into_iter().map(|p| b.at.apply(p)).collect(),
         triangles,
         ..Solid::default()
     }

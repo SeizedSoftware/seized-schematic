@@ -62,6 +62,8 @@ pub enum Command {
     /// The sides of a mounting surface, or of the field it is machined to.
     SurfaceSize,
     FieldSize,
+    /// The sides of a locked area (P3D-020, P3D-021).
+    AreaSize,
     Exchange,
     Activate,
     /// Routing (T14.9, ADR-0239).
@@ -174,6 +176,11 @@ impl Command {
                 (Surface, "Drag a side, or pick it"),
                 (Surface, "Pick its new place, or type a change"),
             ],
+            Command::AreaSize => &[
+                (Surface, "Pick a locked area"),
+                (Surface, "Drag a side, or pick it"),
+                (Surface, "Pick its new place, or type a change"),
+            ],
             Command::Exchange => &[
                 (Surface, "Pick a mounting surface"),
                 (Surface, "Pick the mounting surface to exchange it with"),
@@ -211,6 +218,7 @@ impl Command {
                 | Command::LockedArea
                 | Command::RestrictedArea
                 | Command::Cutout
+                | Command::CutoutPattern
                 | Command::InsertMacro
                 | Command::AuxiliaryLine
                 | Command::ParallelLine
@@ -220,6 +228,7 @@ impl Command {
                 | Command::MountingLine
                 | Command::SurfaceSize
                 | Command::FieldSize
+                | Command::AreaSize
                 | Command::RoutingPath
                 | Command::DefinePoint
                 | Command::PointDirection
@@ -238,7 +247,10 @@ impl Command {
     /// Whether it moves the sides of a rectangle on the surface picked first, one after
     /// another.
     fn moves_sides(self) -> bool {
-        matches!(self, Command::SurfaceSize | Command::FieldSize)
+        matches!(
+            self,
+            Command::SurfaceSize | Command::FieldSize | Command::AreaSize
+        )
     }
 
     /// Whether it works on the selected items.
@@ -471,6 +483,13 @@ const COMMANDS: &[Entry] = &[
         "Draw an area of a mounting surface in which nothing may be cut out",
         None,
         Command::RestrictedArea,
+    ),
+    (
+        "view3d.area_size",
+        "Change size of locked area",
+        "Move the sides of a locked area or a restricted cut-out area",
+        None,
+        Command::AreaSize,
     ),
     (
         "view3d.cutout",
@@ -842,6 +861,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.insert_macro",
             "view3d.locked_area",
             "view3d.restricted_area",
+            "view3d.area_size",
             "view3d.cutout",
             "view3d.cutout_pattern",
         ],
@@ -1313,6 +1333,12 @@ impl AppState {
             return;
         };
         r.picks.push(p);
+        if r.command == Command::AreaSize && self.sides_of(&r).is_none() {
+            self.status = self.i18n.tr("There is no locked area here").to_string();
+            r.picks.clear();
+            self.tools3d.running = Some(r);
+            return;
+        }
         if r.command.moves_sides() {
             // A side dragged is put down, the command goes on.
             r.held = Held::Not;
@@ -1396,12 +1422,11 @@ impl AppState {
             return Ok(());
         }
         if r.command.moves_sides() {
-            let (Entry::Number(by), Some((surface, side))) = (entry, self.held_side(&r)) else {
+            let (Entry::Number(by), Some(side)) = (entry, self.held_side(&r)) else {
                 return Err("Pick a side, then type by how much it moves out".into());
             };
-            let field = r.command == Command::FieldSize;
-            let limits = self.surface_limits(surface, field).ok_or("Pick a side")?;
-            self.limit_surface(surface, limits.grown(side, by), field)?;
+            let (id, limits) = self.sides_of(&r).ok_or("Pick a side")?;
+            self.set_sides(r.command, id, limits.grown(side, by))?;
             if let Some(r) = &mut self.tools3d.running {
                 r.picks.truncate(1);
             }
@@ -1450,34 +1475,52 @@ impl AppState {
         Ok(())
     }
 
-    /// The surface and the side of it that the running command `r` moves.
-    fn held_side(&self, r: &Running) -> Option<(ObjectId, lg::Side)> {
-        let (surface, at) = r.picks.get(1)?.surface?;
-        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
-        Some((surface, limits.nearest(at)))
+    /// What the running command `r` moves the sides of, a surface or a locked area on it, and
+    /// where they are.
+    fn sides_of(&self, r: &Running) -> Option<(ObjectId, lg::Limits)> {
+        let (surface, at) = r.picks.first()?.surface?;
+        match r.command {
+            Command::AreaSize => self.area_at(surface, at),
+            c => Some((
+                surface,
+                self.surface_limits(surface, c == Command::FieldSize)?,
+            )),
+        }
+    }
+
+    /// The sides of `id`, which `command` moves, are now at `to`.
+    fn set_sides(&mut self, command: Command, id: ObjectId, to: lg::Limits) -> Result<(), String> {
+        match command {
+            Command::AreaSize => self.resize_area_3d(id, to),
+            c => self.limit_surface(id, to, c == Command::FieldSize),
+        }
+    }
+
+    /// The side that the running command `r` moves.
+    fn held_side(&self, r: &Running) -> Option<lg::Side> {
+        let (_, at) = r.picks.get(1)?.surface?;
+        Some(self.sides_of(r)?.1.nearest(at))
     }
 
     /// The rectangle with the side the running command `r` moves at `to`.
     fn side_moved(&self, r: &Running, to: &Pick) -> Option<lg::Limits> {
-        let (surface, side) = self.held_side(r)?;
-        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
-        Some(limits.moved(side, to.surface?.1))
+        let side = self.held_side(r)?;
+        Some(self.sides_of(r)?.1.moved(side, to.surface?.1))
     }
 
-    /// The four lines around the surface whose sides are moved, and the one under the mouse.
+    /// The four lines around what the sides are moved of, and the one under the mouse.
     fn side_marks(&self, doc: &Document, r: &Running, p: Option<&Pick>) -> Vec<Mark3d> {
         let Some(surface) = r.picks.first().and_then(|p| doc.get(p.surface?.0)) else {
             return Vec::new();
         };
         let w = lg::world(doc, surface);
-        let now = self.surface_limits(surface.id, r.command == Command::FieldSize);
         let moved = p.and_then(|p| self.side_moved(r, p));
-        let Some(limits) = moved.or(now) else {
+        let Some(limits) = moved.or(self.sides_of(r).map(|s| s.1)) else {
             return Vec::new();
         };
         let c = limits.corners().map(|(x, y)| w.apply(v3(x, y, 0.0)));
         let side = match self.held_side(r) {
-            Some((_, side)) => Some(side),
+            Some(side) => Some(side),
             None => p.and_then(|p| Some(limits.nearest(p.surface?.1))),
         };
         [
@@ -1708,13 +1751,9 @@ impl AppState {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
                 self.restricted_area_3d(surface, a, b)?;
             }
-            Command::Cutout => {
+            Command::Cutout | Command::CutoutPattern => {
                 let (surface, at) = on(&last)?;
-                self.cutout_3d(surface, at)?;
-            }
-            Command::CutoutPattern => {
-                let (surface, at) = on(&last)?;
-                self.cutouts_from_pattern(surface, at)?;
+                self.place_cutouts(surface, at, r.command == Command::CutoutPattern)?;
             }
             Command::InsertMacro => {
                 let (surface, at) = on(&last)?;
@@ -1818,10 +1857,10 @@ impl AppState {
                 }
                 self.adjust_surface_axis(surface, a, b)?;
             }
-            Command::SurfaceSize | Command::FieldSize => {
-                let (surface, _) = on(&first)?;
+            Command::SurfaceSize | Command::FieldSize | Command::AreaSize => {
+                let (id, _) = self.sides_of(r).ok_or("Pick a side")?;
                 let to = self.side_moved(r, &last).ok_or("Pick a side")?;
-                self.limit_surface(surface, to, r.command == Command::FieldSize)?;
+                self.set_sides(r.command, id, to)?;
             }
             Command::Exchange => {
                 let ((a, _), (b, _)) = (on(&first)?, on(&last)?);
@@ -1914,11 +1953,7 @@ impl AppState {
                 let x = v3((b.0 - a.0) / length, (b.1 - a.1) / length, 0.0);
                 let t =
                     Rigid::from_frame(v3(a.0, a.1, 0.0), x, v3(-x.y, x.x, 0.0), v3(0.0, 0.0, 1.0));
-                let low = match m.length_handle {
-                    LengthHandle::Center => -width / 2.0,
-                    LengthHandle::Top => -width,
-                    LengthHandle::Bottom => 0.0,
-                };
+                let low = m.low_edge(kind);
                 let boxes = [(
                     w.then_inner(&t),
                     v3(0.0, low, 0.0),
@@ -1982,6 +2017,16 @@ impl AppState {
                     at: p.at,
                     text: format!("{:.1} × {:.1} mm", (b.0 - a.0).abs(), (b.1 - a.1).abs()),
                 });
+            }
+            (Command::Cutout | Command::CutoutPattern, _, Some(w)) => {
+                let at = p.surface.map_or((0.0, 0.0), |s| s.1);
+                let from_pattern = r.command == Command::CutoutPattern;
+                for c in self.cutouts_at(at, from_pattern).unwrap_or_default() {
+                    for l in self.cutout_symbol(&c) {
+                        let on = |p: &seized_geom::Point| w.apply(v3(p.x, p.y, 0.0));
+                        out.push(line(l.iter().map(on).collect(), PREVIEW_COLOR, 2.0));
+                    }
+                }
             }
             (Command::Move | Command::Copy, _, _) if first.is_some() => {
                 out.extend(self.moved_marks(doc, r, p));
@@ -2286,6 +2331,9 @@ impl AppState {
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
         let in_hand = match self.tools3d.running.as_ref().map(|r| r.command) {
             Some(Command::Devices) => Some(&mut self.tools3d.arrangement.angle),
+            Some(Command::Cutout | Command::CutoutPattern) => {
+                Some(&mut self.cutout_ui.arrangement.angle)
+            }
             Some(Command::Point(_)) => Some(&mut self.tools3d.point_angle),
             _ => None,
         };
@@ -2694,6 +2742,8 @@ impl AppState {
             });
             out.extend(named);
         }
+        let labels = self.view3d.labels.iter().cloned();
+        out.extend(labels.map(|(at, text)| Mark3d::Text { at, text }));
         if let Some((a, b)) = self.tools3d.measured {
             out.extend(self.measure_marks(&a, &b));
         }
@@ -3052,6 +3102,42 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
 
 /// Which drilling pattern the devices the next click places use, for each part among them
 /// that has one for each way of mounting it (P3D-018).
+/// The extrusion outline a user-defined rail or wiring comb is drawn from (MD-054, MD-057).
+fn outline_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, kind: LengthKind) {
+    let chosen = state.logic_ui.mechanics.outline_of(kind);
+    let box_shaped = i.tr("None (box)").to_string();
+    let shown = chosen.map_or_else(|| box_shaped.clone(), |(n, _)| n.clone());
+    let mut picked = None;
+    egui::ComboBox::from_label(i.tr("Outline"))
+        .selected_text(shown.clone())
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(chosen.is_none(), &box_shaped).clicked() {
+                picked = Some(None);
+            }
+            // Read only while the list is open.
+            for f in state.outline_files() {
+                let extension = f.extension().and_then(|e| e.to_str());
+                let name = f.file_stem().map(|n| n.to_string_lossy().into_owned());
+                if extension != Some(seized_core::outline::Kind::Extrusion.extension()) {
+                    continue;
+                }
+                let name = name.unwrap_or_default();
+                if ui.selectable_label(shown == name, &name).clicked() {
+                    picked = Some(Some((name, f)));
+                }
+            }
+        });
+    let outline = match picked {
+        None => return,
+        Some(None) => Ok(None),
+        Some(Some((name, f))) => seized_store::outline_file::load(&f).map(|o| Some((name, o))),
+    };
+    let set = outline.and_then(|o| state.logic_ui.mechanics.set_outline(kind, o));
+    if let Err(e) = set {
+        state.status = e;
+    }
+}
+
 /// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
 fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.checkbox(
@@ -3122,6 +3208,38 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
+/// How several placed together follow each other (P3D-013): the placing mode, those of
+/// `without` left out, and the distance.
+pub(crate) fn row_fields(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    a: &mut ar::Arrangement,
+    without: &[PlacingMode],
+) {
+    egui::ComboBox::from_label(i.tr("Placing mode"))
+        .selected_text(i.tr(a.mode.label()))
+        .show_ui(ui, |ui| {
+            for m in PlacingMode::ALL
+                .into_iter()
+                .filter(|m| !without.contains(m))
+            {
+                ui.selectable_value(&mut a.mode, m, i.tr(m.label()));
+            }
+        });
+    number(ui, i, "Distance", &mut a.distance, " mm");
+    let mut centres = a.reference == DistanceReference::Centers;
+    if ui
+        .checkbox(&mut centres, i.tr("Centre to centre"))
+        .changed()
+    {
+        a.reference = if centres {
+            DistanceReference::Centers
+        } else {
+            DistanceReference::Edges
+        };
+    }
+}
+
 /// The options of `command`.
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
@@ -3162,25 +3280,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             ui.add_enabled_ui(!graphical, |ui| {
                 ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
             });
-            egui::ComboBox::from_label(i.tr("Placing mode"))
-                .selected_text(i.tr(a.mode.label()))
-                .show_ui(ui, |ui| {
-                    for m in PlacingMode::ALL {
-                        ui.selectable_value(&mut a.mode, m, i.tr(m.label()));
-                    }
-                });
-            number(ui, i, "Distance", &mut a.distance, " mm");
-            let mut centres = a.reference == DistanceReference::Centers;
-            if ui
-                .checkbox(&mut centres, i.tr("Centre to centre"))
-                .changed()
-            {
-                a.reference = if centres {
-                    DistanceReference::Centers
-                } else {
-                    DistanceReference::Edges
-                };
-            }
+            row_fields(ui, i, a, &[]);
             number(ui, i, "Angle", &mut a.angle, "°");
             ui.label(i.tr("Offset"));
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
@@ -3190,11 +3290,15 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             grid_options(state, ui, i);
         }
         Command::Length(kind) => {
+            if crate::mechanics3d_ui::MechanicsUi::takes_outline(kind) {
+                outline_option(state, ui, i, kind);
+            }
             let m = &mut state.logic_ui.mechanics;
             let mut p = m.profile_of(kind);
+            let drawn = m.outline_of(kind).is_some();
             ui.label(i.tr("Profile"));
             for v in [&mut p.0, &mut p.1] {
-                ui.add(egui::DragValue::new(v).range(1.0..=500.0));
+                ui.add_enabled(!drawn, egui::DragValue::new(v).range(1.0..=500.0));
             }
             m.set_profile(kind, p);
             egui::ComboBox::from_label(i.tr("Handle"))
@@ -3243,11 +3347,8 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
             ui.label(format!("{}°", u32::from(m.steps) * 90));
         }
-        Command::Cutout => crate::drilling3d_ui::cutout_fields(ui, &mut state.cutout_ui, i),
-        Command::CutoutPattern => {
-            let l = ui.label(i.tr("Drilling pattern"));
-            ui.add(egui::TextEdit::singleline(&mut state.cutout_ui.pattern).desired_width(100.0))
-                .labelled_by(l.id);
+        Command::Cutout | Command::CutoutPattern => {
+            crate::drilling3d_ui::options_ui(state, ui, i, command == Command::CutoutPattern);
         }
         Command::Move | Command::Copy => {
             if command == Command::Copy {
@@ -3599,6 +3700,8 @@ impl AppState {
             let h = &mut self.logic_ui.mechanics.length_handle;
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];
+        } else if let c @ (Command::Cutout | Command::CutoutPattern) = r.command {
+            self.cutout_ui.next_handle(c == Command::CutoutPattern);
         } else {
             // The handle of the 3D macro comes after the last of the nine.
             let own = self.handle_in_hand().is_some();

@@ -409,6 +409,18 @@ impl SeizedSchematicApp {
                 None => self.state.status = format!("{} holds no variant", m.display()),
             }
         }
+        // MD-056: outline files open in the outline editor.
+        let (outlines, others): (Vec<PathBuf>, Vec<PathBuf>) = others.into_iter().partition(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .and_then(seized_core::outline::Kind::from_extension)
+                .is_some()
+        });
+        if !outlines.is_empty()
+            && let Err(e) = self.state.open_outlines(&outlines)
+        {
+            self.state.status = e;
+        }
         // MD-025: forms and plot frames dropped onto the project are added to it.
         let (master, others): (Vec<PathBuf>, Vec<PathBuf>) = others.into_iter().partition(|p| {
             p.extension().is_some_and(|e| {
@@ -1080,6 +1092,8 @@ impl SeizedSchematicApp {
             },
             Dialog::FrameProperties(_) => "Plot frame properties",
             Dialog::FrameField(_) => "Title block field",
+            Dialog::Outline(d) => d.title(),
+            Dialog::Area(d) => d.title(),
             Dialog::PastePages(_) => "Insert pages",
             Dialog::CopyFromProject(_) => "Copy pages from project",
             Dialog::CopyProject(_) => "Copy project",
@@ -1782,6 +1796,12 @@ impl SeizedSchematicApp {
                 }
                 Dialog::FrameField(d) => {
                     keep = !crate::plot_frame_editor::field_dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::Outline(d) => {
+                    keep = !crate::outline_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::Area(d) => {
+                    keep = !crate::drilling3d_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::NumberSymbolPoints(order) => {
                     keep = !crate::symbol_editor::numbering_ui(&mut self.state, ui, &i, order);
@@ -3003,7 +3023,6 @@ impl eframe::App for SeizedSchematicApp {
         crate::preplanning_import_ui::windows(&mut self.state, &ctx);
         crate::list_import_ui::window(&mut self.state, &ctx);
         crate::model_view_ui::window(&mut self.state, &ctx);
-        crate::outline_ui::window(&mut self.state, &ctx);
         crate::drilling_frame_ui::window(&mut self.state, &ctx);
         crate::machining_ui::window(&mut self.state, &ctx);
         crate::copper_ui::place_window(&mut self.state, &ctx);
@@ -3153,6 +3172,7 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod manual;
+    mod manufacturing;
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;

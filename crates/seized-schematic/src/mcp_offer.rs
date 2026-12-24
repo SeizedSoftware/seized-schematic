@@ -85,7 +85,7 @@ master.backup_master_data master.close_form_editor master.close_plot_frame_edito
 master.close_symbol_editor master.copy_form master.copy_plot_frame master.copy_symbols
 master.export_symbols master.form_properties master.forms master.function_definitions
 master.import_symbol master.import_symbol_library master.new_form master.new_plot_frame
-master.new_symbol master.new_symbol_library master.new_variant master.outlines master.parts
+master.new_symbol master.new_symbol_library master.new_variant master.parts
 master.plot_frame_properties master.plot_frames master.print_forms master.print_plot_frames
 master.print_symbol_library master.restore_master_data master.scale_symbol_library
 master.symbol_arrangements master.symbol_contact_image master.symbol_libraries
@@ -118,7 +118,7 @@ view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_
 view3d.activate_surface view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
 view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars view3d.c_rail
 view3d.change_length view3d.connection_point view3d.connection_point_direction view3d.cutout
-view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
+view3d.area_size view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
 view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.left
 view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne

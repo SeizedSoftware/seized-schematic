@@ -2280,8 +2280,9 @@ pub(crate) mod tests {
             &p.s.doc,
             &surface,
             (30.0, 40.0),
-            cutout,
+            Some(&comb_outline),
             ((0.0, 700.0), (200.0, 700.0)),
+            crate::mechanics3d::LengthHandle::Center,
             &mut st,
         )
         .unwrap();
@@ -2318,6 +2319,7 @@ pub(crate) mod tests {
                 (30.0, 30.0),
                 None,
                 ((x0, 700.0), (x1, 700.0)),
+                crate::mechanics3d::LengthHandle::Center,
                 &mut st,
             )
             .unwrap();

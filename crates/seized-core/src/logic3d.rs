@@ -827,7 +827,7 @@ impl Limits {
         self.moved(side, (to, to))
     }
 
-    fn size(&self) -> Result<(f64, f64), String> {
+    pub(crate) fn size(&self) -> Result<(f64, f64), String> {
         let (w, h) = (self.max.0 - self.min.0, self.max.1 - self.min.1);
         if w < 1e-6 || h < 1e-6 {
             return Err("The sides must not meet or cross".into());

@@ -247,6 +247,16 @@ The properties of the device list the points under **Connection point pattern**.
 
 The values come from the parts. A part without a value counts as nothing.
 
+<a id="cut-outs"></a>
+<!-- help: Cut-out; Locked area -->
+### Place holes and cut-outs
+
+1. Choose {cmd:view3d.cutout} or {cmd:view3d.cutout_pattern}. The line above the view has the type and the sizes, or the drilling pattern.
+2. Click where the hole goes. {cmd:view3d.next_handle} changes the corner or side that sits on the mouse, and several cut-outs can be placed in a row at one distance.
+3. Double-click a cut-out to change its type, its size or its place as numbers.
+
+{cmd:view3d.area_size} moves the sides of a locked area. A locked area takes no devices, a restricted cut-out area takes no holes.
+
 <a id="machining"></a>
 <!-- help: Machining export; #export3d; Production planning -->
 ### Give data to production

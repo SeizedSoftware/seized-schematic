@@ -9,7 +9,9 @@
 use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::object::{Document, Object, ObjectId};
+use crate::outline::Outline;
 use crate::placement3d::{self as p3};
+use crate::profile3d::Profile;
 use crate::value::Value;
 use seized_geom::model3d::{Model, Quat, Rigid};
 use seized_geom::view3d::{Vec3, v3};
@@ -22,6 +24,9 @@ pub const LENGTH_KIND_KEY: &str = "length3d_kind";
 /// Its profile across the length and its height off the surface (mm).
 pub const PROFILE_WIDTH_KEY: &str = "length3d_profile_width";
 pub const PROFILE_HEIGHT_KEY: &str = "length3d_profile_height";
+/// The extrusion outline it is drawn from (MD-054, ADR-0250), as the outline file's text; a
+/// copy, so that the project stays whole without the macros folder.
+pub const OUTLINE_KEY: &str = "length3d_outline";
 
 /// An item's transparency in percent (DEV-058): 100 is invisible.
 pub const TRANSPARENCY_KEY: &str = "format3d_transparency";
@@ -411,13 +416,96 @@ pub fn length_item(
     if length <= 0.0 {
         return Err("Enter an end point apart from the start point".into());
     }
-    let across = match handle {
-        LengthHandle::Center => -width / 2.0,
-        LengthHandle::Top => -width,
-        LengthHandle::Bottom => 0.0,
-    };
-    let dir = v3(dx / length, dy / length, 0.0);
-    let frame = p3::placement(surface)
+    let section = Section::Box(width, height);
+    let across = section.across(handle);
+    build_length_item(
+        parent,
+        kind,
+        &section,
+        length,
+        &length_frame(surface, start, (dx / length, dy / length), across),
+        store,
+    )
+}
+
+/// A length-variable item drawn from extrusion outline `outline` (MD-054…057, P3D-016
+/// user-defined rails and combs), as [`length_item`]: the outline's origin lies on the line
+/// between the points, on the surface, unless the handle is an edge of the profile.
+pub fn outlined_item(
+    surface: &Object,
+    kind: LengthKind,
+    outline: &Outline,
+    (start, end): ((f64, f64), (f64, f64)),
+    handle: LengthHandle,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    if lg::kind(surface) != Some(Kind::MountingSurface) {
+        return Err("Place length-variable items on a mounting surface".into());
+    }
+    let parent = surface
+        .parent
+        .ok_or("The mounting surface is not on an item")?;
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let length = dx.hypot(dy);
+    if length <= 0.0 {
+        return Err("Enter an end point apart from the start point".into());
+    }
+    let section = Section::Drawn(Box::new(Profile::new(outline)?));
+    let across = section.across(handle);
+    let frame = length_frame(surface, start, (dx / length, dy / length), across);
+    build_length_item(parent, kind, &section, length, &frame, store)
+}
+
+/// The cross-section of a length-variable item.
+enum Section {
+    /// Width and height.
+    Box(f64, f64),
+    Drawn(Box<Profile>),
+}
+
+impl Section {
+    /// The section of placed item `o`.
+    fn of(o: &Object) -> Result<Section, String> {
+        let text = o.text(OUTLINE_KEY);
+        if text.is_empty() {
+            let (w, h) = profile_of(o);
+            return Ok(Section::Box(w, h));
+        }
+        let outline = Outline::from_text(text, crate::outline::Kind::Extrusion.extension())?;
+        Ok(Section::Drawn(Box::new(Profile::new(&outline)?)))
+    }
+
+    fn size(&self) -> (f64, f64) {
+        match self {
+            Section::Box(w, h) => (*w, *h),
+            Section::Drawn(p) => p.size(),
+        }
+    }
+
+    /// Where its low edge lies across the line it is placed on.
+    fn across(&self, handle: LengthHandle) -> f64 {
+        let width = self.size().0;
+        match (handle, self) {
+            (LengthHandle::Center, Section::Drawn(p)) => -p.origin_across(),
+            (LengthHandle::Center, _) => -width / 2.0,
+            (LengthHandle::Top, _) => -width,
+            (LengthHandle::Bottom, _) => 0.0,
+        }
+    }
+
+    fn model(&self, length: f64) -> Model {
+        match self {
+            Section::Box(w, h) => Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, *w, *h)),
+            Section::Drawn(p) => Model::extrusion(p.contours(), length),
+        }
+    }
+}
+
+/// The frame of an item running from `start` in direction `dir` on `surface`, its low edge
+/// `across` the line.
+fn length_frame(surface: &Object, start: (f64, f64), dir: (f64, f64), across: f64) -> Rigid {
+    let dir = v3(dir.0, dir.1, 0.0);
+    p3::placement(surface)
         .then_inner(&at(start.0, start.1, 0.0))
         .then_inner(&Rigid::from_frame(
             v3(0.0, 0.0, 0.0),
@@ -425,23 +513,22 @@ pub fn length_item(
             v3(-dir.y, dir.x, 0.0),
             v3(0.0, 0.0, 1.0),
         ))
-        .then_inner(&at(0.0, across, 0.0));
-    build_length_item(parent, kind, (width, height), length, &frame, store)
+        .then_inner(&at(0.0, across, 0.0))
 }
 
 fn build_length_item(
     parent: ObjectId,
     kind: LengthKind,
-    (width, height): (f64, f64),
+    section: &Section,
     length: f64,
     frame: &Rigid,
     store: &mut Store<'_>,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    let model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, width, height));
+    let (width, height) = section.size();
     let mut o = item(
         parent,
         kind.label(),
-        &model,
+        &section.model(length),
         frame,
         &kind.definition(),
         store,
@@ -454,10 +541,14 @@ fn build_length_item(
     ] {
         o.props.insert_raw(k, 0, v);
     }
+    if let Section::Drawn(p) = section {
+        o.props
+            .insert_raw(OUTLINE_KEY, 0, Value::Text(p.outline().to_text()?));
+    }
     let id = o.id;
     let mut changes = vec![Change::Insert(o)];
     changes.extend(
-        length_logic(id, kind, (width, height), length)
+        length_logic(id, kind, section, length)
             .into_iter()
             .map(Change::Insert),
     );
@@ -465,16 +556,19 @@ fn build_length_item(
 }
 
 /// A length-variable item's logic: its back sits on the surface; its top takes devices
-/// (and a C rail's centre line, clamps).
-fn length_logic(
-    id: ObjectId,
-    kind: LengthKind,
-    (width, height): (f64, f64),
-    length: f64,
-) -> Vec<Object> {
+/// (and a C rail's centre line, clamps), unless its outline says what does (MD-055).
+fn length_logic(id: ObjectId, kind: LengthKind, section: &Section, length: f64) -> Vec<Object> {
+    let (width, height) = section.size();
     let back = face(v3(0.0, width, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, -1.0, 0.0));
+    let area = lg::placement_area(id, &back, length, width);
+    if let Section::Drawn(p) = section {
+        let logic = p.logic(id, length);
+        if !logic.is_empty() {
+            return std::iter::once(area).chain(logic).collect();
+        }
+    }
     let mut out = vec![
-        lg::placement_area(id, &back, length, width),
+        area,
         lg::mounting_surface(
             id,
             "Top",
@@ -525,8 +619,8 @@ pub fn set_length(
     if length <= 0.0 {
         return Err("A length must be greater than 0".into());
     }
-    let (w, h) = (dec(o, PROFILE_WIDTH_KEY), dec(o, PROFILE_HEIGHT_KEY));
-    let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, w, h)))?;
+    let section = Section::of(o)?;
+    let hash = store(&section.model(length))?;
     let mut changes = vec![
         Change::set(id, p3::MODEL_KEY, Value::Text(hash)),
         Change::set(id, LENGTH_KEY, Value::Dec(length)),
@@ -547,7 +641,7 @@ pub fn set_length(
     }
     changes.extend(gone.into_iter().rev().map(Change::Remove));
     changes.extend(
-        length_logic(id, kind, (w, h), length)
+        length_logic(id, kind, &section, length)
             .into_iter()
             .map(Change::Insert),
     );
@@ -578,10 +672,7 @@ pub fn adopt_length(
     build_length_item(
         parent,
         kind,
-        (
-            dec(existing, PROFILE_WIDTH_KEY),
-            dec(existing, PROFILE_HEIGHT_KEY),
-        ),
+        &Section::of(existing)?,
         dec(existing, LENGTH_KEY),
         &frame,
         store,

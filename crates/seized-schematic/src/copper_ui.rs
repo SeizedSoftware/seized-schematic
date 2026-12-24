@@ -603,6 +603,7 @@ mod tests {
         form.elements.push(Element::Polyline {
             points: vec![pt(0.0, 0.0), pt(300.0, 0.0), pt(300.0, 200.0)],
             closed: false,
+            bulges: Vec::new(),
         });
         let path = seized_store::outline_file::path_of(&s.macros_dir, "L", Kind::Form);
         seized_store::outline_file::save(&path, &form, true).unwrap();

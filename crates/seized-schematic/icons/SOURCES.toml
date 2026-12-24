@@ -628,3 +628,24 @@
 "insert.container" = { kind = "own", from = "container" }
 "insert.container_box" = { kind = "own", from = "container-box" }
 "insert.container_connection_point" = { kind = "own", from = "container-connection-point" }
+"master.new_outline" = { kind = "own", from = "a profile outline + badge plus" }
+"master.copy_outline" = { kind = "own", from = "a profile outline + badge copy" }
+"master.outline_properties" = { kind = "own", from = "a profile outline + badge gear" }
+"master.save_outlines" = { kind = "own", from = "a profile outline + badge save" }
+"master.check_outline" = { kind = "own", from = "a profile outline + badge check" }
+"master.close_outline_editor" = { kind = "own", from = "a profile outline + badge x" }
+"master.clean_up_outline" = { kind = "own", from = "a profile outline + eraser" }
+"master.import_nc_file" = { kind = "own", from = "a milling path with an arrow in" }
+"insert.nc_record" = { kind = "own", from = "a milling path + badge plus" }
+"view.next_nc_record" = { kind = "own", from = "a milling path + arrow right" }
+"view.previous_nc_record" = { kind = "own", from = "a milling path + arrow left" }
+"insert.nc_drill" = { kind = "own", from = "a drill hole + badge plus" }
+"insert.nc_fin" = { kind = "own", from = "two cut ends with the bridge between them" }
+"edit.move_outline_origin" = { kind = "own", from = "an origin circle with an arrow" }
+"insert.outline_guide_rail" = { kind = "own", from = "a point on an edge" }
+"insert.outline_guide_rail_aligned" = { kind = "own", from = "a point on an edge with its direction" }
+"insert.outline_mounting_surface" = { kind = "own", from = "two points over a surface" }
+"insert.outline_mounting_surface_nc" = { kind = "own", from = "two points over a surface with a hole" }
+"insert.outline_field_size" = { kind = "own", from = "a dimension between two edges" }
+"insert.outline_comb_front" = { kind = "own", from = "a comb with its front line" }
+"insert.outline_comb_rear" = { kind = "own", from = "a comb with its rear line" }

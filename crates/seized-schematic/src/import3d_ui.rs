@@ -369,6 +369,7 @@ impl AppState {
                 [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, 0.0].map(f64::to_bits),
                 Highlight::None,
             ));
+            key.push(crate::viewport3d::item_key("block", &b.at, Highlight::None));
         }
         // MFG-041: the power dissipation density view.
         if self.view3d.power_density {
@@ -376,8 +377,7 @@ impl AppState {
         }
         // P3D-011: the drilling view's holes and cut-outs.
         if self.view3d.drilling_view {
-            aids.extend(crate::drilling3d_ui::meshes(
-                &s.doc,
+            aids.extend(self.drilling_meshes(
                 space,
                 self.settings.bool(seized_core::copper::INHERIT_SETTING),
             ));
@@ -407,6 +407,10 @@ impl AppState {
             ));
         }
         self.view3d.points = points;
+        self.view3d.labels = blocks
+            .iter()
+            .map(|b| (b.front(), b.label.clone()))
+            .collect();
         if self.view3d.shows(&key) {
             return;
         }
@@ -449,7 +453,7 @@ impl AppState {
         for b in &blocks {
             models.push(Placed {
                 model: Arc::new(Drawn::new(&Model::cuboid(b.min, b.max))),
-                at: Rigid::IDENTITY,
+                at: b.at,
                 color: ITEM_COLOR,
                 own_colors: true,
             });
