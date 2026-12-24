@@ -506,7 +506,9 @@ impl SeizedSchematicApp {
         for (id, key) in keys {
             // A command that cannot run leaves its key to the view under the mouse: Del in a
             // 3D window deletes there while the page editor has nothing selected.
+            // ADR-0243: nor while the running 3D command has a use of its own for it.
             if let Some(sc) = shortcut::parse(&key)
+                && !(self.state.view3d.hovered && self.state.wiring_uses(sc.logical_key))
                 && ctx.input(|i| i.key_pressed(sc.logical_key))
                 && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -2913,6 +2915,7 @@ impl eframe::App for SeizedSchematicApp {
         self.customize_window(&ctx);
         self.system_messages(&ctx);
         crate::routing3d_ui::report_window(&mut self.state, &ctx);
+        crate::routing_aids_ui::properties_window(&mut self.state, &ctx);
         crate::workspace_ui::show(&mut self.state, &ctx, &mut self.workspace_name);
         crate::identifier_ui::show(&mut self.state, &ctx);
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
@@ -3137,6 +3140,7 @@ mod ui_tests {
     mod projects;
     mod property_model;
     mod routing3d;
+    mod routing_mouse;
     mod sequence;
     mod standard_change;
     mod translation;

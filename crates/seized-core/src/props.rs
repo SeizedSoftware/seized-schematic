@@ -1303,6 +1303,19 @@ impl PropertyRegistry {
                 ValueType::Text,
             )
             .category("Harness"),
+            // RTE-007: what a cable tie or a protection takes.
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MIN_BUNDLE_KEY,
+                "Minimum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MAX_BUNDLE_KEY,
+                "Maximum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
             PropertyDef::new("part.harness_strands", "Wire strands", ValueType::Int)
                 .category("Harness"),
             PropertyDef::new(pn::STRIPE_COLOR_KEY, "Stripe color", ValueType::Text)
