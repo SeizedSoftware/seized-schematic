@@ -7,6 +7,7 @@
 use eframe::egui;
 use seized_core::harness_part_logic as lg;
 use seized_core::harness_pins as pn;
+use seized_core::harness_prefs::{self as prefs, PinLook};
 use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
 use seized_geom::design::{self, Aux, Constraint, Face, Kind, Pattern};
@@ -215,6 +216,33 @@ pub struct Tools {
     pub path: [f64; 4],
     /// The library item to insert: number and variant (HLIB-053).
     pub insert: (String, String),
+}
+
+impl Tools {
+    /// The tools as the settings start them (HLIB-067).
+    pub fn new(s: &seized_core::settings::Settings) -> Tools {
+        let positive = |path: &str, default: f64| {
+            let v = s.dec(path);
+            if v > 0.0 { v } else { default }
+        };
+        let ribbon = positive(prefs::RIBBON_PIN_SIZE_SETTING, 1.0);
+        Tools {
+            pin_radius: positive(prefs::PIN_SIZE_SETTING, 1.0) / 2.0,
+            ribbon: [ribbon; 3],
+            grid: [
+                positive(prefs::GRID_WIDTH_SETTING, 5.0),
+                positive(prefs::GRID_HEIGHT_SETTING, 5.0),
+            ],
+            rays: s.int(seized_core::harness_workdesk::RAYS_SETTING).max(4) as usize,
+            circle: positive(prefs::CIRCLES_SETTING, 10.0),
+            font: design::Font {
+                size: s.int(prefs::ANNOTATION_SIZE_SETTING) as f64,
+                color: s.text(prefs::ANNOTATION_COLOR_SETTING),
+                ..design::Font::default()
+            },
+            ..Tools::default()
+        }
+    }
 }
 
 impl Default for Tools {
@@ -819,7 +847,8 @@ impl AppState {
                 let doc = self.library_doc()?;
                 let n = pn::pins(doc, part).len() + 1;
                 let (id, c) = pn::add_pin(doc, part, &n.to_string(), [p.x, p.y, p.z], radius)?;
-                self.library_commit("Add pin", vec![c])?;
+                let cs = PinLook::of(&self.settings).dress(vec![c]);
+                self.library_commit("Add pin", cs)?;
                 if let Some(w) = &mut self.harness_w3d {
                     w.selection = vec![id];
                 }

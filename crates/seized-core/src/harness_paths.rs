@@ -166,6 +166,8 @@ impl PathKind {
 
 /// A twist's twist factor (HWS-025): the wire length a unit of twist holds; 1, no effect.
 pub const TWIST_FACTOR_KEY: &str = "harness_path.twist_factor";
+/// Whether a bundle is drawn as the wires and cables in it instead of one tube (HDOC-073).
+pub const TRUE_CONTENT_KEY: &str = "harness_path.true_content";
 
 /// Twist `o`'s twist factor (1 when unset).
 pub fn twist_factor(o: &Object) -> f64 {
@@ -419,9 +421,6 @@ pub fn finish(
         o.props.insert_raw(PART_KEY, 0, Value::Text(n.into()));
         o.props.insert_raw(VARIANT_KEY, 0, Value::Text(v.into()));
     }
-    if d.kind == PathKind::Twist {
-        o.props.insert_raw(TWIST_FACTOR_KEY, 0, Value::Dec(1.0));
-    }
     // Bundles and twists take a diameter; a tray has its width and height (HWS-026).
     if matches!(d.kind, PathKind::Bundle | PathKind::Twist) {
         let remembered = doc
@@ -433,6 +432,10 @@ pub fn finish(
             .insert_raw(EMPTY_DIAMETER_KEY, 0, Value::Dec(remembered));
         o.props
             .insert_raw(COLOR_KEY, 0, Value::Text(DEFAULT_BUNDLE_COLOR.into()));
+    }
+    let segments = d.points.len() + 1;
+    for (k, v) in crate::harness_doc_prefs::new_path(doc, document, d.kind, part, segments) {
+        o.props.insert_raw(k, 0, v);
     }
     let id = o.id;
     let mut out = vec![Change::Insert(o)];
@@ -554,10 +557,9 @@ pub fn connected_pins(doc: &Document, o: &Object) -> Vec<String> {
             End::Pin { placement, pin } => {
                 let p = doc.get(placement)?;
                 let t = hd::item_type(p).unwrap_or(ItemType::Connector);
-                Some(format!(
-                    "{}:{}",
+                Some(crate::harness_prefs::device_pin(
                     p.text(hd::NAME_KEY),
-                    crate::harness_navigator::placed_pin_name(t, p, doc.get(pin)?)
+                    &crate::harness_navigator::placed_pin_name(t, p, doc.get(pin)?),
                 ))
             }
             End::Aux(id) => doc.get(id).map(|a| a.text(hd::NAME_KEY).to_string()),

@@ -28,12 +28,74 @@ pub struct ModelNode {
     pub positions: Vec<Vec3>,
     pub triangles: Vec<[u32; 3]>,
     pub children: Vec<ModelNode>,
+    /// Set for a coordinate system or a plane of the file (HLIB-069); its mesh shows it, but
+    /// it is no geometry of the model.
+    pub aid: Option<Aid>,
+}
+
+/// A reference object of an imported model, in the file's coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aid {
+    pub kind: AidKind,
+    pub at: seized_geom::model3d::Rigid,
+    /// The length of a coordinate system's axes, a plane's side, mm.
+    pub size: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AidKind {
+    CoordinateSystem,
+    Plane,
+}
+
+impl Aid {
+    /// What is drawn for it: a plane's sheet, a coordinate system's axes.
+    pub fn mesh(&self) -> seized_geom::view3d::Mesh {
+        use seized_geom::view3d::{Mesh, v3};
+        let color = [1.0; 4];
+        let (s, at) = (self.size, |x, y, z| self.at.apply(v3(x, y, z)));
+        match self.kind {
+            AidKind::Plane => {
+                let h = s / 2.0;
+                Mesh {
+                    positions: vec![
+                        at(-h, -h, 0.0),
+                        at(h, -h, 0.0),
+                        at(h, h, 0.0),
+                        at(-h, h, 0.0),
+                    ],
+                    triangles: vec![[0, 1, 2], [0, 2, 3]],
+                    color,
+                    ..Mesh::default()
+                }
+            }
+            AidKind::CoordinateSystem => {
+                let mut m = Mesh {
+                    color,
+                    ..Mesh::default()
+                };
+                for end in [at(s, 0.0, 0.0), at(0.0, s, 0.0), at(0.0, 0.0, s)] {
+                    let t = Mesh::tube(&[at(0.0, 0.0, 0.0), end], s / 40.0, 6, color);
+                    let first = m.positions.len() as u32;
+                    m.positions.extend(t.positions);
+                    m.triangles
+                        .extend(t.triangles.iter().map(|t| t.map(|k| k + first)));
+                }
+                m
+            }
+        }
+    }
 }
 
 impl ModelNode {
     /// Whether the node is a part (it has a mesh) rather than an assembly.
     pub fn is_part(&self) -> bool {
         !self.triangles.is_empty()
+    }
+
+    /// Whether the model has geometry: parts that are no reference objects.
+    pub fn has_geometry(&self) -> bool {
+        self.parts().iter().any(|p| p.aid.is_none())
     }
 
     /// The parts beneath, depth first.

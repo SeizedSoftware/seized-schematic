@@ -47,6 +47,8 @@ pub enum Tool {
     /// No command: pointing and selecting.
     #[default]
     Idle,
+    /// Points, one a click (HDOC-020).
+    Point,
     /// Lines: start point, end point; repeats (GED-033).
     Line { start: Option<Point> },
     /// A cable definition line or shield (CAB-003, CAB-005): start point, end point; of an
@@ -540,6 +542,7 @@ impl Tool {
     pub fn label(&self) -> &'static str {
         match self {
             Tool::Idle => "",
+            Tool::Point => "Point",
             Tool::Line { .. } => "Line",
             Tool::CableLine {
                 kind: LineKind::Cable,
@@ -631,6 +634,7 @@ impl Tool {
     pub fn prompt(&self) -> &'static str {
         match self {
             Tool::Idle => "",
+            Tool::Point => "Pick where the point goes",
             Tool::Line { start: None } | Tool::CableLine { start: None, .. } => {
                 "Pick the start point"
             }
@@ -836,6 +840,7 @@ impl Tool {
             Tool::InsertCorner { at, .. } => Some(*at),
             Tool::Harness(t) => t.reference(),
             Tool::Idle
+            | Tool::Point
             | Tool::Scale
             | Tool::Place { .. }
             | Tool::BasePoint
@@ -889,6 +894,7 @@ impl Tool {
     fn in_progress(&self) -> bool {
         match self {
             Tool::Idle
+            | Tool::Point
             | Tool::Scale
             | Tool::Place { .. }
             | Tool::BasePoint
@@ -953,6 +959,7 @@ impl Tool {
     /// The command without its steps, as it starts.
     fn fresh(&self) -> Tool {
         match self {
+            Tool::Point => Tool::Point,
             Tool::Line { .. } => Tool::Line { start: None },
             Tool::CableLine { kind, existing, .. } => Tool::CableLine {
                 kind: *kind,
@@ -1385,6 +1392,7 @@ impl Tool {
                     };
                 }
             },
+            Tool::Point => return Outcome::Draw(vec![Shape::Point { at: p }]),
             Tool::Line { start } => match start.take() {
                 None => {
                     *start = Some(p);

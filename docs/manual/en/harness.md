@@ -84,11 +84,15 @@ In the routing window choose what wires may use, for example bundles and cable d
 1. {cmd:harness.nailboard_create} asks for a template, the harnesses, an electrical configuration and the display configuration.
 2. The nailboard is a page at a scale of 1:1. Move branches so that they fit the board; the lengths stay.
 3. The nailboard window has the display settings, tables and dimensions.
-4. After changes in 3D, update it under **Drawing source**. Your arrangement stays.
+4. **Move segment** turns a branch: click it, then click its new direction. **Move component** moves a whole harness or a part of it.
+5. **Shrink segment** draws a long stretch shorter, with a gap. Click two points and then how long the stretch is drawn. Dimensions keep the true length.
+6. **Place nail**, **Annotation** and **Spider diagram** work in the same way: click what they belong to, then where they stand. Esc ends a command.
+7. After changes in 3D, update it under **Drawing source**. Your arrangement stays.
 
 {cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends. It asks the same questions.
 
 <a id="nailboard-objects"></a>
+<!-- help: #harness_board_compare_wizard -->
 ### Find, move and highlight objects on a drawing
 
 The nailboard window stays beside an open nailboard or cable drawing. It follows the page you work on. If you closed it, {cmd:harness.drawing_window} shows it again.
@@ -98,6 +102,11 @@ The nailboard window stays beside an open nailboard or cable drawing. It follows
 3. **Environment** in the tree holds the grids. While the global grid is shown, points snap to it with **Snap to grid** on.
 4. Under **Views**, **Save view** keeps the part of the sheet you see. A view can also bring back the highlights it was saved with.
 5. **Highlight colours** are the project's own. They are offered wherever you highlight something permanently.
+6. A whole harness is a row of its own under **Wire harnesses**. Its **Scale ratio** draws it smaller or larger, for example 1:2. Dimensions keep showing the true lengths.
+7. A text you wrote yourself can show a value of the drawing or the project. Select it and click **Formula…**.
+8. An imported drawing is one row under **Free symbols**. Its name is the file's until you change it.
+
+To compare two nailboards, select one in the project's structure and click **Compare…**. Choose the second nailboard, the kinds of objects and the properties. The results stand under **Compare** in the nailboard window. Double-click a result to go to the object, on the second nailboard if only that one has it.
 
 Press H to hide the selected objects.
 
@@ -129,6 +138,8 @@ Under **Drawing template**, choose what a template keeps, then click **Save as t
 
 **Wire symbols** draws a symbol of the library for each wire, inside the 2D pin that the wire connects to. **Choose from library…** picks it.
 
+A cable drawing shows the first 2D view of a part. **Place additional views** puts the others beside it. With **Show wire symbols** off, a selected symbol shows no wires in its pins.
+
 **Place 2D drawing…** in the nailboard window puts a drawing header, a border, a nail or a symbol of the library where you click. Its texts with a formula follow the document. With **At a control point** ticked you pick a control point first, and the drawing stays beside it.
 
 A drawing changes when you choose the configuration in its nailboard window and click **Apply**. **Avoid display configuration** lets the selected objects keep their own look.
@@ -153,7 +164,26 @@ A filter is a list of conditions, joined by **And** or **Or**. A group in the li
 <!-- help: #harness_report_wizard; #harness_report; #harness_report_settings; #harness_bom_ids; #harness_translation_editor -->
 ### Create reports
 
-{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
+{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
+
+**Process to** hands a report to another program that you name in the settings for each type of report. You can go on working while it runs.
+
+<a id="harness-settings"></a>
+### Set defaults for harness work
+
+{cmd:settings.open} has three groups of pages for harnesses: **Harness projects**, **Harness library** and **Harness data exchange**. They count at three levels.
+
+1. Your own settings hold colours, separators, folders and the units of the library. They go with you from project to project.
+2. The project's settings hold the grids of the workdesk, the names in the trees, the electrical classes and the style sheets of the reports. Everyone who opens the project gets them.
+3. The open drawing or 3D document has its own page. A new document takes over the project's values. Changing the project later does not change documents that exist.
+
+With **Keep the original file** on, a 3D model you import keeps its file. **Save original file…** writes it out again unchanged.
+
+A name in a tree is a template of properties and separators. Drag the pieces into the order you want, or use the arrows. A separator with **Hide beside empty values** disappears when the value beside it is empty.
+
+The hub has **Additional settings**: which pins and wires it adds, and under **Property tag schemes** what stands on the tag of each kind of item. To take schemes to another project, type a file name there and click **Export**, then **Import** in the other one.
+
+In the window of the rapid prototypes, **Save as the project's defaults** makes new prototypes of that kind start with the settings you see.
 
 <a id="harness-library"></a>
 <!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart -->
@@ -163,7 +193,7 @@ A filter is a list of conditions, joined by **And** or **Or**. A group in the li
 2. **New part…** creates a part of a type, for example a connector with its pins. **Import external data…** reads parts from tables and exchange files.
 3. The 2D window of a part holds its drawing for nailboards. The 3D window holds its model, its pins and the points where wires leave.
 
-The window shows the categories on the left, the parts of the chosen category in the middle and their data on the right. Click a category with the right mouse button to rename, export or delete it. The keys + and - open and close the chosen category, * and / all of them. A double click on a part opens it in its own tab.
+The window shows the categories on the left, the parts of the chosen category in the middle and their data on the right. Click a category with the right mouse button to rename, export or delete it. The keys + and - open and close the chosen category, * and / all of them. A double click on a part opens it in its own tab. What the categories are divided by, such as manufacturer or status, is set in the settings on the page **Category tree**.
 
 A new part is a draft until you save it. **Save** shows which parts have errors; a part with an error is not saved. Closing the tab of a draft asks the same.
 

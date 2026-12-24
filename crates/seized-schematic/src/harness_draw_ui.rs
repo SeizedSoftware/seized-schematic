@@ -11,10 +11,11 @@ use seized_core::harness_doc as hd;
 use seized_core::harness_library::ItemType;
 use seized_core::harness_paths::{self as hpa, Draft, End, EndField, EndSide, PathKind};
 use seized_core::harness_trays as ct;
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 use seized_geom::harness_path::Interpolation;
 
+use crate::harness_visibility_ui::Look;
 use crate::state::AppState;
 
 /// The drawing in progress.
@@ -515,7 +516,19 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             .clicked()
                         {
                             d.placement = Some(*id);
-                            d.pin = None;
+                            // HDOC-071: a cable goes on the grouped pin, where there is one.
+                            d.pin = doc
+                                .get(*id)
+                                .filter(|o| {
+                                    o.class == hd::PLACEMENT_CLASS
+                                        && d.draft.kind == PathKind::Cable
+                                        && state.settings.bool(
+                                            seized_core::harness_project_prefs::GROUPED_PIN_SETTING,
+                                        )
+                                })
+                                .and_then(|o| {
+                                    seized_core::harness_hub_tags::grouped_pin(doc, document, o)
+                                });
                         }
                     }
                 });
@@ -833,45 +846,139 @@ pub fn path_meshes(
         .filter(|o| o.class == hd::PATH_CLASS)
         // HPRJ-023: the document's electrical configuration.
         .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
-        .filter_map(|o| {
-            let e = hpa::evaluate(doc, o);
+        .flat_map(|o| {
+            let line = seized_core::harness_doc_exchange::sheath_line(
+                doc,
+                o,
+                hpa::evaluate(doc, o).polyline,
+            );
             let kind = o.text(hd::PATH_KIND_KEY);
             if kind == PathKind::Tray.key() {
-                return Some((
-                    o.id,
-                    crate::harness_trays_ui::tray_mesh(o, &e.polyline, looks)?,
-                ));
+                let mesh = crate::harness_trays_ui::tray_mesh(doc, o, &line, looks);
+                return mesh.map(|m| (o.id, m)).into_iter().collect();
             }
             if kind == PathKind::Duct.key() {
-                return Some((
-                    o.id,
-                    crate::harness_trays_ui::duct_mesh(doc, o, &e.polyline, looks)?,
-                ));
+                let mesh = crate::harness_trays_ui::duct_mesh(doc, o, &line, looks);
+                return mesh.map(|m| (o.id, m)).into_iter().collect();
             }
-            let organizer = kind == PathKind::Bundle.key() || kind == PathKind::Twist.key();
-            let radius = if organizer {
-                o.get(hpa::DIAMETER_KEY)
-                    .and_then(Value::as_dec)
-                    .unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
-                    / 2.0
+            // HDOC-073: a bundle as the wires and cables in it, each as it looks by itself
+            // unless the bundle is picked out; an empty one stays a tube.
+            let content = seized_core::harness_doc_exchange::true_content(doc, o, &line);
+            let meshes = if content.is_empty() {
+                vec![(
+                    o,
+                    seized_core::harness_doc_exchange::path_mesh(doc, o, &line),
+                )]
             } else {
-                hpa::end_value(doc, o, EndSide::A, EndField::OutsideDiameter).unwrap_or(1.5) / 2.0
+                content
+                    .into_iter()
+                    .filter_map(|(id, m)| Some((doc.get(id)?, m)))
+                    .collect()
             };
-            let base = if kind == PathKind::Twist.key() {
-                [0.35, 0.3, 0.15, 1.0]
-            } else if organizer {
-                [0.25, 0.25, 0.28, 1.0]
-            } else {
-                [0.8, 0.2, 0.2, 1.0]
-            };
-            // HPRJ-065, HPRJ-079: drawn as its look says.
-            let color = looks.of(o).color(base)?;
-            Some((
-                o.id,
-                seized_geom::view3d::Mesh::tube(&e.polyline, radius, 10, color),
-            ))
+            let outer = looks.of(o);
+            meshes
+                .into_iter()
+                .filter_map(|(drawn, mut mesh)| {
+                    // HPRJ-065, HPRJ-079: drawn as its look says.
+                    let look = match outer {
+                        Look::Normal => looks.of(drawn),
+                        other => other,
+                    };
+                    mesh.color = look.color(path_color(doc, drawn))?;
+                    Some((drawn.id, mesh))
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// A marked point is never smaller than this, mm: a thin wire's would not be seen.
+const LEAST_POINT: f64 = 2.4;
+
+/// The marks of the ends and, unless `ends_only`, the control points of the drawn paths of
+/// `document`, and its auxiliary pins, as large and in the colours it says (HDOC-074).
+pub fn point_meshes(
+    doc: &Document,
+    document: ObjectId,
+    looks: &crate::harness_visibility_ui::Looks,
+    ends_only: bool,
+) -> Vec<seized_geom::view3d::Mesh> {
+    use seized_core::harness_doc_prefs as prefs;
+    use seized_core::harness_routing as hr;
+    use seized_geom::view3d::{Mesh, v3};
+    let Some(d) = doc.get(document) else {
+        return Vec::new();
+    };
+    let ratio = prefs::dec(d, prefs::POINT_RATIO_KEY) / 100.0;
+    let mark = |at, half: f64, color| {
+        let r = v3(half, half, half);
+        Mesh::cuboid(at - r, at + r, color)
+    };
+    let paths: Vec<&Object> = doc
+        .children(document)
+        .filter(|o| o.class == hd::PATH_CLASS && looks.of(o).pickable())
+        .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
+        .collect();
+    let mut out = Vec::new();
+    for o in &paths {
+        let color = if prefs::on(d, prefs::PARENT_COLOR_KEY) {
+            path_color(doc, o)
+        } else {
+            looks.colors.end_point
+        };
+        let half = (hr::outside(doc, o) * ratio).max(LEAST_POINT) / 2.0;
+        let pts = hpa::points(doc, o);
+        out.extend(
+            crate::harness_search_ui::marked_points(&pts, ends_only)
+                .into_iter()
+                .map(|at| mark(at, half, color)),
+        );
+    }
+    let color = prefs::color(d, prefs::AUX_COLOR_KEY).unwrap_or(looks.colors.end_point);
+    for pin in doc
+        .children(document)
+        .filter(|o| o.class == hpa::AUX_PIN_CLASS && looks.of(o).pickable())
+    {
+        let thickest = paths
+            .iter()
+            .filter(|o| {
+                [EndSide::A, EndSide::B]
+                    .iter()
+                    .any(|s| hpa::end(o, *s) == End::Aux(pin.id))
+            })
+            .map(|o| hr::outside(doc, o) / 2.0)
+            .fold(0.0, f64::max);
+        let half = prefs::dec(d, prefs::AUX_RADIUS_KEY).max(thickest * ratio);
+        if let Some([x, y, z]) = hpa::end_position(doc, End::Aux(pin.id)) {
+            out.push(mark(v3(x, y, z), half, color));
+        }
+    }
+    out
+}
+
+/// The colour path `o` has by itself: its own, else its part's, else its kind's.
+pub(crate) fn path_color(doc: &Document, o: &Object) -> [f32; 4] {
+    use seized_core::connection_data::rgba;
+    let kind = o.text(hd::PATH_KIND_KEY);
+    let is = |k: PathKind| kind == k.key();
+    let of_part = || {
+        let (n, v) = (o.text(hpa::PART_KEY), o.text(hpa::VARIANT_KEY));
+        let p = seized_core::part_reference::stored(doc, n, v)?;
+        rgba(p.text(seized_core::harness_special::COLOR_KEY))
+    };
+    rgba(o.text(hpa::COLOR_KEY))
+        .or_else(of_part)
+        .unwrap_or(if is(PathKind::Twist) {
+            [0.35, 0.3, 0.15, 1.0]
+        } else if is(PathKind::Bundle) {
+            [0.25, 0.25, 0.28, 1.0]
+        } else if is(PathKind::Tray) {
+            crate::harness_trays_ui::TRAY_COLOR
+        } else if is(PathKind::Duct) {
+            crate::harness_trays_ui::DUCT_COLOR
+        } else {
+            [0.8, 0.2, 0.2, 1.0]
+        })
 }
 
 /// Registers the drawing actions.

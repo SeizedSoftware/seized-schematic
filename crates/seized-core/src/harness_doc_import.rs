@@ -466,11 +466,10 @@ pub fn import_positions(
             .children(document)
             .find(|o| connectable(o) && same(o.text(hd::NAME_KEY), &name, s.case_sensitive))
             .map(|o| o.id);
-        if let Some(id) = placed
-            && let Some(c) = options_change(&work, id, cell(&row, &s.mapping, "Option"))?
-        {
-            crate::command::apply_raw(&mut work, vec![c.clone()]);
-            out.push(c);
+        if let Some(id) = placed {
+            let cs = options_changes(&work, id, cell(&row, &s.mapping, "Option"))?;
+            crate::command::apply_raw(&mut work, cs.clone());
+            out.extend(cs);
         }
     }
     if s.update_existing && s.delete_not_in_list {
@@ -506,16 +505,16 @@ pub fn import_positions(
 
 /// The electrical options of a cell (`|` separated), each of which must exist (HPRJ-045,
 /// HPRJ-046).
-fn options_change(doc: &Document, id: ObjectId, text: &str) -> Result<Option<Change>, String> {
+fn options_changes(doc: &Document, id: ObjectId, text: &str) -> Result<Vec<Change>, String> {
     let names: Vec<String> = text
         .split('|')
         .map(|x| x.trim().to_string())
         .filter(|x| !x.is_empty())
         .collect();
     if names.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    crate::harness_options::set_object_options(doc, id, &names).map(Some)
+    crate::harness_options::set_object_options(doc, id, &names)
 }
 
 /// The pin named `pin` of a placed part named `owner` (HPRJ-046): every part of that name
@@ -527,7 +526,7 @@ fn find_pin(doc: &Document, document: ObjectId, owner: &str, pin: &str, case: bo
     {
         let t = hd::item_type(o)?;
         for p in crate::harness_navigator::electrical_pins(doc, o) {
-            let full = crate::harness_navigator::placed_pin_name(t, o, p);
+            let full = crate::harness_navigator::placed_pin_name_by(t, o, p, &Default::default());
             if same(&full, pin, case)
                 || same(p.text(crate::harness_pins::DESIGNATION_KEY), pin, case)
             {
@@ -728,10 +727,9 @@ pub fn import_wires(
             ));
         }
         crate::command::apply_raw(&mut work, cs.clone());
-        if let Some(c) = options_change(&work, wire, cell(&row, &s.mapping, "Option"))? {
-            cs.push(c.clone());
-            crate::command::apply_raw(&mut work, vec![c]);
-        }
+        let options = options_changes(&work, wire, cell(&row, &s.mapping, "Option"))?;
+        crate::command::apply_raw(&mut work, options.clone());
+        cs.extend(options);
         out.extend(cs);
     }
     if s.update_existing && s.delete_not_in_list {

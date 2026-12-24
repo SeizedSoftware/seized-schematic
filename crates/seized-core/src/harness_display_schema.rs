@@ -112,6 +112,12 @@ impl Kind<'_> {
         self
     }
 
+    /// Whether a cable drawing places the part's other 2D windows too (HDOC-014).
+    fn views(self) -> Self {
+        self.set("views", "Place additional views", on(false))
+            .only(On::CableDrawing)
+    }
+
     /// The setting just added shows while the switch `key` is on.
     fn under(self, key: &'static str) -> Self {
         self.b.0.last_mut().expect("a setting").shown_when = Some(key);
@@ -241,19 +247,22 @@ pub static SCHEMA: LazyLock<Vec<Def>> = LazyLock::new(|| {
         .place()
         .line()
         .set("drawing", "Show drawing", on(true))
-        .set("symbol", "Show symbol", on(true));
+        .set("symbol", "Show symbol", on(true))
+        .views();
     b.kind("clip", "Clips", Both)
         .place()
         .line()
         .set("drawing", "Show drawing", on(true))
-        .set("symbol", "Show symbol", on(true));
+        .set("symbol", "Show symbol", on(true))
+        .views();
     b.kind("label", "Labels", Both)
         .place()
         .line()
         .text()
         .set("height", "Height", number(6.0))
         .set("drawing", "Show drawing", on(true))
-        .set("symbol", "Show symbol", on(true));
+        .set("symbol", "Show symbol", on(true))
+        .views();
     b.kind("special", "Special components", Both)
         .place()
         .line()
@@ -268,11 +277,13 @@ pub static SCHEMA: LazyLock<Vec<Def>> = LazyLock::new(|| {
             "leg_text",
             "Leg text",
             &["Pin and wire", "Pin", "Wire", "Color"],
-        );
+        )
+        .views();
     b.kind("connectable_symbol", "Connectable object symbols", Both)
         .place()
         .line()
-        .set("pins", "Show 2D pins", on(true));
+        .set("pins", "Show 2D pins", on(true))
+        .views();
     b.kind("connectable", "Connectable object drawings", CableDrawing)
         .choice("wires", "Show wires", &WIRES)
         .set("name", "Show name", on(true));

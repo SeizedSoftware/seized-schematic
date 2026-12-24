@@ -139,6 +139,8 @@ pub struct View {
     pub tree_hover: Option<ObjectId>,
     /// The object under the mouse in the view.
     pub hovered: Option<ObjectId>,
+    /// The object last under the mouse and when, for its key points (HDOC-061).
+    left: Option<(ObjectId, std::time::Instant)>,
 }
 
 /// The face, point or edge an alignment picks, highlighted (HLIB-044).
@@ -269,7 +271,10 @@ impl AppState {
         else {
             return Vec::new();
         };
-        let size = HANDLE * self.view3d.camera.scale;
+        let reach = self
+            .settings
+            .int(seized_core::harness_prefs::HANDLE_REACH_SETTING) as f64;
+        let size = self.view3d.points(reach);
         let Some(frame) = self.handle_frame() else {
             return Vec::new();
         };
@@ -483,8 +488,19 @@ impl AppState {
         }
         if let Some(w) = &mut self.harness_w3d {
             w.view.hovered = under.map(|u| u.0);
+            if let Some(id) = w.view.hovered {
+                w.view.left = Some((id, std::time::Instant::now()));
+            }
         }
         let marks = self.window3d_marks(hover.as_ref());
+        if self
+            .harness_w3d
+            .as_ref()
+            .is_some_and(|w| w.view.left.is_some())
+        {
+            // The key points go again without a move of the mouse.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         if marks != self.view3d.overlay {
             self.view3d.overlay = marks;
             ctx.request_repaint();
@@ -600,6 +616,23 @@ impl AppState {
         if let Ok(doc) = self.library_doc() {
             let edges = shapes.of(doc, &hot).flat_map(|s| s.edges().iter().copied());
             lines(&mut out, edges, HOVER);
+        }
+        // HDOC-061: the key points of the object the mouse is or was on, for a while.
+        let stays = self
+            .settings
+            .dec(seized_core::harness_prefs::KEY_POINT_TIME_SETTING);
+        if stays > 0.0
+            && let Some((id, at)) = self.harness_w3d.as_ref().and_then(|w| w.view.left)
+            && at.elapsed().as_secs_f64() < stays
+            && let Ok(doc) = self.library_doc()
+        {
+            let ids = [id];
+            let keys = shapes.of(doc, &ids).flat_map(|s| s.key_points().iter());
+            out.extend(keys.take(MAX_LINES).map(|at| Mark3d::Point {
+                at: *at,
+                color: HOVER,
+                filled: true,
+            }));
         }
         self.pattern_marks(&mut out, &shapes);
         if let Some(c) = hover {

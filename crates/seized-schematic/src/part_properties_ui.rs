@@ -463,11 +463,11 @@ pub fn schemes_dialog(
                     if r.lost_focus() {
                         let (_, text) = d.editing.take().expect("editing");
                         match p.map(UserProperty::definition) {
-                            Some(def) => match seized_core::props::parse_value(
+                            Some(def) => match seized_core::props::parse_typed(
                                 &def,
                                 &text,
                                 Some(&value),
-                                &lang,
+                                &fmt,
                             ) {
                                 Ok(v) => {
                                     let v = v.unwrap_or_else(|| {

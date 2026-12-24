@@ -53,6 +53,8 @@ struct Of<'a> {
     columns: &'a [Column],
     /// It edits a display configuration's settings for all tables of the kind.
     defaults: bool,
+    /// The drawing the table is on, whose translation names the columns (HDOC-049).
+    drawing: Option<&'a Object>,
 }
 
 /// A colour: its swatch and the palette.
@@ -121,7 +123,7 @@ fn editor(
             }
             c
         }
-        Page::Columns => columns(ui, i, kind, s),
+        Page::Columns => columns(ui, i, of, s),
         Page::Filter => crate::table_filter_ui::builder(
             ui,
             i,
@@ -136,7 +138,14 @@ fn editor(
     }
 }
 
-fn columns(ui: &mut egui::Ui, i: &I18n, kind: Kind, s: &mut Settings) -> bool {
+fn columns(ui: &mut egui::Ui, i: &I18n, of: &Of, s: &mut Settings) -> bool {
+    use seized_core::harness_translation as trn;
+    let kind = of.kind;
+    let texts = of.drawing.and_then(trn::kept);
+    let name = |caption: &str| match of.drawing {
+        Some(d) => trn::shown(d, texts.as_ref(), caption),
+        None => caption.to_string(),
+    };
     let mut shown = s.shown(kind);
     let changed = columns_editor(
         ui,
@@ -144,6 +153,7 @@ fn columns(ui: &mut egui::Ui, i: &I18n, kind: Kind, s: &mut Settings) -> bool {
         kind.key(),
         kind.columns(),
         &|k| kind.column(k),
+        &name,
         &mut shown,
     );
     if changed {
@@ -157,13 +167,14 @@ fn columns(ui: &mut egui::Ui, i: &I18n, kind: Kind, s: &mut Settings) -> bool {
 /// The columns of a table or a report (HDOC-023, HDOC-056): the shown ones first, in their
 /// order, a click on Sort going through ascending, descending and none; the others of
 /// `available` below, and a field adding one for a user-defined property. The last shown one
-/// stays. Whether `shown` changed.
+/// stays. `name` is what the document calls a caption. Whether `shown` changed.
 pub fn columns_editor(
     ui: &mut egui::Ui,
     i: &I18n,
     salt: &str,
     available: &[ReportColumn],
     column: &dyn Fn(&str) -> Option<ReportColumn>,
+    name: &dyn Fn(&str) -> String,
     shown: &mut Vec<Shown>,
 ) -> bool {
     let before = shown.clone();
@@ -174,7 +185,10 @@ pub fn columns_editor(
         ui.text_edit_singleline(&mut find).labelled_by(l.id);
     });
     let fits = |c: &str| {
-        find.trim().is_empty() || i.tr(c).to_lowercase().contains(&find.trim().to_lowercase())
+        find.trim().is_empty()
+            || i.tr(&name(c))
+                .to_lowercase()
+                .contains(&find.trim().to_lowercase())
     };
     egui::Grid::new(("harness_table_shown", salt))
         .striped(true)
@@ -187,7 +201,7 @@ pub fn columns_editor(
                 if ui
                     .add_enabled(
                         before.len() > 1,
-                        egui::Checkbox::new(&mut on, i.tr(&col.caption)),
+                        egui::Checkbox::new(&mut on, i.tr(&name(&col.caption))),
                     )
                     .changed()
                 {
@@ -234,7 +248,7 @@ pub fn columns_editor(
             continue;
         }
         let mut on = false;
-        if ui.checkbox(&mut on, i.tr(&c.caption)).changed() {
+        if ui.checkbox(&mut on, i.tr(&name(&c.caption))).changed() {
             shown.push(Shown::new(&c.key));
         }
     }
@@ -455,6 +469,7 @@ pub fn defaults(
         kind,
         columns: &visible,
         defaults: true,
+        drawing: None,
     };
     editor(ui, i, bg, &of, page, &mut s, error).then_some((kind, s))
 }
@@ -570,6 +585,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     kind: spec.kind,
                     columns: &visible,
                     defaults: false,
+                    drawing: Some(board),
                 };
                 if editor(ui, &i, bg, &of, w.page, &mut after, &mut error) {
                     let (b, tables) = (w.board, w.tables.clone());
@@ -779,13 +795,15 @@ struct Draft {
     notes: Option<Notes>,
 }
 
-impl Default for Draft {
-    fn default() -> Draft {
+impl Draft {
+    /// The notes file and its separator as the settings have them (HDOC-066).
+    fn new(s: &seized_core::settings::Settings) -> Draft {
+        use seized_core::harness_prefs as prefs;
         Draft {
             kind: Kind::default(),
             subject: None,
-            file: String::new(),
-            separator: ";".into(),
+            file: s.text(prefs::NOTES_FILE_SETTING),
+            separator: s.text(prefs::NOTES_SEPARATOR_SETTING),
             notes: None,
         }
     }
@@ -798,7 +816,7 @@ fn separator(t: &str) -> char {
 /// The Nailboard window's section.
 pub fn section(
     ui: &mut egui::Ui,
-    doc: &Document,
+    (doc, settings): (&Document, &seized_core::settings::Settings),
     o: &Object,
     i: &I18n,
     bg: Background,
@@ -811,7 +829,7 @@ pub fn section(
     egui::CollapsingHeader::new(i.tr("Tables and balloons"))
         .id_salt("harness_board_tables")
         .show(ui, |ui| {
-            place(ui, doc, o, i, page, asks);
+            place(ui, (doc, settings), o, i, page, asks);
             placed(ui, doc, i, board, page, asks);
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Balloons for all")).clicked() {
@@ -838,7 +856,7 @@ pub fn section(
 /// Placing a table: its kind, what it is about, and where.
 fn place(
     ui: &mut egui::Ui,
-    doc: &Document,
+    (doc, settings): (&Document, &seized_core::settings::Settings),
     o: &Object,
     i: &I18n,
     page: ObjectId,
@@ -846,7 +864,9 @@ fn place(
 ) {
     let board = o.id;
     let id = egui::Id::unique(("harness_board_table", board));
-    let mut d: Draft = ui.data(|x| x.get_temp(id)).unwrap_or_default();
+    let mut d: Draft = ui
+        .data(|x| x.get_temp(id))
+        .unwrap_or_else(|| Draft::new(settings));
     ui.horizontal(|ui| {
         kind_combo(
             ui,

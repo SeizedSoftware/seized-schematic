@@ -206,10 +206,10 @@ pub fn shared_marks(
     doc: &seized_core::object::Document,
     document: ObjectId,
 ) -> impl Iterator<Item = (Vec3, f64, [f32; 4])> {
-    let [r, g, b] = ho::shared_color(doc, document).map(|c| f32::from(c) / 255.0);
+    let color = ho::shared_color(doc, document);
     ho::shared_points(doc, document)
         .into_iter()
-        .map(move |p| (p, 2.0, [r, g, b, 1.0]))
+        .map(move |p| (p, 2.0, color))
 }
 
 /// The meshes of its loops (HPRJ-082): rings around their control points.
@@ -301,7 +301,8 @@ fn fixed_length(
         }
     });
     ui.data_mut(|x| x.insert_temp(salt, draft));
-    if let Some(a) = fl::annotation(doc, o) {
+    if fl::fixed(doc, o).is_some() {
+        let a = fl::annotation(doc, o);
         let ok = fl::within(doc, o) == Some(true);
         let color = if ok {
             ui.visuals().text_color()

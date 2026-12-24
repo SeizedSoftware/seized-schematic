@@ -171,7 +171,7 @@ impl AppState {
                             .collect::<Vec<_>>()
                             .join("_");
                         texts.push((
-                            ex_io::step(&label, &solids, &curves, scheme.step.version),
+                            ex_io::step(&label, &solids, &curves, scheme.step.version, false),
                             None,
                         ));
                         named.push(Named {
@@ -192,7 +192,7 @@ impl AppState {
                         let (wrl, wri) = ex_io::vrml(&solids());
                         (wrl, Some(wri))
                     }
-                    Format::Gltf => (ex_io::gltf(name, &solids()), None),
+                    Format::Gltf => (ex_io::gltf(name, &solids(), false), None),
                     Format::Ifc | Format::Step => {
                         let elements = ex::ifc::elements(c, *space, scheme)?;
                         let project = c.project.ok_or("no project is open")?;
@@ -261,7 +261,8 @@ impl AppState {
                 let parts =
                     seized_core::design_space::export(c, *space, scheme, zero, &mut outline);
                 for p in &parts {
-                    let text = ex_io::step(&p.name, &p.solids, &p.curves, scheme.step.version);
+                    let text =
+                        ex_io::step(&p.name, &p.solids, &p.curves, scheme.step.version, false);
                     out.push((dir.join(&p.file), text));
                 }
                 let text = ex_io::design_space_xml(

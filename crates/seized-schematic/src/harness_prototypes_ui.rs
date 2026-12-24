@@ -6,10 +6,13 @@
 //! and its general properties, shared by every prototype of its type while the document's
 //! Share general properties is on.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_library::ItemType;
 use seized_core::harness_paths::{self as hpa, End};
+use seized_core::harness_project_prefs::PROTOTYPES_SETTING;
 use seized_core::harness_prototypes::{self as pt, Spec};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -87,7 +90,8 @@ const KINDS: [(&str, ItemType); 8] = [
 ];
 
 /// The section's settings between frames.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Settings {
     kind: ItemType,
     show: bool,
@@ -99,8 +103,12 @@ struct Settings {
     ribbon: bool,
     width: f64,
     height: f64,
+    /// Where it goes and how much is added are of the moment, not of the kind.
+    #[serde(skip)]
     a: [f64; 3],
+    #[serde(skip)]
     b: [f64; 3],
+    #[serde(skip)]
     add: usize,
 }
 
@@ -124,7 +132,23 @@ impl Default for Settings {
     }
 }
 
+/// What the project has each kind of prototype start with (HDOC-069).
+fn saved(state: &AppState) -> BTreeMap<ItemType, Settings> {
+    serde_json::from_str(&state.settings.text(PROTOTYPES_SETTING)).unwrap_or_default()
+}
+
 impl Settings {
+    /// These settings turned to `kind` as the project has it start, at the same points.
+    fn turned(self, kind: ItemType, state: &AppState) -> Settings {
+        Settings {
+            kind,
+            a: self.a,
+            b: self.b,
+            add: self.add,
+            ..saved(state).remove(&kind).unwrap_or_default()
+        }
+    }
+
     fn spec(&self) -> Spec {
         match self.kind {
             ItemType::Wire => Spec::Wire {
@@ -180,10 +204,13 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         return;
     };
     let salt = egui::Id::unique("harness_prototypes_panel");
-    let mut s: Settings = ui.data_mut(|x| x.get_temp(salt)).unwrap_or_default();
+    let mut s: Settings = ui
+        .data_mut(|x| x.get_temp(salt))
+        .unwrap_or_else(|| Settings::default().turned(ItemType::Cable, state));
     egui::CollapsingHeader::new(i.tr("Rapid prototypes"))
         .id_salt("harness_prototypes_section")
         .show(ui, |ui| {
+            let before = s.kind;
             egui::ComboBox::from_id_salt("harness_prototype_kind")
                 .selected_text(
                     KINDS
@@ -198,6 +225,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 })
                 .response
                 .accessible_name(i.tr("Type"));
+            if s.kind != before {
+                s = s.clone().turned(s.kind, state);
+            }
             ui.checkbox(&mut s.show, i.tr("Show before placing"));
             if s.show {
                 egui::Grid::new("harness_prototype_settings").show(ui, |ui| {
@@ -236,6 +266,23 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }
                 });
             }
+            ui.horizontal(|ui| {
+                if ui
+                    .button(i.tr("Save as the project's defaults"))
+                    .on_hover_text(i.tr("New prototypes of this kind start with these settings"))
+                    .clicked()
+                {
+                    let mut all = saved(state);
+                    all.insert(s.kind, s.clone());
+                    asks.push(Box::new(move |st: &mut AppState| {
+                        let text = serde_json::to_string(&all).map_err(|e| e.to_string())?;
+                        st.set_setting(PROTOTYPES_SETTING, Value::Text(text))
+                    }));
+                }
+                if ui.button(i.tr("Defaults")).clicked() {
+                    s = s.clone().turned(s.kind, state);
+                }
+            });
             ui.horizontal(|ui| {
                 for p in [&mut s.a, &mut s.b] {
                     for v in p.iter_mut() {

@@ -188,9 +188,8 @@ pub fn document_panel(
                     next.retain(|x| *x != n);
                 }
                 asks.push(Box::new(move |s: &mut AppState| {
-                    let c =
-                        op::set_object_options(&s.session().ok_or("No project")?.doc, oid, &next)?;
-                    s.harness_project_commit("Electrical options", vec![c])
+                    let cs = op::set_object_options(s.project_doc()?, oid, &next)?;
+                    s.harness_project_commit("Electrical options", cs)
                 }));
             }
         }

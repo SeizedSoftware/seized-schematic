@@ -5,6 +5,7 @@
 //! starts, or Delete is pressed over the 3D view.
 
 use eframe::egui;
+use seized_core::harness_prefs as prefs;
 use seized_geom::primitives::chain;
 use seized_geom::view3d::Vec3;
 
@@ -77,6 +78,18 @@ impl Measuring {
 }
 
 impl AppState {
+    /// Lengths and names over 3D views in the font of the settings (HDOC-064, HLIB-067).
+    pub(crate) fn set_label_font(&mut self, ctx: &egui::Context) {
+        let size = self.settings.int(prefs::MEASURE_SIZE_SETTING) as f32;
+        let name = self.settings.text(prefs::MEASURE_FONT_SETTING);
+        let family = (!name.is_empty())
+            .then(|| self.fonts.family(ctx, &name, false, false))
+            .flatten()
+            .map_or(egui::FontFamily::Proportional, |(f, _)| f);
+        self.view3d.point_size = self.settings.int(prefs::KEY_POINT_SIZE_SETTING) as f32;
+        self.view3d.label_font = egui::FontId::new(size, family);
+    }
+
     /// Takes the 3D view's click for the measurement, when measuring. `true` when taken.
     pub fn take_harness_measure_click(&mut self) -> bool {
         if self.open_harness_document_id().is_none() {

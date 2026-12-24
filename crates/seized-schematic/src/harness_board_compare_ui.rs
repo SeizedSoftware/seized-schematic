@@ -23,6 +23,8 @@ pub struct CompareView {
     pub sort: Option<(usize, bool)>,
     pub selected: Option<usize>,
     pub file: String,
+    /// The results have come: the section opens.
+    pub show: bool,
 }
 
 impl CompareView {
@@ -39,6 +41,7 @@ impl CompareView {
             sort: None,
             selected: None,
             file: String::new(),
+            show: false,
         }
     }
 }
@@ -47,7 +50,7 @@ fn cell(d: &Difference, c: usize) -> &str {
     match c {
         0 => d.kind.label(),
         1 => &d.name,
-        2 => d.property,
+        2 => &d.property,
         3 => &d.first,
         _ => &d.second,
     }
@@ -56,10 +59,18 @@ fn cell(d: &Difference, c: usize) -> &str {
 impl AppState {
     /// The view of `board`'s comparison, made when missing or of another nailboard.
     fn compare_view(&mut self, board: ObjectId) -> Result<&mut CompareView, String> {
-        if self.board_compare.as_ref().is_none_or(|v| v.board != board) {
-            self.board_compare = Some(CompareView::new(self.project_doc()?, board));
+        if !self.board_compare.contains_key(&board) {
+            let v = CompareView::new(self.project_doc()?, board);
+            self.board_compare.insert(board, v);
         }
-        Ok(self.board_compare.as_mut().expect("just made"))
+        Ok(self.board_compare.get_mut(&board).expect("just made"))
+    }
+
+    /// Compare… in the project tree (HDOC-039): `board` in front, and the wizard.
+    pub fn start_board_comparison(&mut self, board: ObjectId) -> Result<(), String> {
+        self.open_nailboard(board)?;
+        self.board_compare_wizard = Some(board);
+        Ok(())
     }
 
     /// Compare (HDOC-039): `board` with `setup`, kept on `board`, and the results.
@@ -124,8 +135,18 @@ impl AppState {
         let v = self.compare_view(board)?;
         let d = v.results.get(k).ok_or("No such result")?.clone();
         v.selected = Some(k);
-        let Some(object) = d.first_object else {
-            return Err("The object is only on the other nailboard".into());
+        // What only the second nailboard has is shown there.
+        let (board, object) = match (d.first_object, d.second_object) {
+            (Some(o), _) => (board, o),
+            (None, Some(o)) => {
+                let other = self.project_doc()?.get(board).and_then(bc::setup);
+                let other = other
+                    .ok_or("The nailboard is not compared with another")?
+                    .other;
+                self.open_nailboard(other)?;
+                (other, o)
+            }
+            (None, None) => return Err("No such result".into()),
         };
         let elements = self.board_elements_of(board, object)?;
         self.select_board_elements(board, &elements)?;
@@ -133,6 +154,127 @@ impl AppState {
             self.zoom_to_board_elements(board, &elements)?;
         }
         Ok(())
+    }
+}
+
+/// What a comparison is set up with: the second nailboard, the kinds and the properties.
+fn choices(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    i: &crate::i18n::I18n,
+    v: &mut CompareView,
+    asks: &mut Vec<Ask>,
+) {
+    let board = v.board;
+    let others: Vec<(ObjectId, String)> = doc
+        .of_class(hpj::DOCUMENT_CLASS)
+        .filter(|o| o.id != board && hpj::kind(o) == Some(DocKind::Nailboard))
+        .map(|o| (o.id, o.text(hpj::NAME_KEY).to_string()))
+        .collect();
+    let shown = v
+        .other
+        .and_then(|o| others.iter().find(|(id, _)| *id == o))
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Compare with"));
+        egui::ComboBox::from_id_salt("harness_board_compare_other")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (id, n) in &others {
+                    ui.selectable_value(&mut v.other, Some(*id), n);
+                }
+            });
+        if let Some(other) = v.other
+            && ui.button(i.tr("Open")).clicked()
+        {
+            asks.push(Box::new(move |s: &mut AppState| s.open_nailboard(other)));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for k in Kind::ALL {
+            let mut on = v.kinds.contains(&k);
+            if ui.checkbox(&mut on, i.tr(k.label())).changed() {
+                v.kinds.retain(|x| *x != k);
+                if on {
+                    v.kinds.push(k);
+                }
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for (key, caption) in bc::PROPERTIES {
+            let mut on = v.properties.iter().any(|p| p == key);
+            if ui.checkbox(&mut on, i.tr(caption)).changed() {
+                v.properties.retain(|p| p != key);
+                if on {
+                    v.properties.push((*key).to_string());
+                }
+            }
+        }
+    });
+}
+
+/// Compares with what is chosen in `v`.
+fn compare(v: &CompareView, asks: &mut Vec<Ask>) {
+    let board = v.board;
+    let setup = v.other.map(|other| Setup {
+        other,
+        kinds: v.kinds.clone(),
+        properties: v.properties.clone(),
+    });
+    asks.push(Box::new(move |s: &mut AppState| {
+        s.compare_nailboards(board, &setup.ok_or("Choose the nailboard to compare with")?)?;
+        s.board_compare_wizard = None;
+        s.compare_view(board)?.show = true;
+        Ok(())
+    }));
+}
+
+/// The wizard the project tree's Compare… opens (HDOC-039).
+pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
+    let Some(board) = state.board_compare_wizard else {
+        return;
+    };
+    let mut v = match state.compare_view(board) {
+        Ok(v) => v.clone(),
+        Err(_) => {
+            state.board_compare_wizard = None;
+            return;
+        }
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    let mut asks: Vec<Ask> = Vec::new();
+    egui::Window::new(i.tr("Compare nailboards"))
+        .id(egui::Id::unique("harness_board_compare_wizard"))
+        .open(&mut open)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            let Ok(doc) = state.project_doc() else { return };
+            ui.set_max_width(420.0);
+            choices(ui, doc, &i, &mut v, &mut asks);
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Compare")).clicked() {
+                    compare(&v, &mut asks);
+                }
+                if ui.button(i.tr("Cancel")).clicked() {
+                    asks.push(Box::new(|s: &mut AppState| {
+                        s.board_compare_wizard = None;
+                        Ok(())
+                    }));
+                }
+            });
+        });
+    state.board_compare.insert(board, v);
+    if !open {
+        state.board_compare_wizard = None;
+    }
+    for a in asks {
+        if let Err(e) = a(state) {
+            let e = i.tr(&e).to_string();
+            state.report_error(e);
+        }
     }
 }
 
@@ -147,67 +289,12 @@ pub fn section(
 ) {
     egui::CollapsingHeader::new(i.tr("Compare"))
         .id_salt("harness_board_compare")
+        .open(std::mem::take(&mut v.show).then_some(true))
         .show(ui, |ui| {
-            let others: Vec<(ObjectId, String)> = doc
-                .of_class(hpj::DOCUMENT_CLASS)
-                .filter(|o| o.id != board && hpj::kind(o) == Some(DocKind::Nailboard))
-                .map(|o| (o.id, o.text(hpj::NAME_KEY).to_string()))
-                .collect();
-            let shown = v
-                .other
-                .and_then(|o| others.iter().find(|(id, _)| *id == o))
-                .map(|(_, n)| n.clone())
-                .unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Compare with"));
-                egui::ComboBox::from_id_salt("harness_board_compare_other")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (id, n) in &others {
-                            ui.selectable_value(&mut v.other, Some(*id), n);
-                        }
-                    });
-                if let Some(other) = v.other
-                    && ui.button(i.tr("Open")).clicked()
-                {
-                    asks.push(Box::new(move |s: &mut AppState| s.open_nailboard(other)));
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for k in Kind::ALL {
-                    let mut on = v.kinds.contains(&k);
-                    if ui.checkbox(&mut on, i.tr(k.label())).changed() {
-                        v.kinds.retain(|x| *x != k);
-                        if on {
-                            v.kinds.push(k);
-                        }
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (key, caption) in bc::PROPERTIES {
-                    let mut on = v.properties.iter().any(|p| p == key);
-                    if ui.checkbox(&mut on, i.tr(caption)).changed() {
-                        v.properties.retain(|p| p != key);
-                        if on {
-                            v.properties.push((*key).to_string());
-                        }
-                    }
-                }
-            });
+            choices(ui, doc, i, v, asks);
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Compare")).clicked() {
-                    let setup = v.other.map(|other| Setup {
-                        other,
-                        kinds: v.kinds.clone(),
-                        properties: v.properties.clone(),
-                    });
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.compare_nailboards(
-                            board,
-                            &setup.ok_or("Choose the nailboard to compare with")?,
-                        )
-                    }));
+                    compare(v, asks);
                 }
                 if ui.button(i.tr("Update")).clicked() {
                     asks.push(Box::new(move |s: &mut AppState| {
@@ -324,7 +411,7 @@ mod tests {
         );
         setup.kinds = vec![Kind::Bundle];
         s.compare_nailboards(first, &setup).unwrap();
-        let v = s.board_compare.clone().unwrap();
+        let v = s.board_compare[&first].clone();
         assert_eq!(v.board, first);
         assert_eq!(v.results.len(), 1);
         assert_eq!(v.results[0].property, bc::PRESENT);
@@ -340,6 +427,17 @@ mod tests {
         assert_eq!(CompareView::new(doc, first).other, Some(second));
         assert_eq!(CompareView::new(doc, first).kinds, [Kind::Bundle]);
         s.update_board_comparison(first).unwrap();
-        assert_eq!(s.board_compare.as_ref().unwrap().results.len(), 1);
+        assert_eq!(s.board_compare[&first].results.len(), 1);
+        // Turned round, the bundle is only on the second: choosing it goes there.
+        let mut back = Setup::new(first);
+        back.kinds = vec![Kind::Bundle];
+        s.start_board_comparison(second).unwrap();
+        assert_eq!(s.board_compare_wizard, Some(second));
+        s.compare_nailboards(second, &back).unwrap();
+        assert_eq!(s.board_compare[&second].results[0].first, "No");
+        s.choose_comparison_row(second, 0, false).unwrap();
+        assert_eq!(s.harness_nailboard, Some(first));
+        assert_eq!(s.element_selection.page, s.board_page(first).ok());
+        assert!(!s.element_selection.ids.is_empty());
     }
 }

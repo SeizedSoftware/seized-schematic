@@ -19,10 +19,6 @@ use crate::harness_visibility_ui::{Look, Looks};
 use crate::state::AppState;
 use crate::viewport3d::{ItemKey, mesh_key};
 
-const ITEM_COLOR: [f32; 4] = [0.62, 0.66, 0.72, 1.0];
-/// Control points and path ends (HPRJ-081).
-const POINT_COLOR: [f32; 4] = [0.1, 0.1, 0.12, 1.0];
-
 /// One mesh of the scene.
 struct Drawn {
     tag: &'static str,
@@ -170,7 +166,9 @@ impl AppState {
             s.doc
                 .children(document)
                 .filter(|o| o.class == hd::PATH_CLASS)
-                .filter(|o| drawn.iter().any(|d| d.id == Some(o.id)))
+                // A bundle drawn as the wires in it (HDOC-073) is still taken along its line.
+                .filter(|o| stamp.looks.of(o).pickable())
+                .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
                 .map(|o| Line {
                     id: o.id,
                     points: hpa::evaluate(doc, o).polyline,
@@ -272,14 +270,14 @@ impl AppState {
                 mesh,
             });
         }
-        let marks = path_points(doc, document, looks, stamp.hide_points)
-            .into_iter()
-            .map(|at| (at, 1.2, POINT_COLOR))
-            .chain(crate::harness_organizers_ui::shared_marks(doc, document));
-        out.extend(marks.map(|(at, h, color)| Drawn {
+        // HPRJ-081, HDOC-074: ends and control points; HPRJ-077: shared points.
+        let points = crate::harness_draw_ui::point_meshes(doc, document, looks, stamp.hide_points);
+        let shared = crate::harness_organizers_ui::shared_marks(doc, document)
+            .map(|(at, h, color)| Mesh::cuboid(at - v3(h, h, h), at + v3(h, h, h), color));
+        out.extend(points.into_iter().chain(shared).map(|mesh| Drawn {
             tag: "harness_point",
             id: None,
-            mesh: Mesh::cuboid(at - v3(h, h, h), at + v3(h, h, h), color),
+            mesh,
         }));
         out
     }
@@ -300,12 +298,13 @@ impl AppState {
             .filter(|o| o.class == hd::PLACEMENT_CLASS)
             .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
         {
-            let Some(color) = looks.of(o).color(ITEM_COLOR) else {
+            let look = looks.of(o);
+            let Some(color) = look.color(looks.colors.item) else {
                 continue;
             };
             // HPRJ-075: a placement in no other colour shows its own or assigned material,
             // else each body's from the part's 3D window or the imported model.
-            let plain = color == ITEM_COLOR;
+            let plain = look == Look::Normal;
             for b in hx::placement_bodies(doc, o, color, &|h| self.model_by_hash(h)) {
                 let mut m = b.mesh;
                 if plain
@@ -335,12 +334,4 @@ impl AppState {
             })
             .collect()
     }
-}
-
-/// Where the shown paths' ends are and, unless `ends_only`, their control points (HPRJ-081).
-fn path_points(doc: &Document, document: ObjectId, looks: &Looks, ends_only: bool) -> Vec<Vec3> {
-    doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS && looks.of(o).pickable())
-        .flat_map(|o| crate::harness_search_ui::marked_points(&hpa::points(doc, o), ends_only))
-        .collect()
 }

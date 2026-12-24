@@ -266,6 +266,7 @@ mod tests {
             target: v3(0.0, 0.0, 0.0),
             view: Viewpoint::Top.view(),
             scale: 1.0,
+            ..Camera::default()
         };
         let (s1, c) = add_step(&doc, sc, "Front", &Camera::default()).unwrap();
         apply_raw(&mut doc, vec![c]);

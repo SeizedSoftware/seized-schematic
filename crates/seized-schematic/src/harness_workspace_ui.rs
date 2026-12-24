@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui;
 use seized_core::harness_doc::{self as hd, Category, Section};
+use seized_core::harness_prefs as prefs;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -30,6 +31,8 @@ pub struct Panel {
     pub tab: Tab,
     /// Collapsed categories of the tree view.
     pub collapsed: BTreeSet<Category>,
+    /// The selection the tree last followed.
+    tree_selection: Vec<ObjectId>,
     /// The row under the mouse, highlighted in the scene (HPRJ-026).
     pub hovered: Option<ObjectId>,
     /// The Alt+click list: the objects at the spot and where to show it (HPRJ-080).
@@ -201,7 +204,7 @@ impl AppState {
         let def = seized_core::props::PropertyRegistry::shared()
             .get(&o.class, key)
             .ok_or_else(|| format!("{key} is not a property of {}", o.class))?;
-        let value = seized_core::props::parse_value(def, text, o.get(key), &self.lang)
+        let value = seized_core::props::parse_typed(def, text, o.get(key), &self.display_format())
             .map_err(|e| format!("{}: {e}", def.name))?;
         // HPRJ-038: a control point moved in X or Y goes through the workdesk's grid.
         if o.class == seized_core::harness_paths::CONTROL_POINT_CLASS
@@ -462,6 +465,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         hd::tree(doc, document),
                         &p.find.filter,
                     );
+                    let names = doc.get(document).map(|d| {
+                        seized_core::harness_project_prefs::TreeNames::new(
+                            doc,
+                            d,
+                            &state.settings,
+                            state.display_format(),
+                        )
+                    });
                     let (plus, minus, star, slash) = ui.input(|k| {
                         (
                             k.key_pressed(egui::Key::Plus),
@@ -483,6 +494,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         }
                         if minus {
                             p.collapsed.insert(c);
+                        }
+                    }
+                    // HDOC-061: what is selected in the view shows in the tree, unless the user
+                    // wants the tree left alone.
+                    if p.tree_selection != state.selection3d {
+                        p.tree_selection.clone_from(&state.selection3d);
+                        if let Some(c) = selected_cat
+                            && !state.settings.bool(prefs::KEEP_TREE_SETTING)
+                        {
+                            p.collapsed.remove(&c);
                         }
                     }
                     if star {
@@ -523,7 +544,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                         ui.add_space(14.0 + 14.0 * depth);
                                         let hovered = ui.rect_contains_pointer(ui.max_rect());
                                         let st = hd::row_state(o, hovered);
-                                        let mut text = egui::RichText::new(o.text(hd::NAME_KEY));
+                                        let mut text = egui::RichText::new(
+                                            names.as_ref().map_or(String::new(), |n| n.of(o)),
+                                        );
                                         if st.greyed {
                                             text = text.color(ui.visuals().weak_text_color());
                                         }

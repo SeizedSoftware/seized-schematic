@@ -46,6 +46,8 @@ pub struct HubWindow {
     pub export: Option<ExportDraft>,
     /// HWS-051: the panel layout import while open.
     pub panel: Option<crate::harness_panel_layout_ui::ImportDraft>,
+    /// HDOC-071: the property tags.
+    pub tags: crate::harness_hub_tags_ui::Tags,
 }
 
 /// The export to schematic dialog (HWS-049).
@@ -67,6 +69,17 @@ impl AppState {
     /// Reads hub source `path` (ADR-0157): an exchange file as it is, a schematic project
     /// opened read-only and exported in memory.
     pub fn read_hub_source(&self, path: &Path) -> Result<hx::File, String> {
+        let mut file = self.whole_hub_source(path)?;
+        if !self
+            .settings
+            .bool(seized_core::harness_project_prefs::UNCONNECTED_PINS_SETTING)
+        {
+            seized_core::harness_hub_tags::connected_only(&mut file);
+        }
+        Ok(file)
+    }
+
+    fn whole_hub_source(&self, path: &Path) -> Result<hx::File, String> {
         if is_file(path) {
             let text =
                 std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -461,7 +474,9 @@ fn filter_editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, f: &mut hv::HubFilter
                     ] {
                         ui.selectable_value(&mut c.criterion, x, i.tr(&format!("{x:?}")));
                     }
-                });
+                })
+                .response
+                .accessible_name(i.tr("Criterion"));
             egui::ComboBox::from_id_salt(("hub_operator", k))
                 .selected_text(i.tr(&format!("{:?}", c.operator)))
                 .show_ui(ui, |ui| {
@@ -473,7 +488,9 @@ fn filter_editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, f: &mut hv::HubFilter
                     ] {
                         ui.selectable_value(&mut c.operator, x, i.tr(&format!("{x:?}")));
                     }
-                });
+                })
+                .response
+                .accessible_name(i.tr("Operator"));
             if matches!(c.operator, hv::Operator::Is | hv::Operator::IsNot) {
                 ui.add(egui::TextEdit::singleline(&mut c.value).desired_width(90.0));
             }
@@ -692,7 +709,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                 s.set_hub_filters(&all, &name)
                             }));
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Filter"));
                 ui.toggle_value(&mut w.editing, i.tr("Filter editor"));
                 for (v, label) in [
                     (hv::View::Category, "Category"),
@@ -716,6 +735,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     }));
                 }
             }
+            crate::harness_hub_tags_ui::settings(state, ui, &i, &mut w.tags, &mut ask);
+            let scheme = crate::harness_hub_tags_ui::scheme(state, &w.tags);
             let shown: Vec<&Item> = items
                 .iter()
                 .filter(|it| active.as_ref().is_none_or(|f| f.admits(it)))
@@ -756,6 +777,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                     }
                                     ui.label(text);
                                     ui.weak(i.tr(state_text(it.state)));
+                                    crate::harness_hub_tags_ui::item_tags(
+                                        state,
+                                        ui,
+                                        &i,
+                                        (doc, document),
+                                        scheme.as_ref(),
+                                        it,
+                                    );
                                     let key = it.key.clone();
                                     match hv::action(it) {
                                         Some(hv::Action::Place)
@@ -798,6 +827,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                         }
                                     }
                                 });
+                                crate::harness_hub_tags_ui::item_pins(
+                                    state,
+                                    ui,
+                                    (doc, document),
+                                    it,
+                                    depth,
+                                );
                             }
                         }
                     }

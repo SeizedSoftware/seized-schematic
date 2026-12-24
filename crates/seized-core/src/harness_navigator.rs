@@ -443,14 +443,24 @@ pub fn set_level_designation(o: &Object, level: &str, value: &str) -> Change {
 /// Full pin name of library pin `pin` on placed part `o` of type `t` (HPRT-016): the
 /// document's level designation replaces the pin's own.
 pub fn placed_pin_name(t: ItemType, o: &Object, pin: &Object) -> String {
+    placed_pin_name_by(t, o, pin, &crate::harness_prefs::naming())
+}
+
+/// [`placed_pin_name`] with separators `by`.
+pub fn placed_pin_name_by(
+    t: ItemType,
+    o: &Object,
+    pin: &Object,
+    by: &crate::harness_prefs::Naming,
+) -> String {
     if t == ItemType::Terminal
         && let Some(d) = level_designation(o, pin.text(pn::LEVEL_KEY))
     {
         let mut p = pin.clone();
         p.props.insert_raw(pn::TERMINAL_KEY, 0, Value::Text(d));
-        return pn::full_name(t, &p);
+        return pn::full_name_by(t, &p, by);
     }
-    pn::full_name(t, pin)
+    pn::full_name_by(t, pin, by)
 }
 
 #[cfg(test)]

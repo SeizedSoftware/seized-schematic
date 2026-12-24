@@ -187,7 +187,26 @@ pub fn section(
     if !selected.is_empty() {
         tv.environment = None;
     }
-    let all = hb::tree(doc, board);
+    let mut all = hb::tree(doc, board);
+    // HDOC-072: rows named by the project's templates sort by those names.
+    let names = seized_core::harness_project_prefs::TreeNames::new(
+        doc,
+        board,
+        &state.settings,
+        state.display_format(),
+    );
+    for g in &mut all {
+        for r in &mut g.rows {
+            if let Some(o) = r
+                .source
+                .and_then(|s| doc.get(s))
+                .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS)
+            {
+                r.label = names.of(o);
+            }
+        }
+        g.rows.sort_by(|a, b| a.label.cmp(&b.label));
+    }
     ui.horizontal(|ui| {
         ui.toggle_value(&mut tv.show_filter, i.tr("Filter"));
         let mut quick = !tv.without_quick_actions;
@@ -229,6 +248,8 @@ pub fn section(
     let cable = seized_core::harness_nailboard::is_cable_drawing(board);
     egui::ScrollArea::vertical()
         .max_height(420.0)
+        // Its bar at the window's edge, whatever the rows are wide.
+        .auto_shrink([false, true])
         .show(ui, |ui| rows(ui, &v, cable, &groups, tv, asks));
 }
 
@@ -663,7 +684,9 @@ pub fn environment(
         }
         Environment::Gaps => {
             number(ui, bl::GAP_DISTANCE_KEY, "Distance", " mm");
+            number(ui, bl::GAP_PERCENT_KEY, "Distance by length", " %");
             number(ui, bl::GAP_SEGMENTS_KEY, "Segmentation", "");
+            number(ui, bl::GAP_ANGLE_KEY, "Rays", " °");
             ui.weak(i.tr("Shown while a segment is shrunk"));
         }
     }

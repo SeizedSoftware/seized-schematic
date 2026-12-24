@@ -12,44 +12,59 @@ use eframe::{egui, egui_wgpu, wgpu};
 use seized_geom::drawn::{Drawn, Placed, around, mesh_normals};
 use seized_geom::model3d::Rigid;
 use seized_geom::texture::{Image, Relief, Surface, TILE, headlight};
-use seized_geom::view3d::{Camera, Mesh, Vec3, basis, v3};
+use seized_geom::view3d::{Camera, Mesh, Vec3, v3};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Bytes of a vertex: position, normal, colour.
-const VERTEX_SIZE: u64 = 10 * 4;
+/// Bytes of a vertex: position, normal, colour, extent of its own mesh.
+const VERTEX_SIZE: u64 = 11 * 4;
 /// Bytes of an edge's vertex: position, length of the edge.
 const EDGE_SIZE: u64 = 4 * 4;
-/// Bytes of an instance: the three rows of its transform, colour, whether faces keep theirs.
-const INSTANCE_SIZE: u64 = 17 * 4;
+/// Bytes of an instance: the three rows of its transform, colour, whether faces keep theirs,
+/// extent.
+const INSTANCE_SIZE: u64 = 18 * 4;
 /// Bytes of the uniform block: the clip matrix, the light with the pixels per millimetre, the
-/// two background colours, the direction of view.
-const UNIFORM_SIZE: u64 = 16 * 4 + 4 * 4 * 4;
+/// two background colours, the direction to the eye, how it is drawn.
+const UNIFORM_SIZE: u64 = 16 * 4 + 5 * 4 * 4;
+
 /// Bytes of a material: the three rows from the scene to its body in image tiles; the diffuse
 /// colour with the alpha; the ambient colour with what the second image is; the emissive
 /// colour; the specular colour with its exponent.
 const MATERIAL_SIZE: u64 = 7 * 4 * 4;
 
 const SCENE_SHADER: &str = r#"
-struct U { clip: mat4x4<f32>, light: vec4<f32>, top: vec4<f32>, bottom: vec4<f32>, forward: vec4<f32> };
+struct U { clip: mat4x4<f32>, light: vec4<f32>, top: vec4<f32>, bottom: vec4<f32>, eye: vec4<f32>,
+    // The shading model, the pixels smaller objects are left out below, whether faces seen
+    // from behind are left out, whether transparent faces are dotted.
+    style: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
+struct Face { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32>, @location(1) shade: f32,
+    @location(2) normal: vec3<f32>, @location(3) at: vec3<f32> };
 
 struct Instance {
     @location(4) x: vec4<f32>, @location(5) y: vec4<f32>, @location(6) z: vec4<f32>,
-    @location(7) color: vec4<f32>, @location(8) own: f32,
+    @location(7) color: vec4<f32>, @location(8) own: f32, @location(10) extent: f32,
 };
 
 fn place(i: Instance, p: vec4<f32>) -> vec3<f32> { return vec3<f32>(dot(i.x, p), dot(i.y, p), dot(i.z, p)); }
 
-@vertex fn vs_mesh(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>, i: Instance) -> VOut {
-    var o: VOut;
-    o.pos = u.clip * vec4<f32>(place(i, vec4<f32>(p, 1.0)), 1.0);
-    // A headlight: faces toward the eye are lit, both sides alike.
-    let k = 0.3 + 0.7 * abs(dot(normalize(place(i, vec4<f32>(n, 0.0))), u.light.xyz));
+fn too_small(extent: f32) -> bool { return extent > 0.0 && extent * u.light.w < u.style.y; }
+
+// A headlight: faces toward the eye are lit, both sides alike.
+fn headlight(n: vec3<f32>) -> f32 { return 0.3 + 0.7 * abs(dot(n, u.light.xyz)); }
+
+@vertex fn vs_mesh(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32>,
+    @location(9) extent: f32, i: Instance) -> Face {
+    var o: Face;
+    o.at = place(i, vec4<f32>(p, 1.0));
+    o.pos = u.clip * vec4<f32>(o.at, 1.0);
+    if too_small(max(extent, i.extent)) { o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+    o.normal = normalize(place(i, vec4<f32>(n, 0.0)));
+    o.shade = headlight(o.normal);
     // A face without a colour of its own has a negative one.
     let own = i.own > 0.5 && c.a >= 0.0;
     let color = select(i.color, vec4<f32>(c.rgb, c.a * i.color.a), own);
-    o.color = vec4<f32>(color.rgb * k, color.a);
+    o.color = color;
     return o;
 }
 
@@ -60,7 +75,7 @@ fn place(i: Instance, p: vec4<f32>) -> vec3<f32> { return vec3<f32>(dot(i.x, p),
     let a = smoothstep(3.0, 12.0, length * u.light.w);
     o.color = vec4<f32>(i.color.rgb * 0.25, i.color.a * a);
     // Faded out altogether: put outside the view, so nothing is rasterised.
-    if a == 0.0 { o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+    if a == 0.0 || too_small(i.extent) { o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
     return o;
 }
 
@@ -75,7 +90,39 @@ fn place(i: Instance, p: vec4<f32>) -> vec3<f32> { return vec3<f32>(dot(i.x, p),
 
 @fragment fn fs(v: VOut) -> @location(0) vec4<f32> { return v.color; }
 
-// A body in a material: the sums of seized_geom::texture::Surface::lit.
+// Whether a pixel of alpha `a` is left out, so that what is left covers as much as it hides:
+// a four by four pattern of thresholds, each once.
+fn dotted_away(pos: vec4<f32>, a: f32) -> bool {
+    if u.style.w <= 0.5 || a >= 1.0 { return false; }
+    var order = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+    return a <= (f32(order[(u32(pos.y) & 3u) * 4u + (u32(pos.x) & 3u)]) + 0.5) / 16.0;
+}
+
+@fragment fn fs_mesh(v: Face) -> @location(0) vec4<f32> {
+    // Asked for before anything is discarded: neighbouring pixels take part.
+    let side = normalize(cross(dpdx(v.at), dpdy(v.at)));
+    let toward = dot(normalize(v.normal), u.eye.xyz);
+    if u.style.z > 0.5 && toward < 0.0 { discard; }
+    var color = v.color;
+    if dotted_away(v.pos, color.a) { discard; }
+    if u.style.w > 0.5 { color.a = 1.0; }
+    let mode = u32(u.style.x);
+    if mode == 0u { return vec4<f32>(color.rgb * headlight(side), color.a); }
+    if mode == 1u { return vec4<f32>(color.rgb * v.shade, color.a); }
+    // The side that is seen.
+    let n = normalize(v.normal) * select(-1.0, 1.0, toward >= 0.0);
+    let lit = dot(n, u.light.xyz);
+    if mode == 2u {
+        let gloss = pow(max(dot(n, normalize(u.light.xyz + u.eye.xyz)), 0.0), 40.0);
+        return vec4<f32>(color.rgb * (0.3 + 0.7 * max(lit, 0.0)) + vec3<f32>(0.35 * gloss), color.a);
+    }
+    let cool = vec3<f32>(0.0, 0.0, 0.4) + 0.25 * color.rgb;
+    let warm = vec3<f32>(0.35, 0.3, 0.0) + 0.6 * color.rgb;
+    return vec4<f32>(mix(cool, warm, (1.0 + lit) * 0.5), color.a);
+}
+
+// A body in a material: the sums of seized_geom::texture::Surface::lit. A material says itself
+// how it takes the light, so the shading model does not change it.
 struct M {
     x: vec4<f32>, y: vec4<f32>, z: vec4<f32>,
     diffuse: vec4<f32>, ambient: vec4<f32>, emissive: vec4<f32>, specular: vec4<f32>,
@@ -86,16 +133,18 @@ struct M {
 @group(1) @binding(3) var smp: sampler;
 struct SOut { @builtin(position) pos: vec4<f32>, @location(0) p: vec3<f32>, @location(1) n: vec3<f32> };
 
-@vertex fn vs_surface(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, i: Instance) -> SOut {
+@vertex fn vs_surface(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(9) extent: f32,
+    i: Instance) -> SOut {
     var o: SOut;
     o.p = place(i, vec4<f32>(p, 1.0));
     o.n = place(i, vec4<f32>(n, 0.0));
     o.pos = u.clip * vec4<f32>(o.p, 1.0);
+    if too_small(max(extent, i.extent)) { o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
     return o;
 }
 
 @fragment fn fs_surface(v: SOut) -> @location(0) vec4<f32> {
-    let forward = u.forward.xyz;
+    let forward = -u.eye.xyz;
     let raw = normalize(v.n);
     var n = select(raw, -raw, dot(raw, forward) > 0.0);
     // The body's axes in the scene; an image runs along two of them.
@@ -121,6 +170,9 @@ struct SOut { @builtin(position) pos: vec4<f32>, @location(0) p: vec3<f32>, @loc
         let t = second * 2.0 - 1.0;
         n = normalize(axes[a] * t.x + axes[b] * t.y + n * max(t.z, 0.01));
     }
+    if u.style.z > 0.5 && dot(raw, forward) > 0.0 { discard; }
+    if dotted_away(v.pos, m.diffuse.a) { discard; }
+    let alpha = select(m.diffuse.a, 1.0, u.style.w > 0.5);
     let color = textureSampleGrad(image, smp, uv, ddx, ddy).rgb;
     let k = 0.3 + 0.7 * abs(dot(n, u.light.xyz));
     var shine = vec3<f32>(pow(max(dot(n, normalize(u.light.xyz - forward)), 0.0), m.specular.w));
@@ -132,7 +184,7 @@ struct SOut { @builtin(position) pos: vec4<f32>, @location(0) p: vec3<f32>, @loc
         shine += textureSampleLevel(relief, smp, vec2<f32>(round, height), 0.0).rgb;
     }
     let body = max(m.diffuse.rgb * k, m.ambient.rgb) * color;
-    return vec4<f32>(min(body + m.emissive.rgb + m.specular.rgb * shine, vec3<f32>(1.0)), m.diffuse.a);
+    return vec4<f32>(min(body + m.emissive.rgb + m.specular.rgb * shine, vec3<f32>(1.0)), alpha);
 }
 "#;
 
@@ -197,7 +249,7 @@ pub struct Frame3d {
     /// The viewport's key: one offscreen target each.
     pub key: egui::Id,
     pub size_px: [u32; 2],
-    pub samples: u32,
+    pub quality: seized_core::view3d_settings::Quality,
     pub camera: Camera,
     /// Half the depth range, mm, about the camera's target.
     pub depth: f64,
@@ -210,8 +262,8 @@ impl Frame3d {
     fn uniforms(&self) -> Vec<u8> {
         let size = (f64::from(self.size_px[0]), f64::from(self.size_px[1]));
         let m = self.camera.clip_matrix(size, self.depth);
-        let (_, _, forward) = basis(self.camera.view);
-        let light = headlight(self.camera.view);
+        let (_, _, forward) = self.camera.basis();
+        let light = headlight(&self.camera);
         let mut out = Vec::with_capacity(UNIFORM_SIZE as usize);
         for col in m {
             for v in col {
@@ -225,9 +277,20 @@ impl Frame3d {
         for c in self.background {
             put(&mut out, c);
         }
+        let q = self.quality;
         put(
             &mut out,
-            [forward.x, forward.y, forward.z, 0.0].map(|v| v as f32),
+            [-forward.x, -forward.y, -forward.z, 0.0].map(|v| v as f32),
+        );
+        let flag = |on: bool| f32::from(u8::from(on));
+        put(
+            &mut out,
+            [
+                q.shading as f32,
+                q.culling,
+                flag(q.cull_backfaces),
+                flag(q.alternate_transparency),
+            ],
         );
         out
     }
@@ -239,18 +302,25 @@ fn put(out: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
     }
 }
 
-fn put_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, color: [f32; 4]) {
+fn put_vertex(out: &mut Vec<u8>, p: Vec3, n: Vec3, color: [f32; 4], extent: f32) {
     put(out, [p.x, p.y, p.z, n.x, n.y, n.z].map(|v| v as f32));
     put(out, color);
+    put(out, [extent]);
+}
+
+/// How large what lies in `bounds` is at most, seen from any side (mm).
+fn extent(bounds: Option<(Vec3, Vec3)>) -> f32 {
+    bounds.map_or(0.0, |(lo, hi)| (hi - lo).length() as f32)
 }
 
 /// The vertices of a scene's own mesh, each with its colour.
 fn mesh_vertices(m: &Mesh, out: &mut Vec<u8>) {
+    let extent = extent(m.bounds());
     for (t, normals) in m.triangles.iter().zip(mesh_normals(m)) {
         for (i, n) in t.iter().zip(normals) {
             // ADR-0164: a baked texture's colour per vertex.
             let c = m.vertex_colors.get(*i as usize).unwrap_or(&m.color);
-            put_vertex(out, m.positions[*i as usize], n, *c);
+            put_vertex(out, m.positions[*i as usize], n, *c, extent);
         }
     }
 }
@@ -259,7 +329,9 @@ fn mesh_vertices(m: &Mesh, out: &mut Vec<u8>) {
 fn model_vertices(m: &Drawn) -> Vec<u8> {
     let mut out = Vec::with_capacity(m.corners.len() * VERTEX_SIZE as usize);
     for c in &m.corners {
-        put_vertex(&mut out, c.position, c.normal, c.color.unwrap_or([-1.0; 4]));
+        let color = c.color.unwrap_or([-1.0; 4]);
+        // Its size is the instance's.
+        put_vertex(&mut out, c.position, c.normal, color, 0.0);
     }
     out
 }
@@ -276,7 +348,7 @@ fn edge_vertices(m: &Drawn) -> Vec<u8> {
     out
 }
 
-fn put_instance(out: &mut Vec<u8>, at: &Rigid, color: [f32; 4], own_colors: bool) {
+fn put_instance(out: &mut Vec<u8>, at: &Rigid, color: [f32; 4], own_colors: bool, extent: f32) {
     let [x, y, z] = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
         .map(|(x, y, z)| at.apply_direction(seized_geom::view3d::v3(x, y, z)));
     let t = at.translation;
@@ -288,7 +360,7 @@ fn put_instance(out: &mut Vec<u8>, at: &Rigid, color: [f32; 4], own_colors: bool
         put(out, row.map(|v| v as f32));
     }
     put(out, color);
-    put(out, [f32::from(u8::from(own_colors))]);
+    put(out, [f32::from(u8::from(own_colors)), extent]);
 }
 
 /// A material's uniform block; `alpha` is its body's.
@@ -452,7 +524,7 @@ struct Batches {
 fn batches(scene: &Scene) -> (Vec<u8>, Vec<u8>, Batches) {
     let (mut vertices, mut instances) = (Vec::new(), Vec::new());
     let mut out = Batches::default();
-    put_instance(&mut instances, &Rigid::IDENTITY, [1.0; 4], true);
+    put_instance(&mut instances, &Rigid::IDENTITY, [1.0; 4], true, 0.0);
     let centre = |b: Option<(Vec3, Vec3)>| b.map(|(lo, hi)| (lo + hi) * 0.5);
     let transparent = |m: &Mesh| m.color[3] < 1.0 || m.vertex_colors.iter().any(|c| c[3] < 1.0);
     let end = |v: &[u8]| (v.len() as u64 / VERTEX_SIZE) as u32;
@@ -490,7 +562,13 @@ fn batches(scene: &Scene) -> (Vec<u8>, Vec<u8>, Batches) {
     let mut order: Vec<&Placed> = scene.models.iter().collect();
     order.sort_by_key(|p| (p.transparent(), key(&p.model)));
     for (n, p) in (1u32..).zip(order) {
-        put_instance(&mut instances, &p.at, p.color, p.own_colors);
+        put_instance(
+            &mut instances,
+            &p.at,
+            p.color,
+            p.own_colors,
+            extent(p.bounds()),
+        );
         let model = Some(key(&p.model));
         let draw = Draw {
             model,
@@ -563,6 +641,53 @@ pub struct Renderer3d {
     images: HashMap<usize, Texture>,
     targets: HashMap<egui::Id, Target>,
     models: Models,
+}
+
+/// Whether an adapter of kind `kind` at `backend` is what driver setting `driver` asks for.
+fn is_driver(driver: &str, backend: wgpu::Backend, kind: wgpu::DeviceType) -> bool {
+    match driver {
+        "software" => kind == wgpu::DeviceType::Cpu,
+        "vulkan" => backend == wgpu::Backend::Vulkan,
+        "direct3d" => backend == wgpu::Backend::Dx12,
+        "metal" => backend == wgpu::Backend::Metal,
+        "opengl" => backend == wgpu::Backend::Gl,
+        _ => false,
+    }
+}
+
+/// How the window is drawn with driver setting `driver` (HDOC-064); none: as eframe decides.
+/// A driver that is missing or cannot draw to the window must not keep the program from
+/// starting, so then the fastest adapter that can is taken.
+pub fn driver(driver: &str) -> Option<egui_wgpu::WgpuConfiguration> {
+    if driver == "automatic" {
+        return None;
+    }
+    let wanted = driver.to_string();
+    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
+        let fits = |a: &&wgpu::Adapter| surface.is_none_or(|s| a.is_surface_supported(s));
+        let speed = |a: &wgpu::Adapter| match a.get_info().device_type {
+            wgpu::DeviceType::DiscreteGpu => 0,
+            wgpu::DeviceType::IntegratedGpu => 1,
+            wgpu::DeviceType::VirtualGpu => 2,
+            wgpu::DeviceType::Other => 3,
+            wgpu::DeviceType::Cpu => 4,
+        };
+        let asked = |a: &wgpu::Adapter| {
+            let i = a.get_info();
+            is_driver(&wanted, i.backend, i.device_type)
+        };
+        adapters
+            .iter()
+            .filter(fits)
+            .min_by_key(|a| (!asked(a), speed(a)))
+            .cloned()
+            .ok_or_else(|| "No graphics driver can draw to the window".to_string())
+    }));
+    Some(egui_wgpu::WgpuConfiguration {
+        wgpu_setup: setup.into(),
+        ..Default::default()
+    })
 }
 
 /// Installs the renderer into eframe's wgpu state (once, at start-up).
@@ -822,13 +947,13 @@ impl Renderer3d {
         let instance = wgpu::VertexBufferLayout {
             array_stride: INSTANCE_SIZE,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32],
+            attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32, 10 => Float32],
         };
         let mesh = [
             Some(wgpu::VertexBufferLayout {
                 array_stride: VERTEX_SIZE,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 9 => Float32],
             }),
             Some(instance.clone()),
         ];
@@ -843,7 +968,7 @@ impl Renderer3d {
         let faces = |material: bool, cull, depth_write| {
             make(Kind {
                 vertex: if material { "vs_surface" } else { "vs_mesh" },
-                fragment: (if material { "fs_surface" } else { "fs" }, material),
+                fragment: (if material { "fs_surface" } else { "fs_mesh" }, material),
                 buffers: &mesh,
                 lines: false,
                 cull,
@@ -1065,7 +1190,7 @@ impl egui_wgpu::CallbackTrait for Frame3d {
         let Some(r) = resources.get_mut::<Renderer3d>() else {
             return Vec::new();
         };
-        let samples = r.samples(self.samples);
+        let samples = r.samples(self.quality.samples);
         r.pipelines(device, samples);
         let stale = r.target(device, self, samples).scene_revision != Some(self.scene.revision);
         let materials = if stale {
@@ -1156,7 +1281,7 @@ impl egui_wgpu::CallbackTrait for Frame3d {
             edges(&mut pass, d);
         }
         // The farthest first, as each covers what is behind it in part.
-        let (_, _, forward) = basis(self.camera.view);
+        let (_, _, forward) = self.camera.basis();
         let mut order: Vec<&(Vec3, Draw)> = t.batches.transparent.iter().collect();
         order.sort_by(|a, b| b.0.dot(forward).total_cmp(&a.0.dot(forward)));
         for (_, d) in order {
@@ -1201,7 +1326,7 @@ mod tests {
         let f = Frame3d {
             key: egui::Id::unique("t"),
             size_px: [100, 100],
-            samples: 4,
+            quality: Default::default(),
             camera: Camera::default(),
             depth: 100.0,
             background: [[1.0; 4], [0.0, 0.0, 0.0, 1.0]],
@@ -1442,7 +1567,7 @@ mod tests {
         let f = view.frame(
             egui::Id::unique("p"),
             size,
-            4,
+            seized_core::view3d_settings::Quality::default(),
             [[0.9, 0.9, 0.9, 1.0], [0.6, 0.6, 0.6, 1.0]],
         );
         let card = Gpu::new().picture(&f);
@@ -1465,6 +1590,74 @@ mod tests {
             .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 50))
             .count();
         assert!(far * 50 < card.pixels().len(), "{far} pixels differ");
+    }
+
+    /// HDOC-064: every shading model, culling and dotted transparency on the card.
+    #[test]
+    #[ignore = "needs a Vulkan device (mesa's llvmpipe does)"]
+    fn the_quality_settings_change_the_picture() {
+        use seized_core::view3d_settings::Quality;
+        let mut view = crate::viewport3d::Viewport3d::default();
+        let own = Mesh::cuboid(
+            v3(60.0, 90.0, 0.0),
+            v3(64.0, 94.0, 4.0),
+            [0.1, 0.8, 0.1, 1.0],
+        );
+        let glass = Mesh::cuboid(
+            v3(-10.0, 100.0, 0.0),
+            v3(20.0, 110.0, 60.0),
+            [0.8, 0.2, 0.2, 0.5],
+        );
+        let device = Placed {
+            model: Arc::new(Drawn::new(&device())),
+            at: Rigid::IDENTITY,
+            color: [0.4, 0.5, 0.8, 1.0],
+            own_colors: true,
+        };
+        view.set_items(Vec::new(), vec![own, glass], vec![device]);
+        view.camera.view = seized_geom::view3d::Viewpoint::NorthEast.view();
+        view.camera.target = v3(20.0, 40.0, 45.0);
+        view.camera.scale = 0.5;
+        let mut gpu = Gpu::new();
+        let mut picture = |name: &str, q: Quality| {
+            let f = view.frame(
+                egui::Id::unique(name),
+                [448, 320],
+                q,
+                [[0.9, 0.9, 0.9, 1.0]; 2],
+            );
+            let p = gpu.picture(&f);
+            if let Some(dir) = std::env::var_os("SEIZED_PICTURES") {
+                let file = format!("quality_{name}.png");
+                p.save(std::path::Path::new(&dir).join(file)).unwrap();
+            }
+            p
+        };
+        let differ = |a: &image::RgbaImage, b: &image::RgbaImage| {
+            let far = |(a, b): &(&image::Rgba<u8>, &image::Rgba<u8>)| {
+                (0..3).any(|k| a[k].abs_diff(b[k]) > 12)
+            };
+            a.pixels().zip(b.pixels()).filter(far).count()
+        };
+        let usual = picture("gouraud", Quality::default());
+        let with = |change: &dyn Fn(&mut Quality)| {
+            let mut q = Quality::default();
+            change(&mut q);
+            q
+        };
+        for (name, q) in [
+            ("flat", with(&|q| q.shading = 0)),
+            ("phong", with(&|q| q.shading = 2)),
+            ("gooch", with(&|q| q.shading = 3)),
+            ("culled", with(&|q| q.culling = 20.0)),
+            ("dotted", with(&|q| q.alternate_transparency = true)),
+        ] {
+            let n = differ(&usual, &picture(name, q));
+            assert!(n > 5, "{name}: {n} pixels");
+        }
+        // Closed bodies look the same without the faces behind.
+        let q = with(&|q| q.cull_backfaces = true);
+        assert!(differ(&usual, &picture("front", q)) < 6000);
     }
 
     /// Bodies in materials, on the card and in the image export: images, a bumpy one, a
@@ -1560,7 +1753,12 @@ mod tests {
         view.camera.target = v3(0.0, 0.0, 0.0);
         view.camera.scale = 0.9;
         let size = [640, 256];
-        let f = view.frame(egui::Id::unique("m"), size, 4, [[0.9; 4]; 2]);
+        let f = view.frame(
+            egui::Id::unique("m"),
+            size,
+            Default::default(),
+            [[0.9; 4]; 2],
+        );
         let card = Gpu::new().picture(&f);
         let export = seized_io::raster3d::render(
             &view.scene.meshes,
@@ -1629,7 +1827,12 @@ mod tests {
             let built = t.elapsed();
             for frame in 0..3 {
                 let t = Instant::now();
-                let f = view.frame(egui::Id::unique("t"), [1280, 800], 4, [[1.0; 4]; 2]);
+                let f = view.frame(
+                    egui::Id::unique("t"),
+                    [1280, 800],
+                    Default::default(),
+                    [[1.0; 4]; 2],
+                );
                 let mut encoder = gpu.device.create_command_encoder(&Default::default());
                 gpu.prepare(&f, &mut encoder);
                 let cpu = t.elapsed();

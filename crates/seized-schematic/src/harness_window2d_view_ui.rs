@@ -11,6 +11,7 @@ use seized_core::command::Change;
 use seized_core::graphics;
 use seized_core::groups;
 use seized_core::harness_points2d as p2;
+use seized_core::harness_prefs as prefs;
 use seized_core::harness_visibility::{HOVER_SETTING, TREE_SETTING};
 use seized_core::harness_window2d as w2;
 use seized_core::object::{Document, Object, ObjectId};
@@ -259,7 +260,7 @@ fn motion(doc: &Document, w: &Window2d, at: Point, ctrl: bool) -> Option<Transfo
 /// its value with the part as its context (ADR-0163).
 fn content(state: &AppState, w: &Window2d) -> Option<seized_io::scene::PageContent> {
     let doc = state.library_doc().ok()?;
-    let display = state.display_format();
+    let display = state.library_format();
     let languages = state.display_languages();
     let mut content = seized_io::scene::content_of(
         doc,
@@ -366,7 +367,8 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
         .map(|it| it.outline().into_owned())
         .collect();
     // The points and the connecting point, the selected ones solid.
-    let (mut marks, mut chosen) = (Vec::new(), Vec::new());
+    // A dimension point's cross has a colour of its own (HDOC-066).
+    let (mut marks, mut chosen, mut crosses) = (Vec::new(), Vec::new(), Vec::new());
     let (cp, turned) = w2::connecting_point(wo);
     let own = p2::in_window(doc, w.window);
     let glyphs = own
@@ -376,6 +378,9 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
     for (n, shapes) in glyphs {
         if w.selection.contains(&n) || w.tree_hover == Some(n) {
             chosen.extend(shapes);
+        } else if matches!(n, Node::Object(id) if doc.get(id).is_some_and(|o| o.text(p2::KIND_KEY) == p2::DIMENSION))
+        {
+            crosses.extend(shapes);
         } else {
             marks.extend(shapes);
         }
@@ -454,10 +459,13 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
     };
     let (images, fonts) = (HashMap::new(), HashMap::new());
     let solid = ui.visuals().warn_fg_color;
+    let crossed = crate::canvas::rgb(
+        prefs::optional_color(&state.settings, prefs::DIMENSION_POINT_SETTING).unwrap_or_default(),
+    );
     let scene = crate::canvas::Scene {
         content: &content,
         overlay: &marks,
-        tracked: &[(chosen, solid)],
+        tracked: &[(crosses, crossed), (chosen, solid)],
         selected: &resolved,
         marked: &from_tree,
         unit_of: &|id| groups::unit_of(doc, id, true),
@@ -467,9 +475,7 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
         handles: one && hover,
         window: frame,
         base: shown.then_some(egui::Pos2::ZERO),
-        background: seized_core::color::Background::from_key(
-            &state.settings.text("user.graphics.background"),
-        ),
+        look: crate::canvas::Look::of(&state.settings, Some(prefs::WINDOW2D_SETTING)),
         crosshairs: false,
         insertion_points: false,
         point_arrows: &[],

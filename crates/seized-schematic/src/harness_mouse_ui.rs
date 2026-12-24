@@ -10,6 +10,7 @@ use seized_core::harness_doc_exchange as hx;
 use seized_core::harness_fixed_length as fl;
 use seized_core::harness_manipulate as hm;
 use seized_core::harness_paths::{self as hpa, End, EndSide};
+use seized_core::harness_prefs as prefs;
 use seized_core::harness_visibility as vis;
 use seized_core::harness_window3d as w3;
 use seized_core::harness_workdesk as wd;
@@ -18,15 +19,15 @@ use seized_geom::primitives::Placement;
 use seized_geom::view3d::Vec3;
 
 use crate::handles3d::{
-    self, AXES, Grip, HANDLE, HOVER, Handle, Handles, PREVIEW, frame_marks, framed, grab,
-    grip_marks, grips, lines, motion, moved,
+    self, AXES, Grip, HOVER, Handle, Handles, PREVIEW, frame_marks, framed, grab, grip_marks,
+    grips, lines, motion, moved,
 };
 use crate::harness_aim_ui::{Aids, Aim, Ghost, On};
 use crate::harness_route_ui::Step;
 use crate::harness_scene_ui::{Scene, Shapes};
 use crate::i18n::I18n;
 use crate::state::AppState;
-use crate::viewport3d::{Click, Dragged, Mark3d};
+use crate::viewport3d::{Click, Dragged, Mark3d, screen};
 
 /// Point `k` of a path: 0 its start, then its control points, then its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,7 +207,8 @@ impl AppState {
             Handles::Rotate => !point,
             Handles::Scale => !point && self.harness_scalable().is_some(),
         });
-        let size = HANDLE * self.view3d.camera.scale;
+        let reach = self.settings.int(prefs::HANDLE_REACH_SETTING) as f64;
+        let size = self.view3d.points(reach);
         match (mode, self.harness_handle_frame()) {
             (Some(m), Some(frame)) => grips(m, &frame, size),
             _ => Vec::new(),
@@ -432,7 +434,11 @@ impl AppState {
                 .and_then(|s| s.bounds(&under))
                 .map(|(lo, hi)| (lo + hi) * 0.5);
         }
-        let marks = self.harness_marks(hover.as_ref());
+        let mut marks = match self.open_harness_document_id() {
+            Some(document) => self.harness_marks(document, ctx),
+            None => Vec::new(),
+        };
+        marks.extend(self.harness_pointer_marks(hover.as_ref()));
         if marks != self.view3d.overlay {
             self.view3d.overlay = marks;
             ctx.request_repaint();
@@ -529,8 +535,8 @@ impl AppState {
             .collect()
     }
 
-    /// Everything drawn over the scene now.
-    fn harness_marks(&mut self, hover: Option<&Click>) -> Vec<Mark3d> {
+    /// What the mouse and the running command draw over the scene.
+    fn harness_pointer_marks(&mut self, hover: Option<&Click>) -> Vec<Mark3d> {
         let mut out = Vec::new();
         let (Some(shapes), Some(document)) =
             (self.harness_shapes(), self.open_harness_document_id())
@@ -539,14 +545,17 @@ impl AppState {
         };
         self.annotation_marks_3d(&mut out, document);
         // HPRJ-079: a permanent highlight is seen through what stands before it.
-        for (id, color) in self.harness_looks(document).highlighted {
-            let [r, g, b] = color.unwrap_or([255, 140, 0]);
-            outline(&mut out, &shapes, id, egui::Color32::from_rgb(r, g, b));
+        let looks = self.harness_looks(document);
+        for (id, color) in &looks.highlighted {
+            let color = color.map_or(screen(looks.colors.permanent), |[r, g, b]| {
+                egui::Color32::from_rgb(r, g, b)
+            });
+            outline(&mut out, &shapes, *id, color);
         }
         let waits = self.harness_waits_for_points();
         if !waits {
             for id in self.harness_hot() {
-                outline(&mut out, &shapes, id, HOVER);
+                outline(&mut out, &shapes, id, screen(looks.colors.hovered));
             }
         }
         self.route_marks(&mut out);

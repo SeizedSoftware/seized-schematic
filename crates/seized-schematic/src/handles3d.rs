@@ -19,9 +19,8 @@ pub type Segment = (Vec3, Vec3);
 
 pub const PREVIEW: egui::Color32 = egui::Color32::from_rgb(20, 110, 220);
 pub const HOVER: egui::Color32 = egui::Color32::from_rgb(230, 160, 0);
-/// How far from the pointer a handle is still taken, and how large handles are, pixels.
+/// How far from the pointer a handle is still taken, pixels.
 pub const GRAB: f64 = 9.0;
-pub const HANDLE: f64 = 90.0;
 /// Rotation steps while Ctrl is held, degrees (HLIB-041).
 pub const STEP: f64 = 15.0;
 /// More preview lines than this are not drawn: the pointer would stop following the mouse.
@@ -60,6 +59,7 @@ pub struct Shape {
     pub id: ObjectId,
     pub mesh: Mesh,
     edges: OnceLock<Vec<Segment>>,
+    keys: OnceLock<Vec<Vec3>>,
 }
 
 impl Shape {
@@ -68,12 +68,17 @@ impl Shape {
             id,
             mesh,
             edges: OnceLock::new(),
+            keys: OnceLock::new(),
         }
     }
 
     /// What outlines the object: its sharp edges, or every edge of a round body.
     pub fn edges(&self) -> &[Segment] {
         self.edges.get_or_init(|| outline(&self.mesh))
+    }
+
+    pub fn key_points(&self) -> &[Vec3] {
+        self.keys.get_or_init(|| design::key_points(&self.mesh))
     }
 }
 
@@ -355,7 +360,7 @@ pub fn grip_marks(out: &mut Vec<Mark3d>, grips: Vec<Grip>, active: Option<Handle
 pub fn frame_marks(out: &mut Vec<Mark3d>, camera: &Camera, d: &Dragged, zoom: bool) {
     let (a, b) = (d.from, d.to);
     // The frame's other corners, on the screen's plane through the drag.
-    let (right, up, _) = seized_geom::view3d::basis(camera.view);
+    let (right, up, _) = camera.basis();
     let v = b.origin - a.origin;
     let (x, y) = (right * v.dot(right), up * v.dot(up));
     let color = if v.dot(right) < 0.0 && !zoom {

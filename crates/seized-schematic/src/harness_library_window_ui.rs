@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui;
+use seized_core::harness_category_tree as ct;
 use seized_core::harness_library::{self as hl, Category, ItemType};
 use seized_core::harness_library_exchange::Scope;
 use seized_core::harness_library_ops as lo;
@@ -397,13 +398,18 @@ fn library_page(
         // (HLIB-036, HLIB-037).
         if let Some(results) = w.results.clone() {
             view::parts_list(state, ui, i, w, results, None, ask);
-        } else if let Some(key) = w.category.clone() {
-            let t = state
-                .harness_categories()
-                .iter()
-                .find(|c| c.key() == key)
-                .map(|c| c.item_type);
-            let all = state.harness_category_parts(&key);
+        } else if !w.place.is_empty() {
+            let t = w.category.clone().and_then(|key| {
+                state
+                    .harness_categories()
+                    .iter()
+                    .find(|c| c.key() == key)
+                    .map(|c| c.item_type)
+            });
+            let all = state
+                .library_doc()
+                .map(|doc| ct::parts_at(doc, &w.place))
+                .unwrap_or_default();
             view::parts_list(state, ui, i, w, all, t, ask);
         } else {
             ui.weak(i.tr("Choose a category to list its parts."));
@@ -411,14 +417,28 @@ fn library_page(
     });
 }
 
-/// Whether the row of `c` shows: none of the categories above it is collapsed.
-fn shown(collapsed: &BTreeSet<String>, c: &Category) -> bool {
-    (1..c.path.len()).all(|n| !collapsed.contains(&c.path[..n].join("/")))
+/// The rows of `nodes` no collapsed node hides.
+fn shown<'n>(collapsed: &BTreeSet<String>, nodes: &'n [ct::Node]) -> Vec<&'n ct::Node> {
+    let mut hidden_below = usize::MAX;
+    nodes
+        .iter()
+        .filter(|n| {
+            if n.depth > hidden_below {
+                return false;
+            }
+            hidden_below = if collapsed.contains(&n.key()) {
+                n.depth
+            } else {
+                usize::MAX
+            };
+            true
+        })
+        .collect()
 }
 
 /// The keys of the category tree (HLIB-033): `+` and `-` open and close the selected node,
 /// `*` opens it with everything below, `/` closes all.
-fn tree_keys(ui: &egui::Ui, w: &mut LibraryWindow, cats: &[Category]) {
+fn tree_keys(ui: &egui::Ui, w: &mut LibraryWindow, nodes: &[ct::Node]) {
     if ui.ctx().egui_wants_keyboard_input() || !ui.ui_contains_pointer() {
         return;
     }
@@ -432,7 +452,7 @@ fn tree_keys(ui: &egui::Ui, w: &mut LibraryWindow, cats: &[Category]) {
             .collect()
     });
     for c in typed {
-        let selected = w.category.clone().unwrap_or_default();
+        let selected = ct::key(&w.place);
         match c {
             '+' => {
                 w.collapsed.remove(&selected);
@@ -441,11 +461,16 @@ fn tree_keys(ui: &egui::Ui, w: &mut LibraryWindow, cats: &[Category]) {
                 w.collapsed.insert(selected);
             }
             '*' => {
-                let below = format!("{selected}/");
-                w.collapsed
-                    .retain(|k| *k != selected && !k.starts_with(&below));
+                w.collapsed.remove(&selected);
+                let at = nodes.iter().position(|n| n.key() == selected);
+                for n in at.map_or(&[][..], |at| &nodes[at + 1..]) {
+                    if n.depth <= nodes[at.unwrap_or_default()].depth {
+                        break;
+                    }
+                    w.collapsed.remove(&n.key());
+                }
             }
-            '/' => w.collapsed = cats.iter().map(Category::key).collect(),
+            '/' => w.collapsed = nodes.iter().map(ct::Node::key).collect(),
             _ => {}
         }
     }
@@ -459,7 +484,11 @@ fn categories(
     ask: &mut Option<Ask>,
 ) {
     let cats = state.harness_categories();
-    tree_keys(ui, w, &cats);
+    let nodes = state
+        .library_doc()
+        .map(|doc| ct::nodes(doc, &cats, &ct::levels(&state.settings)))
+        .unwrap_or_default();
+    tree_keys(ui, w, &nodes);
     if ui.input(|k| k.key_pressed(egui::Key::F5)) {
         *ask = Some(Box::new(|s: &mut AppState| {
             s.refresh_harness_library();
@@ -467,16 +496,12 @@ fn categories(
         }));
     }
     let mut wizard = None;
-    let visible: Vec<&Category> = cats.iter().filter(|c| shown(&w.collapsed, c)).collect();
-    for c in visible {
-        let key = c.key();
-        let parent = cats
-            .iter()
-            .any(|x| x.path.len() > c.path.len() && x.path.starts_with(&c.path));
+    for n in shown(&w.collapsed, &nodes) {
+        let key = n.key();
         ui.horizontal(|ui| {
-            ui.add_space((c.path.len() - 1) as f32 * 14.0);
+            ui.add_space(n.depth as f32 * 14.0);
             let closed = w.collapsed.contains(&key);
-            if parent {
+            if n.parent {
                 if ui
                     .small_button(if closed { "+" } else { "−" })
                     .on_hover_text(i.tr("Expand or collapse"))
@@ -491,13 +516,16 @@ fn categories(
             } else {
                 ui.add_space(18.0);
             }
-            let on = w.category.as_deref() == Some(key.as_str());
+            let on = w.place == n.place;
+            let level = n.place.last().map_or("", |(l, _)| l.label());
             let r = ui
-                .selectable_label(on, c.name())
-                .on_hover_text(i.tr(c.item_type.label()));
+                .selectable_label(on, i.tr(&n.name))
+                .on_hover_text(i.tr(n.category.as_ref().map_or(level, |c| c.item_type.label())));
             if r.clicked() || r.secondary_clicked() {
-                w.choose_category(&key);
+                w.choose_place(n.place.clone());
             }
+            let Some(c) = &n.category else { return };
+            let key = c.key();
             r.context_menu(|ui| {
                 if ui.button(i.tr("New part…")).clicked() {
                     wizard = Some(new_part(&cats, Some(&key)));
@@ -534,12 +562,13 @@ fn categories(
     }
     // Parts in no category yet: made in the schematic module's parts management (HLIB-005).
     if !state.harness_category_parts("").is_empty() {
-        let on = w.category.as_deref() == Some("");
+        let none = vec![(ct::Level::Type, String::new())];
+        let on = w.place == none;
         if ui
             .selectable_label(on, i.tr("Parts in no category"))
             .clicked()
         {
-            w.choose_category("");
+            w.choose_place(none);
         }
     }
     ui.separator();
@@ -606,7 +635,7 @@ fn categories(
                     s.rename_harness_category(&path, &n)?;
                     if let Some(w) = &mut s.harness_window {
                         w.rename = None;
-                        w.category = None;
+                        (w.category, w.place) = (None, Vec::new());
                     }
                     Ok(())
                 }));
@@ -620,9 +649,18 @@ fn categories(
 }
 
 impl LibraryWindow {
-    /// Lists category `key` in place of a query's results.
-    fn choose_category(&mut self, key: &str) {
-        self.category = Some(key.to_string());
+    /// Lists the parts of category `key`.
+    pub(crate) fn choose_category(&mut self, key: &str) {
+        self.choose_place(vec![(ct::Level::Type, key.to_string())]);
+    }
+
+    /// Lists the parts at `place` of the category tree in place of a query's results.
+    fn choose_place(&mut self, place: ct::Place) {
+        self.category = place
+            .iter()
+            .find(|(l, _)| *l == ct::Level::Type)
+            .map(|(_, key)| key.clone());
+        self.place = place;
         self.results = None;
         self.rename = None;
         self.selected.clear();
@@ -675,7 +713,7 @@ impl AppState {
         if let Some(w) = &mut self.harness_window
             && w.category.as_deref() == Some(key)
         {
-            w.category = None;
+            (w.category, w.place) = (None, Vec::new());
         }
         Ok(())
     }

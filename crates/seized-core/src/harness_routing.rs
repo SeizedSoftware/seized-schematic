@@ -11,6 +11,7 @@ use seized_geom::view3d::Vec3;
 
 use crate::command::Change;
 use crate::harness_doc as hd;
+use crate::harness_doc_prefs as prefs;
 use crate::harness_paths::{self as hpa, End, EndField, EndSide};
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
@@ -228,9 +229,15 @@ pub fn graph(
     let tol = threshold(doc, document);
     let mut net = Network::default();
     let mut segs = BTreeMap::new();
+    // HDOC-074: hidden organizers are passed by where the document says so.
+    let visible = doc
+        .get(document)
+        .is_some_and(|d| prefs::on(d, prefs::ROUTE_VISIBLE_KEY));
     for o in doc.children(document).filter(|o| {
         o.class == hd::PATH_CLASS
             && o.id != inner.id
+            && !(visible
+                && (hd::hidden(o) || crate::harness_options::filtered_out(doc, document, o)))
             && t.admits(kind(o))
             && may_contain(kind(o), kind(inner))
             // A bundle never runs through what runs through it.
@@ -293,6 +300,33 @@ fn drop_control_points(doc: &Document, o: &Object, t: &Targets) -> Vec<Change> {
         .collect()
 }
 
+/// The nodes auto routing enters and leaves the graph by: every one, or, where the document
+/// keeps control points out of it (HDOC-074), the organizers' ends.
+fn doors(
+    doc: &Document,
+    document: ObjectId,
+    net: &Network,
+    segs: &BTreeMap<(usize, usize), Segment>,
+) -> Vec<usize> {
+    if doc
+        .get(document)
+        .is_none_or(|d| prefs::on(d, prefs::BRANCH_POINTS_KEY))
+    {
+        return (0..net.nodes.len()).collect();
+    }
+    let tol = threshold(doc, document);
+    let organizers: std::collections::BTreeSet<ObjectId> =
+        segs.values().map(|s| s.organizer).collect();
+    let ends: Vec<Vec3> = organizers
+        .iter()
+        .filter_map(|o| ends(doc, doc.get(*o)?))
+        .flat_map(|(a, b)| [a, b])
+        .collect();
+    (0..net.nodes.len())
+        .filter(|k| ends.iter().any(|e| (*e - net.nodes[*k]).length() <= tol))
+        .collect()
+}
+
 /// Auto route (HPRJ-053): path `id` through the shortest way of the routing graph between
 /// the nodes nearest its two ends; its own control points removed unless the option keeps
 /// them; the diameters of the bundles it leaves and enters recomputed.
@@ -308,10 +342,18 @@ pub fn auto_route(
     let o = doc.get(id).ok_or("No such path")?;
     let (net, segs) = graph(doc, document, o, t);
     let (a, b) = ends(doc, o).ok_or("The path has no ends")?;
-    let (na, nb) = (
-        net.nearest(a).ok_or("There is nothing to route through")?,
-        net.nearest(b).ok_or("There is nothing to route through")?,
-    );
+    let doors = doors(doc, document, &net, &segs);
+    let nearest = |p: Vec3| {
+        doors
+            .iter()
+            .copied()
+            .min_by(|x, y| {
+                let far = |k: &usize| (net.nodes[*k] - p).length();
+                far(x).total_cmp(&far(y))
+            })
+            .ok_or("There is nothing to route through")
+    };
+    let (na, nb) = (nearest(a)?, nearest(b)?);
     let (nodes, _) = crate::route3d::shortest(&net, na, nb)
         .ok_or_else(|| format!("{} has no way through the organizers", o.text(hd::NAME_KEY)))?;
     let route = path_segments(&nodes, &segs);
@@ -607,7 +649,7 @@ fn recompute_after(
 }
 
 /// The outside diameter of path `o` as content of a bundle, mm.
-pub(crate) fn outside(doc: &Document, o: &Object) -> f64 {
+pub fn outside(doc: &Document, o: &Object) -> f64 {
     match kind(o) {
         "bundle" | "twist" => o
             .get(hpa::DIAMETER_KEY)
@@ -639,17 +681,19 @@ pub fn bundle_diameter(d: &[f64]) -> Option<f64> {
     })
 }
 
-/// Virtual placing (HDOC-073): the circles of diameters `d` placed one by one, largest
-/// first, each where it touches those placed (one or two of them) without overlapping and
-/// keeps the enclosing circle smallest; the diameter of the circle round their bounding box's
-/// centre that encloses them all. Slower than the table and closer to the real content.
-pub fn virtual_diameter(d: &[f64]) -> Option<f64> {
-    let mut ds: Vec<f64> = d.iter().copied().filter(|x| *x > 0.0).collect();
-    if ds.is_empty() {
-        return None;
-    }
-    ds.sort_by(|a, b| b.total_cmp(a));
-    let mut placed: Vec<([f64; 2], f64)> = vec![([0.0, 0.0], ds[0] / 2.0)];
+/// Virtual placing (HDOC-073): circles of diameters `d` placed one by one, largest first,
+/// each where it touches those placed (one or two of them) without overlapping and keeps the
+/// enclosing circle smallest. Each circle's middle about the enclosing circle's, in the
+/// order of `d` (a circle of no size sits in the middle), and the enclosing diameter.
+pub fn virtual_places(d: &[f64]) -> (Vec<[f64; 2]>, f64) {
+    let mut order: Vec<usize> = (0..d.len()).filter(|k| d[*k] > 0.0).collect();
+    order.sort_by(|a, b| d[*b].total_cmp(&d[*a]));
+    let mut middles = vec![[0.0; 2]; d.len()];
+    let Some((first, rest)) = order.split_first() else {
+        return (middles, 0.0);
+    };
+    let mut placed: Vec<([f64; 2], f64)> = vec![([0.0, 0.0], d[*first] / 2.0)];
+    // The circle round the middle of the bounding box that encloses all of `set`.
     let enclosing = |set: &[([f64; 2], f64)]| {
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for (c, r) in set {
@@ -659,12 +703,14 @@ pub fn virtual_diameter(d: &[f64]) -> Option<f64> {
             }
         }
         let m = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        set.iter()
+        let radius = set
+            .iter()
             .map(|(c, r)| ((c[0] - m[0]).hypot(c[1] - m[1])) + r)
-            .fold(0.0, f64::max)
+            .fold(0.0, f64::max);
+        (m, radius)
     };
-    for &di in &ds[1..] {
-        let r = di / 2.0;
+    for k in rest {
+        let r = d[*k] / 2.0;
         let mut candidates: Vec<[f64; 2]> = Vec::new();
         for (a, ra) in &placed {
             for k in 0..24 {
@@ -699,14 +745,23 @@ pub fn virtual_diameter(d: &[f64]) -> Option<f64> {
             .map(|c| {
                 let mut with = placed.clone();
                 with.push((c, r));
-                (enclosing(&with), c)
+                (enclosing(&with).1, c)
             })
             .min_by(|x, y| x.0.total_cmp(&y.0))
             .map(|(_, c)| c)
             .expect("a circle touching the largest one never overlaps the others");
         placed.push((best, r));
     }
-    Some(2.0 * enclosing(&placed))
+    let (m, radius) = enclosing(&placed);
+    for (k, (c, _)) in order.iter().zip(&placed) {
+        middles[*k] = [c[0] - m[0], c[1] - m[1]];
+    }
+    (middles, 2.0 * radius)
+}
+
+/// The diameter by [`virtual_places`]: slower than the table and closer to the real content.
+pub fn virtual_diameter(d: &[f64]) -> Option<f64> {
+    Some(virtual_places(d).1).filter(|x| *x > 0.0)
 }
 
 /// Bundle `o`'s diameter with `members`: by its document's method (HDOC-073), else its

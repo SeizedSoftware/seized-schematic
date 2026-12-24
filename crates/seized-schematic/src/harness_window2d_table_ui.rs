@@ -43,6 +43,18 @@ impl Default for TableDialog {
     }
 }
 
+impl TableDialog {
+    /// A new table written in `text`.
+    pub fn new(text: TextStyle) -> TableDialog {
+        let mut d = TableDialog::default();
+        let l = &mut d.table.look;
+        for s in [&mut l.content, &mut l.header, &mut l.title, &mut l.note] {
+            *s = text;
+        }
+        d
+    }
+}
+
 fn range(t: &str) -> Result<Option<(usize, usize)>, String> {
     if t.trim().is_empty() {
         return Ok(None);

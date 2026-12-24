@@ -369,7 +369,7 @@ impl AppState {
                 continue;
             }
             let def = s.registry.get(net::CLASS, key).ok_or("unknown property")?;
-            let v = seized_core::props::parse_value(def, typed, o.get(key), &self.lang)
+            let v = seized_core::props::parse_typed(def, typed, o.get(key), &format)
                 .map_err(|e| format!("{}: {e}", self.i18n.tr(name)))?;
             set.push((key, v));
         }

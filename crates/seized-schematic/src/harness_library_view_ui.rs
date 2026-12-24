@@ -181,7 +181,7 @@ impl AppState {
         let def = definition(self, key)
             .cloned()
             .ok_or_else(|| format!("{key} is no part property"))?;
-        let value = seized_core::props::parse_value(&def, text, None, &self.lang)
+        let value = seized_core::props::parse_typed(&def, text, None, &self.library_format())
             .map_err(|e| format!("{}: {e}", def.name))?
             .ok_or("Enter a value")?;
         // HLIB-027: a status brings its discontinued flag along.
@@ -295,7 +295,7 @@ pub fn parts_list(
         return;
     };
     let doc = &lib.db.session.doc;
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let cols = t.map_or_else(
         || lo::default_columns(ItemType::Connector),
         |t| lo::columns(doc, t),
@@ -454,7 +454,7 @@ fn part_row(
     ask: &mut Option<Ask>,
 ) {
     let Ok(doc) = state.library_doc() else { return };
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let id = o.id;
     let list_state = lo::list_state(doc, o, &w.locked, &w.waiting);
     for (n, k) in cols.iter().enumerate() {
@@ -616,7 +616,7 @@ pub fn part_info(
     ui.horizontal_wrapped(|ui| part_actions(state, ui, i, w, ask));
     ui.separator();
     let Ok(doc) = state.library_doc() else { return };
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let objects: Vec<&seized_core::object::Object> =
         sel.iter().filter_map(|id| doc.get(*id)).collect();
     // What every selected part shows for `key`, none when they differ.
@@ -800,9 +800,10 @@ impl AppState {
                 .unwrap_or_default(),
         };
         let name = format!("{name}.{EXTENSION}");
+        let folder = self.harness_dir(seized_core::harness_prefs::LIBRARIES_DIR_SETTING);
         let Some(path) = self
             .picker
-            .save_file(&self.projects_dir, &name, FileKind::HarnessLibrary)
+            .save_file(&folder, &name, FileKind::HarnessLibrary)
         else {
             return Ok(());
         };
@@ -822,10 +823,8 @@ impl AppState {
 
     /// Import library (HLIB-009): asks for the export file and shows its conflicts.
     pub fn pick_library_import(&mut self) -> Result<(), String> {
-        let Some(path) = self
-            .picker
-            .open_file(&self.projects_dir, FileKind::HarnessLibrary)
-        else {
+        let folder = self.harness_dir(seized_core::harness_prefs::LIBRARIES_DIR_SETTING);
+        let Some(path) = self.picker.open_file(&folder, FileKind::HarnessLibrary) else {
             return Ok(());
         };
         let d = self.harness_import_dialog(&path.display().to_string())?;
