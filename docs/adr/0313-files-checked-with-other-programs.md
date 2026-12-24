@@ -43,11 +43,13 @@ share stays hidden that way, and nothing noticed when a file that was once good 
 * DXF drawings with a picture could not be read; NC-DXF needed repairs.
 * glTF and VRML had the wrong unit and direction, and the glTF import the wrong unit.
 * The enclosure machining file was no valid CAEX.
+* Values, empty results and the login of SQL Server data sources were wrong (ADR-0183).
 
 ## Not checked
 
-* **SQL Server:** its container asks for the acceptance of Microsoft's licence terms, which is the owner's to give. The
-  tests are there and run where `SEIZED_TEST_SQL_SERVER` is set.
+* **SQL Server, weekly:** the tests of the parts database, the dictionary, project management and the configurator's
+  data source passed against SQL Server 2022 on 2026-12-24, once. They run where `SEIZED_TEST_SQL_SERVER` names a server.
+  Its container asks for the acceptance of Microsoft's licence terms, which is the owner's to give for the workflow.
 * **OpenID Connect:** nothing in the program signs in with it yet; T14.30 builds it and adds the check.
 * **DWG:** needs the ODA converter (ADR-0017), whose terms have to be accepted too.
 * No CAD system, building model program or machine has opened a file; T14.35 is about those with a counterpart.

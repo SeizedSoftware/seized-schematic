@@ -175,7 +175,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 9 gap rows | T14.30 | 4 |
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
-| [ ] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
+| [x] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
 | [ ] T14.35 | Formats and systems that need outside material | ECA-015 MFG-044 P3D-047~ P3D-048~ | D4 | 4 |
 | [ ] T14.36 | Release candidate and acceptance | – | all others | 5 |
 
