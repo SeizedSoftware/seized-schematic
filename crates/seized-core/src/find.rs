@@ -454,7 +454,7 @@ pub fn device_items(
 /// point of its name; of a structure box, every box of its DT (EDT-028). A report entry
 /// stands for the object it was read from. The model views showing the device's 3D items
 /// follow (P3D-049). With [`GoTo::PartAssemblies`], the report
-/// entries of the device's parts. In graphical order.
+/// entries of the device's parts. In graphical order, then the device's 3D placements.
 pub fn go_to_list(
     doc: &Document,
     id: ObjectId,
@@ -552,7 +552,8 @@ pub fn go_to_list(
         .filter_map(|o| Some((graphic_key(doc, o, page_order)?, o.id)))
         .collect();
     out.sort();
-    out.into_iter().map(|(_, f)| f).collect()
+    // EDT-036: the device's 3D placements stand on no page.
+    out.into_iter().map(|(_, f)| f).chain(items).collect()
 }
 
 /// The counterpiece of `id` (EDT-038): of a pair cross-reference contact or its wired twin,

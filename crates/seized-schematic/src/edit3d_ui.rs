@@ -531,7 +531,7 @@ mod tests {
         );
         let rails = p3::items_in(doc, space)
             .into_iter()
-            .filter(|o| m3::length_kind(o).is_some())
+            .filter(|o| m3::varies_in_length(o))
             .count();
         assert_eq!(rails, 3);
         s.measure_3d(Pick::at(v3(0.0, 0.0, 0.0)), Pick::at(v3(30.0, 40.0, 0.0)));

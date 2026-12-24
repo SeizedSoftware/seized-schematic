@@ -8,12 +8,12 @@ use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, params};
-use seized_core::cloud::{MOVED_ON, NewRevisionedFile, RevisionedFile};
+use seized_core::cloud::{NewRevisionedFile, RevisionedFile};
 use seized_core::cloud_access::{Op, role_allows};
 use serde::Deserialize;
 
 use crate::storage::{
-    Incoming, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
+    Incoming, Received, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
 };
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
@@ -87,18 +87,15 @@ pub(crate) fn may_change(kind: &Kind, who: &Caller) -> Result<(), ApiError> {
     }
 }
 
-fn conflict(kind: &Kind, current: i64) -> ApiError {
+pub(crate) fn conflict(kind: &Kind, current: i64) -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
-        format!("The {} {MOVED_ON} {current}", kind.label),
+        // Written out, so that the pages have it in German; clients look for MOVED_ON.
+        format!(
+            "The {} changed meanwhile: it is at revision {current}",
+            kind.label
+        ),
     )
-}
-
-/// A file received or made, hashed and waiting to be stored.
-pub(crate) struct Received {
-    pub(crate) incoming: Incoming,
-    pub(crate) sha: String,
-    pub(crate) size: u64,
 }
 
 /// Records `file` as the next revision of `db`, which must still be at `base`.
@@ -306,4 +303,15 @@ pub(crate) async fn upload(
         .map(axum::Json)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clients_recognize_the_refusal_of_an_older_revision() {
+        let ApiError(_, text) = conflict(&crate::parts::FILES, 7);
+        assert!(text.contains(seized_core::cloud::MOVED_ON), "{text}");
+    }
 }

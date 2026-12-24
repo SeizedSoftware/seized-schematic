@@ -78,7 +78,7 @@ Kästen können ineinander liegen. Es zählt der nächste Kasten um ein Bauteil.
 
 {cmd:data.devices} zeigt jedes Betriebsmittel mit seinen Funktionen, platziert und unplatziert. Ein Doppelklick führt zur Funktion auf ihrer Seite.
 
-* **Platzieren…** oder das Ziehen einer Funktion auf die Seite platziert sie. Ein aus einem Artikel erzeugtes Betriebsmittel platziert seine Funktionen nacheinander: N geht zur nächsten, die Leertaste beginnt wieder mit der ersten, Escape lässt den Rest unplatziert.
+* **Platzieren…** oder das Ziehen einer Funktion auf die Seite platziert sie. Ein aus einem Artikel erzeugtes Betriebsmittel platziert seine Funktionen nacheinander: N geht zur nächsten, die Leertaste beginnt wieder mit der ersten, Escape lässt den Rest unplatziert. Ein Gehäuseteil oder ein anderes mechanisches Betriebsmittel kommt stattdessen in den geöffneten Bauraum, alles zusammen.
 * Hat ein Artikel des Betriebsmittels ein Makro, wird stattdessen das Makro platziert. Die Variante mit den meisten der gewählten Funktionen kommt zuerst. Drücken Sie vor dem Platzieren die Rücktaste, um ein anderes Makro oder **Einzelne Funktionen** zu wählen.
 * Mit der Projekteinstellung **Makro beim Erzeugen von Geräten berücksichtigen** bekommt ein Betriebsmittel auch die Funktionen, die nur andere Varianten seines Makros enthalten. Sie bleiben unplatziert.
 * **Umbenennen…** benennt ein Betriebsmittel mit allen Funktionen um.
@@ -159,5 +159,5 @@ Eine Blockeigenschaft fügt mehrere Eigenschaften zu einem Text neben dem Symbol
 |---|---|
 | {cmd:edit.go_to_counterpiece} | der Hauptfunktion oder dem Partner einer [Unterbrechungsstelle](glossary.md#interruption-point) |
 | {cmd:edit.go_to_cross_referenced} | den Funktionen in den Querverweisen |
-| {cmd:edit.go_to_all_representations} | jeder Stelle, an der das Betriebsmittel gezeigt wird |
+| {cmd:edit.go_to_all_representations} | jeder Stelle, an der das Betriebsmittel gezeigt wird, auch in den Bauräumen |
 | {cmd:edit.go_to_part_assemblies} | den Auswertungen, die die Artikel des Betriebsmittels nennen |

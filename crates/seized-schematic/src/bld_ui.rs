@@ -314,7 +314,8 @@ impl AppState {
                 (surface, along.x.abs() >= along.y.abs(), profile, devices)
             };
             let mut x = if horizontal { l.x_offset } else { l.y_offset };
-            let ids: Vec<ObjectId> = devices.iter().map(|d| d.function).collect();
+            let ids: Vec<seized_core::devices3d::Unit> =
+                devices.iter().map(|d| d.function.into()).collect();
             // A part's 3D macro can be drawn larger than the part's dimensions say.
             let bodies = self.device_bodies(&ids);
             let mut before: Option<&str> = None;
@@ -323,7 +324,7 @@ impl AppState {
                     x += l.spacing;
                 }
                 before = Some(&d.tag);
-                let (width, height, _) = bodies.get(&d.function).map_or(d.size, |b| b.size);
+                let (width, height, _) = bodies.get(&d.function.into()).map_or(d.size, |b| b.size);
                 // Centred across the rail.
                 self.place_devices_3d(
                     surface,

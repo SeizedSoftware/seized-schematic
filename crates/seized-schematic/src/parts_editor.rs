@@ -1719,6 +1719,27 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                 ed.import = Some(Default::default());
                 ui.close();
             }
+            if ui.button(i.tr("Upload parts data…")).clicked() {
+                ed.message = state.open_parts_upload(Vec::new()).err();
+                ui.close();
+            }
+            // PART-038: each change is stored as it is made; what is left is the cloud.
+            if ui
+                .add_enabled(
+                    state.cloud_parts_id().is_some(),
+                    egui::Button::new(i.tr("Save and synchronize")),
+                )
+                .clicked()
+            {
+                ed.message = match state.synchronize_cloud_parts() {
+                    Ok(()) => state
+                        .cloud_parts_prompt
+                        .is_none()
+                        .then(|| state.status.clone()),
+                    Err(e) => Some(e),
+                };
+                ui.close();
+            }
             // PRJ-060, PRJ-062: Edit properties externally.
             ui.separator();
             if ui
@@ -1974,6 +1995,7 @@ enum Ask {
     ListPreselected,
     SelectInTree,
     AssignTemplates,
+    Upload,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2223,6 +2245,8 @@ fn context_menu(
         "Assign function templates",
         Ask::AssignTemplates,
     );
+    // PART-038, CLD-065: into a cloud parts database or the library.
+    item(ui, parts && ed.sel.is_some(), "Upload…", Ask::Upload);
     ask
 }
 
@@ -2249,6 +2273,7 @@ fn run(state: &mut AppState, ed: &mut PartsEditor, a: Ask) {
             ed.assign_templates = Some(state.parts_chosen(ed));
             Ok(())
         }
+        Ask::Upload => state.open_parts_upload(state.parts_chosen(ed)),
         Ask::ListPreselected => {
             state.parts_list_preselected(ed);
             Ok(())

@@ -50,6 +50,8 @@ pub struct TableMemory {
     /// Columns in display order, as dragged by their headers (UI-031); empty or stale:
     /// the caller's order. Widths are kept per column, not per position.
     pub order: Vec<usize>,
+    /// Columns the user hid, for tables that allow it (HWS-043).
+    pub hidden: std::collections::BTreeSet<usize>,
     /// Property columns the user added after the caller's own (UI-034: Configure
     /// representation), as property keys.
     pub extra: Vec<String>,
@@ -63,6 +65,13 @@ pub struct TableMemory {
 }
 
 impl TableMemory {
+    /// The columns shown of `n`, in display order.
+    fn shown(&self, n: usize, features: &Features) -> Vec<usize> {
+        let mut order = self.display_order(n);
+        order.retain(|k| !(features.hideable.contains(k) && self.hidden.contains(k)));
+        order
+    }
+
     /// The display order of `n` columns.
     fn display_order(&self, n: usize) -> Vec<usize> {
         let mut sorted = self.order.clone();
@@ -87,6 +96,9 @@ pub struct Features {
     /// The least and the greatest width of each column, for tables whose callers limit them
     /// (ECU-021); empty: no limits.
     pub limits: Vec<(f32, f32)>,
+    /// The columns that can be hidden, by dragging their header off the headers or in the
+    /// pop-up menu (HWS-043).
+    pub hideable: Vec<usize>,
     /// How far the rows are scrolled, for a table that scrolls with another beside it
     /// (ECU-020), and whether its own scroll bar is hidden.
     pub offset: Option<f32>,
@@ -111,6 +123,7 @@ impl Default for TableMemory {
             bold: false,
             frozen_rows: 0,
             order: Vec::new(),
+            hidden: Default::default(),
             extra: Vec::new(),
             last_cell: None,
             sort: None,
@@ -155,6 +168,8 @@ struct TableUi {
     selected_columns: std::collections::BTreeSet<usize>,
     /// Lay the columns out again with the remembered widths on the next frame.
     apply_widths: bool,
+    /// Rows that fit in the table, for Page Up and Page Down.
+    page: usize,
 }
 
 fn state_id(id: &str) -> egui::Id {
@@ -288,7 +303,7 @@ pub fn show(
     let state_id = state_id(id);
     let mut state: TableUi = ui.data(|d| d.get_temp(state_id)).unwrap_or_default();
     let state = &mut state;
-    let order = memory.display_order(titles.len());
+    let order = memory.shown(titles.len(), &features);
     let request_id = egui::Id::unique(("table_request", id));
     let pending = ui.data_mut(|d| {
         let r = d.get_temp::<Request>(request_id);
@@ -407,6 +422,7 @@ pub fn show(
         let cursor = state.cursor.filter(|_| state.active && features.keyboard);
         let mut widths = Vec::new();
         let mut moved: Option<(usize, usize)> = None;
+        let mut hide: Option<usize> = None;
         let scrolled = table
             .header(header_h, |mut header| {
                 for (d, &k) in order.iter().enumerate() {
@@ -463,6 +479,15 @@ pub fn show(
                                     from: d,
                                 });
                             }
+                            // Let go below or above the headers, the column goes.
+                            if features.hideable.contains(&k)
+                                && resp.drag_stopped()
+                                && ui
+                                    .input(|inp| inp.pointer.interact_pos())
+                                    .is_some_and(|p| !resp.rect.y_range().expand(row_h).contains(p.y))
+                            {
+                                hide = Some(k);
+                            }
                             if let Some(p) = crate::widgets::dropped::<HeaderDrag>(&resp)
                                 && p.table == id
                                 && p.from != d
@@ -471,7 +496,7 @@ pub fn show(
                             }
                             // The table's own menu is on the header; rows keep their menus.
                             resp.context_menu(|ui| {
-                                table_menu(ui, i, memory, state, selected, features.configurable, &mut out)
+                                table_menu(ui, i, memory, state, selected, (titles, &features), &mut out)
                             });
                             for r in 0..frozen {
                                 ui.allocate_ui_with_layout(
@@ -487,7 +512,10 @@ pub fn show(
             .body(|body| {
                 // Widths in display order; kept per column.
                 let shown = body.widths();
-                widths = vec![0.0; n];
+                // A hidden column keeps the width it had.
+                widths = (0..n)
+                    .map(|k| memory.widths.get(k).copied().unwrap_or(100.0))
+                    .collect();
                 for (d, &k) in order.iter().enumerate() {
                     widths[k] = shown.get(d).copied().unwrap_or_default();
                 }
@@ -514,6 +542,7 @@ pub fn show(
                     }
                 });
             });
+        state.page = (scrolled.inner_rect.height() / (row_h + spacing)) as usize;
         out.offset = scrolled.state.unclamped_offset().y;
         if features.keyboard && ui.input(|inp| inp.pointer.primary_pressed()) {
             // A click on a cell gives the table the keyboard; one elsewhere takes it away.
@@ -525,10 +554,18 @@ pub fn show(
             }
         }
         if let Some((from, to)) = moved {
-            let mut order = order.clone();
-            let k = order.remove(from);
-            order.insert(to, k);
-            memory.order = order;
+            // Among all the columns, the hidden ones too.
+            let mut all = memory.display_order(n);
+            let place = |all: &[usize], k: usize| all.iter().position(|x| *x == k);
+            if let (Some(a), Some(b)) = (place(&all, order[from]), place(&all, order[to])) {
+                let k = all.remove(a);
+                all.insert(b, k);
+                memory.order = all;
+                out.memory_changed = true;
+            }
+        }
+        if let Some(k) = hide {
+            memory.hidden.insert(k);
             out.memory_changed = true;
         }
         // Only widths the user arranged are remembered: a drag of a header separator
@@ -618,6 +655,12 @@ fn keyboard(
     } else if key(Key::ArrowUp) {
         row = row.saturating_sub(1);
         true
+    } else if key(Key::PageDown) {
+        row = (row + state.page.max(1)).min(rows - 1);
+        true
+    } else if key(Key::PageUp) {
+        row = row.saturating_sub(state.page.max(1));
+        true
     } else {
         false
     };
@@ -643,7 +686,7 @@ fn table_menu(
     memory: &mut TableMemory,
     state: &mut TableUi,
     selected: Option<usize>,
-    configurable: bool,
+    (titles, features): (&[String], &Features),
     out: &mut TableOutput,
 ) {
     let freeze_at = selected.filter(|r| *r > 0);
@@ -696,12 +739,36 @@ fn table_menu(
         state.customize_row = Some((h, memory.bold));
         ui.close();
     }
-    if !memory.order.is_empty() && ui.button(i.tr("Original column order")).clicked() {
-        memory.order.clear();
-        out.memory_changed = true;
-        ui.close();
+    if features.hideable.is_empty() {
+        if !memory.order.is_empty() && ui.button(i.tr("Original column order")).clicked() {
+            memory.order.clear();
+            out.memory_changed = true;
+            ui.close();
+        }
+    } else {
+        ui.menu_button(i.tr("Customize columns"), |ui| {
+            for &k in &features.hideable {
+                let mut on = !memory.hidden.contains(&k);
+                if ui.checkbox(&mut on, &titles[k]).changed() {
+                    if on {
+                        memory.hidden.remove(&k);
+                    } else {
+                        memory.hidden.insert(k);
+                    }
+                    out.memory_changed = true;
+                }
+            }
+        });
+        if ui.button(i.tr("Reset columns")).clicked() {
+            memory.order.clear();
+            memory.hidden.clear();
+            memory.widths.clear();
+            state.fit_columns = true;
+            out.memory_changed = true;
+            ui.close();
+        }
     }
-    if configurable {
+    if features.configurable {
         ui.separator();
         if ui.button(i.tr("Configure representation…")).clicked() {
             out.configure = true;

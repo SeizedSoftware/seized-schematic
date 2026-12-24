@@ -116,7 +116,7 @@ fn versions_search_sharing_and_tiers() {
                     permission: Permission::View,
                     until: None,
                 }],
-                external: Vec::new(),
+                ..Shares::default()
             },
         )
         .unwrap();

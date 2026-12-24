@@ -70,7 +70,13 @@
     projects = await json("GET", "/viewer/projects");
     fill();
     listProjects();
-    return projects.length ? open(projects[0]) : undefined;
+    return projects.length ? open(asked() || projects[0]) : undefined;
+  }
+
+  /** The project of the data management item the address names. */
+  function asked() {
+    const item = new URLSearchParams(location.hash.slice(1)).get("item");
+    return projects.find((p) => p.item === item);
   }
 
   async function open(p, number) {
@@ -265,6 +271,10 @@
     });
   }
 
+  window.addEventListener("hashchange", () => {
+    const p = asked();
+    if (p) attempt(() => open(p));
+  });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   Shell.page($("entry"), async () => {
     document.body.classList.add("ready");

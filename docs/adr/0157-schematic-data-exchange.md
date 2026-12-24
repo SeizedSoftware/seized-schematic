@@ -2,6 +2,7 @@
 
 * Status: accepted
 * Date: 2026-11-23
+* Amended: 2026-12-24 (T14.23)
 * Task: T10.10 (spec HWS-041, HWS-045, HWS-047); later HWS-042, HWS-043, HWS-046, HWS-048 … HWS-051
 * Builds on: ADR-0001 (project storage), ADR-0111 (wire harnesses and the harness exchange file), ADR-0153
   (classification and item types), ADR-0155 (harness projects), ADR-0156 (3D documents, placements and paths)
@@ -40,8 +41,17 @@ harness project can also open a schematic project directly.
 * Each item's **state** is computed, never stored, by comparing the source with the open 3D document:
   ready to place, placed, part mismatch (the placement's part differs from the source's), connection mismatch (a
   wire's ends no longer match the source's), deleted in source (a placement or path with a key the source no longer
-  has), and added (an object of the document with no key, listed only with *Include existing objects*). Position and
-  nesting mismatches follow with the panel layout import (HWS-051).
+  has), and added (an object of the document with no key, listed only with *Include existing objects*). A seal waits
+  for its wire and a wire for its ends: prerequisite missing. A part of a layout space that is not where the layout
+  has it is a position mismatch. Beside its state an item can be under another object, or in another harness or cable
+  unit, than the source says: nesting, wire harness and cable unit mismatch.
+* Accessories, terminal strips and the harnesses' own parts are items too, keyed by the item they are on, the pin or
+  wire end, and their part number. What the document holds of the items is indexed once per pass
+  (`harness_hub_placed`): looking every item up in the document took the square of the project's size.
+* What the user decides about an item before it is placed (excluded, marked for deletion, its **place setting**) is
+  kept on the document by the item's key, so it outlives Update.
+* **Named filters** and property tag schemes belong to the project, and new projects start with a set of them. One
+  used without saving stays with its document.
 * The **data filter** selects harnesses and cable units (all or named ones), *Include objects not assigned to a wire
   harness or cable unit*, and *Include direct connections*. A connection is listed only when its harness is selected,
   or it has none and both the unassigned and the direct connections options are on.
@@ -60,15 +70,27 @@ harness project can also open a schematic project directly.
   names. The placement takes the full DT as its name.
 * **Auto place connections:** when both end functions of a connection are placed, the hub places the wire between
   their pins (matched by pin designation), with a control point at the document's **end-point distance** from each
-  pin, towards the other end. Connections of cable units become cables, which are placed by hand until cables exist
-  as paths (a later task); shielded ones are always placed by hand.
+  pin: along the pin in a workspace, towards the other end on a workdesk. A **cable** is placed once all its devices
+  are, a shielded one always by hand; its conductors connect to their pins with it, whatever the setting says. Placed
+  before its devices, it stays empty and its conductors wait for them.
+* What cannot be drawn comes along: accessories without graphics follow the part or wire they are on, a seal once its
+  pin has a wire. The labels of wires and cables are asked for one after another.
 * "New harness project from schematic" creates the harness project (ADR-0155) with one variant and its workspace and
   loads the hub with the schematic as source; `seized-schematic-cli harness new --from` does the same.
 
 ### Export back
 
-* Export to the schematic (HWS-049, later) writes an ADR-0111 exchange file whose connections carry the lengths
-  computed by ADR-0156, so T7.22's synchronization applies them unchanged.
+* Export to the schematic (HWS-049) writes an ADR-0111 exchange file whose connections carry the lengths computed by
+  ADR-0156, so T7.22's synchronization applies them unchanged. Functions, connections and groups also carry their
+  accessories, cables and protections their lengths, and what was marked for deletion its mark.
+* A harness or cable unit in the file carries its part number, description and accessories. The schematic's
+  synchronization shows them as rows of their own to accept or leave.
+
+### Schematic platform properties
+
+* The document names the properties to show (`harness_platform`), and each object keeps the values the schematic had at
+  the last *Reload* under its full device tag. They are copies, so formulas and drawings read them without the
+  schematic. Disconnect in that section removes them everywhere.
 
 ## Alternatives considered
 
@@ -85,3 +107,5 @@ harness project can also open a schematic project directly.
 * Rapid prototypes are ordinary parts of the project's parts copy, so placing, pins and wires need nothing new;
   replacing one by a library part is a change of the placement's part (HWS-052, later).
 * Files written before this change load, without part data: their functions place only as rapid prototypes.
+* A part the project and the open library both lack stops the run: the part navigator opens, and the part chosen there
+  takes its place, which the hub then shows as a part mismatch.

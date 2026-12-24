@@ -160,7 +160,6 @@ impl Category {
 
 /// The category of object `o` of a 3D document.
 pub fn category(o: &Object) -> Category {
-    use ItemType::*;
     if o.class == crate::harness_complex::CLASS {
         return Category::ComplexEntities;
     }
@@ -207,20 +206,24 @@ pub fn category(o: &Object) -> Category {
     if o.text(TYPE_KEY) == crate::harness_doc_exchange::IMPORTED_TYPE {
         return Category::Parts;
     }
-    match ItemType::of(o.text(TYPE_KEY)) {
-        Some(Splice | Capacitor | Resistor | Fuse | Light) => Category::SpecialComponents,
-        Some(t) if t.is_connectable() => Category::ConnectableObjects,
-        Some(
-            Part | ConnectorHousing | HookUp | LockSystem | Backshell | CableDuct | LeadingPart
-            | Clip | Grommet,
-        ) => Category::Parts,
-        Some(
-            WireTerminal | CavitySeal | MultipleSeal | CavityPlug | Label | CableTie
-            | UserDefinedAccessory,
-        ) => Category::Accessories,
-        Some(
-            Loom | WrapTape | FlexibleTubing | BraidedSleeve | ShrinkTubing | SurfaceProtection,
-        ) => Category::SurfaceProtections,
+    ItemType::of(o.text(TYPE_KEY)).map_or(Category::Other, category_of)
+}
+
+/// The category objects of item type `t` are listed in.
+pub fn category_of(t: ItemType) -> Category {
+    use ItemType::*;
+    match t {
+        Splice | Capacitor | Resistor | Fuse | Light => Category::SpecialComponents,
+        Wire => Category::Wires,
+        Cable | PrefabricatedCable | RibbonCable => Category::Cables,
+        t if t.is_connectable() => Category::ConnectableObjects,
+        Part | ConnectorHousing | HookUp | LockSystem | Backshell | CableDuct | LeadingPart
+        | Clip | Grommet => Category::Parts,
+        WireTerminal | CavitySeal | MultipleSeal | CavityPlug | Label | CableTie
+        | UserDefinedAccessory => Category::Accessories,
+        Loom | WrapTape | FlexibleTubing | BraidedSleeve | ShrinkTubing | SurfaceProtection => {
+            Category::SurfaceProtections
+        }
         _ => Category::Other,
     }
 }
@@ -277,7 +280,7 @@ pub fn tree(doc: &Document, document: ObjectId) -> Vec<TreeGroup> {
 }
 
 /// A name's sort key with numbers compared by value: X2 before X10.
-pub(crate) fn natural(s: &str) -> Vec<(String, u64)> {
+pub fn natural(s: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut text = String::new();
     let mut num: Option<u64> = None;

@@ -3,6 +3,7 @@
 //! updating it from the library; deleting the local library data; uploading local parts into
 //! the library.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use seized_core::cloud::{
@@ -11,6 +12,7 @@ use seized_core::cloud::{
 use seized_core::command::Change;
 use seized_core::part_structure::{ACC_PART_KEY, ACC_VARIANT_KEY, ACCESSORIES};
 use seized_core::parts::{self, NUMBER_KEY, VARIANT_KEY};
+use seized_core::settings::{index_key, split_index};
 use seized_core::value::{DisplayFormat, Lang, Value};
 use seized_store::parts_store::{EXTENSION, PartsDb};
 
@@ -60,7 +62,8 @@ pub(crate) fn write_parts(db: &mut PartsDb, elements: &[LibraryElement]) -> Resu
             if key == NUMBER_KEY || key == VARIANT_KEY {
                 continue;
             }
-            let Some(def) = registry.get(parts::CLASS, key) else {
+            let (name, slot) = split_index(key);
+            let Some(def) = registry.get(parts::CLASS, name) else {
                 problems.push(format!(
                     "{} ({}): {key} is no part property",
                     e.key, e.variant
@@ -68,7 +71,12 @@ pub(crate) fn write_parts(db: &mut PartsDb, elements: &[LibraryElement]) -> Resu
                 continue;
             };
             match seized_core::props::parse_value(def, text, None, &lang()) {
-                Ok(Some(v)) => changes.push(Change::set(id, key, v)),
+                Ok(Some(v)) => changes.push(Change::SetProp {
+                    id,
+                    key: name.to_string(),
+                    slot: slot as u16,
+                    value: Some(v),
+                }),
                 Ok(None) => {}
                 Err(err) => problems.push(format!("{} ({}): {key}: {err}", e.key, e.variant)),
             }
@@ -187,37 +195,74 @@ impl AppState {
     }
 
     /// Uploads local part variants `which` into the library (CLD-065, Designers): each a new
-    /// Draft, or a new Draft of the library part of the same number and variant. Accessories
-    /// go along as entries. Returns the elements written.
+    /// Draft, or a new Draft of the library part of the same number and variant, or their
+    /// release. What a part names goes along: its accessories that are parts here, and its
+    /// documents, which it then names by their library name. Returns the parts written.
     pub fn upload_parts_to_library(
         &mut self,
         c: &Connection,
         which: &[(String, String)],
+        release: bool,
     ) -> Result<Vec<LibraryElement>, String> {
         let client = self.cloud_client(c)?;
+        let vars = self.project_path_vars();
+        let mut documents: BTreeMap<String, PathBuf> = BTreeMap::new();
         let fmt = DisplayFormat::new(lang(), lang());
         let contents: Vec<(String, String, ElementContent)> = {
             let db = self.parts_database()?;
             let doc = &db.session.doc;
             let registry = &db.session.registry;
-            which
-                .iter()
+            // Accessories first, so that a part's entries are there when it comes.
+            let mut all: Vec<(String, String)> = which.to_vec();
+            let mut k = 0;
+            while k < all.len() {
+                let named: Vec<_> = parts::find(doc, &all[k].0, &all[k].1)
+                    .map(|o| ACCESSORIES.of(doc, o.id))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|r| parts::find(doc, r.text(ACC_PART_KEY), r.text(ACC_VARIANT_KEY)))
+                    .map(|o| {
+                        let p = parts::Part(o);
+                        (p.number().to_string(), p.variant().to_string())
+                    })
+                    .collect();
+                for n in named {
+                    if !all.contains(&n) {
+                        all.push(n);
+                    }
+                }
+                k += 1;
+            }
+            all.iter()
+                .rev()
                 .map(|(number, variant)| {
                     let o = parts::find(doc, number, variant)
                         .ok_or_else(|| format!("There is no part {number} ({variant})"))?;
-                    let properties = o
+                    let mut properties: BTreeMap<String, String> = o
                         .props
                         .iter()
-                        .filter(|(k, slot, _)| {
-                            *slot == 0
-                                && *k != NUMBER_KEY
+                        .filter(|(k, _, _)| {
+                            *k != NUMBER_KEY
                                 && *k != VARIANT_KEY
                                 && registry
                                     .get(parts::CLASS, k)
                                     .is_some_and(seized_core::cloud_library::carried)
                         })
-                        .map(|(k, _, v)| (k.to_string(), v.display(&fmt)))
+                        .map(|(k, slot, v)| (index_key(k, slot.into()), v.display(&fmt)))
                         .collect();
+                    for (key, text) in &mut properties {
+                        if split_index(key).0 != seized_core::part_data::DOCUMENT_KEY {
+                            continue;
+                        }
+                        let file = PathBuf::from(vars.expand_reference(text));
+                        if let Some(name) = file.file_name().and_then(|n| n.to_str())
+                            && file.is_file()
+                        {
+                            let name = name.to_string();
+                            documents.insert(name.clone(), file);
+                            *text = name;
+                        }
+                    }
                     let entries = ACCESSORIES
                         .of(doc, o.id)
                         .iter()
@@ -242,12 +287,18 @@ impl AppState {
             kind: Some(ElementKind::Part),
             ..Default::default()
         })?;
+        for (name, file) in &documents {
+            let e = client.upload_document(name, file)?;
+            if release {
+                client.release_element(&e.id, false)?;
+            }
+        }
         let mut out = Vec::new();
         for (number, variant, content) in contents {
             let existing = library
                 .iter()
                 .find(|e| e.key == number && e.variant == variant);
-            out.push(match existing {
+            let written = match existing {
                 Some(e) => client.edit_element(&e.id, &content)?,
                 None => client.create_element(&NewElement {
                     kind: ElementKind::Part,
@@ -255,6 +306,11 @@ impl AppState {
                     variant,
                     content,
                 })?,
+            };
+            out.push(if release {
+                client.release_element(&written.id, true)?
+            } else {
+                written
             });
         }
         Ok(out)
@@ -327,7 +383,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                     .collect()
             };
             let n = s
-                .upload_parts_to_library(&c, &which)
+                .upload_parts_to_library(&c, &which, false)
                 .map_err(ActionError::Failed)?
                 .len();
             s.status = format!("{n} {}", s.i18n.tr("parts uploaded to the library"));
@@ -460,7 +516,7 @@ mod tests {
                 .unwrap();
         }
         let up = s
-            .upload_parts_to_library(&conn, &[("LOC.1".into(), "1".into())])
+            .upload_parts_to_library(&conn, &[("LOC.1".into(), "1".into())], false)
             .unwrap();
         assert_eq!(up[0].state, ElementState::Draft);
         assert_eq!(up[0].content.properties["part.type_number"], "L1");

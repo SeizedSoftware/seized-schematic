@@ -219,7 +219,7 @@ fn visibility_roles_publishing_and_deleting_for_everyone() {
                         until: None,
                     },
                 ],
-                external: Vec::new(),
+                ..Shares::default()
             },
         )
         .unwrap();
@@ -234,7 +234,9 @@ fn visibility_roles_publishing_and_deleting_for_everyone() {
     );
     assert!(o.guest.publish(&item.id).is_err());
     assert!(o.guest.shares(&item.id).is_err(), "nor see the share list");
-    assert!(o.designer.publish(&item.id).unwrap().published);
+    // This server runs without the program that draws projects.
+    let refused = o.designer.publish(&item.id).unwrap_err();
+    assert!(refused.contains("without the program"), "{refused}");
     // A new upload needs publishing again.
     let again = o
         .designer
@@ -348,7 +350,7 @@ fn sharing_stays_within_the_sharers_permission_and_external_links_end() {
                     permission: Permission::Edit,
                     until: Some(until),
                 }],
-                external: Vec::new(),
+                ..Shares::default()
             },
         )
         .unwrap();
@@ -394,6 +396,11 @@ fn sharing_stays_within_the_sharers_permission_and_external_links_end() {
         .unwrap();
     assert!(reapplied.external.iter().all(|e| e.link.is_none()));
     stranger.follow_link(&buyer, &got).unwrap();
+    // CLD-029: a recipient with View sees the file and its details, and does not get it.
+    let mut fewer = o.designer.shares(&item.id).unwrap();
+    fewer.external[0].access = External::View;
+    o.designer.set_shares(&item.id, &fewer).unwrap();
+    assert!(stranger.follow_link(&buyer, &got).is_err());
     // Removing the recipient ends the link.
     o.designer.set_shares(&item.id, &Shares::default()).unwrap();
     assert!(stranger.follow_link(&buyer, &got).is_err());

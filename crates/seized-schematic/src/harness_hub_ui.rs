@@ -1,218 +1,199 @@
-//! The integration hub panel (T10.10, ADR-0157; spec HWS-041, HWS-045, HWS-047): the
-//! source (a Seized Schematic project read-only, or a harness exchange file), Update,
-//! Manage sources with the data filter, Disconnect, the items by harness with their states,
-//! placing from the hub with Auto place connections, and "New harness project from
-//! schematic", and the export to the schematic (T10.59; HWS-046, HWS-049): adoption of
-//! library parts named with a source device tag on Update, and the selection written to an
-//! exchange file with the wires' lengths.
+//! The integration hub (T10.10, T14.23, ADR-0157; spec HWS-041, HWS-043, HWS-047): what the
+//! electrical project says against the open 3D document, placing it one click after another,
+//! and the actions that put right what differs. The window holds the tree
+//! (`harness_hub_tree_ui`), the filters (`harness_hub_filter_ui`), Manage sources
+//! (`harness_hub_sources_ui`) and the export (`harness_hub_export_ui`).
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use eframe::egui;
-use seized_core::harness_exchange as hx;
-use seized_core::harness_hub::{self as hh, Filter, Item, Kind, State};
+use seized_core::command::Change;
+use seized_core::harness_hub::{self as hh, Filter, Item, Kind, Source};
+use seized_core::harness_hub_place::{self as hpl, Given, Need, Placer};
 use seized_core::harness_hub_views as hv;
-use seized_core::harness_navigator::At;
+use seized_core::harness_library::ItemType;
 use seized_core::harness_schematic_export as hse;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
-use seized_store::project_file::{self, OpenMode};
 
+use crate::harness_hub_sources_ui::{self as hsu, Read, Reading, Sources};
+use crate::harness_hub_tree_ui::Tree;
+use crate::harness_library_ui::Ask;
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The loaded source.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hub {
-    pub file: hx::File,
+    pub source: Rc<Source>,
     pub filter: Filter,
+    /// The folder of a source project, which holds the models its layout spaces show.
+    pub folder: Option<PathBuf>,
+}
+
+/// The items of the hub as last worked out: again when the project or the source changed.
+#[derive(Debug, Clone)]
+struct Listed {
+    revision: u64,
+    document: ObjectId,
+    source: Rc<Source>,
+    filter: Filter,
+    items: Rc<Vec<Item>>,
+}
+
+/// Items being placed one after another.
+#[derive(Debug, Clone)]
+pub struct Placing {
+    /// The keys still to be placed, the one waiting for clicks first.
+    queue: VecDeque<String>,
+    /// What was clicked for it.
+    given: Given,
+    need: Need,
+    /// The labels already asked for: one that was passed over is not asked for again.
+    asked: BTreeSet<String>,
+    /// The part the user chose for an item whose own is missing.
+    instead: Option<(String, String)>,
 }
 
 /// The hub window's own state.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Default)]
 pub struct HubWindow {
-    /// The source typed in Manage sources.
-    pub source: String,
-    pub managing: bool,
-    pub filter: Filter,
-    /// The item Place armed: the next click in the 3D view places it.
-    pub placing: Option<String>,
+    /// Manage sources while open.
+    pub sources: Option<Sources>,
+    /// The source being read.
+    pub reading: Option<Reading>,
+    pub placing: Option<Placing>,
     pub message: Option<String>,
-    /// HWS-043: the view; HWS-042: the filter editor and the filter being edited.
-    pub view: hv::View,
-    pub editing: bool,
-    pub draft: hv::HubFilter,
-    /// HWS-049: the export dialog while open.
-    pub export: Option<ExportDraft>,
-    /// HWS-051: the panel layout import while open.
-    pub panel: Option<crate::harness_panel_layout_ui::ImportDraft>,
+    pub tree: Tree,
+    /// HWS-042: the filter editor while open, and the filter last active.
+    pub editor: Option<crate::harness_hub_filter_ui::Editor>,
+    pub last_filter: String,
+    /// HWS-049: the export while open.
+    pub export: Option<crate::harness_hub_export_ui::Export>,
     /// HDOC-071: the property tags.
     pub tags: crate::harness_hub_tags_ui::Tags,
+    /// The item whose part is missing: the part chosen in the part navigator takes its place.
+    wanted: Option<String>,
+    listed: Option<Listed>,
 }
 
-/// The export to schematic dialog (HWS-049).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ExportDraft {
-    pub selected: BTreeSet<ObjectId>,
-    pub prototypes: bool,
-    pub save: bool,
-    pub path: String,
-}
+impl HubWindow {
+    /// Refresh (HWS-041): the items are worked out again.
+    pub(crate) fn refresh(&mut self) {
+        self.listed = None;
+    }
 
-/// Whether `path` names an exchange file rather than a project.
-fn is_file(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    fn items(
+        &mut self,
+        hub: Option<&Hub>,
+        doc: &seized_core::object::Document,
+        document: ObjectId,
+    ) -> Rc<Vec<Item>> {
+        let Some(hub) = hub else {
+            return Rc::default();
+        };
+        let revision = doc.revision();
+        if let Some(l) = self.listed.as_ref().filter(|l| {
+            l.revision == revision
+                && l.document == document
+                && Rc::ptr_eq(&l.source, &hub.source)
+                && l.filter == hub.filter
+        }) {
+            return l.items.clone();
+        }
+        let items = Rc::new(hh::items(&hub.source, &hub.filter, doc, document));
+        self.listed = Some(Listed {
+            revision,
+            document,
+            source: hub.source.clone(),
+            filter: hub.filter.clone(),
+            items: items.clone(),
+        });
+        items
+    }
 }
 
 impl AppState {
-    /// Reads hub source `path` (ADR-0157): an exchange file as it is, a schematic project
-    /// opened read-only and exported in memory.
-    pub fn read_hub_source(&self, path: &Path) -> Result<hx::File, String> {
-        let mut file = self.whole_hub_source(path)?;
-        if !self
-            .settings
-            .bool(seized_core::harness_project_prefs::UNCONNECTED_PINS_SETTING)
-        {
-            seized_core::harness_hub_tags::connected_only(&mut file);
-        }
-        Ok(file)
-    }
-
-    fn whole_hub_source(&self, path: &Path) -> Result<hx::File, String> {
-        if is_file(path) {
-            let text =
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            return hx::File::read(&text);
-        }
-        let (source, settings) = self.open_source_project(path)?;
-        let fmt = seized_core::value::DisplayFormat::from_settings(&settings, self.lang.clone());
-        let ctx = seized_core::derived::Context::new(&source.session.doc, &settings, fmt);
-        Ok(hx::export(&ctx, &[], true, &source.name()))
-    }
-
-    /// Schematic project `path` opened read-only (ADR-0157), with its settings over the
-    /// application's.
-    pub(crate) fn open_source_project(
-        &self,
-        path: &Path,
-    ) -> Result<(project_file::OpenProject, seized_core::settings::Settings), String> {
-        let source = project_file::open(path, OpenMode::ReadOnly, self.env.as_ref())
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut settings = self.settings.clone();
-        let db =
-            seized_store::ProjectDb::open(&source.db_path(), true).map_err(|e| e.to_string())?;
-        seized_store::settings_store::load_project_layer(&mut settings, &db);
-        Ok((source, settings))
-    }
-
-    fn hub_root(&self) -> Result<ObjectId, String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        doc.of_class(seized_core::props::class::PROJECT)
+    pub(crate) fn hub_root(&self) -> Result<ObjectId, String> {
+        self.project_doc()?
+            .of_class(seized_core::props::class::PROJECT)
             .next()
             .map(|o| o.id)
             .ok_or_else(|| "No project".into())
     }
 
-    /// Import project (HWS-041): loads `path` as the hub's source with `filter`, and keeps
-    /// both on the project.
-    pub fn load_harness_hub(&mut self, path: &Path, filter: Filter) -> Result<(), String> {
+    /// The path of the hub's source, empty without one.
+    pub(crate) fn hub_path(&self) -> String {
+        let text = || {
+            let root = self.project_doc().ok()?.get(self.hub_root().ok()?)?;
+            Some(root.text(hh::SOURCE_KEY).to_string())
+        };
+        text().unwrap_or_default()
+    }
+
+    /// Takes `read` as the hub's source with `filter`, and keeps both on the project.
+    pub fn use_hub_source(&mut self, read: Read, filter: Filter) -> Result<(), String> {
         if !self.is_harness_project() {
             return Err("Open a harness project first".into());
         }
-        let file = self.read_hub_source(path)?;
         let root = self.hub_root()?;
-        let kind = if is_file(path) { "file" } else { "project" };
-        let changes = vec![
-            seized_core::command::Change::set(
-                root,
-                hh::SOURCE_KEY,
-                Value::Text(path.display().to_string()),
-            ),
-            seized_core::command::Change::set(root, hh::SOURCE_KIND_KEY, Value::Text(kind.into())),
-            seized_core::command::Change::set(root, hh::FILTER_KEY, Value::Text(filter.to_text())),
-        ];
-        self.harness_project_commit("Import project", changes)?;
-        self.adopt_hub_parts(&file)?;
-        self.harness_hub = Some(Hub { file, filter });
+        let kind = if read.folder.is_some() {
+            "project"
+        } else {
+            "file"
+        };
+        let changes = [
+            (hh::SOURCE_KEY, read.path.display().to_string()),
+            (hh::SOURCE_KIND_KEY, kind.into()),
+            (hh::FILTER_KEY, filter.to_text()),
+        ]
+        .map(|(k, v)| Change::set(root, k, Value::Text(v)));
+        self.harness_project_commit("Import project", changes.to_vec())?;
+        self.set_hub(read, filter)
+    }
+
+    fn set_hub(&mut self, read: Read, filter: Filter) -> Result<(), String> {
+        // HWS-046: library parts already named with a full device tag of the source count as
+        // placed from it.
+        if let Some(document) = self.open_harness_document_id() {
+            let cs = hse::adopt(self.project_doc()?, document, &read.source);
+            if !cs.is_empty() {
+                self.harness_project_commit("Adopt placed parts", cs)?;
+            }
+        }
+        self.harness_hub = Some(Hub {
+            source: Rc::new(read.source),
+            filter,
+            folder: read.folder,
+        });
         Ok(())
     }
 
     /// Update (HWS-041): reloads the stored source.
     pub fn update_harness_hub(&mut self) -> Result<(), String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let root = self.hub_root()?;
-        let o = doc.get(root).ok_or("No project")?;
-        let source = o.text(hh::SOURCE_KEY).to_string();
-        if source.is_empty() {
+        let path = self.hub_path();
+        if path.is_empty() {
             return Err("No source is loaded".into());
         }
-        let filter = Filter::from_text(o.text(hh::FILTER_KEY));
-        let file = self.read_hub_source(Path::new(&source))?;
-        self.adopt_hub_parts(&file)?;
-        self.harness_hub = Some(Hub { file, filter });
-        Ok(())
+        let read = self.read_hub_source(Path::new(&path))?;
+        self.updated_hub(read)
     }
 
-    /// HWS-046: library parts of the open document already named with a full device tag
-    /// of `file` count as placed from it.
-    fn adopt_hub_parts(&mut self, file: &hx::File) -> Result<(), String> {
-        let Some(document) = self.open_harness_document_id() else {
-            return Ok(());
-        };
-        let cs = hse::adopt(self.project_doc()?, document, file);
-        if !cs.is_empty() {
-            self.harness_project_commit("Adopt placed parts", cs)?;
-        }
-        Ok(())
-    }
-
-    /// The export dialog's start (HWS-049): the open document's candidates, preselected by
-    /// their Export to schematic flag.
-    pub fn harness_export_draft(&self, prototypes: bool) -> Result<ExportDraft, String> {
-        let doc = self.project_doc()?;
-        let document = self
-            .open_harness_document_id()
-            .ok_or("Open a workspace or workdesk first")?;
-        let selected = hse::candidates(doc, document, prototypes)
-            .into_iter()
-            .filter(|c| doc.get(*c).is_some_and(hse::exported))
-            .collect();
-        Ok(ExportDraft {
-            selected,
-            prototypes,
-            save: true,
-            path: String::new(),
-        })
-    }
-
-    /// Export to schematic (HWS-049): writes the selection to exchange file `path` and,
-    /// with save, the selection into the flags. Returns the functions and connections
-    /// written.
-    pub fn export_harness_to_schematic(
-        &mut self,
-        path: &Path,
-        d: &ExportDraft,
-    ) -> Result<(usize, usize), String> {
-        let doc = self.project_doc()?;
-        let document = self
-            .open_harness_document_id()
-            .ok_or("Open a workspace or workdesk first")?;
-        let source = self.project.as_ref().map(|p| p.name()).unwrap_or_default();
-        let selected: Vec<ObjectId> = d.selected.iter().copied().collect();
-        let (file, cs) = hse::export(doc, document, &source, &selected, d.prototypes, d.save);
-        std::fs::write(path, file.write()).map_err(|e| format!("{}: {e}", path.display()))?;
-        if !cs.is_empty() {
-            self.harness_project_commit("Export to schematic", cs)?;
-        }
-        Ok((file.functions.len(), file.connections.len()))
+    /// The end of Update: `read` in the place of what was loaded.
+    pub(crate) fn updated_hub(&mut self, read: Read) -> Result<(), String> {
+        let root = self.hub_root()?;
+        let text = self.project_doc()?.get(root).ok_or("No project")?;
+        let filter = Filter::from_text(text.text(hh::FILTER_KEY));
+        self.set_hub(read, filter)
     }
 
     /// Disconnect (HWS-041): forgets the source.
     pub fn disconnect_harness_hub(&mut self) -> Result<(), String> {
         let root = self.hub_root()?;
         let changes = [hh::SOURCE_KEY, hh::SOURCE_KIND_KEY, hh::FILTER_KEY]
-            .map(|k| seized_core::command::Change::SetProp {
+            .map(|k| Change::SetProp {
                 id: root,
                 key: k.into(),
                 slot: 0,
@@ -226,25 +207,14 @@ impl AppState {
 
     /// The hub's items against the open 3D document.
     pub fn harness_hub_items(&self) -> Vec<Item> {
-        let (Some(hub), Some(document), Some(s)) = (
+        let (Some(hub), Some(document), Ok(doc)) = (
             self.harness_hub.as_ref(),
             self.open_harness_document_id(),
-            self.session(),
+            self.project_doc(),
         ) else {
             return Vec::new();
         };
-        hh::items(&hub.file, &hub.filter, &s.doc, document)
-    }
-
-    /// The document's hub filters, `active` the one in use (HWS-042).
-    pub fn set_hub_filters(
-        &mut self,
-        filters: &[hv::HubFilter],
-        active: &str,
-    ) -> Result<(), String> {
-        let document = self.required_harness_document()?;
-        let cs = hv::set_filters(document, filters, active)?;
-        self.harness_project_commit("Hub filters", cs)
+        hh::items(&hub.source, &hub.filter, doc, document)
     }
 
     /// Exclude or Include (HWS-043) hub items `keys`.
@@ -254,135 +224,206 @@ impl AppState {
         self.harness_project_commit(if on { "Exclude" } else { "Include" }, vec![c])
     }
 
-    /// Mark for deletion or Unmark (HWS-043) hub item `key`.
-    pub fn set_hub_marked(&mut self, key: &str, on: bool) -> Result<(), String> {
+    /// Mark for deletion or Unmark (HWS-043) the hub items `keys` that are not placed.
+    pub fn set_hub_marked(&mut self, keys: &[String], on: bool) -> Result<(), String> {
         let document = self.required_harness_document()?;
         let items = self.harness_hub_items();
-        let it = items.iter().find(|i| i.key == key).ok_or("No such item")?;
-        let c = hv::set_marked(self.project_doc()?, document, &[it], on)?;
+        let chosen: Vec<&Item> = items.iter().filter(|i| keys.contains(&i.key)).collect();
+        let c = hv::set_marked(self.project_doc()?, document, &chosen, on)?;
         self.harness_project_commit(if on { "Mark for deletion" } else { "Unmark" }, vec![c])
     }
 
-    /// An item action (HWS-043) on hub item `key`: Replace (the source's part, stored from
-    /// the open library first), Reconnect or Delete.
-    pub fn hub_item_action(&mut self, key: &str, a: hv::Action) -> Result<(), String> {
+    /// The place setting (HWS-043) of hub items `keys`, those that can have it.
+    pub fn set_hub_setting(&mut self, keys: &[String], s: hpl::Setting) -> Result<(), String> {
         let document = self.required_harness_document()?;
         let items = self.harness_hub_items();
-        let it = items
+        let doc = self.project_doc()?;
+        let can: Vec<String> = items
             .iter()
-            .find(|i| i.key == key)
-            .ok_or("No such item")?
-            .clone();
-        let cs = match a {
-            hv::Action::Place => return Err("Place it in the 3D view".into()),
-            hv::Action::Replace => {
-                if let (Kind::Function(f), Ok(library)) = (&it.kind, self.library_doc()) {
-                    let stored = seized_core::part_reference::store_parts(
-                        self.project_doc()?,
-                        library,
-                        &[(f.part.clone(), f.variant.clone())],
-                    )?;
-                    if !stored.is_empty() {
-                        self.harness_project_commit("Store part", stored)?;
-                    }
-                }
-                hv::replace(self.project_doc()?, &it)?
-            }
-            hv::Action::Reconnect => hv::reconnect(self.project_doc()?, document, &it)?,
-            hv::Action::Delete => {
-                let id = it.object.ok_or("The item is not placed")?;
-                seized_core::harness_delete::delete(self.project_doc()?, document, &[id])
-            }
-        };
-        self.harness_project_commit_system(a.label(), cs)
+            .filter(|i| keys.contains(&i.key) && hpl::choices(doc, i).contains(&s))
+            .map(|i| i.key.clone())
+            .collect();
+        let c = hpl::set_setting(doc, document, &can, s);
+        self.harness_project_commit("Place setting", vec![c])
     }
 
-    /// Places hub function `key` at `at` (HWS-047): its library part from the open harness
-    /// library, else a rapid prototype when the filter allows; then, with Auto place
-    /// connections on, the wires whose ends are both placed.
-    pub fn place_from_hub(&mut self, key: &str, at: At) -> Result<ObjectId, String> {
+    /// An item action (HWS-043) on the hub items `keys`, one step for Undo.
+    pub fn hub_item_action(&mut self, keys: &[String], a: hv::Action) -> Result<(), String> {
+        if a == hv::Action::Place {
+            return self.hub_place(keys, false);
+        }
         let document = self.required_harness_document()?;
-        let hub = self.harness_hub.as_ref().ok_or("No source is loaded")?;
-        let prototypes = hub.filter.prototypes;
-        let f = hub
-            .file
-            .functions
-            .iter()
-            .find(|f| f.dt == key)
-            .cloned()
-            .ok_or("The source has no such function")?;
-        let t = hh::function_type(&f)
-            .ok_or_else(|| format!("{}: its product group has no harness counterpart", f.dt))?;
-        let project = &self.session().ok_or("No project is open")?.doc;
-        let library_part = self.harness_library.as_ref().and_then(|l| {
-            l.db.session
-                .doc
-                .of_class(seized_core::parts::CLASS)
-                .find(|o| {
-                    !f.part.is_empty()
-                        && seized_core::parts::Part(o).number() == f.part
-                        && seized_core::parts::Part(o).variant() == f.variant
-                })
-                .cloned()
+        let hub = self.harness_hub.clone().ok_or("No source is loaded")?;
+        let doc = self.project_doc()?;
+        let library = self.library_doc().ok();
+        let mut p = Placer::new(doc, document, &hub.source, &hub.filter, library);
+        let mut errors = Vec::new();
+        let mut open = None;
+        for key in keys {
+            let r = match a {
+                hv::Action::Place => Ok(()),
+                hv::Action::Replace => {
+                    // HWS-043: without the source's part, the navigator offers another one.
+                    let there = p.missing(key).is_none();
+                    let r = p.replace(key);
+                    if r.is_err() && !there {
+                        open = p.object(key);
+                    }
+                    r
+                }
+                hv::Action::Reposition => p.reposition(key),
+                hv::Action::Reconnect => p.reconnect(key),
+                hv::Action::Delete => p.delete(key),
+                hv::Action::PutRight(m) => p.put_right(key, m),
+            };
+            errors.extend(r.err());
+        }
+        let cs = p.changes();
+        if !cs.is_empty() {
+            self.harness_project_commit_system(a.label(), cs)?;
+        }
+        if let Some(id) = open {
+            self.open_harness_navigator()?;
+            self.selection3d = vec![id];
+            errors.push("Choose a part in the part navigator and use Replace there".into());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+
+    /// Place (HWS-043) hub items `keys`, or with `all` Place all: with everything under them,
+    /// and for a cable its devices. What needs a place waits for clicks in the 3D view.
+    pub fn hub_place(&mut self, keys: &[String], all: bool) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        if self.harness_hub.is_none() {
+            return Err("No source is loaded".into());
+        }
+        let items = self.harness_hub_items();
+        let marks = hv::Marks::of(self.project_doc()?, document, &items);
+        let queue: VecDeque<String> = if all {
+            hpl::place_all(&items, keys)
+        } else {
+            keys.to_vec()
+        }
+        .into_iter()
+        .filter(|k| !marks.leave_out(k))
+        .collect();
+        if queue.is_empty() {
+            return Err("There is nothing to place here".into());
+        }
+        // A part chosen for an item whose own is missing is for that item alone.
+        let wanted = self
+            .harness_hub_window
+            .as_mut()
+            .and_then(|w| w.wanted.take());
+        let instead = wanted
+            .filter(|w| !all && keys == std::slice::from_ref(w))
+            .and_then(|_| self.harness_navigator.as_ref()?.chosen.clone());
+        self.harness_clicks_anew();
+        self.harness_hub_window
+            .get_or_insert_with(Default::default)
+            .placing = Some(Placing {
+            queue,
+            given: Given::default(),
+            need: Need::Nothing,
+            asked: BTreeSet::new(),
+            instead,
         });
-        let (mut changes, part) = match library_part {
-            Some(p) => {
-                let lib = &self
-                    .harness_library
-                    .as_ref()
-                    .expect("checked")
-                    .db
-                    .session
-                    .doc;
-                let cs = seized_core::part_reference::store_parts(
-                    project,
-                    lib,
-                    &[(f.part.clone(), f.variant.clone())],
-                )?;
-                (cs, p)
-            }
-            None if prototypes => {
-                let cs = hh::prototype(project, &f, t)?;
-                let made = cs
-                    .iter()
-                    .find_map(|c| match c {
-                        seized_core::command::Change::Insert(o)
-                            if o.class == seized_core::parts::CLASS =>
-                        {
-                            Some(o.clone())
-                        }
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        seized_core::part_reference::stored(
-                            project,
-                            &hh::prototype_number(&f.dt),
-                            "",
-                        )
-                        .cloned()
-                    })
-                    .ok_or("The rapid prototype could not be made")?;
-                (cs, made)
-            }
-            None => {
-                return Err(format!(
-                    "{}: the library has no part {}; use rapid prototype parts",
-                    f.dt, f.part
-                ));
-            }
+        self.run_hub_placing()
+    }
+
+    /// Places the items waiting as far as they need nothing more from the user, all in one
+    /// step for Undo; then Auto place connections (HWS-047), and the labels of the wires and
+    /// cables placed one by one (HWS-048).
+    fn run_hub_placing(&mut self) -> Result<(), String> {
+        let Some(mut now) = self
+            .harness_hub_window
+            .as_mut()
+            .and_then(|w| w.placing.take())
+        else {
+            return Ok(());
         };
-        let (id, placed) = hh::place_function(project, document, &f, &part, at)?;
-        changes.extend(placed);
-        self.harness_project_commit("Place from hub", changes)?;
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        if hh::auto_place_on(doc, document) {
-            let wires = hh::auto_place(doc, document, &self.harness_hub_items());
-            if !wires.is_empty() {
-                self.harness_project_commit("Auto place connections", wires)?;
+        let document = self.required_harness_document()?;
+        let hub = self.harness_hub.clone().ok_or("No source is loaded")?;
+        let doc = self.project_doc()?;
+        let library = self.library_doc().ok();
+        let mut p = Placer::new(doc, document, &hub.source, &hub.filter, library);
+        p.instead = now.instead.clone();
+        let auto = hh::auto_place_on(doc, document);
+        let mut errors = Vec::new();
+        let mut missing = None;
+        loop {
+            let mut waits = false;
+            while let Some(key) = now.queue.front().cloned() {
+                if !p.is_placed(&key) {
+                    match p.need(&key) {
+                        Err(e) => errors.push(e),
+                        Ok(need) => {
+                            if now.instead.is_none()
+                                && let Some((n, _)) = p.missing(&key)
+                            {
+                                errors.push(format!(
+                                    "{key}: part {n} is not in the project or the library"
+                                ));
+                                missing.get_or_insert(key);
+                                now.queue.pop_front();
+                                continue;
+                            }
+                            let enough = match need {
+                                Need::Nothing => true,
+                                Need::Points(n) => now.given.at.len() >= n,
+                                Need::Path(_) => now.given.on.is_some(),
+                            };
+                            if !enough {
+                                now.need = need;
+                                waits = true;
+                                break;
+                            }
+                            errors.extend(p.place(&key, &now.given).err());
+                        }
+                    }
+                }
+                now.given = Given::default();
+                now.queue.pop_front();
+            }
+            if auto && !p.placed.is_empty() {
+                p.auto_place();
+            }
+            let labels: Vec<String> = p
+                .labels()
+                .into_iter()
+                .filter(|k| !now.queue.contains(k) && now.asked.insert(k.clone()))
+                .collect();
+            let more = !labels.is_empty();
+            now.queue.extend(labels);
+            if waits || !more {
+                break;
             }
         }
-        self.selection3d = vec![id];
-        Ok(id)
+        let placed = std::mem::take(&mut p.placed);
+        let cs = p.changes();
+        if !cs.is_empty() {
+            self.harness_project_commit_system("Place from hub", cs)?;
+        }
+        if !placed.is_empty() {
+            self.selection3d = placed;
+        }
+        if missing.is_some() {
+            self.open_harness_navigator()?;
+            errors.push("Choose a part in the part navigator and place the item again".into());
+        }
+        if let Some(w) = &mut self.harness_hub_window {
+            w.placing = (!now.queue.is_empty()).then_some(now);
+            w.wanted = missing;
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
     }
 
     /// "New harness project from schematic" (HWS-047, HWS-050): the harness project with one
@@ -392,9 +433,9 @@ impl AppState {
         location: &Path,
         name: &str,
         source: &Path,
-    ) -> Result<std::path::PathBuf, String> {
+    ) -> Result<PathBuf, String> {
         // Read first: a source that does not load leaves no project behind.
-        let file = self.read_hub_source(source)?;
+        let read = self.read_hub_source(source)?;
         let folder = self.create_harness_project(
             location,
             name,
@@ -402,538 +443,214 @@ impl AppState {
             None,
             seized_core::harness_project::Flavour::Harness,
         )?;
-        let filter = Filter {
-            all: true,
-            unassigned: true,
-            direct: true,
-            prototypes: true,
-            ..Filter::default()
-        };
-        self.load_harness_hub(source, filter)?;
-        if let Some(h) = &mut self.harness_hub {
-            h.file = file;
-        }
+        self.use_hub_source(read, hsu::everything())?;
         Ok(folder)
     }
 
-    /// Takes the 3D view's click for an armed hub item. `true` when taken.
+    /// Takes the 3D view's click for the hub item being placed. `true` when taken.
     pub fn take_hub_place_click(&mut self) -> bool {
         if self.open_harness_document_id().is_none() {
             return false;
         }
-        let Some(key) = self
+        let Some(need) = self
             .harness_hub_window
             .as_ref()
-            .and_then(|w| w.placing.clone())
+            .and_then(|w| w.placing.as_ref())
+            .map(|p| p.need)
         else {
             return false;
         };
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let r = match self.harness_aim(&c, None) {
-            Some(aim) => self.place_from_hub(&key, aim.placed(0.0)).map(drop),
-            None => Err("Nothing there to place on".into()),
-        };
+        let r = self
+            .hub_given(need, &c)
+            .and_then(|()| self.run_hub_placing());
         if let Some(w) = &mut self.harness_hub_window {
-            w.placing = None;
             w.message = r.err();
         }
         true
     }
-}
 
-fn state_text(s: State) -> &'static str {
-    s.label()
-}
+    /// Adds what click `c` gives to what the item being placed needs.
+    fn hub_given(&mut self, need: Need, c: &crate::viewport3d::Click) -> Result<(), String> {
+        use crate::harness_points_ui::on_path;
+        use seized_core::harness_merge::Spot;
+        let given = match need {
+            Need::Path(owner) => {
+                let reach = self.view3d.reach();
+                let under = self.harness_objects_under(c);
+                let doc = self.project_doc()?;
+                let on = under
+                    .into_iter()
+                    .filter(|id| owner.is_none_or(|o| o == *id))
+                    .find_map(|id| match on_path(doc, id, c, reach)? {
+                        Spot::Path { path, at } => Some((path, [at.x, at.y, at.z])),
+                        Spot::Part { .. } => None,
+                    })
+                    .ok_or("Click on the path it goes on")?;
+                Given {
+                    at: Vec::new(),
+                    on: Some(on),
+                }
+            }
+            _ => {
+                let aim = self
+                    .harness_aim(c, None)
+                    .ok_or("Nothing there to place on")?;
+                Given::point(aim.placed(0.0))
+            }
+        };
+        self.give_hub(given);
+        Ok(())
+    }
 
-/// The hub window (HWS-041).
-/// The filter editor (HWS-042): the filter's name and its conditions, each joined to the
-/// ones before by And or Or.
-fn filter_editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, f: &mut hv::HubFilter) {
-    ui.horizontal(|ui| {
-        ui.label(i.tr("Name"));
-        ui.text_edit_singleline(&mut f.name);
-    });
-    let mut gone: Option<usize> = None;
-    for (k, c) in f.conditions.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            if k > 0 {
-                ui.radio_value(&mut c.join, hv::Join::And, i.tr("And"));
-                ui.radio_value(&mut c.join, hv::Join::Or, i.tr("Or"));
-            }
-            egui::ComboBox::from_id_salt(("hub_criterion", k))
-                .selected_text(i.tr(&format!("{:?}", c.criterion)))
-                .show_ui(ui, |ui| {
-                    for x in [
-                        hv::Criterion::State,
-                        hv::Criterion::WireHarness,
-                        hv::Criterion::CableUnit,
-                        hv::Criterion::LayoutSpace,
-                        hv::Criterion::Kind,
-                    ] {
-                        ui.selectable_value(&mut c.criterion, x, i.tr(&format!("{x:?}")));
-                    }
-                })
-                .response
-                .accessible_name(i.tr("Criterion"));
-            egui::ComboBox::from_id_salt(("hub_operator", k))
-                .selected_text(i.tr(&format!("{:?}", c.operator)))
-                .show_ui(ui, |ui| {
-                    for x in [
-                        hv::Operator::Is,
-                        hv::Operator::IsNot,
-                        hv::Operator::IsBlank,
-                        hv::Operator::IsNotBlank,
-                    ] {
-                        ui.selectable_value(&mut c.operator, x, i.tr(&format!("{x:?}")));
-                    }
-                })
-                .response
-                .accessible_name(i.tr("Operator"));
-            if matches!(c.operator, hv::Operator::Is | hv::Operator::IsNot) {
-                ui.add(egui::TextEdit::singleline(&mut c.value).desired_width(90.0));
-            }
-            if ui.small_button(i.tr("Remove")).clicked() {
-                gone = Some(k);
-            }
-        });
+    fn give_hub(&mut self, given: Given) {
+        if let Some(p) = self
+            .harness_hub_window
+            .as_mut()
+            .and_then(|w| w.placing.as_mut())
+        {
+            p.given.at.extend(given.at);
+            p.given.on = given.on.or(p.given.on);
+        }
     }
-    if let Some(k) = gone {
-        f.conditions.remove(k);
-    }
-    if ui.small_button(i.tr("Add condition")).clicked() {
-        f.conditions.push(hv::Condition {
-            join: hv::Join::And,
-            criterion: hv::Criterion::WireHarness,
-            operator: hv::Operator::IsNotBlank,
-            value: String::new(),
-        });
+
+    /// Ends placing from the hub. `true` when something waited.
+    pub(crate) fn end_hub_placing(&mut self) -> bool {
+        self.harness_hub_window
+            .as_mut()
+            .is_some_and(|w| w.placing.take().is_some())
     }
 }
 
+/// The type of a hub item, as the lists name it.
+pub(crate) fn type_label(doc: &seized_core::object::Document, it: &Item) -> &'static str {
+    match &it.kind {
+        Kind::Strip(_) => "Terminal strip",
+        _ => it.item_type(doc).map_or("", ItemType::label),
+    }
+}
+
+/// The hub window (HWS-041) and those it opens.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut w) = state.harness_hub_window.take() else {
         return;
     };
     let i = state.i18n.clone();
     let mut open = true;
-    let mut ask: Option<crate::harness_library_ui::Ask> = None;
-    let items = state.harness_hub_items();
-    let (harnesses, units) = state
-        .harness_hub
-        .as_ref()
-        .map(|h| hh::groups(&h.file))
-        .unwrap_or_default();
-    let source = state
-        .session()
-        .and_then(|s| {
-            s.doc
-                .of_class(seized_core::props::class::PROJECT)
-                .next()
-                .map(|o| o.text(hh::SOURCE_KEY).to_string())
-        })
-        .unwrap_or_default();
+    let mut ask: Option<Ask> = None;
+    let read = hsu::progress(state, ctx, &i, &mut w);
     egui::Window::new(i.tr("Integration hub"))
         .id(egui::Id::unique("harness_hub"))
         .open(&mut open)
-        .default_width(420.0)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!source.is_empty(), egui::Button::new(i.tr("Update")))
-                    .clicked()
-                {
-                    ask = Some(Box::new(|s: &mut AppState| s.update_harness_hub()));
-                }
-                ui.label(if source.is_empty() {
-                    i.tr("No source").to_string()
-                } else {
-                    source.clone()
-                });
-            });
-            ui.horizontal(|ui| {
-                let label = if source.is_empty() {
-                    i.tr("Import project")
-                } else {
-                    i.tr("Manage sources")
-                };
-                if ui.button(label).clicked() {
-                    w.managing = true;
-                    if w.source.is_empty() {
-                        w.source = source.clone();
-                    }
-                    if let Some(h) = &state.harness_hub {
-                        w.filter = h.filter.clone();
-                    }
-                }
-                if ui
-                    .add_enabled(!source.is_empty(), egui::Button::new(i.tr("Disconnect")))
-                    .clicked()
-                {
-                    ask = Some(Box::new(|s: &mut AppState| s.disconnect_harness_hub()));
-                }
-            });
-            // HWS-049: Export to schematic; HWS-051: Import panel layout.
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Export to schematic")).clicked() {
-                    match state.harness_export_draft(false) {
-                        Ok(d) => w.export = Some(d),
-                        Err(e) => w.message = Some(e),
-                    }
-                }
-                if ui.button(i.tr("Import panel layout")).clicked() {
-                    match state.panel_import_draft() {
-                        Ok(d) => w.panel = Some(d),
-                        Err(e) => w.message = Some(e),
-                    }
-                }
-            });
-            if let Some(d) = &mut w.panel {
-                let mut close = false;
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    crate::harness_panel_layout_ui::import_dialog(ui, &i, d, &mut ask, &mut close);
-                });
-                if close {
-                    w.panel = None;
-                }
-            }
-            if let Some(d) = &mut w.export {
-                let mut close = false;
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    export_dialog(ui, state, &i, d, &mut ask, &mut close);
-                });
-                if close {
-                    w.export = None;
-                }
-            }
-            if w.managing {
-                // The data filter step (HWS-047).
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(i.tr("Project or exchange file"));
-                        ui.text_edit_singleline(&mut w.source);
-                    });
-                    ui.checkbox(
-                        &mut w.filter.all,
-                        i.tr("All wire harnesses and cable units"),
-                    );
-                    if !w.filter.all {
-                        for h in &harnesses {
-                            let mut on = w.filter.harnesses.contains(h);
-                            if ui.checkbox(&mut on, h).changed() {
-                                if on {
-                                    w.filter.harnesses.insert(h.clone());
-                                } else {
-                                    w.filter.harnesses.remove(h);
-                                }
-                            }
-                        }
-                        for u in &units {
-                            let mut on = w.filter.units.contains(u);
-                            if ui.checkbox(&mut on, u).changed() {
-                                if on {
-                                    w.filter.units.insert(u.clone());
-                                } else {
-                                    w.filter.units.remove(u);
-                                }
-                            }
-                        }
-                    }
-                    for (v, label) in [
-                        (
-                            &mut w.filter.unassigned,
-                            "Include objects not assigned to a wire harness or cable unit",
-                        ),
-                        (&mut w.filter.direct, "Include direct connections"),
-                        (
-                            &mut w.filter.existing,
-                            "Include existing objects not in project data",
-                        ),
-                        (&mut w.filter.prototypes, "Use rapid prototype parts"),
-                    ] {
-                        ui.checkbox(v, i.tr(label));
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(i.tr("Finish")).clicked() {
-                            let path = w.source.trim().to_string();
-                            let filter = w.filter.clone();
-                            w.managing = false;
-                            ask = Some(Box::new(move |s: &mut AppState| {
-                                s.load_harness_hub(Path::new(&path), filter)
-                            }));
-                        }
-                        if ui.button(i.tr("Cancel")).clicked() {
-                            w.managing = false;
-                        }
-                    });
-                });
-            }
-            ui.separator();
-            if state.open_harness_document_id().is_none() {
-                ui.label(i.tr("Open a workspace or workdesk to place parts"));
-            }
-            // HWS-042: the active filter; HWS-043: the view.
-            let (doc, document) = match (state.project_doc(), state.open_harness_document_id()) {
-                (Ok(d), Some(x)) => (d, x),
-                _ => return,
-            };
-            let filters = hv::filters(doc, document);
-            let active = hv::active(doc, document);
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("hub_filter")
-                    .selected_text(
-                        active
-                            .as_ref()
-                            .map_or(i.tr("Not activated").to_string(), |f| f.name.clone()),
-                    )
-                    .show_ui(ui, |ui| {
-                        let mut pick: Option<String> = None;
-                        if ui
-                            .selectable_label(active.is_none(), i.tr("Not activated"))
-                            .clicked()
-                        {
-                            pick = Some(String::new());
-                        }
-                        for f in &filters {
-                            if ui
-                                .selectable_label(active.as_ref() == Some(f), &f.name)
-                                .clicked()
-                            {
-                                pick = Some(f.name.clone());
-                            }
-                        }
-                        if let Some(name) = pick {
-                            let all = filters.clone();
-                            ask = Some(Box::new(move |s: &mut AppState| {
-                                s.set_hub_filters(&all, &name)
-                            }));
-                        }
-                    })
-                    .response
-                    .accessible_name(i.tr("Filter"));
-                ui.toggle_value(&mut w.editing, i.tr("Filter editor"));
-                for (v, label) in [
-                    (hv::View::Category, "Category"),
-                    (hv::View::Structured, "Structured"),
-                    (hv::View::List { grouped: false }, "List"),
-                    (hv::View::List { grouped: true }, "List under source"),
-                ] {
-                    ui.radio_value(&mut w.view, v, i.tr(label));
-                }
-            });
-            if w.editing {
-                filter_editor(ui, &i, &mut w.draft);
-                if ui.button(i.tr("Save filter")).clicked() {
-                    let mut all = filters.clone();
-                    let f = w.draft.clone();
-                    all.retain(|g| g.name != f.name);
-                    let name = f.name.clone();
-                    all.push(f);
-                    ask = Some(Box::new(move |s: &mut AppState| {
-                        s.set_hub_filters(&all, &name)
-                    }));
-                }
-            }
-            crate::harness_hub_tags_ui::settings(state, ui, &i, &mut w.tags, &mut ask);
-            let scheme = crate::harness_hub_tags_ui::scheme(state, &w.tags);
-            let shown: Vec<&Item> = items
-                .iter()
-                .filter(|it| active.as_ref().is_none_or(|f| f.admits(it)))
-                .collect();
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    for row in hv::rows(&shown, w.view) {
-                        match row {
-                            hv::Row::Heading(g, _) => {
-                                ui.strong(i.tr(&g));
-                            }
-                            hv::Row::Item(k, depth) => {
-                                let it = shown[k];
-                                ui.horizontal(|ui| {
-                                    ui.add_space(14.0 * depth as f32);
-                                    // Added objects carry the plus (HWS-041).
-                                    let mark = if it.state == State::Added { "+ " } else { "" };
-                                    let st = hv::style(doc, document, it);
-                                    let mut text =
-                                        egui::RichText::new(format!("{mark}{}", it.label));
-                                    text = match st.colour {
-                                        hv::Colour::Default => text,
-                                        hv::Colour::Grey => text.weak(),
-                                        hv::Colour::Red => text.color(ui.visuals().error_fg_color),
-                                        hv::Colour::Yellow => {
-                                            text.color(ui.visuals().warn_fg_color)
-                                        }
-                                    };
-                                    if st.strike {
-                                        text = text.strikethrough();
-                                    }
-                                    if st.italic {
-                                        text = text.italics();
-                                    }
-                                    if st.warning {
-                                        ui.label("⚠");
-                                    }
-                                    ui.label(text);
-                                    ui.weak(i.tr(state_text(it.state)));
-                                    crate::harness_hub_tags_ui::item_tags(
-                                        state,
-                                        ui,
-                                        &i,
-                                        (doc, document),
-                                        scheme.as_ref(),
-                                        it,
-                                    );
-                                    let key = it.key.clone();
-                                    match hv::action(it) {
-                                        Some(hv::Action::Place)
-                                            if matches!(it.kind, Kind::Function(_)) =>
-                                        {
-                                            if ui.small_button(i.tr("Place")).clicked() {
-                                                w.placing = Some(key.clone());
-                                            }
-                                        }
-                                        Some(a)
-                                            if a != hv::Action::Place
-                                                && ui.small_button(i.tr(a.label())).clicked() =>
-                                        {
-                                            let k2 = key.clone();
-                                            ask = Some(Box::new(move |s: &mut AppState| {
-                                                s.hub_item_action(&k2, a)
-                                            }));
-                                        }
-                                        _ => {}
-                                    }
-                                    let excluded = hv::excluded(doc, document, &key);
-                                    let label = if excluded { "Include" } else { "Exclude" };
-                                    if ui.small_button(i.tr(label)).clicked() {
-                                        let k2 = key.clone();
-                                        ask = Some(Box::new(move |s: &mut AppState| {
-                                            s.set_hub_excluded(std::slice::from_ref(&k2), !excluded)
-                                        }));
-                                    }
-                                    if it.object.is_none() {
-                                        let marked = hv::marked(doc, document, &key);
-                                        let label = if marked {
-                                            "Unmark"
-                                        } else {
-                                            "Mark for deletion"
-                                        };
-                                        if ui.small_button(i.tr(label)).clicked() {
-                                            ask = Some(Box::new(move |s: &mut AppState| {
-                                                s.set_hub_marked(&key, !marked)
-                                            }));
-                                        }
-                                    }
-                                });
-                                crate::harness_hub_tags_ui::item_pins(
-                                    state,
-                                    ui,
-                                    (doc, document),
-                                    it,
-                                    depth,
-                                );
-                            }
-                        }
-                    }
-                });
-            if let Some(k) = &w.placing {
-                ui.label(format!("{} {k}", i.tr("Click in the 3D view to place")));
-            }
-            if let Some(m) = &w.message {
-                ui.colored_label(ui.visuals().warn_fg_color, m);
-            }
-        });
+        .default_size([720.0, 520.0])
+        .show(ctx, |ui| body(state, ui, &i, &mut w, &mut ask));
+    hsu::window(state, ctx, &i, &mut w, &mut ask);
+    crate::harness_hub_filter_ui::window(state, ctx, &i, &mut w, &mut ask);
+    crate::harness_hub_export_ui::window(state, ctx, &i, &mut w, &mut ask);
     if !open {
         return;
     }
     state.harness_hub_window = Some(w);
-    if let Some(a) = ask {
-        let r = a(state);
-        if let Some(w) = &mut state.harness_hub_window {
-            w.message = r.err();
-        }
+    let r = match (read, ask) {
+        (Some(r), _) => Some(r.and_then(|r| state.updated_hub(r))),
+        (None, Some(a)) => Some(a(state)),
+        (None, None) => None,
+    };
+    if let (Some(r), Some(w)) = (r, &mut state.harness_hub_window) {
+        w.message = r.err();
     }
 }
 
-/// The export dialog's body (HWS-049): the candidates with checkboxes, the prototype and
-/// save options, the target file and Export.
-fn export_dialog(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    i: &crate::i18n::I18n,
-    d: &mut ExportDraft,
-    ask: &mut Option<crate::harness_library_ui::Ask>,
-    close: &mut bool,
-) {
-    let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
-        *close = true;
-        return;
-    };
-    let mut prototypes = d.prototypes;
-    ui.checkbox(&mut prototypes, i.tr("Include rapid prototype parts"));
-    if prototypes != d.prototypes {
-        d.prototypes = prototypes;
-        d.selected
-            .retain(|c| hse::candidates(doc, document, prototypes).contains(c));
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("harness_export")
-        .max_height(200.0)
-        .show(ui, |ui| {
-            for c in hse::candidates(doc, document, d.prototypes) {
-                let Some(o) = doc.get(c) else { continue };
-                let mut on = d.selected.contains(&c);
-                let name = match o.text(seized_core::harness_doc::NAME_KEY) {
-                    "" => i.tr("(unnamed)").to_string(),
-                    n => n.to_string(),
-                };
-                if ui.checkbox(&mut on, name).changed() {
-                    if on {
-                        d.selected.insert(c);
-                    } else {
-                        d.selected.remove(&c);
+fn body(state: &AppState, ui: &mut egui::Ui, i: &I18n, w: &mut HubWindow, ask: &mut Option<Ask>) {
+    project_section(state, ui, i, w, ask);
+    if let Some(p) = &w.placing
+        && let Some(key) = p.queue.front()
+    {
+        ui.horizontal(|ui| {
+            let what = match p.need {
+                Need::Path(_) => "Click on the path in the 3D view for",
+                _ => "Click in the 3D view to place",
+            };
+            ui.label(format!("{} {key}", i.tr(what)));
+            if ui.button(i.tr("Skip")).clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| {
+                    if let Some(p) = s
+                        .harness_hub_window
+                        .as_mut()
+                        .and_then(|w| w.placing.as_mut())
+                    {
+                        p.queue.pop_front();
+                        p.given = Given::default();
                     }
-                }
+                    s.run_hub_placing()
+                }));
+            }
+            if ui.button(i.tr("Stop")).clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| {
+                    s.end_hub_placing();
+                    Ok(())
+                }));
             }
         });
-    ui.checkbox(
-        &mut d.save,
-        i.tr("Save the selection as Export to schematic"),
-    );
-    ui.horizontal(|ui| {
-        ui.label(i.tr("Exchange file"));
-        ui.text_edit_singleline(&mut d.path);
-        if ui.button(i.tr("Browse…")).clicked()
-            && let Some(f) = state.picker.save_file(
-                &state.projects_dir,
-                "harness_export.json",
-                crate::picker::FileKind::HarnessExchange,
-            )
-        {
-            d.path = f.display().to_string();
-        }
-    });
-    ui.horizontal(|ui| {
+    }
+    if let Some(m) = &w.message {
+        ui.colored_label(ui.visuals().warn_fg_color, m);
+    }
+    ui.separator();
+    let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
+        ui.label(i.tr("Open a workspace or workdesk to place parts"));
+        return;
+    };
+    let items = w.items(state.harness_hub.as_ref(), doc, document);
+    crate::harness_hub_filter_ui::bar(ui, i, (doc, document), w, ask);
+    crate::harness_hub_tags_ui::settings(state, ui, i, &mut w.tags, ask);
+    crate::harness_hub_tree_ui::tree(state, ui, i, (doc, document), &items, w, ask);
+}
+
+/// The Project section (HWS-041): Update, the source, Import project or Manage sources, and
+/// the export.
+fn project_section(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    w: &mut HubWindow,
+    ask: &mut Option<Ask>,
+) {
+    let path = state.hub_path();
+    let loaded = !path.is_empty();
+    ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(!d.path.trim().is_empty(), egui::Button::new(i.tr("Export")))
+            .add_enabled(loaded, egui::Button::new(i.tr("Update")))
             .clicked()
         {
-            let draft = d.clone();
-            *ask = Some(Box::new(move |s: &mut AppState| {
-                let (f, c) = s.export_harness_to_schematic(Path::new(draft.path.trim()), &draft)?;
-                s.status = format!(
-                    "{} {f} / {c}",
-                    s.i18n.tr("Exported functions / connections:")
-                );
-                Ok(())
-            }));
-            *close = true;
+            w.reading = Some(Reading::update(Path::new(&path)));
         }
-        if ui.button(i.tr("Cancel")).clicked() {
-            *close = true;
+        if loaded {
+            ui.menu_button(i.tr("Manage sources"), |ui| {
+                if ui.button(i.tr("Choose what is shown…")).clicked() {
+                    w.sources = Some(Sources::again(state, &path));
+                    w.reading = Some(Reading::choose(Path::new(&path)));
+                    ui.close();
+                }
+                if ui.button(i.tr("Disconnect")).clicked() {
+                    *ask = Some(Box::new(|s: &mut AppState| s.disconnect_harness_hub()));
+                    ui.close();
+                }
+            });
+        } else if ui.button(i.tr("Import project")).clicked() {
+            w.sources = Some(Sources::default());
         }
+        if ui.button(i.tr("Export to schematic")).clicked() {
+            match state.harness_export_draft(false) {
+                Ok(d) => w.export = Some(d),
+                Err(e) => w.message = Some(e),
+            }
+        }
+        let shown = if loaded { &path } else { i.tr("No source") };
+        ui.add(egui::Label::new(shown).truncate())
+            .on_hover_text(shown);
     });
 }
 
@@ -959,13 +676,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             if s.harness_hub.is_none() {
                 let _ = s.update_harness_hub();
             }
-            s.harness_hub_window.get_or_insert_with(|| HubWindow {
-                filter: Filter {
-                    all: true,
-                    ..Filter::default()
-                },
-                ..HubWindow::default()
-            });
+            s.harness_hub_window.get_or_insert_with(Default::default);
             Ok(())
         },
     );
@@ -992,8 +703,31 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use seized_core::harness_exchange as hx;
+    use seized_core::harness_hub::State;
+    use seized_core::harness_navigator::At;
+
+    impl AppState {
+        /// Import project: loads `path` as the hub's source with `filter`.
+        pub(crate) fn load_harness_hub(
+            &mut self,
+            path: &Path,
+            filter: Filter,
+        ) -> Result<(), String> {
+            let read = self.read_hub_source(path)?;
+            self.use_hub_source(read, filter)
+        }
+
+        /// Place on hub item `key`, and a click at `at`: what was placed.
+        pub(crate) fn place_from_hub(&mut self, key: &str, at: At) -> Result<ObjectId, String> {
+            self.hub_place(&[key.to_string()], false)?;
+            self.give_hub(Given::point(at));
+            self.run_hub_placing()?;
+            Ok(self.selection3d[0])
+        }
+    }
     use crate::actions::tests::test_state;
     use seized_core::harness_exchange::{FileConnection, FileEnd, FileFunction};
     use seized_core::harness_project as hpj;
@@ -1016,6 +750,7 @@ mod tests {
             source: "Machine".into(),
             functions: vec![plug("=A-X1"), plug("=A-X2")],
             connections: vec![conn("1"), conn("2"), conn("3")],
+            ..hx::File::default()
         }
     }
 
@@ -1059,30 +794,30 @@ mod tests {
         s.update_harness_hub().unwrap();
         let it = s.harness_hub_items()[0].clone();
         assert_eq!(it.state, State::PartMismatch);
-        assert_eq!(hv::action(&it), Some(hv::Action::Replace));
-        assert_eq!(
-            hv::style(s.project_doc().unwrap(), ws, &it).colour,
-            hv::Colour::Yellow
-        );
-        s.hub_item_action(&it.key, hv::Action::Replace).unwrap();
+        assert_eq!(hv::actions(&it), [hv::Action::Replace]);
+        let marks = hv::Marks::default();
+        assert_eq!(hv::style(&marks, &it).colour, hv::Colour::Yellow);
+        let key = [it.key.clone()];
+        s.hub_item_action(&key, hv::Action::Replace).unwrap();
         assert_eq!(s.harness_hub_items()[0].state, State::Placed);
         // A filter on harness H1 shows it; one on H2 does not.
         let f = |h: &str| hv::HubFilter {
             name: h.into(),
-            conditions: vec![hv::Condition {
-                join: hv::Join::And,
-                criterion: hv::Criterion::WireHarness,
-                operator: hv::Operator::Is,
-                value: h.into(),
-            }],
+            conditions: vec![hv::Condition::new(
+                hv::Join::And,
+                hv::Criterion::WireHarness,
+                hv::Operator::Is,
+                h,
+            )],
         };
-        s.set_hub_filters(&[f("H1"), f("H2")], "H2").unwrap();
+        s.set_hub_filters(&[f("H1"), f("H2")]).unwrap();
+        s.activate_hub_filter("H2").unwrap();
         let doc = s.project_doc().unwrap();
         let active = hv::active(doc, ws).unwrap();
-        assert!(!active.admits(&s.harness_hub_items()[0]));
-        s.set_hub_excluded(std::slice::from_ref(&it.key), true)
-            .unwrap();
-        assert!(hv::excluded(s.project_doc().unwrap(), ws, &it.key));
+        assert!(!active.admits(doc, &s.harness_hub_items()[0]));
+        s.set_hub_excluded(&key, true).unwrap();
+        let marks = hv::Marks::of(s.project_doc().unwrap(), ws, &s.harness_hub_items());
+        assert!(marks.leave_out(&it.key));
     }
 
     #[test]
@@ -1188,12 +923,14 @@ mod tests {
             .unwrap();
         // The plugs are rapid prototypes (the source names no stored part): offered only
         // when asked.
-        assert_eq!(s.harness_export_draft(false).unwrap().selected.len(), 3);
+        // Harness H1 goes with them.
+        assert_eq!(s.harness_export_draft(false).unwrap().selected.len(), 4);
         let d = s.harness_export_draft(true).unwrap();
-        assert_eq!(d.selected.len(), 5);
+        assert_eq!(d.selected.len(), 6);
         let out = tmp.path().join("back.json");
-        assert_eq!(s.export_harness_to_schematic(&out, &d).unwrap(), (2, 3));
-        let back = s.read_hub_source(&out).unwrap();
+        assert_eq!(s.export_harness_to_schematic(&out, &d).unwrap().len(), 1);
+        let back = s.read_hub_source(&out).unwrap().source;
+        assert_eq!((back.functions.len(), back.connections.len()), (2, 3));
         assert!(back.connections.iter().all(|c| {
             c.properties
                 .get(seized_core::connection_data::LENGTH_KEY)
@@ -1254,11 +991,11 @@ mod tests {
         std::fs::write(&wires, f.write()).unwrap();
         assert_eq!(s.open_harness_import(&wires).unwrap(), 5);
         s.apply_harness_sync().unwrap();
-        let read = s.read_hub_source(&schematic).unwrap();
+        let read = s.read_hub_source(&schematic).unwrap().source;
         assert_eq!(read.functions.len(), 2, "{read:?}");
         assert_eq!(read.connections.len(), 3);
         assert_eq!(
-            read.functions[0].points,
+            read.functions[0].file.points,
             vec!["1".to_string(), "2".to_string()]
         );
         s.new_harness_project_from_schematic(&tmp.path().join("work"), "Car", &schematic)
@@ -1270,5 +1007,208 @@ mod tests {
         let items = s.harness_hub_items();
         assert_eq!(items.len(), 5);
         assert!(items.iter().all(|i| i.harness == "H1"));
+    }
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    type Shown = Harness<'static, crate::actions::tests::Checked>;
+
+    /// A harness project in `dir` with its workspace open and the hub's window over it.
+    fn hub(dir: &Path) -> Shown {
+        let mut s = test_state(dir);
+        s.create_harness_project(
+            &dir.join("work"),
+            "Car",
+            &["A".to_string()],
+            None,
+            hpj::Flavour::Harness,
+        )
+        .unwrap();
+        let doc = s.project_doc().unwrap();
+        let v = hpj::variants(doc)[0].id;
+        let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
+        s.open_harness_document(ws).unwrap();
+        s.harness_hub_window = Some(HubWindow::default());
+        let mut h = Harness::builder()
+            .with_size([1600.0, 1100.0])
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| window(s, ui.ctx()),
+                s,
+            );
+        h.run_steps(4);
+        h
+    }
+
+    fn press(h: &mut Shown, label: &str) {
+        h.get_by_label(label).click();
+        h.run_steps(8);
+    }
+
+    fn fill(h: &mut Shown, label: &str, text: &str) {
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(4);
+    }
+
+    /// Import project with file `path`, as the user goes through it.
+    fn import(h: &mut Shown, path: &Path) {
+        press(h, "Import project");
+        fill(h, "Project or exchange file", &path.display().to_string());
+        press(h, "Use rapid prototype parts");
+        press(h, "Continue");
+        press(h, "All wire harnesses and cable units");
+        press(h, "Finish");
+    }
+
+    /// A click in the 3D view at `x`, 0.
+    fn click(h: &mut Shown, x: f64) -> bool {
+        use seized_geom::view3d::v3;
+        let s = h.state_mut();
+        s.view3d.clicked = Some(crate::viewport3d::Click {
+            origin: v3(x, 0.0, 100.0),
+            dir: v3(0.0, 0.0, -1.0),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            screen: egui::Pos2::ZERO,
+        });
+        let taken = s.take_hub_place_click();
+        h.run_steps(2);
+        taken
+    }
+
+    #[test]
+    fn a_harness_is_imported_and_placed_with_two_clicks_in_the_view() {
+        // HWS-041, HWS-043, HWS-047.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = hub(tmp.path());
+        let file = tmp.path().join("h1.json");
+        std::fs::write(&file, source().write()).unwrap();
+        import(&mut h, &file);
+        assert!(h.query_by_label("=A-X1").is_some());
+        // Under the harness, one Place all places everything.
+        press(&mut h, "Structured");
+        h.get_all_by_label("Place all").next().unwrap().click();
+        h.run_steps(4);
+        assert!(h.state_mut().hub_placing());
+        assert!(click(&mut h, 0.0));
+        assert!(h.state_mut().hub_placing(), "the other plug waits");
+        assert!(click(&mut h, 200.0));
+        let items = h.state_mut().harness_hub_items();
+        assert!(items.iter().all(|i| i.state == State::Placed), "{items:?}");
+        assert!(!h.state_mut().hub_placing());
+        // The second click was one step for Undo: a plug and three wires.
+        h.state_mut().undo(1).unwrap();
+        let placed = |s: &AppState| {
+            s.harness_hub_items()
+                .iter()
+                .filter(|i| i.object.is_some())
+                .count()
+        };
+        assert_eq!(placed(h.state()), 1);
+        // The source's change shows after Update.
+        let mut more = source();
+        more.functions[1].dt = "=A-X9".into();
+        std::fs::write(&file, more.write()).unwrap();
+        press(&mut h, "Update");
+        h.run_steps(8);
+        assert!(h.query_by_label("=A-X9").is_some());
+    }
+
+    #[test]
+    fn a_filter_is_made_in_the_editor_switched_off_and_deleted() {
+        // HWS-042.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = hub(tmp.path());
+        let file = tmp.path().join("h1.json");
+        let mut f = source();
+        f.functions[1].wire_harness_name.clear();
+        f.connections.clear();
+        std::fs::write(&file, f.write()).unwrap();
+        press(&mut h, "Import project");
+        fill(
+            &mut h,
+            "Project or exchange file",
+            &file.display().to_string(),
+        );
+        press(&mut h, "Continue");
+        press(&mut h, "All wire harnesses and cable units");
+        press(
+            &mut h,
+            "Include objects not assigned to a wire harness or cable unit",
+        );
+        press(&mut h, "Finish");
+        assert!(h.query_by_label("=A-X2").is_some());
+        press(&mut h, "Filter editor");
+        press(&mut h, "Add condition");
+        press(&mut h, "Use without saving");
+        assert!(h.query_by_label("=A-X2").is_none(), "in no harness");
+        assert!(h.query_by_label("=A-X1").is_some());
+        fill(&mut h, "Name", "In a harness");
+        press(&mut h, "Save");
+        let active = |h: &Shown| {
+            let s = h.state();
+            let d = s.open_harness_document_id().unwrap();
+            hv::active(s.project_doc().unwrap(), d).map(|f| f.name)
+        };
+        assert_eq!(active(&h).as_deref(), Some("In a harness"));
+        press(&mut h, "Filter");
+        assert_eq!(active(&h), None);
+        assert!(h.query_by_label("=A-X2").is_some());
+        press(&mut h, "Filter");
+        assert_eq!(active(&h).as_deref(), Some("In a harness"));
+        press(&mut h, "Delete");
+        assert_eq!(active(&h), None);
+        let names = hv::filters(h.state().project_doc().unwrap());
+        assert!(names.iter().all(|f| f.name != "In a harness"));
+    }
+
+    #[test]
+    fn the_export_writes_what_is_ticked_and_keeps_the_choice() {
+        // HWS-049 acceptance: exported with A selected and B not, A ends with the flag on, B
+        // off.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = hub(tmp.path());
+        let file = tmp.path().join("h1.json");
+        std::fs::write(&file, source().write()).unwrap();
+        import(&mut h, &file);
+        let s = h.state_mut();
+        s.place_from_hub("=A-X1", At::Free([0.0; 3])).unwrap();
+        s.place_from_hub("=A-X2", At::Free([200.0, 0.0, 0.0]))
+            .unwrap();
+        press(&mut h, "Export to schematic");
+        press(&mut h, "Export rapid prototype parts");
+        let ticked = |h: &Shown| {
+            let w = h.state().harness_hub_window.as_ref().unwrap();
+            w.export.as_ref().unwrap().selected.len()
+        };
+        assert_eq!(ticked(&h), 6);
+        let boxes = h
+            .get_all_by_role_and_label(egui::accesskit::Role::CheckBox, "=A-X2")
+            .next()
+            .unwrap();
+        boxes.click();
+        h.run_steps(4);
+        assert_eq!(ticked(&h), 5);
+        press(&mut h, "Continue");
+        let out = tmp.path().join("back.json");
+        fill(&mut h, "Exchange file", &out.display().to_string());
+        press(&mut h, "Export");
+        assert!(h.query_by_label("Close").is_some(), "the results show");
+        let back = hx::File::read(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(back.functions.len(), 1);
+        assert!(back.connections.is_empty(), "each needs both plugs");
+        let doc = h.state().project_doc().unwrap();
+        let flag = |name: &str| {
+            let o = doc
+                .iter()
+                .find(|o| hh::source_key(o) == name)
+                .expect("placed");
+            hse::exported(doc, o)
+        };
+        assert!(flag("=A-X1"));
+        assert!(!flag("=A-X2"));
     }
 }

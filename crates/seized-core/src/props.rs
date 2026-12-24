@@ -684,6 +684,7 @@ impl PropertyRegistry {
             );
         }
         // Placing devices (T8.6): hidden items and busbar system parts.
+        use crate::busbars3d as bb;
         use crate::devices3d as d3;
         self.define(
             crate::function::CLASS,
@@ -691,9 +692,9 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
-            PropertyDef::new(d3::BUSBAR_ROLE_KEY, "Busbar system part", ValueType::Text).internal(),
+            PropertyDef::new(bb::BUSBAR_ROLE_KEY, "Busbar system part", ValueType::Text).internal(),
         );
-        for key in d3::BUSBAR_KEYS {
+        for key in bb::BUSBAR_KEYS.into_iter().chain(bb::SUPPORT_KEYS) {
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(key, key, ValueType::Dec).internal(),
@@ -2794,11 +2795,27 @@ impl PropertyRegistry {
                 PropertyDef::new(cm::PREFAB_KEY, "Prefabricated cable", ValueType::Text).internal(),
             );
         }
+        // HWS-046: what placed objects show of the electrical project.
+        for c in [hd::PLACEMENT_CLASS, hd::PATH_CLASS] {
+            self.define(
+                c,
+                PropertyDef::new(
+                    crate::harness_platform::VALUES_KEY,
+                    "Schematic platform properties",
+                    ValueType::Text,
+                )
+                .internal(),
+            );
+        }
         // T10.59: Export to schematic (HWS-046).
         for c in [
             hd::PLACEMENT_CLASS,
             hd::PATH_CLASS,
             crate::harness_groups::HARNESS_CLASS,
+            crate::harness_cable_units::CLASS,
+            crate::harness_attached::CLASS,
+            crate::harness_accessories::CLASS,
+            crate::harness_protection::CLASS,
         ] {
             self.define(
                 c,
@@ -2814,8 +2831,9 @@ impl PropertyRegistry {
         {
             use crate::harness_hub_views as hv;
             for (k, n) in [
-                (hv::FILTERS_KEY, "Hub filters"),
                 (hv::ACTIVE_KEY, "Hub filter"),
+                (hv::DRAFT_KEY, "Unsaved hub filter"),
+                (crate::harness_hub_place::SETTINGS_KEY, "Hub place settings"),
                 (hv::EXCLUDED_KEY, "Excluded hub items"),
                 (hv::MARKED_KEY, "Hub items marked for deletion"),
             ] {
@@ -3377,20 +3395,30 @@ impl PropertyRegistry {
             (hh::SOURCE_KEY, "Hub source"),
             (hh::SOURCE_KIND_KEY, "Hub source kind"),
             (hh::FILTER_KEY, "Hub data filter"),
+            (crate::harness_hub_views::FILTERS_KEY, "Hub filters"),
+            (
+                crate::harness_platform::ROWS_KEY,
+                "Schematic platform properties shown",
+            ),
         ] {
             self.define(
                 class::PROJECT,
                 PropertyDef::new(k, n, ValueType::Text).internal(),
             );
         }
-        self.define(
+        for c in [
             hd::PLACEMENT_CLASS,
-            PropertyDef::new(hh::PLACEMENT_SOURCE_KEY, "Source", ValueType::Text).internal(),
-        );
-        self.define(
             hd::PATH_CLASS,
-            PropertyDef::new(hh::PATH_SOURCE_KEY, "Source", ValueType::Text).internal(),
-        );
+            crate::harness_attached::CLASS,
+            crate::harness_accessories::CLASS,
+            crate::harness_protection::CLASS,
+        ] {
+            let key = hh::source_key_of(c).expect("the hub places it");
+            self.define(
+                c,
+                PropertyDef::new(key, "Source", ValueType::Text).internal(),
+            );
+        }
         self.define(
             crate::parts::CLASS,
             PropertyDef::new(hh::PROTOTYPE_KEY, "Rapid prototype", ValueType::Bool).read_only(),

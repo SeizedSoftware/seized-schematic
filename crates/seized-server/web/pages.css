@@ -60,14 +60,15 @@ a.tile:hover { border-color: var(--accent); }
 .tag.bad { color: var(--bad); border-color: currentColor; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .tabs button { border: 0; border-radius: 6px 6px 0 0; background: none; }
-.tabs button[aria-selected="true"] { box-shadow: inset 0 -2px var(--accent); font-weight: 600; }
+.tabs a { padding: 7px 14px; color: inherit; text-decoration: none; }
+.tabs [aria-selected="true"], .tabs [aria-current] { box-shadow: inset 0 -2px var(--accent); font-weight: 600; }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: end; }
 .tools label { margin: 0; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 13px; color: var(--muted); font-weight: 500; }
 td select { margin: 0; }
-td:last-child { text-align: right; }
+td:last-child:not([colspan]) { text-align: right; }
 /* The lines of a log are text, not actions. */
 tr[class^="sev-"] td { text-align: left; }
 .scroll { overflow-x: auto; }
@@ -113,3 +114,24 @@ pre { overflow: auto; max-height: 300px; margin: 4px 0; font-size: 12px; text-al
 .writer textarea { min-height: 76px; }
 .prompts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; margin-top: 24px; }
 .prompts button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0 0 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+dialog.wide { width: 1000px; }
+.shown img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; background: #fff; }
+.shown iframe { display: block; width: 100%; height: 70vh; border: 1px solid var(--line); background: #fff; }
+.shown pre { max-height: 70vh; font-size: 13px; }
+.path { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 12px; }
+.path button { border-color: transparent; padding: 4px 8px; }
+.wide-left { grid-template-columns: minmax(0, 1fr) minmax(260px, 360px); }
+.drop { background: var(--on) !important; outline: 2px dashed var(--accent); outline-offset: -2px; }
+.list .icon { flex: none; margin-left: 12px; }
+.gap { margin-top: 22px; }
+.sheet details { border-top: 1px solid var(--line); padding: 8px 0; }
+.sheet summary { cursor: pointer; font-weight: 600; }
+.sheet .fields { margin-top: 10px; }
+.sheet .fields > label, .sheet .several { margin: 0 0 12px; }
+.several > div { display: flex; gap: 4px; margin-top: 3px; }
+.several > div > :first-child { margin: 0; flex: 1; min-width: 0; }
+.several button { padding: 4px 8px; }
+.long { max-height: 70vh; overflow-y: auto; }

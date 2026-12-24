@@ -145,7 +145,9 @@ pub fn weight(doc: &Document, e: &Object) -> Weight {
         if crate::placement3d::part_of(doc, o).is_none() {
             continue;
         }
-        let length = m3::length_kind(o).and_then(|_| number(o, m3::LENGTH_KEY));
+        let length = m3::varies_in_length(o)
+            .then(|| number(o, m3::LENGTH_KEY))
+            .flatten();
         let w = match (length, weight_per_length(doc, o)) {
             (Some(l), Some(per)) => (per * l / 1000.0, true),
             _ => part_weight(doc, o),

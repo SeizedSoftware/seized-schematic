@@ -891,6 +891,22 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         .filter_map(|id| {
             let o = doc.get(*id)?;
             let f = seized_core::function::Function(o);
+            // EDT-036: a 3D placement by its layout space.
+            if let Some(space) = seized_core::placement3d::layout_space_of(doc, o) {
+                let space = doc.get(space).map(seized_core::layout_space::label);
+                return Some((
+                    *id,
+                    seized_core::devices3d::label(doc, o),
+                    f.definition()
+                        .map(|d| d.name().to_string())
+                        .unwrap_or_default(),
+                    format!(
+                        "{} ({})",
+                        space.unwrap_or_default(),
+                        i.tr("Part placement (3D)")
+                    ),
+                ));
+            }
             let page = o
                 .parent
                 .and_then(|p| doc.get(p))

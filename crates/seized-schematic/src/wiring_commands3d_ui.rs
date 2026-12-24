@@ -1143,7 +1143,7 @@ impl AppState {
             seized_core::compress::apply_all(&mut with_device, &changes);
             let on = doc.get(surface).ok_or("Pick a mounting surface")?;
             let clamp = d3::ToPlace {
-                function,
+                unit: function.into(),
                 size: body.size,
                 body: Some(body.body.clone()),
                 pattern: None,

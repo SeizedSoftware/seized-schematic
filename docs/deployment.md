@@ -149,6 +149,7 @@ sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 
 | `--proxy` | the network address of a reverse proxy on another computer; may be given more than once |
 | `--free-storage` | the megabytes a free organization may store, 1024 by default |
 | `--assistant` | the address of an AI service that organizations may use for the assistant, for example `https://api.anthropic.com`; may be given more than once |
+| `--program` | the command line program `seized-schematic-cli`, which draws projects that are published from the browser and generates projects there; without the option the one beside the server, with `none` no such program: projects are then published from the desktop only |
 | `--contact` | whom members write to, to rename or delete a company organization |
 
 The reverse proxy must offer HTTPS, pass requests on unchanged and add the client's address to `X-Forwarded-For`. The

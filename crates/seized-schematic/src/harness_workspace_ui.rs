@@ -47,6 +47,8 @@ pub struct Panel {
     pub auxiliary: crate::harness_auxiliary_ui::AuxDraft,
     /// The patterns and alignment section (HPRJ-061, HPRJ-070, HPRJ-072).
     pub patterns: crate::harness_pattern_ui::PatternDraft,
+    /// The schematic platform properties section (HWS-046).
+    pub platform: crate::harness_platform_ui::Draft,
     /// Isolation, interactive visibility and the highlight colour (HPRJ-065, HPRJ-079).
     pub view: crate::harness_visibility_ui::ViewState,
     /// The tree filter, search and view switches (HPRJ-027, HPRJ-031, HPRJ-067, HPRJ-081).
@@ -323,6 +325,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_complex_ui::section(state, ui, &i, &mut asks);
             crate::harness_terminal_strips_ui::section(state, ui, &i, &mut asks);
             crate::harness_panel_layout_ui::section(state, ui, &i, &mut asks);
+            crate::harness_platform_ui::section(state, ui, &i, &mut p.platform, &mut asks);
             crate::harness_prototypes_ui::section(state, ui, &i, &mut asks);
             crate::harness_doc_import_ui::section(state, ui, &i, &mut asks);
             // HWS-011: the document's bill of materials.

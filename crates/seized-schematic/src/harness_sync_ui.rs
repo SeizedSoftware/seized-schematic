@@ -14,6 +14,8 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SyncDialog {
     pub rows: Vec<hx::Row>,
+    /// What the file says of the wire harnesses and cable units themselves (HWS-046).
+    pub groups: Vec<seized_core::harness_exchange_parts::FileGroup>,
     pub functions_tab: bool,
     /// Shown statuses; none: all.
     pub status: Option<seized_core::sync::Status>,
@@ -55,6 +57,7 @@ impl AppState {
         let n = rows.len();
         self.harness_nav.sync = Some(SyncDialog {
             rows,
+            groups: file.groups,
             ..Default::default()
         });
         Ok(n)
@@ -68,13 +71,19 @@ impl AppState {
             .clone()
             .ok_or("The dialog is not open")?;
         let s = self.session().ok_or("no project is open")?;
-        let changes = hx::apply(
+        let mut changes = hx::apply(
             &s.doc,
             &d.rows,
             &self.completion(),
             &s.connections,
             &self.lang,
         )?;
+        // The definitions the rows made count as well.
+        let mut after = s.doc.clone();
+        seized_core::command::apply_raw(&mut after, changes.clone());
+        changes.extend(seized_core::harness_exchange_parts::set_groups(
+            &after, &d.groups, &self.lang,
+        )?);
         self.harness_step("Import wire harness data", changes)?;
         self.harness_nav.sync = None;
         Ok(())

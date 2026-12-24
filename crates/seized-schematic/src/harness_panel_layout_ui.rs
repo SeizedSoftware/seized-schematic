@@ -3,9 +3,10 @@
 //! move one, the Advanced visibility toggles, Remove), and the imported geometry's meshes.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use eframe::egui;
+use seized_core::command::{Change, apply_raw};
+use seized_core::harness_hub_place::Placer;
 use seized_core::harness_panel_layout::{self as hpl, Kind, Options, SourceSpace, Summary};
 use seized_core::object::{Document, ObjectId};
 use seized_geom::model3d::Model;
@@ -22,74 +23,116 @@ const WIRE_COLOR: [f32; 4] = [0.25, 0.45, 0.80, 1.0];
 /// An item without a stored model: a marker cube of this half size (mm).
 const MARKER: f64 = 10.0;
 
-/// The hub's panel layout import while it is being set up (HWS-051's Layout spaces tab
-/// and options).
+/// The Layout spaces tab of the data filter (HWS-051).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportDraft {
+    /// The keys and names of the source's layout spaces.
     pub spaces: Vec<(String, String)>,
     pub all: bool,
     pub chosen: BTreeSet<String>,
     pub options: Options,
 }
 
-impl AppState {
-    /// The layout spaces of the hub's source project (HWS-051: a project only; the exchange
-    /// file carries no layout).
-    fn panel_source(&self) -> Result<(Vec<SourceSpace>, std::path::PathBuf), String> {
-        let doc = self.project_doc()?;
-        let root = doc
-            .of_class(seized_core::props::class::PROJECT)
-            .next()
-            .ok_or("No project")?;
-        let path = root.text(seized_core::harness_hub::SOURCE_KEY).to_string();
-        if path.is_empty() || root.text(seized_core::harness_hub::SOURCE_KIND_KEY) != "project" {
-            return Err("Import a schematic project in the hub first".into());
-        }
-        let (source, settings) = self.open_source_project(Path::new(&path))?;
-        let structure = seized_core::page::PageStructure::from_settings(&settings)?;
-        let c = seized_core::device_tag::Completion::new(structure.syntax.clone(), &settings);
-        Ok((hpl::read(&source.session.doc, &c), source.path.clone()))
-    }
-
-    /// The import's start: the source's layout spaces, all chosen.
-    pub fn panel_import_draft(&self) -> Result<ImportDraft, String> {
-        let (spaces, _) = self.panel_source()?;
-        Ok(ImportDraft {
-            spaces: spaces.into_iter().map(|s| (s.key, s.name)).collect(),
-            all: true,
-            chosen: BTreeSet::new(),
+impl ImportDraft {
+    /// The layout spaces of `source`: those the open document has already are chosen again.
+    pub fn new(state: &AppState, source: &[SourceSpace]) -> ImportDraft {
+        let there: BTreeSet<String> = match (state.project_doc(), state.open_harness_document_id())
+        {
+            (Ok(doc), Some(d)) => hpl::spaces(doc, d)
+                .iter()
+                .map(|s| s.text(hpl::SOURCE_KEY).to_string())
+                .collect(),
+            _ => BTreeSet::new(),
+        };
+        ImportDraft {
+            spaces: source
+                .iter()
+                .map(|s| (s.key.clone(), s.name.clone()))
+                .collect(),
+            all: false,
+            chosen: there,
             options: Options::default(),
-        })
+        }
     }
 
-    /// Import panel layout (HWS-051) into the open 3D document; the models the items show
-    /// are copied into this project (ADR-0120).
+    /// Whether any layout space is to be imported.
+    pub fn any(&self) -> bool {
+        !self.spaces.is_empty() && (self.all || !self.chosen.is_empty())
+    }
+}
+
+impl AppState {
+    /// Import panel layout (HWS-051) into the open 3D document; the models the items show are
+    /// copied into this project (ADR-0120), and the parts of the devices from the open library.
+    /// The devices get what the source says of them, and the wires between them are placed when
+    /// Auto place connections is on.
     pub fn import_panel_layout(&mut self, d: &ImportDraft) -> Result<Summary, String> {
-        let document = self
-            .open_harness_document_id()
-            .ok_or("Open a workspace or workdesk first")?;
-        let (source, from) = self.panel_source()?;
-        let to = self
-            .project
+        let document = self.required_harness_document()?;
+        let hub = self
+            .harness_hub
+            .clone()
+            .ok_or("Import a schematic project in the hub first")?;
+        let from = hub
+            .folder
             .as_ref()
-            .ok_or("No project is open")?
-            .path
-            .clone();
+            .ok_or("An exchange file has no layout spaces")?;
+        let to = &self.project.as_ref().ok_or("No project is open")?.path;
+        let mut o = d.options.clone();
+        o.spaces = (!d.all).then(|| d.chosen.clone());
+        let source = &hub.source.layout;
+        let wanted: Vec<&hpl::SourceItem> = source
+            .iter()
+            .filter(|s| o.spaces.as_ref().is_none_or(|k| k.contains(&s.key)))
+            .flat_map(|s| &s.items)
+            .collect();
         let mut copied = BTreeSet::new();
-        for i in source.iter().flat_map(|s| &s.items) {
-            if i.model.is_empty() || !copied.insert(i.model.clone()) {
+        for i in &wanted {
+            if i.model.is_empty() || !copied.insert(&i.model) {
                 continue;
             }
             // A model the source lacks is drawn as a marker; the import goes on.
-            if let Ok(m) = seized_store::models::load(&from, &i.model) {
-                seized_store::models::store(&to, &m)?;
+            if let Ok(m) = seized_store::models::load(from, &i.model) {
+                seized_store::models::store(to, &m)?;
             }
         }
-        let mut o = d.options.clone();
-        o.spaces = (!d.all).then(|| d.chosen.clone());
-        let (changes, summary) = hpl::import(self.project_doc()?, document, &source, &o);
+        let library = self.library_doc().ok();
+        let doc = self.project_doc()?;
+        let mut work = doc.clone();
+        let mut changes = Vec::new();
+        if let Some(library) = library.filter(|_| o.devices) {
+            let lacking: BTreeSet<(String, String)> = wanted
+                .iter()
+                .filter(|i| i.kind == Kind::Device && !i.part.is_empty())
+                .map(|i| (i.part.clone(), i.variant.clone()))
+                .filter(|(n, v)| seized_core::part_reference::stored(doc, n, v).is_none())
+                .filter(|(n, v)| seized_core::parts::find(library, n, v).is_some())
+                .collect();
+            let lacking: Vec<(String, String)> = lacking.into_iter().collect();
+            if !lacking.is_empty() {
+                changes = seized_core::part_reference::store_parts(doc, library, &lacking)?;
+                apply_raw(&mut work, changes.clone());
+            }
+        }
+        let (cs, summary) = hpl::import(&work, document, source, &o);
+        let placed: Vec<ObjectId> = cs
+            .iter()
+            .filter_map(|c| match c {
+                Change::Insert(x) if x.class == seized_core::harness_doc::PLACEMENT_CLASS => {
+                    Some(x.id)
+                }
+                _ => None,
+            })
+            .collect();
+        apply_raw(&mut work, cs.clone());
+        changes.extend(cs);
+        let mut p = Placer::new(&work, document, &hub.source, &hub.filter, library);
+        p.settle_layout(&placed);
+        if !placed.is_empty() && seized_core::harness_hub::auto_place_on(doc, document) {
+            p.auto_place();
+        }
+        changes.extend(p.changes());
         if !changes.is_empty() {
-            self.harness_project_commit("Import panel layout", changes)?;
+            self.harness_project_commit_system("Import panel layout", changes)?;
         }
         Ok(summary)
     }
@@ -166,31 +209,24 @@ pub fn meshes(
     out
 }
 
-/// The hub window's import dialog body.
-pub fn import_dialog(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    d: &mut ImportDraft,
-    ask: &mut Option<Ask>,
-    close: &mut bool,
-) {
+/// The Layout spaces tab of the data filter (HWS-051).
+pub fn import_options(ui: &mut egui::Ui, i: &crate::i18n::I18n, d: &mut ImportDraft) {
+    if d.spaces.is_empty() {
+        ui.weak(i.tr("The project has no layout spaces"));
+        return;
+    }
     ui.checkbox(&mut d.all, i.tr("All layout spaces"));
     if !d.all {
         for (key, name) in &d.spaces {
-            let mut on = d.chosen.contains(key);
-            if ui.checkbox(&mut on, name).changed() {
-                if on {
-                    d.chosen.insert(key.clone());
-                } else {
-                    d.chosen.remove(key);
-                }
-            }
+            crate::harness_hub_sources_ui::member(ui, &mut d.chosen, key, name);
         }
     }
+    ui.separator();
     ui.checkbox(
         &mut d.options.devices,
         i.tr("Import and place terminals, connectable objects and special components"),
-    );
+    )
+    .on_hover_text(i.tr("Those whose part is in the project or the open library"));
     // Enclosures always come: they hold the rest.
     for k in Kind::GEOMETRY.into_iter().filter(|k| *k != Kind::Enclosure) {
         let mut on = d.options.kinds.contains(&k);
@@ -202,32 +238,6 @@ pub fn import_dialog(
             }
         }
     }
-    ui.horizontal(|ui| {
-        if ui.button(i.tr("Import")).clicked() {
-            let draft = d.clone();
-            *ask = Some(Box::new(move |s: &mut AppState| {
-                let sum = s.import_panel_layout(&draft)?;
-                s.status = format!(
-                    "{} {} / {}",
-                    s.i18n.tr("Panel layout: added / removed"),
-                    sum.added,
-                    sum.removed
-                );
-                if !sum.unplaced.is_empty() {
-                    return Err(format!(
-                        "{} {}",
-                        s.i18n.tr("Not in the project's parts, not placed:"),
-                        sum.unplaced.join(", ")
-                    ));
-                }
-                Ok(())
-            }));
-            *close = true;
-        }
-        if ui.button(i.tr("Cancel")).clicked() {
-            *close = true;
-        }
-    });
 }
 
 /// The document panel's Panel layout section.
@@ -291,6 +301,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::harness_project as hpj;
@@ -299,13 +311,10 @@ mod tests {
     use seized_core::value::Value;
     use seized_geom::model3d::{Quat, Rigid};
 
-    #[test]
-    fn a_layout_space_comes_in_with_its_models_and_reports_parts_it_cannot_place() {
-        // T10.60: enclosure S1 of layout space 1 with its model at x 1000, and terminal X1
-        // whose part the harness project lacks.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "Machine").unwrap();
+    /// Schematic project Machine: enclosure S1 of layout space 1 with its model at x 1000, and
+    /// terminal X1 whose part no harness project has. Its folder.
+    fn machine(s: &mut AppState, dir: &Path) -> PathBuf {
+        s.create_project(dir, "Machine").unwrap();
         let p = s.project.as_mut().unwrap();
         let hash = seized_store::models::store(
             &p.path,
@@ -347,15 +356,25 @@ mod tests {
             .map(seized_core::command::Change::Insert)
             .collect();
         p.session.commit("layout", changes).unwrap();
-        let schematic = p.path.clone();
+        p.path.clone()
+    }
+
+    #[test]
+    fn a_layout_space_comes_in_with_its_models_and_reports_parts_it_cannot_place() {
+        // T10.60.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let schematic = machine(&mut s, tmp.path());
         s.new_harness_project_from_schematic(&tmp.path().join("work"), "Car", &schematic)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let v = hpj::variants(doc)[0].id;
         let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
         s.open_harness_document(ws).unwrap();
-        let d = s.panel_import_draft().unwrap();
+        let mut d = ImportDraft::new(&s, &s.harness_hub.as_ref().unwrap().source.layout);
         assert_eq!(d.spaces.len(), 1);
+        assert!(!d.any());
+        d.all = true;
         let sum = s.import_panel_layout(&d).unwrap();
         assert_eq!(sum.added, 1);
         assert_eq!(sum.unplaced, ["-X1"]);
@@ -374,5 +393,55 @@ mod tests {
         let space = hpl::spaces(doc, ws)[0].id;
         s.remove_panel_space(space).unwrap();
         assert!(hpl::spaces(&s.session().unwrap().doc, ws).is_empty());
+    }
+
+    #[test]
+    fn layout_spaces_come_with_the_harnesses_and_an_enclosure_is_picked_in_the_view() {
+        // HWS-051: the Layout spaces tab of the hub's data filter.
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let schematic = machine(&mut s, tmp.path());
+        s.create_harness_project(
+            &tmp.path().join("work"),
+            "Car",
+            &["A".to_string()],
+            None,
+            hpj::Flavour::Harness,
+        )
+        .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let v = hpj::variants(doc)[0].id;
+        let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
+        s.open_harness_document(ws).unwrap();
+        s.harness_hub_window = Some(Default::default());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size([1600.0, 1100.0])
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| {
+                    crate::harness_hub_ui::window(s, ui.ctx())
+                },
+                s,
+            );
+        h.run_steps(4);
+        h.get_by_label("Import project").click();
+        h.run_steps(8);
+        h.get_by_label("Project or exchange file").focus();
+        h.run_steps(2);
+        h.get_by_label("Project or exchange file")
+            .type_text(&schematic.display().to_string());
+        h.run_steps(4);
+        for label in ["Continue", "Layout spaces", "All layout spaces", "Finish"] {
+            h.get_by_label(label).click();
+            h.run_steps(12);
+        }
+        let shapes = h.state_mut().harness_shapes().unwrap();
+        let doc = &h.state().session().unwrap().doc;
+        let space = hpl::spaces(doc, ws)[0].id;
+        let e = hpl::items(doc, space)[0].id;
+        assert!(
+            shapes.all.iter().any(|x| x.id == e),
+            "picked in the 3D view"
+        );
     }
 }

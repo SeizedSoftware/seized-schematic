@@ -367,17 +367,9 @@ pub const USED_PATTERN_KEY: &str = "used_drilling_pattern3d";
 /// tab rows (PART-027), or the one chosen for it (P3D-045), at its part's offset when the
 /// part has it too.
 pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
-    let mut rows: Vec<(String, (f64, f64))> = p3::part_of(doc, o)
-        .map(|p| REFS.of(doc, p.id))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| {
-            (
-                r.text(REF_NAME_KEY).to_string(),
-                (dec(r, REF_X_KEY), dec(r, REF_Y_KEY)),
-            )
-        })
-        .collect();
+    let mut rows = p3::part_of(doc, o)
+        .map(|p| patterns_of_part(doc, p.id))
+        .unwrap_or_default();
     let used = o.text(USED_PATTERN_KEY);
     if !used.is_empty() {
         rows.retain(|(n, _)| n == used);
@@ -386,6 +378,16 @@ pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
         }
     }
     rows
+}
+
+/// The drilling patterns of part `part`'s Manufacturing tab, by name with their offsets.
+pub fn patterns_of_part(doc: &Document, part: ObjectId) -> Vec<(String, (f64, f64))> {
+    let rows = REFS.of(doc, part).into_iter();
+    rows.map(|r| {
+        let at = (dec(r, REF_X_KEY), dec(r, REF_Y_KEY));
+        (r.text(REF_NAME_KEY).to_string(), at)
+    })
+    .collect()
 }
 
 /// The cut-outs item `o` needs, `length` long when its length varies.
@@ -423,7 +425,7 @@ pub fn insert(doc: &Document, surface: &Object, c: &Cutout) -> Result<Object, St
         return Err("Insert cut-outs on a mounting surface".into());
     }
     c.check()?;
-    if restricted(doc, surface.id, c.at) {
+    if restricted(doc, surface.id, c) {
         return Err("Cut-outs cannot be placed in a restricted cut-out area".into());
     }
     let mut o = Object::new(CUTOUT_CLASS);
@@ -485,7 +487,7 @@ pub fn cutout_of(o: &Object) -> Option<(Cutout, f64)> {
 pub fn change(doc: &Document, o: &Object, c: &Cutout) -> Result<Vec<Change>, String> {
     let (was, thickness) = cutout_of(o).ok_or("Select a cut-out")?;
     c.check()?;
-    if was.at != c.at && o.parent.is_some_and(|s| restricted(doc, s, c.at)) {
+    if was.at != c.at && o.parent.is_some_and(|s| restricted(doc, s, c)) {
         return Err("Cut-outs cannot be placed in a restricted cut-out area".into());
     }
     let mut out = vec![Change::set(
@@ -538,32 +540,103 @@ pub(crate) fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4
             .filter(|o| o.class == crate::collision3d::LOCKED_CLASS && restricts_cutouts(o))
             .filter_map(crate::collision3d::rect)
         {
-            let [x, y, w, h] = a;
-            // The rectangle's corners in this surface's plane.
-            let corners: Vec<(f64, f64)> = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
-                .iter()
-                .map(|(u, v)| {
-                    let p = to_local.apply(from.apply(v3(*u, *v, 0.0)));
-                    (p.x, p.y)
-                })
-                .collect();
-            let (x0, x1) = corners
-                .iter()
-                .fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
-            let (y0, y1) = corners
-                .iter()
-                .fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.1), b.max(c.1)));
-            out.push([x0, y0, x1 - x0, y1 - y0]);
+            out.push(seen_from(&to_local.then_inner(&from), a));
         }
     }
     out
 }
 
-/// Whether `at` on `surface` lies in a restricted cut-out area (P3D-021).
-pub fn restricted(doc: &Document, surface: ObjectId, at: (f64, f64)) -> bool {
-    restricted_rects(doc, surface)
+/// Whether cut-out `c` on `surface` lies wholly or partly in a restricted cut-out area
+/// (P3D-016, P3D-021).
+pub fn restricted(doc: &Document, surface: ObjectId, c: &Cutout) -> bool {
+    let areas = restricted_rects(doc, surface);
+    !areas.is_empty() && meets(&bounds(c), &areas)
+}
+
+/// The box around cut-out `c` as `[x, y, w, h]`. Of a user outline, whose file is not at
+/// hand here, its origin with a little around it.
+fn bounds(c: &Cutout) -> [f64; 4] {
+    let points = symbol(c, None).into_iter().flatten();
+    let (lo, hi) = points.fold(
+        ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
+        |(lo, hi), p| {
+            (
+                (lo.0.min(p.x), lo.1.min(p.y)),
+                (hi.0.max(p.x), hi.1.max(p.y)),
+            )
+        },
+    );
+    [lo.0, lo.1, hi.0 - lo.0, hi.1 - lo.1]
+}
+
+/// Whether box `b` reaches into one of `others`; touching does not.
+fn meets(b: &[f64; 4], others: &[[f64; 4]]) -> bool {
+    const TOUCHING: f64 = 1e-6;
+    let apart = |a: f64, w: f64, b: f64, v: f64| a + w <= b + TOUCHING || b + v <= a + TOUCHING;
+    others
         .iter()
-        .any(|[x, y, w, h]| at.0 >= *x && at.0 <= x + w && at.1 >= *y && at.1 <= y + h)
+        .any(|o| !apart(b[0], b[2], o[0], o[2]) && !apart(b[1], b[3], o[1], o[3]))
+}
+
+/// The cut-outs length-variable `item` gets on the surface it stands on (P3D-016), in its own
+/// coordinates: one that would lie wholly or partly in a restricted cut-out area is moved
+/// along the item to the nearest free place, and left out when there is none.
+pub fn length_holes(doc: &Document, item: &Object) -> Vec<Cutout> {
+    let length = crate::mechanics3d::length_of(item);
+    let holes = item_holes(doc, item, Some(length));
+    let Some(surface) = crate::arrange3d::carrier(doc, item) else {
+        return holes;
+    };
+    let areas = restricted_rects(doc, surface.id);
+    if areas.is_empty() {
+        return holes;
+    }
+    // The areas as the item sees them.
+    let to_item = p3::world(doc, item)
+        .inverse()
+        .then_inner(&p3::world(doc, surface));
+    let areas: Vec<[f64; 4]> = areas.iter().map(|a| seen_from(&to_item, *a)).collect();
+    let (free, blocked): (Vec<Cutout>, Vec<Cutout>) =
+        holes.into_iter().partition(|c| !meets(&bounds(c), &areas));
+    let mut taken: Vec<[f64; 4]> = free.iter().map(bounds).collect();
+    let mut out = free;
+    for c in blocked {
+        let b = bounds(&c);
+        // Right beside an area or a hole there already is as near as it gets.
+        let beside = areas
+            .iter()
+            .chain(&taken)
+            .flat_map(|o| [o[0] - (b[0] + b[2]), o[0] + o[2] - b[0]]);
+        let fits = |by: &f64| {
+            let b = [b[0] + by, b[1], b[2], b[3]];
+            b[0] >= 0.0 && b[0] + b[2] <= length && !meets(&b, &areas) && !meets(&b, &taken)
+        };
+        let Some(by) = beside
+            .filter(fits)
+            .min_by(|x, y| x.abs().total_cmp(&y.abs()))
+        else {
+            continue;
+        };
+        taken.push([b[0] + by, b[1], b[2], b[3]]);
+        out.push(Cutout {
+            at: (c.at.0 + by, c.at.1),
+            ..c
+        });
+    }
+    out.sort_by(|a, b| a.at.0.total_cmp(&b.at.0));
+    out
+}
+
+/// Rectangle `[x, y, w, h]` carried by `t` into another plane: the box around it there.
+fn seen_from(t: &seized_geom::model3d::Rigid, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(u, v)| {
+        let p = t.apply(v3(u, v, 0.0));
+        (p.x, p.y)
+    });
+    let min = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min);
+    let max = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MIN, f64::max);
+    let (x0, y0) = (min(|c| c.0), min(|c| c.1));
+    [x0, y0, max(|c| c.0) - x0, max(|c| c.1) - y0]
 }
 
 // --- Holes of a surface (P3D-011) --------------------------------------------------------
@@ -581,6 +654,7 @@ pub struct SurfaceHole {
 /// coordinates, without those in restricted cut-out areas.
 pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
     let to_local = p3::world(doc, surface).inverse();
+    let areas = restricted_rects(doc, surface.id);
     let mut out = Vec::new();
     let mut stack: Vec<(ObjectId, bool)> = crate::collision3d::items_on(doc, surface)
         .into_iter()
@@ -588,10 +662,12 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
         .collect();
     while let Some((id, direct)) = stack.pop() {
         let Some(item) = doc.get(id) else { continue };
-        let length = crate::mechanics3d::length_kind(item)
-            .map(|_| dec(item, crate::mechanics3d::LENGTH_KEY));
+        let holes = match crate::mechanics3d::length_kind(item) {
+            Some(_) => length_holes(doc, item),
+            None => item_holes(doc, item, None),
+        };
         let w = p3::world(doc, item);
-        for c in item_holes(doc, item, length) {
+        for c in holes {
             if !direct && !c.always {
                 continue;
             }
@@ -610,18 +686,17 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
             } else {
                 c.angle
             };
-            if restricted(doc, surface.id, at) {
+            let cutout = Cutout { at, angle, ..c };
+            if meets(&bounds(&cutout), &areas) {
                 continue;
             }
-            out.push(SurfaceHole {
-                item: id,
-                cutout: Cutout { at, angle, ..c },
-            });
+            out.push(SurfaceHole { item: id, cutout });
         }
         stack.extend(
             doc.children(id)
                 .filter(|c| p3::is_item(c))
-                .map(|c| (c.id, false)),
+                // A busbar system stands on its supports.
+                .map(|c| (c.id, direct && crate::busbars3d::is_support(c))),
         );
     }
     out
@@ -846,7 +921,7 @@ pub(crate) mod tests {
             s.doc.get(surface).unwrap(),
             (100.0, 100.0),
             &[crate::devices3d::ToPlace {
-                function: fid,
+                unit: fid.into(),
                 size: (400.0, 200.0, 60.0),
                 body: None,
                 pattern: None,
@@ -977,6 +1052,59 @@ pub(crate) mod tests {
         let group = holes(&s.doc, s.doc.get(pattern).unwrap(), (0.0, 0.0), None);
         let one = Group::new(group, &mut |_| None).unwrap();
         one.row(1, (500.0, 300.0), &ar::Arrangement::default())
+    }
+
+    #[test]
+    fn a_rail_s_hole_in_a_restricted_area_moves_beside_it() {
+        // P3D-016: a rail 500 long with a hole of 5 every 100 mm, 6 in all.
+        let (mut s, surface, _, pat) = panel_with_device();
+        let sf = |s: &Session| s.doc.get(surface).unwrap().clone();
+        let (id, rail) = crate::mechanics3d::length_item(
+            &sf(&s),
+            crate::mechanics3d::LengthKind::MountingRail,
+            (35.0, 7.5),
+            ((100.0, 500.0), (600.0, 500.0)),
+            crate::mechanics3d::LengthHandle::Center,
+            &mut |_: &seized_geom::model3d::Model| Ok("0".repeat(64)),
+        )
+        .unwrap();
+        s.commit("rail", rail).unwrap();
+        let mut row = Object::new(PATTERN_CLASS);
+        row.parent = s.doc.get(pat).unwrap().parent;
+        row.props.insert_raw(NAME_KEY, 0, Value::Text("ROW".into()));
+        let (_, hole) = ITEMS.add(
+            &s.doc,
+            row.id,
+            &[
+                (DRILL_TYPE_KEY, Value::Int(DrillType::Drill.code())),
+                (X_KEY, Value::Dec(25.0)),
+                (Y_KEY, Value::Dec(17.5)),
+                (DIMENSION_KEYS[0], Value::Dec(5.0)),
+                (SPACING_KEY, Value::Dec(100.0)),
+                (END_SPACING_KEY, Value::Dec(25.0)),
+            ],
+        );
+        let used = Change::set(id, USED_PATTERN_KEY, Value::Text("ROW".into()));
+        s.commit_system("row", vec![Change::Insert(row), hole, used])
+            .unwrap();
+        let along = |s: &Session| -> Vec<f64> {
+            surface_holes(&s.doc, &sf(s))
+                .iter()
+                .filter(|h| h.item == id)
+                .map(|h| (h.cutout.at.0 * 10.0).round() / 10.0)
+                .collect()
+        };
+        assert_eq!(along(&s), [125.0, 225.0, 325.0, 425.0, 525.0]);
+        let restrict = |s: &mut Session, x: f64, w: f64| {
+            let area = restricted_area(&sf(s), x, 450.0, w, 100.0).unwrap();
+            s.commit("area", vec![Change::Insert(area)]).unwrap();
+        };
+        // One hole wholly, the next one only by its edge.
+        restrict(&mut s, 220.0, 103.0);
+        assert_eq!(along(&s), [125.0, 217.5, 325.5, 425.0, 525.0]);
+        // No room left on the whole rail: the holes are left out.
+        restrict(&mut s, 90.0, 520.0);
+        assert!(along(&s).is_empty());
     }
 
     #[test]

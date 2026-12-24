@@ -568,15 +568,8 @@ pub fn directories(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         let result = crate::cloud_ui::load_connection(&state.config.root)
             .ok_or_else(|| "Connect to the data management server first".to_string())
             .and_then(|c| state.cloud_upload_scheme(&c, &selected));
-        match result {
-            Ok(n) => {
-                state.status = format!(
-                    "{n} {} {}",
-                    i.tr("file(s) uploaded to"),
-                    crate::cloud_master_data::cloud_name(&selected)
-                )
-            }
-            Err(e) => state.report_error(e),
+        if let Err(e) = result {
+            state.report_error(e);
         }
     }
     let Some(cmd) = crate::widgets::scheme_bar(
@@ -1001,6 +994,7 @@ mod tests {
             ("user.symbols_dir", "symbols"),
             ("user.forms_dir", "forms"),
             ("user.plot_frames_dir", "frames"),
+            ("user.macros_dir", "macros"),
         ] {
             let path = tmp.join(dir).display().to_string();
             s.set_setting(key, Value::Text(path)).unwrap();

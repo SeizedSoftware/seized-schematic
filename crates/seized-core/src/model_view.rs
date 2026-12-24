@@ -739,12 +739,12 @@ fn labels(
     schemes: &ViewSchemes,
 ) -> Vec<Option<Arrangement>> {
     let own = s.arrangements(doc).shown;
-    let Some(space) = doc.get(s.space).filter(|_| !s.labeling.is_empty()) else {
+    if s.labeling.is_empty() {
         return vec![None; items.len()];
-    };
+    }
     items
         .iter()
-        .map(|o| schemes.arrangement(doc, &s.labeling, &own, space, o))
+        .map(|o| schemes.arrangement(doc, &s.labeling, &own, o))
         .collect()
 }
 

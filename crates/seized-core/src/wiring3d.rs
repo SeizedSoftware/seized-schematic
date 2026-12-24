@@ -52,6 +52,7 @@ crate::format::choice_enum!(
         Part = 0 => "Part",
         Source = 1 => "Part (source)",
         Target = 2 => "Part (target)",
+        Accessory = 3 => "Accessory",
     }
 );
 

@@ -22,7 +22,7 @@ A part can have variants with the same part number. For example, one enclosure c
 ## Proceed as follows
 
 <a id="open-database"></a>
-<!-- help: Parts database; SQL Server database; Cloud parts database -->
+<!-- help: Parts database; SQL Server database -->
 ### Choose or create a parts database
 
 1. Choose {cmd:tools.parts_database}.
@@ -35,6 +35,19 @@ Parts are selected from the same database unless you choose another under **Part
 * A file under **Own file**, taken with **Use**.
 * **Own SQL Server database…** has its own server, sign-in and database.
 * **Use the database of parts management** goes back to one database for both.
+
+<a id="cloud-parts"></a>
+<!-- help: Cloud parts database; Upload parts data; Delete local cloud data -->
+### Share parts through the cloud
+
+1. Open {cmd:data.cloud} and choose a database under the parts databases. The program works on a local copy of it.
+2. {cmd:parts.cloud_sync} compares the copy with the cloud. When either side has something new, you choose which one is kept. The program also asks at its start, and when parts management opens and closes.
+
+{cmd:parts.cloud_upload} brings parts into the cloud: the parts you selected in parts management, every part, or a whole parts database file. The target is a new or an existing cloud database. Designers can also upload into the parts library, into a collection, and release the parts at once.
+
+Parts with faults do not go up: duplicate parts, faulty properties, or the same ERP/PDM number on two parts. They are listed under **Messages** in parts management.
+
+{cmd:data.cloud_delete_local} removes the local copies of cloud parts databases and cloud master data.
 
 <a id="database-format"></a>
 ### Upgrade a database of an older version

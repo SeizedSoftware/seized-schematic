@@ -866,6 +866,12 @@ impl Imported {
     }
 }
 
+/// Whether replacing an object leaves its value of `key`: what the program keeps itself, such
+/// as the creation date, comes with no package and nobody may clear it.
+fn kept_on_replacing(reg: &PropertyRegistry, class: &str, key: &str) -> bool {
+    reg.get(class, key).is_some_and(|d| d.read_only)
+}
+
 /// Imports package `pkg` into the database `doc` with root `root` (PART-036): property
 /// definitions added when new; records and parts added, updated or replaced by `behaviour`;
 /// the part attributes renamed by `assignment`, its protected keys and rows kept on update.
@@ -925,6 +931,7 @@ pub fn import(
         reg = up::registry(&reg, &all);
     }
     let reg = &reg;
+    let kept = |class: &str, key: &str| kept_on_replacing(reg, class, key);
     // Package-level records, by name.
     for e in &pkg.children {
         let (spec, rows_spec, name_key, existing): (
@@ -1004,7 +1011,9 @@ pub fn import(
             Some(o) if behaviour.updates() => {
                 if behaviour == Behaviour::ReplaceAndAdd {
                     for (k, slot, _) in o.props.iter() {
-                        if !values.iter().any(|(x, s, _)| x == k && *s == slot) {
+                        if !values.iter().any(|(x, s, _)| x == k && *s == slot)
+                            && !kept(&o.class, k)
+                        {
                             out.changes.push(Change::SetProp {
                                 id: o.id,
                                 key: k.into(),
@@ -1192,6 +1201,7 @@ fn import_part(
     match parts::find(doc, &number, &variant) {
         Some(o) if behaviour.updates() => {
             let replace = behaviour == Behaviour::ReplaceAndAdd;
+            let kept = |class: &str, key: &str| kept_on_replacing(reg, class, key);
             let protected = |k: &str| !replace && assignment.protected.iter().any(|p| p == k);
             if replace {
                 for (k, slot, _) in o.props.iter() {
@@ -1199,6 +1209,7 @@ fn import_part(
                         .iter()
                         .chain(&added)
                         .any(|(x, s, _)| x == k && *s == slot)
+                        && !kept(&o.class, k)
                     {
                         out.changes.push(Change::SetProp {
                             id: o.id,

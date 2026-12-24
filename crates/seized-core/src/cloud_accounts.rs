@@ -930,6 +930,7 @@ pub fn page_of(p: Product) -> Option<&'static str> {
     match p {
         Product::UserManagement => Some("/account/#users"),
         Product::Downloads => Some("/downloads"),
+        Product::DataManagement => Some("/data/"),
         Product::Viewer => Some("/viewer/"),
         Product::Signing => Some("/account/#sign-in"),
         _ => None,
