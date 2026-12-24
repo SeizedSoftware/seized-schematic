@@ -175,6 +175,18 @@ The properties of a 2D pin say whether it is round or square, how large it is, i
 
 Undo and Redo work on the part while its window is open.
 
+<a id="harness-styles"></a>
+### Give bodies a material and paths a hatch
+
+A material says how a body looks in 3D. A hatch says how a path looks in nailboards and cable drawings. Both have a name and lie in the harness library.
+
+1. On the page **Style library** of the library window click **Material** or **Hatch** beside **Create**, and give the style a name.
+2. For a material choose the colours and the transparency; the ball shows the result. **Browse…** adds an image to the material. Choose it as **Diffuse map** to lay it on the body, as **Normal map** to make the body look bumpy, or as **Reflection map** to let the body mirror it. One image covers 100 mm.
+3. For a hatch switch on **Outline** for shapes beside the path, and the lines that run across it. The preview shows a straight path.
+4. Select a body in the 3D window of a part, or an object in the 3D document, and choose the style. A surface protection has both in its part data.
+
+In a project, **Edit** beside the choice changes the look of this object alone; the library stays as it is. **Reset** takes the style away. Click a style in the list with the right mouse button to copy or delete it; Del deletes it too.
+
 <a id="harness-library-search"></a>
 ### Find parts in the library
 

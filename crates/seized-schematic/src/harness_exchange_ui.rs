@@ -436,9 +436,9 @@ mod tests {
         s.sync_harness_view(ws);
         let doc = &s.session().unwrap().doc;
         let drawn =
-            hx::placement_meshes(doc, doc.get(m).unwrap(), [1.0; 4], &|h| s.model_by_hash(h));
+            hx::placement_bodies(doc, doc.get(m).unwrap(), [1.0; 4], &|h| s.model_by_hash(h));
         assert_eq!(drawn.len(), 2);
-        assert!((drawn[0].1.color[3] - 0.5).abs() < 1e-6);
+        assert!((drawn[0].mesh.color[3] - 0.5).abs() < 1e-6);
         // T10.82: the view as a PNG of its size; the document as one HTML file with the
         // model's name in its properties (HPRJ-050, HPRJ-051).
         s.view3d.size_px = (64, 48);
