@@ -262,6 +262,7 @@ fn bending_radii(ctx: &Context) -> Vec<Found> {
                 if w[0].organizer == w[1].organizer
                     && w[0].index.abs_diff(w[1].index) == 1
                     && let Some(o) = ctx.doc.get(w[0].organizer)
+                    && o.class == hd::PATH_CLASS
                 {
                     let k = w[0].index.max(w[1].index);
                     match bends.iter_mut().find(|(x, _)| x.id == o.id) {
@@ -345,7 +346,8 @@ type Limited<'a> = (&'a Object, Vec<(f64, f64)>, Vec<[f64; 3]>);
 
 /// Bundle limits (HLIB-052, HWS-038): bundles through a clip or another leading part whose
 /// clip points and leading paths take thinner or thicker bundles only. A bundle passes a
-/// leading part that sits on one of its control points or whose clip point one of them is on.
+/// leading part it is routed through, that sits on one of its control points or whose clip
+/// point one of them is on.
 fn bundle_limits(ctx: &Context) -> Vec<Found> {
     use crate::harness_part_logic as lg;
     let mut out = Vec::new();
@@ -373,15 +375,16 @@ fn bundle_limits(ctx: &Context) -> Vec<Found> {
         let cps = hpa::control_points(ctx.doc, b.id);
         for (part, limits, points) in &leading {
             let on = crate::harness_path_parts::on_point(part);
-            let through = cps.iter().any(|c| {
-                on == Some(c.id)
-                    || points.iter().any(|p| {
-                        hpa::CP_POSITION_KEYS
-                            .iter()
-                            .zip(p)
-                            .all(|(k, v)| (dec(c, k).unwrap_or(0.0) - v).abs() < 1e-3)
-                    })
-            });
+            let through = hr::routed(b).iter().any(|s| s.organizer == part.id)
+                || cps.iter().any(|c| {
+                    on == Some(c.id)
+                        || points.iter().any(|p| {
+                            hpa::CP_POSITION_KEYS
+                                .iter()
+                                .zip(p)
+                                .all(|(k, v)| (dec(c, k).unwrap_or(0.0) - v).abs() < 1e-3)
+                        })
+                });
             if !through {
                 continue;
             }

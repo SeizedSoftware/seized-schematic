@@ -84,6 +84,20 @@ pub fn new_part(
     Ok((pid, out))
 }
 
+/// A prototype cable duct `width` by `height`, mm (HWS-027).
+pub fn duct(doc: &Document, width: f64, height: f64) -> Result<(String, Vec<Change>), String> {
+    use crate::part_data::{HEIGHT_KEY, WIDTH_KEY};
+    if width <= 0.0 || height <= 0.0 {
+        return Err("Width and height must be positive".into());
+    }
+    let number = next_number(doc, ItemType::CableDuct);
+    let (id, mut out) = new_part(doc, &number, ItemType::CableDuct)?;
+    for (k, x) in [(WIDTH_KEY, width), (HEIGHT_KEY, height)] {
+        out.push(Change::set(id, k, Value::Dec(x)));
+    }
+    Ok((number, out))
+}
+
 /// The next free prototype number for type `t`: RP-Cable-1, RP-Cable-2 …
 pub fn next_number(doc: &Document, t: ItemType) -> String {
     let base = t.label().replace(' ', "");

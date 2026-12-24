@@ -1,31 +1,12 @@
-//! Finding objects in harness 3D documents (T10.38; spec HPRJ-027, HPRJ-031): the tree view
-//! filter keeps the categories with an object whose name holds the text; the global search
-//! takes the objects of the chosen categories whose chosen field holds a value, sorted by
-//! category, name or part number.
+//! Finding objects in harness 3D documents (T10.38; spec HPRJ-031): the global search takes the
+//! objects of the chosen categories whose chosen field holds a value, sorted by category, name
+//! or part number.
 
-use crate::harness_doc::{self as hd, Category, TreeGroup};
+use crate::harness_doc::{self as hd, Category};
 use crate::object::{Document, Object, ObjectId};
 
 fn holds(text: &str, part: &str) -> bool {
     text.to_lowercase().contains(&part.trim().to_lowercase())
-}
-
-/// The tree view filter (HPRJ-027): the rows whose name or REFDES holds `text` (any case),
-/// and only the categories left with rows. An empty filter keeps everything.
-pub fn filter_tree(doc: &Document, groups: Vec<TreeGroup>, text: &str) -> Vec<TreeGroup> {
-    if text.trim().is_empty() {
-        return groups;
-    }
-    groups
-        .into_iter()
-        .filter_map(|mut g| {
-            g.rows.retain(|id| {
-                doc.get(*id)
-                    .is_some_and(|o| holds(o.text(hd::NAME_KEY), text))
-            });
-            (!g.rows.is_empty()).then_some(g)
-        })
-        .collect()
 }
 
 /// The field the global search's second condition looks at (HPRJ-031).

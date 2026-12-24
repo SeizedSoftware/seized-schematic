@@ -576,6 +576,12 @@ pub fn transform(
                 }
             }
         } else if o.class == hd::PATH_CLASS {
+            // A tray or duct turns its open side with it.
+            if let Some(r) = q.filter(|_| o.get(crate::harness_trays::UP_KEY).is_some()) {
+                let [x, y, z] = crate::harness_trays::dimensions(o).up;
+                let u = r.rotate(v3(x, y, z));
+                out.push(crate::harness_trays::set_up(m, [u.x, u.y, u.z]));
+            }
             for c in hpa::control_points(doc, m) {
                 for (k, v) in hpa::CP_POSITION_KEYS.iter().zip(f(position(c))) {
                     out.push(Change::set(c.id, k, Value::Dec(v)));

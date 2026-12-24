@@ -17,7 +17,7 @@ use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
 /// Why a non-conductive shield goes on no pin (HWS-003).
-const NON_CONDUCTIVE: &str = "A non-conductive shield connects to no pin";
+pub(crate) const NON_CONDUCTIVE: &str = "A non-conductive shield connects to no pin";
 
 /// A wire end in the editor: the wire, which end, and what the list shows of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,7 +50,7 @@ pub struct Connections {
 }
 
 /// The full name of whatever end `e` is on, `X1:2` style.
-fn end_name(doc: &Document, e: End) -> String {
+pub(crate) fn end_name(doc: &Document, e: End) -> String {
     match e {
         End::Pin { placement, pin } => match (doc.get(placement), doc.get(pin)) {
             (Some(p), Some(q)) => crate::harness_prefs::device_pin(
