@@ -10,7 +10,7 @@ an audit of the dependencies ran nowhere.
 
 ## Decision
 
-* **A nightly workflow** (`nightly.yml`) tests Windows and macOS when `main` has changed since the last night, through
+* **A nightly workflow** (`nightly.yml`) tests all three systems when `main` has changed since the last night, through
   the same `ci.yml` as everything else. Since the amendment below this is the second look, not the first.
 * **A failing job opens an issue** assigned to the author of the commit, and its next good run closes it.
 * **Hosted runners only.** The repository is public, so anybody's pull request could run code on a machine of ours: a
@@ -37,11 +37,11 @@ needed. macOS machines are the bottleneck: in the first five hours about half of
 GitHub after 15 minutes in the queue ("The job was not acquired by Runner"), with fewer than the plan's five running at
 the time. The shortage is GitHub's, so the workflows ask less often and ask again.
 
-* **All three systems** run on every push to `main`. A pull request runs Linux, and Windows once it is ready for review.
+* **macOS** runs on every push to `main`. A pull request runs Linux, and Windows once it is ready for review.
 * **macOS does not hold up a merge.** It did for one evening: pull requests waited over half an hour for a machine, ran
   into conflicts with what was merged meanwhile, and started again. All 14 macOS jobs that got a machine that day passed,
   while Windows failed 7 of 50. A pull request that touches something of macOS itself asks for a run by hand.
-* **On `main`** Linux and Windows test every commit. One macOS job runs at a time and only the newest commit waits
+* **On `main`** one macOS job runs at a time and only the newest commit waits
   behind it: the tip is always tested in the end, a commit between two merges may not be.
 * **`retry.yml`** asks again for a job that got no machine, up to ten attempts, as long as its commit is still the tip of
   its branch. It never repeats a job that ran: a failing test stays failed.
@@ -57,7 +57,21 @@ signature, or a translation that two branches added and git put into the file tw
   reads all files of a language as one. A text in two files is allowed when both translate it alike.
 * **`tools/check_i18n.py`** names a key given twice within the first job of CI.
 * **`ci.yml` answers the merge queue** (`merge_group`), which tests what is merged on top of the newest `main`, on Linux
-  and Windows. Until the queue is switched on in the repository's settings, whoever merges checks that on their own machine.
+  and Windows. The queue is the only way into `main`; it requires `fmt`, `test (ubuntu-latest)` and `test (windows-latest)`.
+
+## Amended 2026-12-24: faster runs
+
+A pull request took 20 to 27 minutes on Windows and 12 to 17 on Linux, and the same again in the queue. The libraries were
+cached already. A third of the time went into compiling the workspace and a third into the program's own tests.
+
+* **The shortcut lookup** compared every key with every action, in every frame. It goes over them once now. The program's
+  tests went from 328 to 249 seconds with that alone.
+* **Libraries are optimised in debug builds** (`[profile.dev.package."*"]`): 148 seconds. Not `seized-core`, although
+  the tests use it as much: it changes with every pull request, and compiling the workspace took 539 seconds instead of 222.
+* **Parts side by side** on Linux and Windows: Clippy, the program's package, the others. `test (<system>)` is
+  their common result. macOS stays one job, for want of machines.
+* **`main` does not repeat Linux and Windows**: its commit is the one the queue has tested. `cache.yml` runs them when
+  a version or the build changed, which is when the cache has to be made anew.
 
 ## Consequences
 
