@@ -548,7 +548,11 @@ mod tests {
         let (mut doc, n, page, _) = board();
         apply_raw(
             &mut doc,
-            crate::harness_doc::set_info(n, crate::harness_doc::REVISION_KEY, "B", 1),
+            vec![Change::set(
+                n,
+                crate::harness_doc::REVISION_KEY,
+                Value::Text("B".into()),
+            )],
         );
         let cs = bt::place(
             &doc,

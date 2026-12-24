@@ -43,7 +43,11 @@ impl AppState {
 
     /// The General info (HDOC-002) of 2D document `board`: `key` set to `text`.
     pub fn set_board_info(&mut self, board: ObjectId, key: &str, text: &str) -> Result<(), String> {
-        let changes = hd::set_info(board, key, text, crate::harness_project_ui::now());
+        let changes = vec![seized_core::command::Change::set(
+            board,
+            key,
+            seized_core::value::Value::Text(text.trim().into()),
+        )];
         self.harness_project_commit("General info", changes)
     }
 

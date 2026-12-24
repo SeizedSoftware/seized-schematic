@@ -1,6 +1,8 @@
 //! Document previews drawn from their contents (T10.33; spec HPRJ-017, HPRJ-097): a 3D
-//! document without a preview image of its own shows its parts' boxes in the view the
-//! project's preview layout setting names.
+//! document without a preview image of its own is shown in the view the project's preview
+//! layout setting names.
+
+use seized_geom::view3d::{Camera, View as Angles, Viewpoint, basis, v3};
 
 /// The view a document preview is drawn in (HPRJ-097).
 pub const LAYOUT_SETTING: &str = "project.harness_preview_layout";
@@ -33,16 +35,12 @@ impl Layout {
             .unwrap_or(Layout::Isometric)
     }
 
-    /// Point `p` in this view: right and down on the screen.
-    fn project(self, [x, y, z]: [f64; 3]) -> [f64; 2] {
+    fn viewpoint(self) -> Viewpoint {
         match self {
-            Layout::Top => [x, -y],
-            Layout::Front => [x, -z],
-            Layout::Left => [-y, -z],
-            Layout::Isometric => {
-                let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
-                [(x - y) * c, (x + y) * s - z]
-            }
+            Layout::Isometric => Viewpoint::SouthWest,
+            Layout::Top => Viewpoint::Top,
+            Layout::Front => Viewpoint::Front,
+            Layout::Left => Viewpoint::Left,
         }
     }
 }
@@ -92,151 +90,107 @@ pub enum View {
     Kept(Kept),
 }
 
+/// Two corners of a box.
+pub type Bounds = ([f64; 3], [f64; 3]);
+
 impl View {
-    fn project(&self, p: [f64; 3]) -> [f64; 2] {
-        match self {
-            View::All(l) | View::Within(l, ..) => l.project(p),
-            View::Kept(k) => {
-                let on =
-                    |axis: &[f64; 3]| (0..3).map(|n| (p[n] - k.middle[n]) * axis[n]).sum::<f64>();
-                [on(&k.right), -on(&k.up)]
-            }
-        }
-    }
-
-    /// The part of the projection that is shown; none: all that is drawn.
-    fn frame(&self) -> Option<[[f64; 2]; 2]> {
-        match self {
-            View::All(_) => None,
-            View::Within(l, lo, hi) => bounds((0..8).map(|k| l.project(corner(lo, hi, k)))),
-            View::Kept(k) => Some([[-k.half[0], -k.half[1]], k.half]),
-        }
+    /// The camera showing it in a picture of `size` pixels; `all` is the box around everything
+    /// the document shows. None for an empty document that has no view of its own.
+    pub fn camera(&self, all: Option<Bounds>, size: (f64, f64)) -> Option<Camera> {
+        let (layout, (lo, hi)) = match self {
+            View::All(l) => (*l, all?),
+            View::Within(l, lo, hi) => (*l, (*lo, *hi)),
+            View::Kept(k) => return Some(k.camera(size)),
+        };
+        let mut c = Camera {
+            view: layout.viewpoint().view(),
+            ..Camera::default()
+        };
+        c.fit(v3(lo[0], lo[1], lo[2]), v3(hi[0], hi[1], hi[2]), size);
+        Some(c)
     }
 }
 
-fn corner(lo: &[f64; 3], hi: &[f64; 3], k: usize) -> [f64; 3] {
-    std::array::from_fn(|n| if k & (1 << n) == 0 { lo[n] } else { hi[n] })
-}
-
-fn bounds(points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2]; 2]> {
-    points.fold(None, |b, p| {
-        let [lo, hi] = b.unwrap_or([p, p]);
-        Some([
-            [lo[0].min(p[0]), lo[1].min(p[1])],
-            [hi[0].max(p[0]), hi[1].max(p[1])],
-        ])
-    })
-}
-
-/// The part of line `a` to `b` within `frame` (Liang and Barsky); none outside it.
-fn clipped([a, b]: [[f64; 2]; 2], [lo, hi]: [[f64; 2]; 2]) -> Option<[[f64; 2]; 2]> {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let (mut from, mut to) = (0.0_f64, 1.0_f64);
-    for n in 0..2 {
-        for (step, room) in [(-d[n], a[n] - lo[n]), (d[n], hi[n] - a[n])] {
-            if step == 0.0 {
-                if room < 0.0 {
-                    return None;
-                }
-            } else if step < 0.0 {
-                from = from.max(room / step);
+impl Kept {
+    fn camera(&self, size: (f64, f64)) -> Camera {
+        let [right, up, middle] = [self.right, self.up, self.middle].map(|a| v3(a[0], a[1], a[2]));
+        let eye = right.cross(up);
+        let mut view = Angles {
+            azimuth: if eye.x.hypot(eye.y) < 1e-6 {
+                0.0
             } else {
-                to = to.min(room / step);
-            }
+                eye.y.atan2(eye.x).to_degrees()
+            },
+            elevation: eye.z.clamp(-1.0, 1.0).asin().to_degrees(),
+            roll: 0.0,
+        };
+        // How far the horizontal of these angles is turned to the kept one.
+        let (level, above, _) = basis(view);
+        view.roll = right.dot(above).atan2(right.dot(level)).to_degrees();
+        Camera {
+            target: middle,
+            view,
+            scale: (2.0 * self.half[0] / size.0).max(2.0 * self.half[1] / size.1),
+            y_up: false,
         }
     }
-    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
-    (from <= to).then(|| [at(from), at(to)])
-}
-
-/// The 12 edges of each box (`min`, `max`) in `view`, scaled into the unit square (right
-/// and down, aspect kept, centred).
-pub fn lines(boxes: &[([f64; 3], [f64; 3])], view: &View) -> Vec<[[f64; 2]; 2]> {
-    let mut out = Vec::new();
-    for (lo, hi) in boxes {
-        for a in 0..8usize {
-            for bit in [1, 2, 4] {
-                if a & bit == 0 {
-                    out.push([a, a | bit].map(|k| view.project(corner(lo, hi, k))));
-                }
-            }
-        }
-    }
-    if let Some(frame) = view.frame() {
-        out = out.into_iter().filter_map(|l| clipped(l, frame)).collect();
-    }
-    let Some([lo, hi]) = view
-        .frame()
-        .or_else(|| bounds(out.iter().flatten().copied()))
-    else {
-        return out;
-    };
-    let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
-    let pad = [0, 1].map(|n| (size - (hi[n] - lo[n])) / 2.0);
-    for p in out.iter_mut().flatten() {
-        *p = [0, 1].map(|n| (p[n] - lo[n] + pad[n]) / size);
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const SIZE: (f64, f64) = (200.0, 100.0);
+
     #[test]
-    fn the_layout_changes_the_drawing() {
+    fn the_layout_and_the_background_choose_the_camera() {
         // HPRJ-097: a flat, long box seen from the top and from the front.
-        let b = [([0.0, 0.0, 0.0], [100.0, 50.0, 10.0])];
-        let top = lines(&b, &View::All(Layout::Top));
-        let front = lines(&b, &View::All(Layout::Front));
-        assert_eq!(top.len(), 12);
-        assert_ne!(top, front);
-        // Everything fits the unit square.
-        for p in top.iter().chain(&front).flatten() {
-            assert!(
-                (0.0..=1.0).contains(&p[0]) && (0.0..=1.0).contains(&p[1]),
-                "{p:?}"
-            );
-        }
-        // From the top the box is half as deep as wide; from the front a tenth as high.
-        let height = |ls: &[[[f64; 2]; 2]]| {
-            let ys = ls.iter().flatten().map(|p| p[1]);
-            ys.clone().fold(f64::MIN, f64::max) - ys.fold(f64::MAX, f64::min)
-        };
-        assert!((height(&top) - 0.5).abs() < 1e-9);
-        assert!((height(&front) - 0.1).abs() < 1e-9);
+        let all = Some(([0.0; 3], [100.0, 50.0, 10.0]));
+        let of = |v: View| v.camera(all, SIZE).unwrap();
+        let top = of(View::All(Layout::Top));
+        let front = of(View::All(Layout::Front));
+        assert_eq!(top.view, Viewpoint::Top.view());
+        assert_eq!(front.view, Viewpoint::Front.view());
+        assert!((top.target - v3(50.0, 25.0, 5.0)).length() < 1e-9);
+        // HDOC-073: the background alone fills the picture, whatever lies outside.
+        let part = of(View::Within(Layout::Top, [0.0; 3], [10.0, 5.0, 1.0]));
+        assert!(part.scale < top.scale / 5.0);
+        assert!(View::All(Layout::Top).camera(None, SIZE).is_none());
         assert_eq!(Layout::of("front"), Layout::Front);
         assert_eq!(Layout::of("nonsense"), Layout::Isometric);
-        assert!(lines(&[], &View::All(Layout::Top)).is_empty());
     }
 
     #[test]
-    fn a_kept_view_and_the_background_cut_what_lies_outside() {
-        // HDOC-073: two boxes side by side, one of them in the view.
-        let b = [
-            ([0.0; 3], [10.0, 10.0, 10.0]),
-            ([100.0, 0.0, 0.0], [110.0, 10.0, 10.0]),
-        ];
-        let kept = Kept {
-            right: [1.0, 0.0, 0.0],
-            up: [0.0, 1.0, 0.0],
-            middle: [5.0, 5.0, 0.0],
-            half: [10.0, 10.0],
-        };
-        assert_eq!(Kept::parse(&kept.text()), Some(kept));
-        assert_eq!(Kept::parse("1 2 3"), None);
-        let one = lines(&b, &View::Kept(kept));
-        assert_eq!(one.len(), 12);
-        // The box takes the middle half of the view.
-        let xs = one.iter().flatten().map(|p| p[0]);
-        assert_eq!(xs.clone().fold(f64::MAX, f64::min), 0.25);
-        assert_eq!(xs.fold(f64::MIN, f64::max), 0.75);
-        // The background's lower half cuts the first box through.
-        let half = View::Within(Layout::Top, [0.0; 3], [10.0, 5.0, 0.0]);
-        let ls = lines(&b, &half);
-        assert!(!ls.is_empty());
-        for p in ls.iter().flatten() {
-            assert!((0.25..=0.75).contains(&p[1]), "{p:?}");
+    fn a_kept_view_is_seen_again_as_it_was() {
+        // HDOC-073: also with the second axis up, whose angles are about another one.
+        for y_up in [false, true] {
+            for (azimuth, elevation, roll) in
+                [(-90.0, 90.0, 0.0), (-135.0, 35.0, 0.0), (20.0, -40.0, 70.0)]
+            {
+                let was = Camera {
+                    target: v3(1.0, 2.0, 3.0),
+                    view: Angles {
+                        azimuth,
+                        elevation,
+                        roll,
+                    },
+                    scale: 0.5,
+                    y_up,
+                };
+                let (right, up, _) = was.basis();
+                let kept = Kept {
+                    right: [right.x, right.y, right.z],
+                    up: [up.x, up.y, up.z],
+                    middle: [1.0, 2.0, 3.0],
+                    half: [50.0, 25.0],
+                };
+                let kept = Kept::parse(&kept.text()).unwrap();
+                let now = View::Kept(kept).camera(None, SIZE).unwrap();
+                let (r, u, _) = now.basis();
+                assert!((r - right).length() < 1e-4 && (u - up).length() < 1e-4);
+                assert_eq!((now.target, now.scale), (was.target, was.scale));
+            }
         }
+        assert_eq!(Kept::parse("1 2 3"), None);
     }
 }

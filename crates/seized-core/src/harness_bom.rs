@@ -1,5 +1,5 @@
 //! Project BOM IDs (T10.33; spec HPRJ-019): one project-wide identifier per distinct part
-//! (part number and variant) placed in a harness project's 3D documents.
+//! (part number and variant) used in a harness project's documents, 3D and 2D alike.
 //!
 //! The IDs live in one map on the project root, not on the project's stored part copies:
 //! synchronizing a part with its library recopies the copy's properties, and the ID must
@@ -8,7 +8,13 @@
 //! on the project root beside the map, so a new ID is undone with the placement that drew it.
 
 use crate::command::Change;
+use crate::harness_accessories as hac;
+use crate::harness_attached as hat;
+use crate::harness_cable_units as hcu;
 use crate::harness_doc as hd;
+use crate::harness_groups as hg;
+use crate::harness_paths as hpa;
+use crate::harness_protection as hpr;
 use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
 use crate::value::Value;
@@ -82,6 +88,25 @@ pub fn entries(doc: &Document) -> Vec<Entry> {
         .collect();
     out.sort();
     out
+}
+
+/// Whether reports show the IDs (HPRJ-019: Use Project BOM ID in bill of material reports).
+pub const IN_REPORTS_KEY: &str = "project.harness_bom_in_reports";
+
+pub fn in_reports(doc: &Document) -> bool {
+    root(doc)
+        .and_then(|o| o.get(IN_REPORTS_KEY)?.as_bool())
+        .unwrap_or(false)
+}
+
+/// Switches [`in_reports`]; parts without an ID get theirs when it goes on.
+pub fn set_in_reports(doc: &Document, on: bool) -> Result<Vec<Change>, String> {
+    let root = root(doc).ok_or("No project")?.id;
+    let mut out = vec![Change::set(root, IN_REPORTS_KEY, Value::Bool(on))];
+    if on {
+        out.extend(issue(doc, doc.iter().flat_map(parts_of).collect()));
+    }
+    Ok(out)
 }
 
 /// The ID of part `number` (`variant`), if it has one.
@@ -195,28 +220,48 @@ impl crate::command::Rules for Rules {
     }
 }
 
-/// The IDs new placements need (HPRJ-019): a part placed for the first time gets the next
-/// free ID of the pattern; one placed before keeps its own.
+/// Where objects of harness documents name their part, and its variant.
+const PARTS: [(&str, Option<&str>); 7] = [
+    (hd::PART_KEY, Some(hd::VARIANT_KEY)),
+    (hpa::PART_KEY, Some(hpa::VARIANT_KEY)),
+    (hac::PART_KEY, Some(hac::VARIANT_KEY)),
+    (hat::PART_KEY, Some(hat::VARIANT_KEY)),
+    (hpr::PART_KEY, Some(hpr::VARIANT_KEY)),
+    (hcu::PART_KEY, None),
+    (hg::PART_KEY, None),
+];
+
+/// The parts object `o` uses: number and variant.
+fn parts_of(o: &Object) -> impl Iterator<Item = (String, String)> {
+    PARTS.iter().filter_map(|(part, variant)| {
+        let number = o.text(part);
+        let variant = variant.map_or("", |v| o.text(v));
+        (!number.is_empty()).then(|| (number.to_string(), variant.to_string()))
+    })
+}
+
+/// The IDs new objects need (HPRJ-019): a part used for the first time gets the next free ID
+/// of the pattern; one used before keeps its own.
 pub fn derive(doc: &Document, applied: &[Change]) -> Vec<Change> {
-    let wanted: Vec<(String, String)> = applied
+    let names = |key: &str| {
+        let mut keys = PARTS.iter();
+        keys.any(|(p, v)| *p == key || *v == Some(key))
+    };
+    let wanted = applied
         .iter()
         .filter_map(|c| match c {
             Change::Insert(o) => Some(o.id),
-            Change::SetProp { id, key, .. } if key == hd::PART_KEY || key == hd::VARIANT_KEY => {
-                Some(*id)
-            }
+            Change::SetProp { id, key, .. } if names(key) => Some(*id),
             _ => None,
         })
         .filter_map(|id| doc.get(id))
-        .filter(|o| o.class == hd::PLACEMENT_CLASS)
-        .map(|o| {
-            (
-                o.text(hd::PART_KEY).to_string(),
-                o.text(hd::VARIANT_KEY).to_string(),
-            )
-        })
-        .filter(|(n, _)| !n.is_empty())
+        .flat_map(parts_of)
         .collect();
+    issue(doc, wanted)
+}
+
+/// The changes giving each of the parts `wanted` an ID that has none.
+fn issue(doc: &Document, wanted: Vec<(String, String)>) -> Vec<Change> {
     if wanted.is_empty() {
         return Vec::new();
     }
@@ -311,6 +356,27 @@ mod tests {
         apply_raw(&mut doc, cs);
         place(&mut doc, "D");
         assert_eq!(id_of(&doc, "D", "").as_deref(), Some("P-01"));
+    }
+
+    #[test]
+    fn wires_have_ids_too_and_older_parts_get_theirs_when_reports_show_them() {
+        let mut doc = project();
+        // Stored before the IDs were: nothing derived one.
+        let mut wire = Object::new(hd::PATH_CLASS);
+        wire.props
+            .insert_raw(hpa::PART_KEY, 0, Value::Text("W-1".into()));
+        doc.insert(wire.clone());
+        assert!(!in_reports(&doc));
+        let cs = set_in_reports(&doc, true).unwrap();
+        apply_raw(&mut doc, cs);
+        assert!(in_reports(&doc));
+        assert_eq!(id_of(&doc, "W-1", "").as_deref(), Some("0001"));
+        // Another part for the wire.
+        let c = Change::set(wire.id, hpa::PART_KEY, Value::Text("W-2".into()));
+        apply_raw(&mut doc, vec![c.clone()]);
+        let cs = derive(&doc, &[c]);
+        apply_raw(&mut doc, cs);
+        assert_eq!(id_of(&doc, "W-2", "").as_deref(), Some("0002"));
     }
 
     #[test]

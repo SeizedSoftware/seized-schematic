@@ -349,7 +349,10 @@ pub(crate) mod tests {
     fn an_unlocked_field_of_a_library_header_leaves_the_library_alone() {
         // HDOC-033 AC.
         let (mut doc, n, page, _) = board();
-        apply_raw(&mut doc, hd::set_info(n, hd::REVISION_KEY, "B", 1));
+        apply_raw(
+            &mut doc,
+            vec![Change::set(n, hd::REVISION_KEY, Value::Text("B".into()))],
+        );
         let text = item(&mut doc, "HEAD", ItemType::DrawingHeader, (180.0, 40.0));
         let l = Lies {
             at: (100.0, 20.0),

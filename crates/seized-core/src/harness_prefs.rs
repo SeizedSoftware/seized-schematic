@@ -83,6 +83,7 @@ pub const NEUTRAL_TEXTS_SETTING: &str = "user.harness.library.neutral_texts";
 pub const LIBRARIES_DIR_SETTING: &str = "user.harness.paths.libraries";
 pub const CONNECTIONS_DIR_SETTING: &str = "user.harness.paths.library_connections";
 pub const TEMPLATES_DIR_SETTING: &str = "user.harness.paths.templates";
+pub const PROJECT_TEMPLATES_DIR_SETTING: &str = "user.harness.paths.project_templates";
 pub const DISPLAY_DIR_SETTING: &str = "user.harness.paths.display_configurations";
 pub const HTML_DIR_SETTING: &str = "user.harness.paths.html_export";
 
@@ -590,6 +591,14 @@ pub fn defs() -> Vec<SettingDef> {
             t(""),
             "Folder of drawing templates",
             "Where dialogs for templates of nailboards, cable drawings and reports start; empty: the projects folder (HDOC-061)",
+        ),
+        def(
+            PROJECT_TEMPLATES_DIR_SETTING,
+            PATHS,
+            Path,
+            t(""),
+            "Folder of project templates",
+            "The templates of harness projects listed under New in the start view; empty: the projects folder (HPRJ-007)",
         ),
         def(
             DISPLAY_DIR_SETTING,

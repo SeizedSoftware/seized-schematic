@@ -9,7 +9,6 @@ use seized_geom::view3d::v3;
 
 use crate::command::Change;
 use crate::harness_library::{self as hl, ItemType};
-use crate::harness_project as hpj;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -375,15 +374,6 @@ pub fn sections(o: &Object) -> Vec<Section> {
     out
 }
 
-/// The changes setting a 3D document's General info `key` (creator, revision, description;
-/// HPRJ-025), with its change stamp.
-pub fn set_info(document: ObjectId, key: &str, text: &str, now: i64) -> Vec<Change> {
-    vec![
-        Change::set(document, key, Value::Text(text.trim().into())),
-        Change::set(document, hpj::MODIFIED_KEY, Value::DateTime(now)),
-    ]
-}
-
 /// The item type of a placement, as placed.
 pub fn item_type(o: &Object) -> Option<ItemType> {
     ItemType::of(o.text(TYPE_KEY)).or_else(|| hl::ItemType::of(o.text(hl::TYPE_KEY)))
@@ -392,6 +382,7 @@ pub fn item_type(o: &Object) -> Option<ItemType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness_project as hpj;
 
     #[test]
     fn the_tree_sorts_by_category_and_natural_name() {

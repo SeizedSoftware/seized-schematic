@@ -78,6 +78,7 @@
 "harness.replace" = { kind = "own", from = "two boxes changing places" }
 "harness.resolve_all_tasks" = { kind = "own", from = "two ticks" }
 "harness.resolve_selected_tasks" = { kind = "own", from = "a ticked box" }
+"harness.restore_backup" = { kind = "own", from = "a turn back around two connected ends" }
 "harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }

@@ -35,7 +35,11 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 
 * {cmd:harness.project_wizard} fragt nach Name, Ordner und Anzahl der Varianten.
 * {cmd:harness.project_from_schematic} legt eines mit den Daten des offenen Schaltplans an.
-* {cmd:harness.project_structure} zeigt Varianten und Dokumente. Das Kontextmenü fügt sie hinzu, kopiert und revidiert sie. Projektdateien wie Datenblätter lassen sich dort ebenfalls anhängen.
+* {cmd:harness.project_structure} zeigt Varianten und Dokumente. Das Kontextmenü fügt sie hinzu, kopiert und revidiert sie. Projektdateien wie Datenblätter lassen sich dort ebenfalls anhängen. Ein Zeichen markiert jede veraltete Zeichnung und jede veraltete Auswertung: **Aktualisieren** dort oder an einem Knoten darüber füllt sie neu.
+
+**Als Vorlage speichern** am Projekt bewahrt seine Optionen, Konfigurationen, die aktive Bibliothek und die Beschreibung für neue Projekte auf. **Datei**, **Neu** listet diese Vorlagen unter **Kabelbaumprojekte** auf: Doppelklicken Sie eine und geben Sie dem neuen Projekt Name und Speicherort. **Als Vorlage speichern** an einem Arbeitsbereich oder Arbeitstisch bewahrt dessen Einstellungen auf, und **Aus Vorlage hinzufügen** legt damit einen neuen an.
+
+{cmd:harness.restore_backup} holt ein Projekt unter neuem Namen zurück, oder mit **Vorhandenes Projekt überschreiben** über das alte. Um ein Projekt zu entfernen, klicken Sie es unter **Datei**, **Öffnen** mit der rechten Maustaste an und wählen Sie **Projekt aus Verlauf löschen…**. Seine Dateien bleiben, wenn Sie nicht **Projektdateien löschen** ankreuzen, und seine Sicherungen bleiben, wenn Sie nicht auch **Sicherungsdateien des Projekts löschen** ankreuzen.
 
 Für Maschinenverkabelung wählen Sie im Assistenten **Kabelkonfektion (Maschinenverkabelung in Kabelräumen)**. Ein solches Projekt hat Kabelräume statt Arbeitsräumen und Arbeitstischen:
 
@@ -297,7 +301,7 @@ Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**.
 
 Eine Auswertung behält ihre Zeilen, bis Sie sie aktualisieren. Hat sich das Projekt seitdem geändert, zeigt sie **Veraltet**: **Aktualisieren** füllt sie erneut. **Aktualisieren** an einem Knoten des Projektbaums aktualisiert alle Auswertungen und Zeichnungen darunter. Ein Export schreibt die Zeilen der letzten Aktualisierung.
 
-**Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
+**Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. Haken Sie dort **Projekt-Stücklisten-ID in Stücklistenberichten verwenden** an, um sie in den Stücklisten zu zeigen. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
 
 **Verarbeiten nach** übergibt eine Auswertung an ein anderes Programm, das Sie in den Einstellungen für jede Art von Auswertung nennen. Sie können weiterarbeiten, während es läuft.
 

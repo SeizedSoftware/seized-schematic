@@ -26,6 +26,8 @@ pub const CREATOR_KEY: &str = "harness.creator";
 pub const DESCRIPTION_KEY: &str = "harness.description";
 pub const CREATED_KEY: &str = "harness.created";
 pub const MODIFIED_KEY: &str = "harness.modified";
+/// Who made the change [`MODIFIED_KEY`] tells the time of.
+pub const EDITOR_KEY: &str = "harness.last_editor";
 pub const KIND_KEY: &str = "harness_document.kind";
 /// An attached document's file name in the project folder's attached documents folder
 /// (HDOC-059).
@@ -159,7 +161,8 @@ impl DocKind {
     }
 }
 
-fn root(doc: &Document) -> Option<&Object> {
+/// The project's root.
+pub fn root(doc: &Document) -> Option<&Object> {
     doc.of_class(class::PROJECT).find(|o| o.parent.is_none())
 }
 
@@ -312,13 +315,7 @@ pub fn add_variant(
     v.parent = Some(r.id);
     let id = v.id;
     let mut out = vec![Change::Insert(v)];
-    for (kind, name) in Flavour::of(doc).first_documents().iter().copied() {
-        let mut d = named(DOCUMENT_CLASS, name, creator, now);
-        d.parent = Some(id);
-        d.props
-            .insert_raw(KIND_KEY, 0, Value::Text(kind.key().into()));
-        out.push(Change::Insert(d));
-    }
+    out.extend(started(doc, id, creator, now));
     Ok((id, out))
 }
 
@@ -445,6 +442,7 @@ pub enum Command {
     CreateRevision,
     Promote,
     Update,
+    AddFromTemplate,
     SaveAsTemplate,
     HtmlExport,
     Compare,
@@ -464,6 +462,7 @@ impl Command {
             Command::CreateRevision => "Create revision",
             Command::Promote => "Promote",
             Command::Update => "Update",
+            Command::AddFromTemplate => "Add from template",
             Command::SaveAsTemplate => "Save as template",
             Command::HtmlExport => "HTML export",
             Command::Compare => "Compare…",
@@ -486,7 +485,7 @@ pub fn commands(doc: &Document, n: &Node, open: bool) -> Vec<Command> {
         Node::Group(_, DocKind::Nailboard | DocKind::CableDrawing | DocKind::Report) => {
             vec![Add, Update]
         }
-        Node::Group(_, _) => vec![Add, Import],
+        Node::Group(_, _) => vec![Add, AddFromTemplate, Import],
         Node::Revision(_) => vec![Delete],
         Node::Document(id) => {
             let Some(k) = doc.get(*id).and_then(kind) else {
@@ -678,31 +677,145 @@ pub fn used_free_names(doc: &Document) -> Vec<String> {
     )
 }
 
-/// What saving project `doc` as a template leaves out (HPRJ-008): every document of every
-/// variant with its contents (the variants stay with their electrical configurations, the
-/// project's options, display settings, active library and description stay), and, unless
-/// `with_free_properties`, the free properties of the stored parts.
+/// What saving project `doc` as a template leaves out (HPRJ-008): every document with its
+/// contents and page (the variants stay with their electrical configurations, the project's
+/// options, display settings, filters, property tags, active library and description stay),
+/// the schematic it exchanges with, the preview images, and, unless `with_free_properties`,
+/// the free properties of the project, its variants and the stored parts.
 pub fn template_changes(doc: &Document, with_free_properties: bool) -> Vec<Change> {
     let mut out = Vec::new();
-    for v in variants(doc) {
-        for d in doc.children(v.id).filter(|o| o.class == DOCUMENT_CLASS) {
-            out.extend(crate::command::remove_subtree(doc, d.id));
+    let root = doc
+        .of_class(class::PROJECT)
+        .filter(|o| o.parent.is_none())
+        .collect::<Vec<_>>();
+    let nodes: Vec<&Object> = root.iter().copied().chain(variants(doc)).collect();
+    for n in &nodes {
+        for d in doc.children(n.id).filter(|o| o.class == DOCUMENT_CLASS) {
+            out.extend(delete_node(doc, d.id));
         }
     }
-    if !with_free_properties {
-        for p in doc
-            .of_class(crate::parts::CLASS)
-            .filter(|p| p.get(crate::harness_part_extras::FREE_KEY).is_some())
-        {
+    let mut clear = |o: &Object, key: &str| {
+        if o.get(key).is_some() {
             out.push(Change::SetProp {
-                id: p.id,
-                key: crate::harness_part_extras::FREE_KEY.into(),
+                id: o.id,
+                key: key.into(),
                 slot: 0,
                 value: None,
             });
         }
+    };
+    for n in &nodes {
+        clear(n, PREVIEW_KEY);
+        clear(n, crate::harness_hub::SOURCE_KEY);
+        clear(n, crate::harness_hub::SOURCE_KIND_KEY);
+    }
+    if !with_free_properties {
+        for n in &nodes {
+            clear(n, FREE_KEY);
+        }
+        for p in doc.of_class(crate::parts::CLASS) {
+            clear(p, crate::harness_part_extras::FREE_KEY);
+        }
     }
     out
+}
+
+/// The first documents of every variant that has none, as a new variant's (HPRJ-007).
+pub fn first_documents(doc: &Document, creator: &str, now: i64) -> Vec<Change> {
+    let mut out = Vec::new();
+    for v in variants(doc) {
+        if !doc.children(v.id).any(|o| o.class == DOCUMENT_CLASS) {
+            out.extend(started(doc, v.id, creator, now));
+        }
+    }
+    out
+}
+
+/// The documents a new variant `variant` starts with.
+fn started(doc: &Document, variant: ObjectId, creator: &str, now: i64) -> Vec<Change> {
+    let first = Flavour::of(doc).first_documents().iter();
+    first
+        .map(|(kind, name)| {
+            let mut d = named(DOCUMENT_CLASS, name, creator, now);
+            d.parent = Some(variant);
+            d.props
+                .insert_raw(KIND_KEY, 0, Value::Text(kind.key().into()));
+            Change::Insert(d)
+        })
+        .collect()
+}
+
+/// `changes` with the time and author of the change on every variant and document they touch
+/// (HPRJ-016, HPRJ-020, HPRJ-025). The stamp is on the nearest one only: two users working in
+/// two documents of a shared project never write the same object.
+pub fn stamped(doc: &Document, mut changes: Vec<Change>, editor: &str, now: i64) -> Vec<Change> {
+    use std::collections::{BTreeSet, HashMap};
+    let mut inserted: HashMap<ObjectId, (bool, Option<ObjectId>)> = HashMap::new();
+    let mut removed = BTreeSet::new();
+    let is_node = |o: &Object| [VARIANT_CLASS, DOCUMENT_CLASS].contains(&o.class.as_str());
+    for c in &changes {
+        match c {
+            Change::Insert(o) => {
+                inserted.insert(o.id, (is_node(o), o.parent));
+            }
+            Change::Remove(id) => {
+                removed.insert(*id);
+            }
+            _ => {}
+        }
+    }
+    let mut touched = BTreeSet::new();
+    for c in &changes {
+        // A new or deleted node changes nothing but the list it is in.
+        let mut cur = match c {
+            Change::Insert(o) if is_node(o) => None,
+            Change::Insert(o) => o.parent,
+            c => Some(c.target()),
+        };
+        while let Some(id) = cur {
+            if let Some((node, parent)) = inserted.get(&id) {
+                // Its own stamps say when it was made.
+                cur = parent.filter(|_| !node);
+                continue;
+            }
+            let Some(o) = doc.get(id) else { break };
+            if is_node(o) {
+                if !removed.contains(&id) {
+                    touched.insert(id);
+                }
+                break;
+            }
+            cur = o.parent;
+        }
+    }
+    for id in touched {
+        changes.push(Change::set(id, MODIFIED_KEY, Value::DateTime(now)));
+        changes.push(Change::set(id, EDITOR_KEY, Value::Text(editor.into())));
+    }
+    changes
+}
+
+/// When and by whom something in node `id` (the project's root, a variant or a document) was
+/// changed last.
+pub fn last_change(doc: &Document, id: ObjectId) -> Option<(i64, String)> {
+    let within = |o: &Object| {
+        let mut cur = Some(o);
+        while let Some(x) = cur {
+            if x.id == id {
+                return true;
+            }
+            cur = x.parent.and_then(|p| doc.get(p));
+        }
+        false
+    };
+    doc.of_class(VARIANT_CLASS)
+        .chain(doc.of_class(DOCUMENT_CLASS))
+        .filter(|o| within(o))
+        .filter_map(|o| match o.get(MODIFIED_KEY)? {
+            Value::DateTime(t) => Some((*t, o.text(EDITOR_KEY).to_string())),
+            _ => None,
+        })
+        .max()
 }
 
 /// The project statistics (HPRJ-010).
@@ -913,6 +1026,30 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_stamped_on_the_document_it_is_in() {
+        let mut doc = Document::new();
+        doc.insert(Object::new(class::PROJECT));
+        let root = doc.of_class(class::PROJECT).next().unwrap().id;
+        let names = ["V".to_string()];
+        let c = new_project(&doc, &names, None, Flavour::Harness, "ada", 5).unwrap();
+        apply_raw(&mut doc, c);
+        let v = variants(&doc)[0].id;
+        let ws = documents(&doc, v, DocKind::Workspace)[0].id;
+        let desk = documents(&doc, v, DocKind::Workdesk)[0].id;
+        let mut p = Object::new(crate::harness_doc::PLACEMENT_CLASS);
+        p.parent = Some(ws);
+        let cs = stamped(&doc, vec![Change::Insert(p)], "bob", 9);
+        apply_raw(&mut doc, cs);
+        assert_eq!(last_change(&doc, ws), Some((9, "bob".into())));
+        assert_eq!(last_change(&doc, desk).unwrap().0, 5);
+        assert_eq!(last_change(&doc, root), Some((9, "bob".into())));
+        // A deleted document is not stamped, nor one made in the same step.
+        assert_eq!(stamped(&doc, delete_node(&doc, desk), "bob", 10).len(), 1);
+        let (_, cs) = copy_subtree(&doc, ws, "Copy");
+        assert_eq!(stamped(&doc, cs.clone(), "bob", 10), cs);
+    }
+
+    #[test]
     fn commands_follow_the_node_and_its_state() {
         // HPRJ-018 AC: a closed document offers only its state's commands.
         let mut doc = project();
@@ -936,7 +1073,7 @@ mod tests {
         );
         assert_eq!(
             commands(&doc, &Node::Group(v, DocKind::Workspace), false),
-            vec![Command::Add, Command::Import]
+            vec![Command::Add, Command::AddFromTemplate, Command::Import]
         );
     }
 

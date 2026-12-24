@@ -4009,6 +4009,12 @@ Resolve selected tasks: Resolve the ticked tasks
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.restore_backup`
+
+Restore harness backup: Bring a harness project back from its backup, as a new project or over an old one
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.rotate`
 
 Rotate: Turn the selection with handles

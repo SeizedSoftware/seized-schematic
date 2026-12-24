@@ -201,6 +201,19 @@ impl AppState {
         Some(self.harness_mouse.scene.shapes.clone())
     }
 
+    /// Document `document` as it looks with nothing selected, open or not (HPRJ-017).
+    pub(crate) fn harness_document_meshes(&mut self, document: ObjectId) -> Vec<Mesh> {
+        let stamp = Stamp {
+            document,
+            revision: 0,
+            looks: Looks::default(),
+            hide_points: true,
+            hide_auxiliary: false,
+        };
+        let drawn = self.harness_drawn(&stamp);
+        drawn.into_iter().map(|d| d.mesh).collect()
+    }
+
     /// Every mesh of the scene, backgrounds first, under everything else.
     fn harness_drawn(&mut self, stamp: &Stamp) -> Vec<Drawn> {
         let document = stamp.document;

@@ -10,25 +10,33 @@ use eframe::egui;
 use seized_store::harness_files::{self as hf, Deletion, Restoring};
 use seized_store::project_file::{OpenMode, PROJECT_EXT};
 
+use seized_core::harness_prefs::PROJECT_TEMPLATES_DIR_SETTING;
 use seized_core::harness_project as hpj;
 use seized_core::harness_project_prefs::TEMPLATE_FREE_SETTING;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
 use crate::harness_project_ui::StructureTab;
+use crate::picker::FileKind;
 use crate::state::AppState;
+use crate::widgets::text_field;
 
-/// The Project files section's own state.
-#[derive(Debug, Default)]
-pub struct FilesPanel {
-    pub template: String,
-    pub backup: String,
+/// The Restore backup window (HPRJ-012).
+#[derive(Debug, Clone, Default)]
+pub struct RestoreBackup {
+    pub backup: PathBuf,
     pub location: String,
     pub name: String,
-    pub restoring: Restoring,
-    pub delete_folder: String,
-    pub deletion: Deletion,
-    pub message: Option<String>,
+    pub how: Restoring,
+    pub error: Option<String>,
+}
+
+/// The Delete project from history window (HPRJ-011).
+#[derive(Debug, Clone, Default)]
+pub struct DeleteProject {
+    pub project: PathBuf,
+    pub what: Deletion,
+    pub error: Option<String>,
 }
 
 impl AppState {
@@ -107,6 +115,11 @@ impl AppState {
         path: &Path,
         document: Option<&str>,
     ) -> Result<(), String> {
+        // HPRJ-012: a backup asks where it goes.
+        if hf::is_backup(path) {
+            self.start_harness_restore(path);
+            return Ok(());
+        }
         self.open_project(path, OpenMode::Default)?;
         if self.dialog.is_some() {
             // Opening waits for a confirmation (upgrade, sync folder): the document is left
@@ -215,7 +228,25 @@ impl AppState {
         let path = p.path.clone();
         drop(p);
         self.open_project_confirmed(&path, OpenMode::Default)?;
+        // HPRJ-007: its variants start with a workspace and a workdesk, as any new one.
+        let changes = hpj::first_documents(
+            self.project_doc()?,
+            &self.editor(),
+            crate::harness_project_ui::now(),
+        );
+        self.add_first_documents(changes)?;
         Ok(path)
+    }
+
+    /// Asks where backup `backup` is restored to (HPRJ-012).
+    pub fn start_harness_restore(&mut self, backup: &Path) {
+        let name = seized_store::backup::read_info(backup).map(|i| i.project);
+        self.harness_restore = Some(RestoreBackup {
+            backup: backup.to_path_buf(),
+            location: self.projects_dir.display().to_string(),
+            name: name.unwrap_or_default(),
+            ..RestoreBackup::default()
+        });
     }
 
     /// Clean up (HPRJ-009): the stored models nothing refers to, kept while Undo could bring
@@ -257,183 +288,261 @@ impl AppState {
         Ok(path)
     }
 
-    /// Delete project from history (HPRJ-011): the project in `folder` leaves the recent
-    /// list; its files go with `d.files`, its backups too with `d.backups`. The open project
-    /// is not deleted.
-    pub fn delete_harness_project(&mut self, folder: &Path, d: Deletion) -> Result<(), String> {
-        if self
-            .project
-            .as_ref()
-            .is_some_and(|p| p.path.parent() == Some(folder))
-        {
-            return Err("Close the project before deleting it".into());
+    /// Delete project from history (HPRJ-011): project file `project` leaves the recent and
+    /// pinned lists; a harness project's files go with `d.files`, its backups too with
+    /// `d.backups`. The files of the open project are not deleted.
+    pub fn delete_from_history(&mut self, project: &Path, d: Deletion) -> Result<(), String> {
+        if d.files {
+            if self.project.as_ref().is_some_and(|p| p.path == project) {
+                return Err("Close the project before deleting it".into());
+            }
+            let folder = project.parent().ok_or("The project has no folder")?;
+            hf::delete(folder, d, self.env.as_ref()).map_err(|e| e.to_string())?;
         }
-        hf::delete(folder, d, self.env.as_ref()).map_err(|e| e.to_string())?;
-        self.recent
-            .entries
-            .retain(|e| e.path.parent() != Some(folder));
+        self.recent.entries.retain(|e| e.path != project);
+        self.recent.pinned.retain(|p| p != project);
         self.save_recent();
         Ok(())
     }
+
+    /// The templates of harness projects in their folder (HPRJ-007), by name.
+    pub fn harness_project_templates(&self) -> Vec<PathBuf> {
+        let folder = self.harness_dir(PROJECT_TEMPLATES_DIR_SETTING);
+        let mut out: Vec<PathBuf> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == hf::TEMPLATE_EXT))
+            .collect();
+        out.sort();
+        out
+    }
 }
 
-/// The structure window's Project files section.
-pub fn panel(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, f: &mut FilesPanel) {
-    egui::CollapsingHeader::new(i.tr("Project files"))
-        .id_salt("harness_project_files")
+/// The Project files window beside the structure; `message` is what its last command said.
+pub fn panel(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    message: &mut Option<String>,
+) {
+    // HPRJ-002: the folder is the application's.
+    ui.colored_label(
+        ui.visuals().warn_fg_color,
+        i.tr("Do not change the project folder outside the application."),
+    );
+    let mut result: Option<Result<String, String>> = None;
+    // HPRJ-008: Save as template is a command of the project's node.
+    let mut free = state.settings.bool(TEMPLATE_FREE_SETTING);
+    if ui
+        .checkbox(&mut free, i.tr("Free properties in project templates"))
+        .changed()
+        && let Err(e) = state.set_setting(TEMPLATE_FREE_SETTING, Value::Bool(free))
+    {
+        result = Some(Err(e));
+    }
+    if ui.button(i.tr("Clean up")).clicked() {
+        result = Some(
+            state
+                .clean_up_harness_project()
+                .map(|(n, bytes)| format!("{} {n} ({} kB)", i.tr("Files removed:"), bytes / 1024)),
+        );
+    }
+    // HPRJ-010: refreshed each time it is shown.
+    egui::CollapsingHeader::new(i.tr("Statistics"))
+        .id_salt("harness_statistics")
         .show(ui, |ui| {
-            // HPRJ-002: the folder is the application's.
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                i.tr("Do not change the project folder outside the application."),
-            );
-            let mut result: Option<Result<String, String>> = None;
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Template"));
-                ui.text_edit_singleline(&mut f.template);
-                let mut free = state.settings.bool(TEMPLATE_FREE_SETTING);
-                let changed = ui
-                    .checkbox(&mut free, i.tr("With free properties"))
-                    .changed();
-                if changed
-                    && let Err(e) = state.set_setting(TEMPLATE_FREE_SETTING, Value::Bool(free))
-                {
-                    result = Some(Err(e));
-                }
-                if ui.button(i.tr("Save as template")).clicked() {
-                    result = Some(
-                        state
-                            .save_harness_template(Path::new(f.template.trim()), free)
-                            .map(|()| i.tr("Template saved").to_string()),
-                    );
-                }
-            });
-            if ui.button(i.tr("Clean up")).clicked() {
-                result = Some(state.clean_up_harness_project().map(|(n, bytes)| {
-                    format!("{} {n} ({} kB)", i.tr("Files removed:"), bytes / 1024)
-                }));
-            }
-            // HPRJ-010: refreshed each time it is shown.
-            egui::CollapsingHeader::new(i.tr("Statistics"))
-                .id_salt("harness_statistics")
-                .show(ui, |ui| {
-                    if let Ok(st) = state.harness_statistics() {
-                        egui::Grid::new("harness_statistics_grid").show(ui, |ui| {
-                            ui.label(i.tr("Documents"));
-                            ui.label(st.documents.to_string());
-                            ui.end_row();
-                            ui.label(i.tr("Attached documents"));
-                            ui.label(st.attached.to_string());
-                            ui.end_row();
-                            ui.label(i.tr("Active library"));
-                            ui.label(st.active_library.unwrap_or_default());
-                            ui.end_row();
-                            for (number, variant, n) in st.parts {
-                                ui.label(if variant.is_empty() {
-                                    number
-                                } else {
-                                    format!("{number} / {variant}")
-                                });
-                                ui.label(n.to_string());
-                                ui.end_row();
-                            }
+            if let Ok(st) = state.harness_statistics() {
+                egui::Grid::new("harness_statistics_grid").show(ui, |ui| {
+                    ui.label(i.tr("Documents"));
+                    ui.label(st.documents.to_string());
+                    ui.end_row();
+                    ui.label(i.tr("Attached documents"));
+                    ui.label(st.attached.to_string());
+                    ui.end_row();
+                    ui.label(i.tr("Active library"));
+                    ui.label(st.active_library.unwrap_or_default());
+                    ui.end_row();
+                    for (number, variant, n) in st.parts {
+                        ui.label(if variant.is_empty() {
+                            number
+                        } else {
+                            format!("{number} / {variant}")
                         });
+                        ui.label(n.to_string());
+                        ui.end_row();
                     }
                 });
-            // HDOC-063: the auto backup's restore points, newest first.
-            if let Some(p) = state.project.as_ref().map(|p| p.path.clone()) {
-                let points = hf::restore_points(&p);
-                egui::CollapsingHeader::new(i.tr("Restore points"))
-                    .id_salt("harness_restore_points")
-                    .show(ui, |ui| {
-                        if points.is_empty() {
-                            ui.label(i.tr(
-                                "No restore points: switch the auto backup on in the settings",
-                            ));
-                        }
-                        for point in points {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    point
-                                        .file_stem()
-                                        .map(|s| s.to_string_lossy().into_owned())
-                                        .unwrap_or_default(),
-                                );
-                                if ui.small_button(i.tr("Restore")).clicked() {
-                                    result = Some(
-                                        state
-                                            .restore_harness_point(&point)
-                                            .map(|()| i.tr("Project restored").to_string()),
-                                    );
-                                }
-                            });
+            }
+        });
+    // HDOC-063: the auto backup's restore points, newest first.
+    if let Some(p) = state.project.as_ref().map(|p| p.path.clone()) {
+        let points = hf::restore_points(&p);
+        egui::CollapsingHeader::new(i.tr("Restore points"))
+            .id_salt("harness_restore_points")
+            .show(ui, |ui| {
+                if points.is_empty() {
+                    ui.label(i.tr("No restore points: switch the auto backup on in the settings"));
+                }
+                for point in points {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            point
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        );
+                        if ui.small_button(i.tr("Restore")).clicked() {
+                            result = Some(
+                                state
+                                    .restore_harness_point(&point)
+                                    .map(|()| i.tr("Project restored").to_string()),
+                            );
                         }
                     });
-            }
-            ui.separator();
-            ui.strong(i.tr("Restore backup"));
-            egui::Grid::new("harness_restore").show(ui, |ui| {
-                for (label, v) in [
-                    ("Backup", &mut f.backup),
-                    ("Location", &mut f.location),
-                    ("Name", &mut f.name),
-                ] {
-                    ui.label(i.tr(label));
-                    ui.text_edit_singleline(v);
-                    ui.end_row();
                 }
             });
-            let r = &mut f.restoring;
-            ui.checkbox(&mut r.overwrite, i.tr("Overwrite existing project"));
-            ui.add_enabled_ui(r.overwrite, |ui| {
-                ui.checkbox(&mut r.clean_first, i.tr("Clean project folder first"));
+    }
+    if let Some(r) = result {
+        *message = Some(r.unwrap_or_else(|e| e));
+    }
+    if let Some(m) = message {
+        ui.label(m.as_str());
+    }
+}
+
+/// The Restore backup window (HPRJ-012).
+pub fn restore_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut r) = state.harness_restore.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    let mut go = false;
+    egui::Window::new(i.tr("Restore backup"))
+        .id(egui::Id::unique("harness_restore"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            egui::Grid::new("harness_restore").show(ui, |ui| {
+                ui.label(i.tr("Backup"));
+                ui.horizontal(|ui| {
+                    let file = r.backup.file_name().unwrap_or_default();
+                    ui.label(file.to_string_lossy())
+                        .on_hover_text(r.backup.display().to_string());
+                    let start = state.backup_dir();
+                    if ui.button(i.tr("Browse…")).clicked()
+                        && let Some(f) = state.picker.open_file(&start, FileKind::ProjectBackup)
+                    {
+                        r.backup = f;
+                    }
+                });
+                ui.end_row();
+                let l = ui.label(i.tr("Name"));
+                ui.add(text_field(&mut r.name, 260.0)).labelled_by(l.id);
+                ui.end_row();
+                let l = ui.label(i.tr("Location"));
+                ui.horizontal(|ui| {
+                    ui.add(text_field(&mut r.location, 260.0)).labelled_by(l.id);
+                    let start = PathBuf::from(&r.location);
+                    if ui.button(i.tr("Browse…")).clicked()
+                        && let Some(d) = state.picker.pick_folder(&start)
+                    {
+                        r.location = d.display().to_string();
+                    }
+                });
+                ui.end_row();
             });
-            ui.add_enabled_ui(r.overwrite && r.clean_first, |ui| {
+            let h = &mut r.how;
+            ui.checkbox(&mut h.overwrite, i.tr("Overwrite existing project"));
+            ui.add_enabled_ui(h.overwrite, |ui| {
+                ui.checkbox(&mut h.clean_first, i.tr("Clean project folder first"));
+            });
+            ui.add_enabled_ui(h.overwrite && h.clean_first, |ui| {
                 ui.checkbox(
-                    &mut r.preserve_backups,
+                    &mut h.preserve_backups,
                     i.tr("Preserve backup from cleaning"),
                 );
             });
-            r.clean_first &= r.overwrite;
-            r.preserve_backups &= r.clean_first;
-            if ui.button(i.tr("Restore")).clicked() {
-                result = Some(
-                    state
-                        .restore_harness_backup(
-                            Path::new(f.backup.trim()),
-                            Path::new(f.location.trim()),
-                            f.name.trim(),
-                            f.restoring,
-                        )
-                        .map(|p| p.display().to_string()),
-                );
-            }
-            ui.separator();
-            ui.strong(i.tr("Delete project from history"));
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Project folder"));
-                ui.text_edit_singleline(&mut f.delete_folder);
-            });
-            let d = &mut f.deletion;
-            ui.checkbox(&mut d.files, i.tr("Delete project files"));
-            ui.add_enabled_ui(d.files, |ui| {
-                ui.checkbox(&mut d.backups, i.tr("Delete project backup files"));
-            });
-            d.backups &= d.files;
-            if ui.button(i.tr("OK")).clicked() {
-                result = Some(
-                    state
-                        .delete_harness_project(Path::new(f.delete_folder.trim()), f.deletion)
-                        .map(|()| i.tr("Deleted").to_string()),
-                );
-            }
-            if let Some(r) = result {
-                f.message = Some(r.unwrap_or_else(|e| e));
-            }
-            if let Some(m) = &f.message {
-                ui.label(m);
+            h.clean_first &= h.overwrite;
+            h.preserve_backups &= h.clean_first;
+            let ready = !r.name.trim().is_empty() && !r.location.trim().is_empty();
+            go = ui
+                .add_enabled(ready, egui::Button::new(i.tr("Finish")))
+                .clicked();
+            if let Some(e) = &r.error {
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
             }
         });
+    if go {
+        let to = Path::new(r.location.trim());
+        match state.restore_harness_backup(&r.backup, to, r.name.trim(), r.how) {
+            Ok(_) => return,
+            Err(e) => r.error = Some(e),
+        }
+    }
+    if open {
+        state.harness_restore = Some(r);
+    }
+}
+
+/// The Delete project from history window (HPRJ-011). Only a harness project has a folder of
+/// its own whose files can go with it.
+pub fn delete_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut d) = state.harness_delete.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    let mut go = false;
+    egui::Window::new(i.tr("Delete project from history"))
+        .id(egui::Id::unique("harness_delete"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(d.project.display().to_string());
+            let own = d.project.parent().is_some_and(hf::is_project_folder);
+            let w = &mut d.what;
+            ui.add_enabled_ui(own, |ui| {
+                ui.checkbox(&mut w.files, i.tr("Delete project files"));
+            });
+            ui.add_enabled_ui(w.files, |ui| {
+                ui.checkbox(&mut w.backups, i.tr("Delete project backup files"));
+            });
+            w.backups &= w.files;
+            go = ui.button(i.tr("OK")).clicked();
+            if let Some(e) = &d.error {
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
+            }
+        });
+    if go {
+        match state.delete_from_history(&d.project, d.what) {
+            Ok(()) => return,
+            Err(e) => d.error = Some(e),
+        }
+    }
+    if open {
+        state.harness_delete = Some(d);
+    }
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::ActionDef;
+    r.register(
+        ActionDef::new(
+            "harness.restore_backup",
+            "Restore harness backup",
+            "Bring a harness project back from its backup, as a new project or over an old one",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            let start = s.backup_dir();
+            if let Some(f) = s.picker.open_file(&start, FileKind::ProjectBackup) {
+                s.start_harness_restore(&f);
+            }
+            Ok(())
+        },
+    );
 }
 
 #[cfg(test)]
@@ -669,11 +778,11 @@ mod tests {
         // Nothing to clean up yet; the statistics count the documents.
         assert_eq!(s.clean_up_harness_project().unwrap().0, 0);
         let st = s.harness_statistics().unwrap();
-        assert_eq!(st.documents, 0);
+        assert_eq!(st.documents, 2, "a workspace and a workdesk");
         // The open project is not deleted from the history.
         assert!(
-            s.delete_harness_project(
-                &tmp.path().join("Van"),
+            s.delete_from_history(
+                &path,
                 seized_store::harness_files::Deletion {
                     files: true,
                     backups: true

@@ -163,6 +163,15 @@ impl AppState {
         } else {
             w.chosen.clone()
         };
+        let mut columns = w.report_type.default_columns().to_vec();
+        // HPRJ-019
+        let bom = matches!(
+            w.report_type,
+            ReportType::BomAggregated | ReportType::BomSingleLine
+        );
+        if bom && seized_core::harness_bom::in_reports(self.project_doc()?) {
+            columns.insert(0, "bom_id");
+        }
         let mut changes = vec![
             Change::set(id, rep::TYPE_KEY, Value::Text(w.report_type.key().into())),
             Change::set(
@@ -170,11 +179,7 @@ impl AppState {
                 rep::SOURCES_KEY,
                 Value::Text(rep::sources_text(&chosen)),
             ),
-            Change::set(
-                id,
-                rep::COLUMNS_KEY,
-                Value::Text(w.report_type.default_columns().join(",")),
-            ),
+            Change::set(id, rep::COLUMNS_KEY, Value::Text(columns.join(","))),
         ];
         // HDOC-067: the export header as the settings say, unless the template says.
         changes.push(Change::set(

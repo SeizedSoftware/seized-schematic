@@ -1185,6 +1185,7 @@ fn part_cell(doc: &Document, e: &Entry, p: Option<&Object>, key: &str) -> Option
             );
         }
         "name" if e.object.is_none() => return Some(String::new()),
+        "bom_id" if !crate::harness_bom::in_reports(doc) => return Some(String::new()),
         "bom_id" => return crate::harness_bom::id_of(doc, &e.part.0, &e.part.1),
         _ => {}
     }

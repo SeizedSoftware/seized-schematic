@@ -9,7 +9,6 @@ use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
-use crate::harness_project_ui::now;
 use crate::state::AppState;
 
 /// The navigation panel's tabs (HPRJ-024).
@@ -36,7 +35,7 @@ pub struct Panel {
     /// The material editor for a placement's own material (HPRJ-075).
     pub styles: crate::style_ui::StylePanel,
     /// The document's Properties section (HPRJ-017).
-    pub props: crate::harness_properties_ui::PropsDraft,
+    pub props: crate::free_ui::FreeDraft,
     /// The workdesk section (HPRJ-038).
     pub workdesk: crate::harness_workdesk_ui::WorkdeskDraft,
     /// The Manipulate section (HPRJ-060, HPRJ-071, HPRJ-078).
@@ -185,7 +184,14 @@ impl AppState {
         key: &str,
         text: &str,
     ) -> Result<(), String> {
-        self.harness_project_commit("General info", hd::set_info(document, key, text, now()))
+        self.harness_project_commit(
+            "General info",
+            vec![seized_core::command::Change::set(
+                document,
+                key,
+                Value::Text(text.trim().into()),
+            )],
+        )
     }
 
     /// Sets object `id`'s `key` from text, typed as the property's type.
@@ -256,7 +262,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
     let mut asks: Vec<crate::harness_library_ui::Ask> = Vec::new();
     let mut open = true;
-    let texture = state.harness_node_preview_texture(ctx, document);
+    let picture = state.harness_node_picture(ctx, document);
     // HPRJ-066: F2 to F9 over the 3D view use the document's first eight views.
     if let Some(n) = crate::harness_search_ui::view_key(ctx, state.view3d.hovered) {
         asks.push(Box::new(move |s: &mut AppState| s.use_layout_view(n)));
@@ -427,7 +433,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         ui,
                         &i,
                         document,
-                        texture,
+                        picture,
                         true,
                         &mut p.props,
                         &mut asks,

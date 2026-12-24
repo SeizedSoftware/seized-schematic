@@ -8,13 +8,23 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use seized_core::command::Change;
-use seized_core::harness_prefs as prefs;
+use seized_core::harness_doc_files as hdf;
+use seized_core::harness_prefs::{
+    self as prefs, HTML_DIR_SETTING, PROJECT_TEMPLATES_DIR_SETTING, TEMPLATES_DIR_SETTING,
+};
 use seized_core::harness_project::{self as hpj, Command, DocKind, Node};
+use seized_core::harness_project_prefs::TEMPLATE_FREE_SETTING;
 use seized_core::harness_revisions as hr;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
+use seized_store::harness_files as hf;
 
+use crate::picker::FileKind;
 use crate::state::AppState;
+use crate::widgets::text_field;
+
+/// The project's own description.
+const PROJECT_DESCRIPTION: &str = "project_description";
 
 /// The structure tab's own state.
 #[derive(Debug, Default)]
@@ -26,14 +36,14 @@ pub struct StructureTab {
     pub name: String,
     pub open_after: bool,
     pub message: Option<String>,
-    /// A connection file typed for the Library connections dialog.
-    pub connection: String,
+    /// The documents Update would change (HPRJ-013), and the project's state that says so.
+    pub(crate) outdated: (Option<u64>, BTreeSet<ObjectId>),
     /// The Project files section (T10.32).
-    pub files: crate::harness_files_ui::FilesPanel,
+    pub files: Option<String>,
     /// The Project BOM IDs window (T10.33).
     pub bom: crate::harness_bom_ui::BomPanel,
     /// The selected node's Properties section (T10.33).
-    pub props: crate::harness_properties_ui::PropsDraft,
+    pub props: crate::free_ui::FreeDraft,
     /// The selected node's Settings section (T10.77).
     pub settings: crate::harness_doc_settings_ui::Draft,
 }
@@ -77,8 +87,10 @@ impl AppState {
         what: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        let editor = self.editor();
         let p = self.project.as_mut().ok_or("No project is open")?;
         let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
+        let changes = hpj::stamped(&p.session.doc, changes, &editor, now());
         p.session
             .commit(what, changes)
             .map(drop)
@@ -93,8 +105,10 @@ impl AppState {
         what: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        let editor = self.editor();
         let p = self.project.as_mut().ok_or("No project is open")?;
         let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
+        let changes = hpj::stamped(&p.session.doc, changes, &editor, now());
         p.session
             .commit_system(what, changes)
             .map(drop)
@@ -217,15 +231,62 @@ impl AppState {
         }
         self.harness_project_commit(
             "Edit",
-            vec![
-                Change::set(id, key, Value::Text(text.trim().into())),
-                Change::set(id, hpj::MODIFIED_KEY, Value::DateTime(now())),
-            ],
+            vec![Change::set(id, key, Value::Text(text.trim().into()))],
         )
     }
 
-    /// Runs structure-tab command `c` on node `n` (HPRJ-018). The commands of later tasks
-    /// say which task brings them.
+    /// The project's Creator and Description (HPRJ-016), the description in the language the
+    /// project is shown in.
+    fn set_harness_project_text(&mut self, key: &str, text: &str) -> Result<(), String> {
+        let lang = self.source_lang();
+        let doc = self.project_doc()?;
+        let root = hpj::root(doc).ok_or("No project")?;
+        let value = if key == PROJECT_DESCRIPTION {
+            let mut all = root
+                .get(key)
+                .and_then(Value::as_ml)
+                .cloned()
+                .unwrap_or_default();
+            all.set(lang, text.trim());
+            Value::MlText(all)
+        } else {
+            Value::Text(text.trim().into())
+        };
+        let c = Change::set(root.id, key, value);
+        self.harness_project_commit("General info", vec![c])
+    }
+
+    /// Add from template (HPRJ-033): a document of `kind` in `parent` with the settings of the
+    /// template in `file`.
+    pub fn add_harness_document_from(
+        &mut self,
+        parent: ObjectId,
+        kind: DocKind,
+        name: &str,
+        file: &Path,
+    ) -> Result<ObjectId, String> {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let template = hdf::from_file(&text)?;
+        let doc = self.project_doc()?;
+        let name = match name.trim() {
+            "" => hpj::next_name(doc, parent, kind),
+            n => n.to_string(),
+        };
+        let (id, c) = hpj::add_document(doc, parent, kind, &name, &self.editor(), now())?;
+        let mut changes = vec![c];
+        self.new_documents_take_defaults(&mut changes);
+        changes.extend(hdf::use_template(id, kind, &template)?);
+        self.harness_project_commit("Add from template", changes)?;
+        Ok(id)
+    }
+
+    /// The file a structure command writes `name` to, asked for.
+    fn harness_file_to_save(&self, folder: &str, name: &str, kind: FileKind) -> Option<PathBuf> {
+        self.picker.save_file(&self.harness_dir(folder), name, kind)
+    }
+
+    /// Runs structure-tab command `c` on node `n` (HPRJ-018); a command about a file asks
+    /// for it first.
     pub fn run_harness_command(&mut self, n: &Node, c: Command) -> Result<(), String> {
         let open = |s: &Self, id: &ObjectId| {
             s.harness_structure
@@ -266,10 +327,27 @@ impl AppState {
                 self.harness_new_report = Some(self.report_wizard_in(*p)?);
                 Ok(())
             }
-            // HDOC-059: the name field holds the file to attach.
-            (Node::Group(p, DocKind::Attached), Command::Add) => self
-                .attach_harness_file(*p, Path::new(name.trim()))
-                .map(drop),
+            // HDOC-059: files to attach are chosen, not named.
+            (Node::Group(p, DocKind::Attached), Command::Add) => {
+                for f in self
+                    .picker
+                    .open_files(&self.projects_dir, FileKind::Document)
+                {
+                    self.attach_harness_file(*p, &f)?;
+                }
+                Ok(())
+            }
+            (Node::Group(p, k), Command::AddFromTemplate) => {
+                let start = self.harness_dir(TEMPLATES_DIR_SETTING);
+                let Some(f) = self.picker.open_file(&start, FileKind::HarnessDocument) else {
+                    return Ok(());
+                };
+                let id = self.add_harness_document_from(*p, *k, &name, &f)?;
+                if open_after {
+                    self.run_harness_command(&Node::Document(id), Command::Open)?;
+                }
+                Ok(())
+            }
             (Node::Group(p, k), Command::Add) => self
                 .add_harness_document(*p, *k, &name, open_after)
                 .map(drop),
@@ -305,21 +383,53 @@ impl AppState {
                 }
                 Ok(())
             }
-            // HPRJ-049: the name field holds the file.
-            (Node::Document(id), Command::Export) => {
-                let f = seized_core::harness_doc_files::export(self.project_doc()?, *id)?;
-                std::fs::write(name.trim(), seized_core::harness_doc_files::to_file(&f))
-                    .map_err(|e| e.to_string())
+            (Node::Document(id), Command::Restore) => {
+                let changes = hr::restore(self.project_doc()?, *id)?;
+                self.harness_project_commit("Restore", changes)
             }
-            // HPRJ-051: the name field holds the HTML file.
+            // HPRJ-049, HPRJ-033: a document, or only its settings, as a file.
+            (Node::Document(id), Command::Export | Command::SaveAsTemplate) => {
+                let doc = self.project_doc()?;
+                let (f, folder) = if c == Command::Export {
+                    (hdf::export(doc, *id)?, self.projects_dir.clone())
+                } else {
+                    let folder = self.harness_dir(TEMPLATES_DIR_SETTING);
+                    (hdf::template(doc, *id)?, folder)
+                };
+                let name = format!("{}.json", f.name);
+                let Some(to) = self
+                    .picker
+                    .save_file(&folder, &name, FileKind::HarnessDocument)
+                else {
+                    return Ok(());
+                };
+                std::fs::write(&to, hdf::to_file(&f)).map_err(|e| format!("{}: {e}", to.display()))
+            }
+            (Node::Project, Command::SaveAsTemplate) => {
+                let name = format!("{}.{}", self.project_name(), hf::TEMPLATE_EXT);
+                let kind = FileKind::HarnessProjectTemplate;
+                let to = self.harness_file_to_save(PROJECT_TEMPLATES_DIR_SETTING, &name, kind);
+                let Some(to) = to else { return Ok(()) };
+                let with_free = self.settings.bool(TEMPLATE_FREE_SETTING);
+                self.save_harness_template(&to, with_free)
+            }
+            // HPRJ-051
             (Node::Document(id), Command::HtmlExport) => {
-                self.export_harness_html(*id, Path::new(name.trim()))
+                let doc = self.project_doc()?;
+                let name = doc.get(*id).map_or("", |o| o.text(hpj::NAME_KEY));
+                let name = format!("{name}.html");
+                let to = self.harness_file_to_save(HTML_DIR_SETTING, &name, FileKind::Html);
+                to.map_or(Ok(()), |to| self.export_harness_html(*id, &to))
             }
             (Node::Group(v, _), Command::Import) => {
-                let text = std::fs::read_to_string(name.trim()).map_err(|e| e.to_string())?;
-                let f = seized_core::harness_doc_files::from_file(&text)?;
-                let (_, changes) =
-                    seized_core::harness_doc_files::import(self.project_doc()?, *v, &f)?;
+                let start = self.projects_dir.clone();
+                let Some(f) = self.picker.open_file(&start, FileKind::HarnessDocument) else {
+                    return Ok(());
+                };
+                let text =
+                    std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+                let f = hdf::from_file(&text)?;
+                let (_, changes) = hdf::import(self.project_doc()?, *v, &f)?;
                 self.harness_project_commit("Import document", changes)
             }
             (Node::Document(id), Command::Compare) => self.start_board_comparison(*id),
@@ -351,8 +461,31 @@ impl AppState {
                 let (_, changes) = hpj::copy_subtree(doc, *id, &copy_name);
                 self.harness_project_commit("Copy", changes)
             }
-            (_, other) => Err(format!("{} is not done yet", other.label())),
+            // `allowed` above holds no other pair.
+            (_, other) => Err(format!("{} is not offered here", other.label())),
         }
+    }
+
+    /// Opens the wizard of a new harness project, from project template `template` if one is
+    /// given (HPRJ-007).
+    pub fn start_harness_project(&mut self, template: Option<&Path>) {
+        self.harness_new_project = Some(NewProject {
+            step: 1,
+            location: self.projects_dir.display().to_string(),
+            variants: vec!["Variant 1".into()],
+            default_library: true,
+            template: template.map_or(String::new(), |t| t.display().to_string()),
+            ..NewProject::default()
+        });
+    }
+
+    /// Stores the first documents of a project's variants.
+    pub(crate) fn add_first_documents(&mut self, mut changes: Vec<Change>) -> Result<(), String> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.new_documents_take_defaults(&mut changes);
+        self.harness_project_commit("Add document", changes)
     }
 
     /// Attaches library connection `connection` to the project (HPRJ-016: Add).
@@ -371,12 +504,7 @@ impl AppState {
 
     /// Makes `connection` the active library (HPRJ-016).
     pub fn set_active_harness_library(&mut self, connection: &str) -> Result<(), String> {
-        let root = self
-            .project_doc()?
-            .of_class(seized_core::props::class::PROJECT)
-            .find(|o| o.parent.is_none())
-            .map(|o| o.id)
-            .ok_or("No project")?;
+        let root = hpj::root(self.project_doc()?).ok_or("No project")?.id;
         self.harness_project_commit(
             "Active library",
             vec![Change::set(
@@ -425,14 +553,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     // project.
     let props_node = match &t.selected {
         Some(Node::Variant(id) | Node::Document(id)) => Some(*id),
-        Some(Node::Project) => state.project_doc().ok().and_then(|d| {
-            d.of_class(seized_core::props::class::PROJECT)
-                .find(|o| o.parent.is_none())
-                .map(|o| o.id)
-        }),
+        Some(Node::Project) => state.project_doc().ok().and_then(hpj::root).map(|o| o.id),
         _ => None,
     };
-    let texture = props_node.and_then(|id| state.harness_node_preview_texture(ctx, id));
+    let picture = props_node.map(|id| state.harness_node_picture(ctx, id));
+    t.sync_outdated(state);
     let mut props_asks: Vec<crate::harness_library_ui::Ask> = Vec::new();
     let mut ask: Option<(Node, Command)> = None;
     let mut edits: Vec<(ObjectId, &'static str, String)> = Vec::new();
@@ -463,6 +588,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             t.selected = Some(n.clone());
                             t.name.clear();
                         }
+                        // HPRJ-013: a drawing or report that Update would change.
+                        if let Node::Document(id) = n
+                            && t.outdated.1.contains(&id)
+                        {
+                            let text = i.tr("Out of date: choose Update");
+                            let mark = egui::RichText::new("⟳").color(ui.visuals().warn_fg_color);
+                            ui.label(mark).on_hover_text(text).widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, text)
+                            });
+                        }
                     });
                 };
                 row(ui, Node::Project, 0.0);
@@ -481,11 +616,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         }
                     }
                 }
-                let root = doc
-                    .of_class(seized_core::props::class::PROJECT)
-                    .find(|o| o.parent.is_none())
-                    .map(|o| o.id);
-                if let Some(r) = root {
+                if let Some(r) = hpj::root(doc).map(|o| o.id) {
                     row(ui, Node::Group(r, DocKind::Attached), 1.0);
                     for d in hpj::documents(doc, r, DocKind::Attached) {
                         row(ui, Node::Document(d.id), 2.0);
@@ -498,8 +629,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 };
                 let is_open = matches!(n, Node::Document(id) if t.open.contains(&id));
                 ui.horizontal(|ui| {
-                    ui.label(i.tr("Name"));
-                    ui.text_edit_singleline(&mut t.name);
+                    let l = ui.label(i.tr("Name"));
+                    ui.text_edit_singleline(&mut t.name).labelled_by(l.id);
                 });
                 ui.checkbox(&mut t.open_after, i.tr("Open after creation"));
                 ui.horizontal_wrapped(|ui| {
@@ -528,14 +659,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     && let Some(o) = doc.get(id)
                 {
                     egui::Grid::new("harness_info").show(ui, |ui| {
-                        for (label, key) in [
-                            ("Created", hpj::CREATED_KEY),
-                            ("Last change", hpj::MODIFIED_KEY),
-                        ] {
-                            ui.label(i.tr(label));
-                            ui.label(o.get(key).map(|v| v.display(&fmt)).unwrap_or_default());
-                            ui.end_row();
-                        }
+                        let created = o.get(hpj::CREATED_KEY).cloned();
+                        stamps(ui, &i, &fmt, created, hpj::last_change(doc, id));
                         for (label, key) in [
                             ("Creator", hpj::CREATOR_KEY),
                             ("Description", hpj::DESCRIPTION_KEY),
@@ -553,6 +678,47 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         }
                     });
                 }
+                // HPRJ-016
+                if n == Node::Project
+                    && let Some(o) = hpj::root(doc)
+                {
+                    egui::Grid::new("harness_project_info").show(ui, |ui| {
+                        ui.label(i.tr("Name"));
+                        ui.label(state.project_name());
+                        ui.end_row();
+                        ui.label(i.tr("Project folder"));
+                        let folder = state.harness_folder().unwrap_or_default();
+                        let folder = folder.display().to_string();
+                        ui.add(egui::Label::new(&folder).truncate())
+                            .on_hover_text(&folder);
+                        ui.end_row();
+                        let created = o.get("creation_date").cloned();
+                        stamps(ui, &i, &fmt, created, hpj::last_change(doc, o.id));
+                        let lang = state.source_lang();
+                        let description = o.get(PROJECT_DESCRIPTION).and_then(Value::as_ml);
+                        let description =
+                            description.and_then(|m| Some(m.get(&lang, &lang)?.to_string()));
+                        for (label, key, mut text) in [
+                            ("Creator", "creator", o.text("creator").to_string()),
+                            (
+                                "Description",
+                                PROJECT_DESCRIPTION,
+                                description.unwrap_or_default(),
+                            ),
+                        ] {
+                            let l = ui.label(i.tr(label));
+                            if crate::widgets::kept(ui, (o.id, key), &mut text, |ui, t| {
+                                ui.add(crate::widgets::text_field(t, 180.0))
+                                    .labelled_by(l.id)
+                            }) {
+                                props_asks.push(Box::new(move |s: &mut AppState| {
+                                    s.set_harness_project_text(key, &text)
+                                }));
+                            }
+                            ui.end_row();
+                        }
+                    });
+                }
                 // T10.77: project and 3D document settings.
                 crate::harness_doc_settings_ui::section(
                     ui,
@@ -564,14 +730,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     false,
                 );
                 // HPRJ-017: documents' properties are edited in their own panels.
-                if let Some(id) = props_node {
+                if let Some((id, picture)) = props_node.zip(picture) {
                     ui.separator();
                     crate::harness_properties_ui::section(
                         state,
                         ui,
                         &i,
                         id,
-                        texture,
+                        picture,
                         !matches!(n, Node::Document(_)),
                         &mut t.props,
                         &mut props_asks,
@@ -582,7 +748,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     let libs = hpj::libraries(doc);
                     let active = hpj::active_library(doc).unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.label(i.tr("Active library"));
+                        let l = ui.label(i.tr("Active library"));
                         egui::ComboBox::from_id_salt("harness_active_library")
                             .selected_text(lib_name(&active))
                             .show_ui(ui, |ui| {
@@ -591,7 +757,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                         lib_ask = Some((2, l.clone()));
                                     }
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(l.id);
                     });
                     // HPRJ-019: the Project BOM IDs editor.
                     if ui.button(i.tr("Project BOM IDs")).clicked() {
@@ -607,9 +775,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         });
                     }
                     ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut t.connection);
-                        if ui.button(i.tr("Add")).clicked() {
-                            lib_ask = Some((0, t.connection.clone()));
+                        let add = i.tr("Add library…");
+                        let start = state.harness_dir(prefs::CONNECTIONS_DIR_SETTING);
+                        if ui.button(add).clicked()
+                            && let Some(f) =
+                                state.picker.open_file(&start, FileKind::HarnessConnection)
+                        {
+                            lib_ask = Some((0, f.display().to_string()));
                         }
                         if ui.button(i.tr("Connect…")).clicked() {
                             // A new library is made in the library window (ADR-0153).
@@ -657,10 +829,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
     if let Some((what, c)) = lib_ask {
         result = match what {
-            0 => {
-                let folder = state.harness_dir(prefs::CONNECTIONS_DIR_SETTING);
-                state.attach_harness_library(&folder.join(c.trim()))
-            }
+            0 => state.attach_harness_library(Path::new(&c)),
             1 => state.detach_harness_library(&c),
             2 => state.set_active_harness_library(&c),
             _ => {
@@ -689,6 +858,41 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+/// The read-only stamps of a node: when it was made, when and by whom it was changed last.
+fn stamps(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    fmt: &seized_core::value::DisplayFormat,
+    created: Option<Value>,
+    changed: Option<(i64, String)>,
+) {
+    let (at, by) = changed.map_or((None, String::new()), |(t, by)| {
+        (Some(Value::DateTime(t)), by)
+    });
+    let shown = |v: Option<Value>| v.map(|v| v.display(fmt)).unwrap_or_default();
+    for (label, text) in [
+        ("Created", shown(created)),
+        ("Last change", shown(at)),
+        ("Last changed by", by),
+    ] {
+        ui.label(i.tr(label));
+        ui.label(text);
+        ui.end_row();
+    }
+}
+
+impl StructureTab {
+    /// Finds the out-of-date drawings and reports again after a change of the project.
+    fn sync_outdated(&mut self, state: &AppState) {
+        let Ok(doc) = state.project_doc() else { return };
+        let now = Some(doc.revision());
+        if self.outdated.0 != now {
+            let found = hpj::out_of_date(doc, &Node::Project);
+            self.outdated = (now, found.into_iter().collect());
+        }
+    }
+}
+
 pub(crate) fn lib_name(connection: &str) -> String {
     Path::new(connection)
         .file_stem()
@@ -710,11 +914,19 @@ fn wizard(state: &mut AppState, ctx: &egui::Context) {
             match w.step {
                 0 | 1 => {
                     egui::Grid::new("harness_new_project").show(ui, |ui| {
-                        ui.label(i.tr("Name"));
-                        ui.text_edit_singleline(&mut w.name);
+                        let l = ui.label(i.tr("Name"));
+                        ui.add(text_field(&mut w.name, 280.0)).labelled_by(l.id);
                         ui.end_row();
-                        ui.label(i.tr("Location"));
-                        ui.text_edit_singleline(&mut w.location);
+                        let l = ui.label(i.tr("Location"));
+                        ui.horizontal(|ui| {
+                            ui.add(text_field(&mut w.location, 280.0)).labelled_by(l.id);
+                            let start = PathBuf::from(&w.location);
+                            if ui.button(i.tr("Browse…")).clicked()
+                                && let Some(d) = state.picker.pick_folder(&start)
+                            {
+                                w.location = d.display().to_string();
+                            }
+                        });
                         ui.end_row();
                         ui.label(i.tr("Project folder"));
                         ui.label(
@@ -727,7 +939,21 @@ fn wizard(state: &mut AppState, ctx: &egui::Context) {
                     });
                     ui.horizontal(|ui| {
                         ui.label(i.tr("Project template (optional)"));
-                        ui.text_edit_singleline(&mut w.template);
+                        ui.label(lib_name(&w.template));
+                        let start = state.harness_dir(PROJECT_TEMPLATES_DIR_SETTING);
+                        if ui
+                            .button(i.tr("Browse…"))
+                            .on_hover_text(i.tr("Project template (optional)"))
+                            .clicked()
+                            && let Some(f) = state
+                                .picker
+                                .open_file(&start, FileKind::HarnessProjectTemplate)
+                        {
+                            w.template = f.display().to_string();
+                        }
+                        if !w.template.is_empty() && ui.button(i.tr("Clear")).clicked() {
+                            w.template.clear();
+                        }
                     });
                     if w.template.trim().is_empty() {
                         if ui.button(i.tr("Next")).clicked() {
@@ -775,7 +1001,8 @@ fn wizard(state: &mut AppState, ctx: &egui::Context) {
                     });
                 }
                 _ => {
-                    ui.checkbox(&mut w.default_library, i.tr("Set default project library"));
+                    let l =
+                        ui.checkbox(&mut w.default_library, i.tr("Set default project library"));
                     ui.add_enabled_ui(w.default_library, |ui| {
                         egui::ComboBox::from_id_salt("harness_new_project_library")
                             .selected_text(lib_name(&w.library))
@@ -789,7 +1016,16 @@ fn wizard(state: &mut AppState, ctx: &egui::Context) {
                                         c.name,
                                     );
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(l.id);
+                        let start = state.harness_connections_dir();
+                        if ui.button(i.tr("Browse…")).clicked()
+                            && let Some(f) =
+                                state.picker.open_file(&start, FileKind::HarnessConnection)
+                        {
+                            w.library = f.display().to_string();
+                        }
                     });
                     if let Some(e) = &w.error {
                         ui.colored_label(ui.visuals().error_fg_color, e.as_str());
@@ -874,13 +1110,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Open the wizard creating a harness project",
         ),
         |s: &mut AppState, _| {
-            s.harness_new_project = Some(NewProject {
-                step: 1,
-                location: s.projects_dir.display().to_string(),
-                variants: vec!["Variant 1".into()],
-                default_library: true,
-                ..NewProject::default()
-            });
+            s.start_harness_project(None);
             Ok(())
         },
     );
