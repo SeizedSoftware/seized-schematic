@@ -76,3 +76,6 @@
 "Put a copy into the documentation of a machine" = "Eine Kopie in die Dokumentation einer Maschine aufnehmen"
 "Your role in the machine documentation adds nothing to it" = "Ihre Rolle in der Maschinendokumentation fügt nichts hinzu"
 "is in the machine documentation" = "ist in der Maschinendokumentation"
+"Share puts the library with its macros on the organization's server, where a browser generates from it; Import shared takes the libraries from there." = "Freigeben legt die Bibliothek mit ihren Makros auf den Server der Organisation, wo ein Browser daraus generiert; Freigegebene importieren holt die Bibliotheken von dort."
+"The library is shared" = "Die Bibliothek ist freigegeben"
+"differs from the shared one and stays as it is" = "weicht von der freigegebenen ab und bleibt, wie sie ist"

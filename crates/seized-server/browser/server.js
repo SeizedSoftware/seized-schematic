@@ -119,6 +119,25 @@ class Server {
     return fs.readdirSync(this.dir, { recursive: true });
   }
 
+  /** The files of the configurator's tutorial. */
+  tutorial() {
+    const folder = path.join(this.dir, "tutorial");
+    if (!fs.existsSync(folder)) {
+      this.cli("new", this.dir, "Tutorial");
+      this.cli("run", "--project", path.join(this.dir, "Tutorial.ssch"), "--config", path.join(this.dir, "config"),
+        "--action", "config.write_tutorial", "/Folder:" + folder);
+    }
+    return fs.readdirSync(folder, { recursive: true }).map((f) => path.join(folder, f));
+  }
+
+  /** The pages of project archive `backup`, with their names and texts. */
+  pages(backup) {
+    const [from, to] = [path.join(this.dir, "stored.sschbak"), path.join(this.dir, "stored.json")];
+    fs.writeFileSync(from, backup);
+    this.cli("viewer-form", from, to, "--config", path.join(this.dir, "config"));
+    return JSON.parse(fs.readFileSync(to, "utf8")).pages;
+  }
+
   /** Two window macros of the samples. */
   macros() {
     return this.samples().filter((f) => f.endsWith(".sschwm")).slice(0, 2).map((f) => path.join(this.dir, f));

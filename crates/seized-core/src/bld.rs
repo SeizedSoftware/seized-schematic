@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::identifier::{Block, PAGE_BLOCKS};
+
 /// The right to author libraries (BLD-002: the Designer role).
 pub const DESIGN_RIGHT: &str = "generator.design";
 /// The right to generate from published libraries (BLD-002: the User role).
@@ -73,6 +75,16 @@ impl Default for Settings {
             ladder_logic: false,
             languages: DEFAULT_LANGUAGES.iter().map(|l| (*l).to_string()).collect(),
         }
+    }
+}
+
+impl Settings {
+    /// The structure identifiers offered for macros.
+    pub fn blocks(&self) -> Vec<Block> {
+        PAGE_BLOCKS
+            .into_iter()
+            .filter(|b| self.structure.is_empty() || self.structure.iter().any(|k| k == b.key()))
+            .collect()
     }
 }
 

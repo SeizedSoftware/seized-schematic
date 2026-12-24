@@ -288,6 +288,59 @@ impl Engine {
         result
     }
 
+    /// Generates from a library somebody shared on the server (ADR-0309): what `g` names, into
+    /// project archive `out`. The messages of the run. Scripts and layout spaces are the
+    /// desktop program's: a script would run on the server.
+    pub fn generate_shared(
+        &mut self,
+        g: &SharedGeneration<'_>,
+        out: &Path,
+    ) -> Result<Vec<String>, String> {
+        use seized_core::{bld::Role, bld_share as share};
+        use seized_store::{backup, bld_package, project_file};
+        let failed = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        let work = crate::cloud_ui::WorkDir::new()?;
+        let macros = work.path().join("macros");
+        let package = std::fs::File::open(g.package).map_err(|e| failed(g.package, e))?;
+        let (lib, _) = bld_package::unpack(package, &macros, true)?;
+        let answers = std::fs::read(g.answers).map_err(|e| failed(g.answers, e))?;
+        let answers = serde_json::from_slice(&answers)
+            .map_err(|e| format!("{}: {e}", g.answers.display()))?;
+        let (settings, content) = lib.open(share::pick(g.version), Role::Designer)?;
+        share::check_answers(content, &answers)?;
+        if share::desktop_only(content, &answers.configurator) {
+            return Err("The configurator makes layout spaces or runs scripts".into());
+        }
+        let plan = seized_core::bld_plan::plan(content, &answers, settings.ladder_logic)?;
+        let dir = work.path().join("projects");
+        std::fs::create_dir_all(&dir).map_err(|e| failed(&dir, e))?;
+        let link = dir.join(format!("{}.{}", g.name, project_file::PROJECT_EXT));
+        // The name becomes a file's: nothing outside the working folder.
+        if g.name.trim().is_empty() || link.parent() != Some(&*dir) {
+            return Err(format!("'{}' is no project name", g.name));
+        }
+        let env = self.state.env.as_ref();
+        match (g.project, g.template) {
+            (Some(stored), _) => {
+                drop(backup::restore(stored, &dir, g.name, false, env).map_err(|e| e.to_string())?)
+            }
+            (None, Some(template)) => drop(self.create_project(&link, template)?),
+            (None, None) => {
+                drop(project_file::create(&dir, g.name, env).map_err(|e| e.to_string())?)
+            }
+        }
+        self.open_project(&link)?;
+        let own = std::mem::replace(&mut self.state.macros_dir, macros);
+        let done = self.state.apply_generation_plan(&plan);
+        self.state.macros_dir = own;
+        let packed = done.and_then(|messages| {
+            self.state.back_up_open_project(out)?;
+            Ok(messages)
+        });
+        self.state.close_path(&link);
+        packed
+    }
+
     /// Runs configurator command `command` on model file `model` with positional `args`
     /// (ADR-0176), as a sequence action calls it; the model is saved when the command
     /// succeeded and changed it, and left untouched when it failed.
@@ -559,6 +612,19 @@ impl Engine {
     }
 }
 
+/// What [`Engine::generate_shared`] works with.
+pub struct SharedGeneration<'a> {
+    pub package: &'a Path,
+    /// The version to generate from, none for the one being edited.
+    pub version: Option<u32>,
+    /// The answers (`bld_plan::Configuration`) in JSON.
+    pub answers: &'a Path,
+    /// The project archive to generate into; else a new project from `template`, or empty.
+    pub project: Option<&'a Path>,
+    pub template: Option<&'a Path>,
+    pub name: &'a str,
+}
+
 /// What headless generation needs (BLD-025): the library store, library and version (empty:
 /// the newest available), the target project file, the template a new project is made from,
 /// whether an existing project is made afresh, and the configuration file (XML or XLSX).
@@ -595,6 +661,70 @@ fn variant_letter(variant: u8) -> Result<char, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_shared_library_is_generated_from_into_project_archives() {
+        // BLD-001: what the server has done for the browser (ADR-0309).
+        use seized_core::bld_plan::{Configuration, Spot};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut e = Engine::init_in(&tmp.path().join("config"));
+        let store = crate::bld_ui::tests::feeder_library(&mut e.state, tmp.path());
+        e.state.close_project();
+        let own = e.state.macros_dir.clone();
+        let mut lib = seized_store::bld_store::LibraryStore::open(&store)
+            .and_then(|st| st.load("Machines"))
+            .unwrap()
+            .unwrap();
+        lib.publish();
+        let package = tmp.path().join("library.zip");
+        seized_store::bld_package::pack(&lib, tmp.path(), &package).unwrap();
+        let answers = tmp.path().join("answers.json");
+        let c = &lib.editing;
+        let mut given = Configuration::new(c, "Line").unwrap();
+        given.set_instances(c, 0, 2).unwrap();
+        for k in 0..2 {
+            let motor = format!("M{}", k + 1);
+            given
+                .set_value(c, &Spot::of(0, k), "Motor", &motor)
+                .unwrap();
+        }
+        std::fs::write(&answers, serde_json::to_vec(&given).unwrap()).unwrap();
+        let (one, two) = (
+            tmp.path().join("one.sschbak"),
+            tmp.path().join("two.sschbak"),
+        );
+        let mut g = SharedGeneration {
+            package: &package,
+            version: Some(1),
+            answers: &answers,
+            project: None,
+            template: None,
+            name: "Plant",
+        };
+        e.generate_shared(&g, &one).unwrap();
+        // Into what came out: the pages of three motors are added.
+        given.set_instances(c, 0, 3).unwrap();
+        given.set_value(c, &Spot::of(0, 2), "Motor", "M3").unwrap();
+        std::fs::write(&answers, serde_json::to_vec(&given).unwrap()).unwrap();
+        g.project = Some(&one);
+        e.generate_shared(&g, &two).unwrap();
+        assert!(!e.state.has_project());
+        assert_eq!(e.state.macros_dir, own);
+        for (archive, pages) in [(&one, 2), (&two, 5)] {
+            let dir = tmp.path().join(format!("restored {pages}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let env = e.state.env.as_ref();
+            drop(seized_store::backup::restore(archive, &dir, "Plant", false, env).unwrap());
+            e.open_project(&dir.join("Plant.ssch")).unwrap();
+            assert_eq!(e.pages().unwrap().len(), pages, "{}", archive.display());
+            e.state.close_project();
+        }
+        // The name stays inside the working folder, and only versions there are are used.
+        for (name, version) in [("../Plant", Some(1)), ("Plant", Some(7))] {
+            (g.name, g.version) = (name, version);
+            assert!(e.generate_shared(&g, &two).is_err());
+        }
+    }
 
     #[test]
     fn one_call_generates_a_new_project_from_a_template_and_a_configuration_file() {

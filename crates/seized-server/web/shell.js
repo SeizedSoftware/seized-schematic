@@ -378,9 +378,9 @@ const Shell = (() => {
   }
 
   /** Saves what `path` answers with as file `name`: the sign-in is in a header, which a plain
-   * link cannot send. */
-  async function save(path, name) {
-    const blob = await task(name, ask("GET", path).then((r) => r.blob()));
+   * link cannot send. With a `body`, what it answers that with. */
+  async function save(path, name, body) {
+    const blob = await task(name, ask(body === undefined ? "GET" : "POST", path, body).then((r) => r.blob()));
     const url = URL.createObjectURL(blob);
     h("a", { href: url, download: name }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -442,7 +442,7 @@ const Shell = (() => {
   }
 
   /** Where to go after signing in: one of the server's own pages only. */
-  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/library/", "/documentation/", "/catalog/", "/downloads", "/jobs/admin", "/assistant/"];
+  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/library/", "/generator/", "/documentation/", "/catalog/", "/downloads", "/jobs/admin", "/assistant/"];
   function remember() {
     if (PAGES.includes(location.pathname)) keep("next", location.pathname + location.hash);
   }

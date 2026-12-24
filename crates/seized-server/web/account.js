@@ -270,7 +270,7 @@ const ABOUT = {
   Portal: L("Find parts of the manufacturers and their data"),
   PartRequests: L("Ask for parts the catalog lacks"),
   Signing: L("Create access tokens for the signing service"),
-  Typicals: L("Configure projects from typicals, in the desktop program"),
+  Typicals: L("Generate projects from questions and answers"),
 };
 
 async function homePage() {

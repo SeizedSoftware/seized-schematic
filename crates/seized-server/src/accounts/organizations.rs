@@ -522,7 +522,8 @@ fn purge_one(c: &Connection, dir: &Path, org: &str) -> Result<(), ApiError> {
     let files = |c: &Connection| -> Result<Vec<String>, ApiError> {
         c.prepare(
             "SELECT sha256 FROM items UNION SELECT sha256 FROM parts_databases
-             UNION SELECT sha256 FROM config_models UNION SELECT sha256 FROM order_models
+             UNION SELECT sha256 FROM config_models
+             UNION SELECT sha256 FROM generator_libraries UNION SELECT sha256 FROM order_models
              UNION SELECT sha256 FROM scheme_files UNION SELECT sha256 FROM viewer_versions
              UNION SELECT sha256 FROM viewer_attachments
              UNION SELECT sha256 FROM doc_versions UNION SELECT sha256 FROM doc_sent_files

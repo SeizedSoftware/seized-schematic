@@ -1,7 +1,8 @@
 //! Configuration files of the project generator (T12.7; spec BLD-026, BLD-027): the XML and
 //! XLSX forms of a [`seized_core::bld_exchange::Exchange`].
 
-use seized_core::bld_exchange::{Block, Entries, Exchange, Instances};
+use seized_core::bld::Content;
+use seized_core::bld_exchange::{Block, Entries, Exchange, Instances, instantiable};
 
 use crate::list_file::{Rows, xml_escape};
 
@@ -64,11 +65,47 @@ pub fn read_xml(text: &str) -> Result<Exchange, String> {
     if !root.has_tag_name("Configuration") {
         return Err("The file holds no Configuration".into());
     }
+    // Deeper than a library nests, and what a file from outside may ask of the stack.
+    let deep = |n: roxmltree::Node<'_, '_>| n.ancestors().nth(200).is_some();
+    if root.descendants().any(deep) {
+        return Err("The file nests too deep".into());
+    }
     Ok(Exchange {
         configurator: root.attribute("typical").unwrap_or_default().to_string(),
         values: variables(root),
         instances: blocks(root),
     })
+}
+
+/// Reads configuration file `name` (BLD-026, BLD-027), XML or XLSX by its extension, for
+/// `configurator` of library content `c`, or the one the file names.
+pub fn read(
+    c: &Content,
+    configurator: Option<&str>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Exchange, String> {
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    if ext.eq_ignore_ascii_case("xml") {
+        read_xml(&String::from_utf8_lossy(bytes))
+    } else if ext.eq_ignore_ascii_case("xlsx") {
+        let rows = crate::list_file::read_small_xlsx(bytes)?;
+        let first = rows.first().and_then(|r| r.first());
+        let named = first.map_or("", |c| c.trim());
+        let known = instantiable(c, configurator.unwrap_or(named));
+        Ok(from_rows(&rows, &known))
+    } else {
+        Err("give an .xml or .xlsx file".into())
+    }
+}
+
+/// Configuration `x` as a file, in XML or as a workbook.
+pub fn write(x: &Exchange, xml: bool) -> Vec<u8> {
+    if xml {
+        write_xml(x).into_bytes()
+    } else {
+        crate::list_file::write_xlsx(&[("Configuration", to_rows(x))])
+    }
 }
 
 fn blocks(node: roxmltree::Node<'_, '_>) -> Instances {
@@ -246,6 +283,20 @@ mod tests {
                 ],
             )],
         }
+    }
+
+    #[test]
+    fn a_file_that_nests_without_end_is_refused() {
+        let (open, close) = (
+            "<TypicalInstance><Instance>",
+            "</Instance></TypicalInstance>",
+        );
+        let deep = |n: usize| {
+            let (a, b) = (open.repeat(n), close.repeat(n));
+            read_xml(&format!("<Configuration>{a}{b}</Configuration>"))
+        };
+        assert!(deep(60).is_ok());
+        assert_eq!(deep(20_000).unwrap_err(), "The file nests too deep");
     }
 
     #[test]

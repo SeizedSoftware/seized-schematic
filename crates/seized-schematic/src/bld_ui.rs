@@ -481,33 +481,16 @@ impl AppState {
     }
 }
 
-/// Reads configuration file `file`, XML or XLSX (BLD-026, BLD-027), for `configurator`, or
-/// the one the file names.
+/// [`seized_io::bld_files::read`] for file `file`.
 pub fn read_configuration(
     content: &seized_core::bld::Content,
     configurator: Option<&str>,
     file: &Path,
 ) -> Result<seized_core::bld_exchange::Exchange, String> {
-    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let ext = file
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "xml" => seized_io::bld_files::read_xml(&String::from_utf8_lossy(&bytes)),
-        "xlsx" => {
-            let rows = seized_io::list_file::read_xlsx(&bytes)?;
-            let named = rows
-                .first()
-                .and_then(|r| r.first())
-                .map(|c| c.trim().to_string())
-                .unwrap_or_default();
-            let instantiable =
-                seized_core::bld_exchange::instantiable(content, configurator.unwrap_or(&named));
-            Ok(seized_io::bld_files::from_rows(&rows, &instantiable))
-        }
-        _ => Err(format!("{}: give an .xml or .xlsx file", file.display())),
-    }
+    let named = |e: String| format!("{}: {e}", file.display());
+    let bytes = std::fs::read(file).map_err(|e| named(e.to_string()))?;
+    seized_io::bld_files::read(content, configurator, &file.to_string_lossy(), &bytes)
+        .map_err(named)
 }
 
 /// The configuration of configurator `name` that JSON `answers` gives (BLD-023): an object

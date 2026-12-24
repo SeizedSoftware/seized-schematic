@@ -91,7 +91,7 @@ pub const TOUR: [&str; 5] = [
     "The selection area lists the objects of what is chosen; create, duplicate, rename and delete work on the selected one.",
     "The working section shows the selected object: its variables, macros or elements, and the rules of the one chosen; changes are stored at once.",
     "Publishing makes the editing state a numbered version that Users generate from.",
-    "Share puts the library into the organization's data management; Import shared takes one from there.",
+    "Share puts the library with its macros on the organization's server, where a browser generates from it; Import shared takes the libraries from there.",
 ];
 
 /// The generator window's state.
@@ -108,8 +108,6 @@ pub struct GeneratorUi {
     pub name: String,
     pub tour: Option<usize>,
     pub help: bool,
-    /// The data-management folder libraries are shared into.
-    pub folder: String,
     // Generation.
     pub step: Step,
     pub pick: Option<Pick>,
@@ -136,7 +134,6 @@ impl GeneratorUi {
             name: String::new(),
             tour: None,
             help: false,
-            folder: String::new(),
             step: Step::Library,
             pick: None,
             configurator: None,
@@ -329,13 +326,8 @@ impl AppState {
         let xml = file
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("xml"));
-        let bytes = if xml {
-            seized_io::bld_files::write_xml(&x).into_bytes()
-        } else {
-            let rows = seized_io::bld_files::to_rows(&x);
-            seized_io::list_file::write_xlsx(&[("Configuration", rows)])
-        };
-        std::fs::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        std::fs::write(file, seized_io::bld_files::write(&x, xml))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         self.remember_answers(file)
     }
 
@@ -828,57 +820,53 @@ impl AppState {
         done
     }
 
-    // Sharing through the organization's data management (BLD-001).
+    // Sharing on the organization's server (BLD-001, ADR-0309).
 
-    /// Puts the chosen library with all its versions into data-management folder `folder` as
-    /// a library file (BLD-001, BLD-006).
-    pub fn share_generator_library(
-        &self,
-        c: &crate::cloud_ui::Connection,
-        folder: &str,
-    ) -> Result<(), String> {
+    /// Shares the chosen library with all its versions and the files they use: whoever has a
+    /// role generates from it in the browser (BLD-001, BLD-006).
+    pub fn share_generator_library(&self, c: &crate::cloud_ui::Connection) -> Result<(), String> {
         self.require_authoring()?;
-        let library = self.chosen_library()?;
-        let st = LibraryStore::open(&self.generator_store()?).map_err(|e| e.to_string())?;
-        let text = st
-            .export(&library, Export::AllVersions)
-            .map_err(|e| e.to_string())?;
-        let name = format!("{library}.{LIBRARY_FILE_EXT}");
+        let library = self.stored_library(&self.chosen_library()?)?;
         let work = crate::cloud_ui::WorkDir::new()?;
-        let file = work.path().join(&name);
-        std::fs::write(&file, text).map_err(|e| e.to_string())?;
+        let package = work.path().join("library.zip");
+        seized_store::bld_package::pack(&library, &self.macros_dir, &package)?;
         self.cloud_client(c)?
-            .upload(folder, seized_core::cloud::ItemKind::File, &name, &file)
+            .share_generator_library(&package)
             .map(drop)
     }
 
-    /// The library files in the organization's data management: id and name.
-    pub fn shared_generator_libraries(
-        &self,
-        c: &crate::cloud_ui::Connection,
-    ) -> Result<Vec<(String, String)>, String> {
-        let suffix = format!(".{LIBRARY_FILE_EXT}");
-        Ok(self
-            .cloud_client(c)?
-            .items()?
-            .into_iter()
-            .filter(|i| i.name.ends_with(&suffix))
-            .map(|i| (i.id, i.name))
-            .collect())
-    }
-
-    /// Imports shared library file `id` into the store (BLD-006); its name.
-    pub fn import_shared_generator_library(
+    /// Imports the shared libraries that the store does not have (BLD-006), and those of their
+    /// files that the macro folder does not have. What was taken, and which files are others
+    /// here.
+    pub fn import_shared_generator_libraries(
         &mut self,
         c: &crate::cloud_ui::Connection,
-        id: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Vec<String>, String> {
         self.require_authoring()?;
+        let client = self.cloud_client(c)?;
+        let have = self.generator_libraries()?;
         let work = crate::cloud_ui::WorkDir::new()?;
-        let file = work.path().join(format!("shared.{LIBRARY_FILE_EXT}"));
-        self.cloud_client(c)?.download(id, &file)?;
-        let store = self.generator_store()?;
-        self.import_generator_library(&store, &file)
+        let package = work.path().join("library.zip");
+        let mut said = Vec::new();
+        for shared in client.generator_libraries()? {
+            if have.contains(&shared.name) {
+                continue;
+            }
+            client.generator_library(&shared.id, &package)?;
+            let file = std::fs::File::open(&package).map_err(|e| e.to_string())?;
+            let (library, kept) = seized_store::bld_package::unpack(file, &self.macros_dir, false)?;
+            LibraryStore::open(&self.generator_store()?)
+                .and_then(|mut s| s.add(&library))
+                .map_err(|e| e.to_string())?;
+            said.push(library.name);
+            for f in kept {
+                let differs = self
+                    .i18n
+                    .tr("differs from the shared one and stays as it is");
+                said.push(format!("{f}: {differs}"));
+            }
+        }
+        Ok(said)
     }
 }
 
@@ -1173,35 +1161,27 @@ fn selection(state: &mut AppState, ui: &mut egui::Ui, nav: Nav, request: &mut Re
 /// What a click asks for, run after drawing.
 pub(crate) type Request = Option<Box<dyn FnOnce(&mut AppState) -> Result<(), String>>>;
 
-/// Sharing through the organization's data management (BLD-001), with the kept connection.
+/// Sharing on the organization's server (BLD-001), with the kept connection.
 fn sharing(state: &mut AppState, ui: &mut egui::Ui, request: &mut Request) {
     let i = state.i18n.clone();
     let Some(c) = crate::cloud_ui::load_connection(&state.config.root) else {
         ui.label(i.tr("Connect to the server to share libraries"));
         return;
     };
-    let Some(g) = state.generator.as_mut() else {
-        return;
-    };
-    let l = ui.label(i.tr("Folder"));
-    ui.text_edit_singleline(&mut g.folder).labelled_by(l.id);
     if ui.button(i.tr("Share")).clicked() {
-        let (folder, c) = (g.folder.clone(), c.clone());
-        *request = Some(Box::new(move |s| s.share_generator_library(&c, &folder)));
+        let c = c.clone();
+        *request = Some(Box::new(move |s| {
+            s.share_generator_library(&c)?;
+            let done = s.i18n.tr("The library is shared").to_string();
+            s.generator_message(done);
+            Ok(())
+        }));
     }
     if ui.button(i.tr("Import shared")).clicked() {
         *request = Some(Box::new(move |s| {
-            // Libraries the store has already stay as they are.
-            let have = s.generator_libraries()?;
-            let mut names = Vec::new();
-            for (id, file) in s.shared_generator_libraries(&c)? {
-                let name = file.trim_end_matches(&format!(".{LIBRARY_FILE_EXT}"));
-                if !have.iter().any(|h| h == name) {
-                    names.push(s.import_shared_generator_library(&c, &id)?);
-                }
-            }
+            let said = s.import_shared_generator_libraries(&c)?;
             if let Some(g) = s.generator.as_mut() {
-                g.messages = names;
+                g.messages = said;
             }
             Ok(())
         }));
@@ -1392,7 +1372,7 @@ fn questionnaire(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> 
     .inner?;
     let form = state.generator_form()?;
     let settings = state.generator_settings()?;
-    let blocks = crate::bld_edit_ui::offered_blocks(&settings);
+    let blocks = settings.blocks();
     let mut edit: Answer = None;
     egui::ScrollArea::vertical()
         .id_salt("bld_questionnaire")
