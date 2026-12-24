@@ -33,6 +33,7 @@ impl AppState {
             out_dir: work.path(),
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut writer = svg::Writer::new(&mut res)?;
         let pages = prepared

@@ -47,7 +47,7 @@ fn hover(h: &mut Checked, p: Point) -> egui::Pos2 {
     at
 }
 
-fn click(h: &mut Checked, p: Point) {
+pub(super) fn click(h: &mut Checked, p: Point) {
     let at = hover(h, p);
     button(h, at, true, egui::Modifiers::NONE);
     button(h, at, false, egui::Modifiers::NONE);

@@ -186,6 +186,18 @@ fn repoint(doc: &Document, id: ObjectId, map: &HashMap<String, ObjectId>) -> Vec
                 }
             }
         }
+        // The pin a wire terminal goes back to is one of the new part, too (HPRT-012).
+        if let Some((at, pin)) = o.text(crate::harness_attached::HOME_KEY).split_once(' ')
+            && at == id.0.to_string()
+            && let Some(new) = map.get(pin)
+        {
+            let home = crate::harness_attached::home(id, *new);
+            out.push(Change::set(
+                o.id,
+                crate::harness_attached::HOME_KEY,
+                Value::Text(home),
+            ));
+        }
         if ObjectId::parse(o.text(crate::harness_attached::PLACEMENT_KEY)) == Some(id)
             && let Some(new) = map.get(o.text(crate::harness_attached::PIN_KEY))
         {

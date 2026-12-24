@@ -286,6 +286,19 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     ui.label(format!("{} {l:.1} mm", i.tr("Position on path")));
                 }
             }
+            // A label: its text there and what each of its variables stands for (HPRT-032).
+            if hd::item_type(o) == Some(ItemType::Label) {
+                egui::Grid::new(("harness_label", id)).show(ui, |ui| {
+                    ui.label(i.tr("Label text"));
+                    ui.strong(ti::label_text(doc, o));
+                    ui.end_row();
+                    for (name, value) in ti::label_values(doc, o) {
+                        ui.label(i.tr(name));
+                        ui.label(value);
+                        ui.end_row();
+                    }
+                });
+            }
             // Any object: the navigator's part as an accessory.
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Attach accessory")).clicked() {

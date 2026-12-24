@@ -1303,6 +1303,19 @@ impl PropertyRegistry {
                 ValueType::Text,
             )
             .category("Harness"),
+            // RTE-007: what a cable tie or a protection takes.
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MIN_BUNDLE_KEY,
+                "Minimum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MAX_BUNDLE_KEY,
+                "Maximum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
             PropertyDef::new("part.harness_strands", "Wire strands", ValueType::Int)
                 .category("Harness"),
             PropertyDef::new(pn::STRIPE_COLOR_KEY, "Stripe color", ValueType::Text)
@@ -1827,6 +1840,9 @@ impl PropertyRegistry {
                 crate::harness_window3d::CLASS,
                 crate::harness_doc::PLACEMENT_CLASS,
                 crate::harness_doc::PATH_CLASS,
+                crate::harness_protection::CLASS,
+                crate::harness_protection::SHRINK_CLASS,
+                st::DRAWING_CLASS,
             ] {
                 for d in [
                     PropertyDef::new(st::MATERIAL_KEY, "Material", ValueType::Text),
@@ -1838,6 +1854,10 @@ impl PropertyRegistry {
                     self.define(c, d);
                 }
             }
+            self.define(
+                st::DRAWING_CLASS,
+                PropertyDef::new(st::DRAWING_OF_KEY, "Object", ValueType::Text).internal(),
+            );
         }
         // T10.25: leading items' 2D end and clip points (HPRT-027, HPRT-028).
         {
@@ -2762,6 +2782,7 @@ impl PropertyRegistry {
                 at::KIND_KEY,
                 at::PLACEMENT_KEY,
                 at::PIN_KEY,
+                at::HOME_KEY,
                 at::WIRE_KEY,
                 at::SIDE_KEY,
                 at::SHOWN_KEY,
@@ -2792,6 +2813,16 @@ impl PropertyRegistry {
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(ti::ON_PATH_KEY, "On path", ValueType::Text).internal(),
             );
+            for c in [crate::harness_attached::CLASS, hd::PLACEMENT_CLASS] {
+                self.define(
+                    c,
+                    PropertyDef::new(
+                        crate::harness_attached::APPLICATOR_KEY,
+                        "Crimp applicator",
+                        ValueType::Text,
+                    ),
+                );
+            }
             self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(ti::AT_LENGTH_KEY, "Position on path", ValueType::Dec),

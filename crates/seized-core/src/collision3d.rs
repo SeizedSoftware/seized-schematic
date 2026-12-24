@@ -332,6 +332,7 @@ pub fn collision_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::chec
                 crate::check::numbers::PLACEMENT_COLLISION,
                 [name(a), name(b)],
             )
+            .with([b])
         })
         .collect()
 }

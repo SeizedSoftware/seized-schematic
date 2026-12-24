@@ -906,6 +906,7 @@ pub fn export<R: Resources>(
         }
         p.finish();
         outline.add(&page.bookmark, n, KPoint::from_xy(0.0, 0.0));
+        res.drawn(page)?;
     }
     // ADR-0102: a bookmark to a page left out of this file is left out too.
     for b in &o.tree {

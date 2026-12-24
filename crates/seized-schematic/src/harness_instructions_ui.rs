@@ -170,6 +170,7 @@ impl AppState {
             out_dir: &out_dir,
             copy_linked: false,
             copied: Default::default(),
+            progress: self.progress.clone(),
         };
         let bytes = seized_io::pdf::instructions(&title, &pages, &mut res)?;
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))

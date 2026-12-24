@@ -191,6 +191,7 @@ pub fn lines_mesh(o: &Object, segments: &[[[f64; 2]; 2]], color: [f32; 4]) -> Me
         triangles: Vec::new(),
         color,
         vertex_colors: Vec::new(),
+        surface: None,
     };
     for [a, b] in segments {
         let (pa, pb) = (place(o, *a, DEPTH), place(o, *b, DEPTH));
@@ -221,6 +222,7 @@ pub fn image_mesh(o: &Object, cols: usize, rows: usize, cells: &[[f32; 4]]) -> M
         triangles: Vec::new(),
         color: [1.0; 4],
         vertex_colors: Vec::new(),
+        surface: None,
     };
     if cols == 0 || rows == 0 || cells.len() < cols * rows {
         return m;

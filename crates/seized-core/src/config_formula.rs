@@ -19,11 +19,14 @@ enum Tok {
     Op(&'static str),
 }
 
-fn lex(src: &str) -> Result<Vec<Tok>, String> {
+/// The tokens of `src`; `starts` gets the character each begins at, and `at` ends on the
+/// one a refused text begins at.
+fn lex(src: &str, starts: &mut Vec<usize>, at: &mut usize) -> Result<Vec<Tok>, String> {
     let c: Vec<char> = src.chars().collect();
     let mut k = 0;
     let mut out = Vec::new();
     while k < c.len() {
+        *at = k;
         let ch = c[k];
         if ch.is_whitespace() {
             k += 1;
@@ -157,8 +160,20 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
             k += op.len();
             out.push(Tok::Op(op));
         }
+        if out.len() > starts.len() {
+            starts.push(*at);
+        }
     }
+    *at = c.len();
     Ok(out)
+}
+
+/// Why a formula does not read, and where: 1-based line and column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxError {
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
 }
 
 /// A formula's syntax tree.
@@ -745,25 +760,54 @@ impl Parser {
                 }
                 _ => Expr::Name(w),
             },
-            Tok::Op(o) => return Err(format!("Unexpected {o} at token {}", self.k)),
+            Tok::Op(o) => {
+                self.k -= 1;
+                return Err(format!("Unexpected {o} at token {}", self.k + 1));
+            }
         })
     }
 }
 
 /// Parses formula `text` (with or without its leading `=`).
 pub fn parse(text: &str) -> Result<Expr, String> {
-    let body = text.trim().strip_prefix('=').unwrap_or(text.trim());
+    parse_at(text).map_err(|e| e.message)
+}
+
+/// [`parse`], with where the text stops making sense (MCP-007).
+pub fn parse_at(text: &str) -> Result<Expr, SyntaxError> {
+    let body = text.trim_start();
+    let body = body.strip_prefix('=').unwrap_or(body);
+    let before = &text[..text.len() - body.len()];
+    let (mut starts, mut at) = (Vec::new(), 0);
+    parse_body(body.trim_end(), &mut starts, &mut at).map_err(|message| {
+        let read: String = before.chars().chain(body.chars().take(at)).collect();
+        let line = read.rsplit('\n').next().unwrap_or("");
+        SyntaxError {
+            line: read.matches('\n').count() as u32 + 1,
+            column: line.chars().count() as u32 + 1,
+            message,
+        }
+    })
+}
+
+fn parse_body(body: &str, starts: &mut Vec<usize>, at: &mut usize) -> Result<Expr, String> {
     let mut p = Parser {
-        toks: lex(body)?,
+        toks: lex(body, starts, at)?,
         k: 0,
         no_brace: false,
         depth: 0,
     };
-    let e = p.expr()?;
-    if p.k < p.toks.len() {
-        return Err(format!("Unexpected text at token {}", p.k + 1));
+    let e = p.expr().and_then(|e| {
+        if p.k < p.toks.len() {
+            return Err(format!("Unexpected text at token {}", p.k + 1));
+        }
+        Ok(e)
+    });
+    // The parser stands on the token it refused, or behind the last one.
+    if let (Err(_), Some(start)) = (&e, starts.get(p.k)) {
+        *at = *start;
     }
-    Ok(e)
+    e
 }
 
 /// Parses a comma-separated list of formulas (an `arguments` attribute, ECU-025); empty
@@ -775,7 +819,7 @@ pub fn parse_list(text: &str) -> Result<Vec<Expr>, String> {
         .strip_prefix("List{")
         .and_then(|b| b.strip_suffix('}'))
         .unwrap_or(body);
-    let toks = lex(body)?;
+    let toks = lex(body, &mut Vec::new(), &mut 0)?;
     if toks.is_empty() {
         return Ok(Vec::new());
     }

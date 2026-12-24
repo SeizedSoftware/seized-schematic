@@ -960,12 +960,15 @@ impl From<crate::value::MlText> for SourceText {
     }
 }
 
-/// The multilingual texts of `objects` (TRN-012): every multilingual property value.
+/// The multilingual texts of `objects` (TRN-012): every multilingual property value of what
+/// the project itself holds.
 pub fn texts_of<'a>(
     objects: impl IntoIterator<Item = &'a crate::object::Object>,
 ) -> Vec<SourceText> {
     objects
         .into_iter()
+        // A library's description came with its copy and is no text of the project.
+        .filter(|o| o.class != crate::project_symbols::LIBRARY_CLASS)
         .flat_map(|o| o.props.iter().map(move |p| (o, p)))
         .filter_map(|(o, (key, slot, v))| {
             Some(SourceText {
