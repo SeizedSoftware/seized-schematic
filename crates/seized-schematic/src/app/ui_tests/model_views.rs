@@ -253,3 +253,25 @@ fn a_views_schemes_are_edited_from_its_dialog() {
     click(&mut h, "OK");
     assert_eq!(schemes(&h), (after.0, after.1 + 1));
 }
+
+#[test]
+fn drilling_views_and_unfolds_have_fields_of_their_own() {
+    // MFG-017, MFG-030.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _, rail) = prepared(tmp.path());
+    draw(&mut h, "insert.drilling_view");
+    assert!(h.query_by_label("Style").is_none());
+    h.get_by_label("Legend form");
+    click(&mut h, "Display item silhouettes");
+    click(&mut h, "OK");
+    let (_, s) = view(&h, "1");
+    assert!(!s.silhouettes);
+
+    draw(&mut h, "insert.copper_unfold");
+    click(&mut h, "OK");
+    let told = "Choose the busbars or copper bundles to unfold";
+    assert_eq!(dialog(&mut h).error.as_deref(), Some(told));
+    click(&mut h, "3D object selection");
+    let name = h.state().state.item_name_3d(rail);
+    assert!(h.query_by_label(&name).is_none(), "only copper is offered");
+}

@@ -73,7 +73,7 @@ impl AppState {
     /// the block editing dialog with every property shown, since a new one has none filled.
     /// Curves, ranges and cut-outs open their shape first (RTE-014, RTE-016, RTE-017).
     pub fn layout_space_properties(&mut self, id: ObjectId) {
-        if !self.open_aid_properties(id) {
+        if !self.open_aid_properties(id) && !self.open_area_properties(id) {
             self.block_properties(id);
         }
     }
@@ -129,6 +129,10 @@ enum Ask {
     Delete(ObjectId),
     /// An item clicked; with Ctrl added to the selection.
     Select(ObjectId, bool),
+    /// A copper bundle clicked: its busbars (MFG-025).
+    SelectBundle(ObjectId, bool),
+    ActivateBundle(ObjectId, ObjectId),
+    DeleteBundle(ObjectId),
     /// An action of the 3D view (ADR-0236).
     Run(&'static str),
     /// Device logic (P3D-027…033).
@@ -208,6 +212,68 @@ fn action(
         *ask = Some(Ask::Run(id));
         ui.close();
     }
+}
+
+/// The copper bundles of layout space `space` with their busbars (MFG-025).
+fn copper_bundles(
+    state: &AppState,
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+    space: ObjectId,
+    ask: &mut Option<Ask>,
+) {
+    use eframe::egui;
+    use seized_core::copper as cu;
+    let Some(s) = state.session() else { return };
+    let bundles = cu::bundles(&s.doc, space);
+    if bundles.is_empty() {
+        return;
+    }
+    let active = cu::active(&s.doc, space);
+    let edit = state.can_edit();
+    let title = egui::CollapsingHeader::new(i.tr("Copper bundles"));
+    title.default_open(true).show(ui, |ui| {
+        for b in bundles {
+            let rails: Vec<ObjectId> = cu::rails_of(&s.doc, b.id).iter().map(|o| o.id).collect();
+            let chosen = |id: &ObjectId| state.selection3d.contains(id);
+            let mut name = b.text(cu::BUNDLE_NAME_KEY).to_string();
+            if active == Some(b.id) {
+                name = format!("{name} ({})", i.tr("active"));
+            }
+            let all = !rails.is_empty() && rails.iter().all(chosen);
+            let r = ui.selectable_label(all, name);
+            let add = ui.input(|inp| inp.modifiers.command);
+            if r.double_clicked() {
+                *ask = Some(Ask::GoTo(rails.clone()));
+            } else if r.clicked() {
+                *ask = Some(Ask::SelectBundle(b.id, add));
+            }
+            crate::widgets::form_context_menu(&r, |ui| {
+                for (enabled, label, a) in [
+                    (true, "Go to (graphic)", Ask::GoTo(rails.clone())),
+                    (true, "Properties", Ask::Properties(b.id)),
+                    (edit, "Activate", Ask::ActivateBundle(space, b.id)),
+                    (edit, "Delete", Ask::DeleteBundle(b.id)),
+                ] {
+                    let button = egui::Button::new(i.tr(label));
+                    if ui.add_enabled(enabled, button).clicked() {
+                        *ask = Some(a);
+                        ui.close();
+                    }
+                }
+            });
+            ui.indent(b.id, |ui| {
+                for id in &rails {
+                    let r = ui.selectable_label(chosen(id), state.item_name_3d(*id));
+                    if r.double_clicked() {
+                        *ask = Some(Ask::GoTo(vec![*id]));
+                    } else if r.clicked() {
+                        *ask = Some(Ask::Select(*id, add));
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// The layout space navigator (P3D-001): the project's layout spaces with their
@@ -386,6 +452,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             "view3d.show_all",
                             "view3d.only_mounting_panels",
                             "view3d.only_doors",
+                            "view3d.only_copper",
                         ] {
                             action(state, ui, &i, id, &mut ask);
                         }
@@ -470,6 +537,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             if cui.mode.list {
                 items.retain(|x| cui.mode.shows(x.id));
                 items.sort_by_cached_key(|x| state.item_name_3d(x.id));
+            }
+            if !cui.mode.list && open == Some(o.id) {
+                copper_bundles(state, ui, &i, o.id, &mut ask);
             }
             for item in items {
                 let mut depth = 0;
@@ -828,6 +898,18 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 state.selection3d.push(id);
             }
             Ok(())
+        }
+        Some(Ask::SelectBundle(id, add)) => {
+            state.select_copper_bundle(id, add);
+            Ok(())
+        }
+        Some(Ask::ActivateBundle(space, id)) => {
+            let change = seized_core::copper::activate(space, id);
+            state.commit_3d("Activate copper bundle", vec![change])
+        }
+        Some(Ask::DeleteBundle(id)) => {
+            state.select_copper_bundle(id, false);
+            state.delete_selected_3d()
         }
         Some(Ask::GenerateSurfaces(id)) => state.generate_mounting_surfaces(id).map(|_| ()),
         Some(Ask::DefineArea(id)) => state.define_placement_area(id).map(|_| ()),

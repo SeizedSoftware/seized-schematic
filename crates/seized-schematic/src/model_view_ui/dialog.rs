@@ -141,6 +141,9 @@ impl AppState {
         if frame.width() < 1.0 || frame.height() < 1.0 {
             return Err("The frame has no area".into());
         }
+        if Kind::of(&settings) == Kind::CopperUnfold && settings.items.is_empty() {
+            return Err("Choose the busbars or copper bundles to unfold".into());
+        }
         let border = BORDER
             .iter()
             .map(|k| (*k, d.border.get(k).cloned()))
@@ -294,6 +297,7 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
             }
             let names: Vec<String> = s.items.iter().map(|id| state.item_name_3d(*id)).collect();
             let text = match names.is_empty() {
+                true if kind == Kind::CopperUnfold => String::new(),
                 true => i.tr("Whole layout space").to_string(),
                 false => names.join(", "),
             };
@@ -360,12 +364,10 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
     egui::Grid::new("model_view_props")
         .num_columns(2)
         .show(ui, |ui| {
-            if kind == Kind::ModelView {
-                if scheme_field(ui, i, "Item labeling", &labeling, "Off", &mut s.labeling) {
-                    open_schemes = Some(SchemesDialog::labeling(state, &s.labeling));
-                }
-                ui.end_row();
+            if scheme_field(ui, i, "Item labeling", &labeling, "Off", &mut s.labeling) {
+                open_schemes = Some(SchemesDialog::labeling(state, &s.labeling));
             }
+            ui.end_row();
             let l = ui.label(i.tr("Rotation"));
             egui::ComboBox::from_id_salt("mv_rotation")
                 .selected_text(format!("{}°", u32::from(s.rotation) * 90))
@@ -390,7 +392,9 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                     &mut s.upright,
                     "Do not automatically rotate texts from layout space",
                 );
-                flag(ui, true, &mut s.auto_dimension, "Automatic dimensioning");
+            }
+            flag(ui, true, &mut s.auto_dimension, "Automatic dimensioning");
+            if kind == Kind::ModelView {
                 if scheme_field(
                     ui,
                     i,
@@ -403,23 +407,49 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                 }
                 ui.end_row();
             }
-            flag(
-                ui,
-                true,
-                &mut s.align,
-                "Apply viewpoint to mounting surface",
-            );
-            flag(ui, true, &mut s.frozen, "Frozen");
+            // The others look at their surface, or at the copper laid flat, anyway.
             if kind == Kind::ModelView {
-                let l = ui.label(i.tr("Edge width"));
-                ui.add(
-                    egui::DragValue::new(&mut s.edge_width)
-                        .speed(0.05)
-                        .suffix(" mm")
-                        .range(0.0..=10.0),
-                )
-                .labelled_by(l.id);
+                flag(
+                    ui,
+                    true,
+                    &mut s.align,
+                    "Apply viewpoint to mounting surface",
+                );
+            }
+            flag(ui, true, &mut s.frozen, "Frozen");
+            let l = ui.label(i.tr("Edge width"));
+            ui.add(
+                egui::DragValue::new(&mut s.edge_width)
+                    .speed(0.05)
+                    .suffix(" mm")
+                    .range(0.0..=10.0),
+            )
+            .labelled_by(l.id)
+            .on_hover_text(i.tr("0: the width of the layer"));
+            ui.end_row();
+            if kind == Kind::DrillingView {
+                flag(ui, true, &mut s.silhouettes, "Display item silhouettes");
+                let l = ui.label(i.tr("Legend form"));
+                let default = i.tr("From the output settings");
+                let shown = match s.legend_form.as_str() {
+                    "" => default,
+                    name => name,
+                }
+                .to_string();
+                egui::ComboBox::from_id_salt("mv_legend_form")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut s.legend_form, String::new(), default);
+                        let form = seized_core::drilling_view::CUT_OUT_LEGEND;
+                        for n in state.forms_named(form) {
+                            ui.selectable_value(&mut s.legend_form, n.clone(), n);
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
                 ui.end_row();
+            }
+            if kind == Kind::ModelView {
                 flag(
                     ui,
                     !s.style.shaded(),
@@ -612,12 +642,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.disable();
             }
             ui.horizontal(|ui| {
-                let mut tabs = vec![(Tab::View, "View")];
-                if Kind::of(&d.settings) == Kind::ModelView {
-                    tabs.push((Tab::Display, "Display"));
-                }
-                tabs.extend([(Tab::Rectangle, "Rectangle"), (Tab::Format, "Format")]);
-                for (t, label) in tabs {
+                for (t, label) in [
+                    (Tab::View, "View"),
+                    (Tab::Display, "Display"),
+                    (Tab::Rectangle, "Rectangle"),
+                    (Tab::Format, "Format"),
+                ] {
                     ui.selectable_value(&mut d.tab, t, i.tr(label));
                 }
             });

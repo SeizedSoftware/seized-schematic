@@ -69,6 +69,7 @@ impl AppState {
     fn with_view_context<R>(&self, f: impl FnOnce(&mv::Context<'_>) -> R) -> R {
         f(&mv::Context {
             models: &|o| self.view_model(o),
+            outline: &|name| self.outline_shape(name),
             fmt: &self.display_format(),
             lang: &self.lang,
             look: mv::Look::of(&self.settings),
@@ -1095,6 +1096,20 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         assert_eq!(seized_core::drilling_view::cut_outs(doc, view).len(), 1);
         assert_eq!(seized_core::drilling_view::records(doc).len(), 1);
+        // MFG-018: its legend hangs on the cursor, once.
+        s.selected_page = Some(page);
+        s.start_cut_out_legends().unwrap();
+        s.pick_with(page, pt(210.0, 200.0), 1.0, false).unwrap();
+        assert_eq!(s.tools.active, crate::tools::Tool::Idle);
+        let doc = &s.session().unwrap().doc;
+        let legend = seized_core::report::report_blocks(doc)
+            .into_iter()
+            .find(|b| {
+                b.text(seized_core::report::TYPE_KEY) == seized_core::drilling_view::CUT_OUT_LEGEND
+            })
+            .unwrap();
+        assert_eq!(seized_core::report::embedded_page(legend), Some(page));
+        assert!(s.start_cut_out_legends().is_err(), "the view has one");
     }
 
     #[test]

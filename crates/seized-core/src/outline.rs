@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use seized_geom::{Point, pt};
+use crate::machining::Vertex;
+use crate::milling::{self, Step};
+use seized_geom::{ArcSpan, Point, Shape, Transform, bulge_arc, bulge_of, pt};
 
 /// How close two element ends must be to chain, mm.
 pub const CHAIN_TOLERANCE: f64 = 0.01;
@@ -63,6 +65,9 @@ pub enum Element {
         points: Vec<Point>,
         #[serde(default)]
         closed: bool,
+        /// Arc segments as [`Shape::Polyline`] has them; empty when all are straight.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bulges: Vec<f64>,
     },
     Rectangle {
         corner: Point,
@@ -87,43 +92,54 @@ pub enum Element {
         center: Point,
         rx: f64,
         ry: f64,
+        /// Degrees `rx` is turned by.
+        #[serde(default)]
+        angle: f64,
     },
     Block {
         elements: Vec<Element>,
     },
 }
 
+/// `p` to a millionth of a micrometre; no negative zero.
+pub(crate) fn tidy(p: Point) -> Point {
+    let near = |v: f64| (v * 1e9).round() / 1e9 + 0.0;
+    pt(near(p.x), near(p.y))
+}
+
 impl Element {
-    fn legal(&self) -> bool {
+    pub(crate) fn legal(&self) -> bool {
         !matches!(
             self,
             Element::Spline { .. } | Element::Ellipse { .. } | Element::Block { .. }
         )
     }
 
-    /// The element with every point mapped by `f` and angles turned by `turn` (degrees),
-    /// arcs mirrored when `mirror`.
-    fn map(&self, f: &dyn Fn(Point) -> Point, turn: f64, mirror: Option<f64>) -> Element {
-        match self {
-            Element::Line { a, b } => Element::Line { a: f(*a), b: f(*b) },
-            Element::Polyline { points, closed } => Element::Polyline {
-                points: points.iter().map(|p| f(*p)).collect(),
+    /// The element as the graphical editor draws it; none for a block.
+    pub fn shape(&self) -> Option<Shape> {
+        Some(match self {
+            Element::Line { a, b } => Shape::Line { a: *a, b: *b },
+            Element::Polyline {
+                points,
+                closed,
+                bulges,
+            } => Shape::Polyline {
+                points: points.clone(),
                 closed: *closed,
+                bulges: bulges.clone(),
             },
-            // A rectangle stays axis-parallel only for quarter turns: as a closed polyline.
             Element::Rectangle {
                 corner,
                 width,
                 height,
-            } => Element::Polyline {
-                points: rect_points(*corner, *width, *height)
-                    .into_iter()
-                    .map(f)
-                    .collect(),
-                closed: true,
+            } => Shape::Rectangle {
+                corner: *corner,
+                width: *width,
+                height: *height,
+                angle: 0.0,
             },
-            Element::Circle { center, radius } => Element::Circle {
-                center: f(*center),
+            Element::Circle { center, radius } => Shape::Circle {
+                center: *center,
                 radius: *radius,
             },
             Element::Arc {
@@ -131,32 +147,138 @@ impl Element {
                 radius,
                 start,
                 end,
-            } => match mirror {
-                // Mirrored about an axis at angle m: angles a → 2m − a, direction reversed.
-                Some(m) => Element::Arc {
-                    center: f(*center),
-                    radius: *radius,
-                    start: 2.0 * m - end,
-                    end: 2.0 * m - start,
-                },
-                None => Element::Arc {
-                    center: f(*center),
-                    radius: *radius,
-                    start: start + turn,
-                    end: end + turn,
-                },
-            },
-            Element::Spline { points } => Element::Spline {
-                points: points.iter().map(|p| f(*p)).collect(),
-            },
-            Element::Ellipse { center, rx, ry } => Element::Ellipse {
-                center: f(*center),
+            } => Shape::Arc(ArcSpan {
+                center: *center,
+                radius: *radius,
+                start: *start,
+                sweep: ccw_sweep(*start, *end),
+            }),
+            Element::Spline { points } => {
+                let at = |k: usize| points.get(k).or(points.last()).copied();
+                Shape::Spline {
+                    start: at(0)?,
+                    c1: at(1)?,
+                    c2: at(2)?,
+                    end: *points.last()?,
+                }
+            }
+            Element::Ellipse {
+                center,
+                rx,
+                ry,
+                angle,
+            } => Shape::Ellipse {
+                center: *center,
                 rx: *rx,
                 ry: *ry,
+                angle: *angle,
             },
+            Element::Block { .. } => return None,
+        })
+    }
+
+    /// The element without the dust of turning and moving it about on a page, so that a file
+    /// read, shown and written again stays the same.
+    pub(crate) fn tidy(mut self) -> Element {
+        let points: &mut [Point] = match &mut self {
+            Element::Line { a, b } => {
+                (*a, *b) = (tidy(*a), tidy(*b));
+                return self;
+            }
+            Element::Polyline { points, .. } | Element::Spline { points } => points,
+            Element::Rectangle { corner, .. } => std::slice::from_mut(corner),
+            Element::Circle { center, .. }
+            | Element::Arc { center, .. }
+            | Element::Ellipse { center, .. } => std::slice::from_mut(center),
+            Element::Block { .. } => return self,
+        };
+        for p in points {
+            *p = tidy(*p);
+        }
+        self
+    }
+
+    /// The element drawn as `s`: a turned rectangle as a closed polyline, a sector as its
+    /// arc and two radii. None for shapes no outline has (points, dimensions).
+    pub fn of_shape(s: &Shape) -> Option<Element> {
+        Some(match s {
+            Shape::Line { a, b } => Element::Line { a: *a, b: *b },
+            Shape::Polyline {
+                points,
+                closed,
+                bulges,
+            } => Element::Polyline {
+                points: points.clone(),
+                closed: *closed,
+                bulges: bulges.clone(),
+            },
+            Shape::Rectangle {
+                corner,
+                width,
+                height,
+                angle,
+            } if angle.rem_euclid(360.0) == 0.0 => Element::Rectangle {
+                corner: *corner,
+                width: *width,
+                height: *height,
+            },
+            Shape::Rectangle { .. } => Element::Polyline {
+                points: s.vertices(),
+                closed: true,
+                bulges: Vec::new(),
+            },
+            Shape::Circle { center, radius } => Element::Circle {
+                center: *center,
+                radius: *radius,
+            },
+            Shape::Arc(a) => Element::Arc {
+                center: a.center,
+                radius: a.radius,
+                start: a.start,
+                end: a.end(),
+            },
+            Shape::Sector(a) => Element::Polyline {
+                points: vec![a.center, a.start_point(), a.end_point()],
+                closed: true,
+                bulges: vec![0.0, bulge_of(a.sweep), 0.0],
+            },
+            Shape::Spline { start, c1, c2, end } => Element::Spline {
+                points: vec![*start, *c1, *c2, *end],
+            },
+            Shape::Ellipse {
+                center,
+                rx,
+                ry,
+                angle,
+            } => Element::Ellipse {
+                center: *center,
+                rx: *rx,
+                ry: *ry,
+                angle: *angle,
+            },
+            Shape::EllipticArc(e) => Element::Ellipse {
+                center: e.center,
+                rx: e.rx,
+                ry: e.ry,
+                angle: e.angle,
+            },
+            Shape::Point { .. } | Shape::Dimension(_) => return None,
+        })
+    }
+
+    /// The element moved, turned or mirrored by `t`.
+    pub fn transform(&self, t: &Transform) -> Element {
+        match self {
             Element::Block { elements } => Element::Block {
-                elements: elements.iter().map(|e| e.map(f, turn, mirror)).collect(),
+                elements: elements.iter().map(|e| e.transform(t)).collect(),
             },
+            Element::Spline { points } => Element::Spline {
+                points: points.iter().map(|p| t.apply(*p)).collect(),
+            },
+            e => e
+                .shape()
+                .and_then(|s| Element::of_shape(&s.transform(t)))
+                .unwrap_or_else(|| e.clone()),
         }
     }
 }
@@ -205,6 +327,23 @@ impl PointKind {
         }
     }
 
+    /// The name it is stored under on an outline page.
+    pub fn id(self) -> &'static str {
+        match self {
+            PointKind::GuideRail => "guide_rail",
+            PointKind::GuideRailAligned => "guide_rail_aligned",
+            PointKind::MountingSurface => "mounting_surface",
+            PointKind::MountingSurfaceNc => "mounting_surface_nc",
+            PointKind::FieldSize => "field_size",
+            PointKind::WiringCombFront => "wiring_comb_front",
+            PointKind::WiringCombRear => "wiring_comb_rear",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<PointKind> {
+        PointKind::ALL.into_iter().find(|k| k.id() == id)
+    }
+
     /// Whether points of this kind come in pairs 1 and 2 on one straight segment.
     pub fn paired(self) -> bool {
         matches!(
@@ -228,6 +367,10 @@ pub struct DefinitionPoint {
     /// A guide rail with alignment's direction, degrees.
     #[serde(default)]
     pub direction: Option<f64>,
+    /// Its own property arrangement as text, or the name of a predefined one (the Display
+    /// tab); empty for the default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display: String,
 }
 
 impl DefinitionPoint {
@@ -327,6 +470,18 @@ impl Outline {
     pub fn contours(&self) -> Vec<Contour> {
         contours(&self.elements)
     }
+
+    /// The vertices of its first contour as a cut-out has them: from its origin (MD-055).
+    pub fn vertices(&self) -> Option<Vec<Vertex>> {
+        let c = self.contours().into_iter().next()?;
+        let from = |(x, y, b): Vertex| (x - self.origin.x, y - self.origin.y, b);
+        Some(c.vertices().into_iter().map(from).collect())
+    }
+
+    /// The contour that is milled: its first closed one.
+    pub fn closed(&self) -> Option<Contour> {
+        self.contours().into_iter().find(|c| c.closed)
+    }
 }
 
 // --- Contours ---------------------------------------------------------------------------------
@@ -390,6 +545,51 @@ pub struct Contour {
 }
 
 impl Contour {
+    /// The closed contour through `vertices`, each with the bulge of the segment after it.
+    pub fn of_vertices(vertices: &[Vertex]) -> Contour {
+        let n = vertices.len();
+        let pieces = (0..n).filter_map(|k| {
+            let (x, y, bulge) = vertices[k];
+            let (x2, y2, _) = vertices[(k + 1) % n];
+            let (a, b) = (pt(x, y), pt(x2, y2));
+            if a.distance(b) < 1e-9 {
+                return None;
+            }
+            let Some(arc) = bulge_arc(a, b, bulge) else {
+                return Some(Piece::Straight(a, b));
+            };
+            let sweep = arc.sweep.copysign(bulge);
+            let from = (a - arc.center).angle();
+            Some(Piece::Arc(arc.center, arc.radius, from, sweep))
+        });
+        Contour {
+            pieces: pieces.collect(),
+            closed: true,
+        }
+    }
+
+    /// Its vertices, each with the bulge of the segment after it: exact for arcs.
+    pub fn vertices(&self) -> Vec<Vertex> {
+        let mut out = Vec::new();
+        for p in &self.pieces {
+            let a = p.start();
+            match *p {
+                Piece::Straight(..) => out.push((a.x, a.y, 0.0)),
+                Piece::Arc(c, r, from, sweep) => {
+                    // A segment of a full turn would begin where it ends.
+                    let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+                    let part = sweep / f64::from(parts);
+                    let bulge = bulge_of(part);
+                    for k in 0..parts {
+                        let at = c.polar(r, from + part * f64::from(k));
+                        out.push((at.x, at.y, bulge));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Its polyline.
     pub fn polyline(&self) -> Vec<Point> {
         let mut out: Vec<Point> = Vec::new();
@@ -441,7 +641,7 @@ impl Contour {
     }
 }
 
-fn on_segment(q: Point, a: Point, b: Point) -> bool {
+pub(crate) fn on_segment(q: Point, a: Point, b: Point) -> bool {
     let d = b - a;
     let len = d.length();
     if len < 1e-12 {
@@ -464,17 +664,16 @@ pub fn contours(elements: &[Element]) -> Vec<Contour> {
     for e in elements {
         match e {
             Element::Line { a, b } => open.push(Piece::Straight(*a, *b)),
-            Element::Polyline { points, closed } => {
-                let closing = match points.last() {
-                    Some(last) if *closed && points.len() > 1 => {
-                        Some(Piece::Straight(*last, points[0]))
-                    }
-                    _ => None,
-                };
-                let pieces: Vec<Piece> = points
-                    .windows(2)
-                    .map(|w| Piece::Straight(w[0], w[1]))
-                    .chain(closing)
+            Element::Polyline { closed, .. } => {
+                let pieces: Vec<Piece> = e
+                    .shape()
+                    .iter()
+                    .flat_map(Shape::segments)
+                    .map(|(a, b, bulge)| match bulge_arc(a, b, bulge) {
+                        Some(s) if bulge > 0.0 => Piece::Arc(s.center, s.radius, s.start, s.sweep),
+                        Some(s) => Piece::Arc(s.center, s.radius, s.end(), -s.sweep),
+                        None => Piece::Straight(a, b),
+                    })
                     .collect();
                 if *closed {
                     out.push(Contour {
@@ -634,6 +833,41 @@ pub fn check(o: &Outline) -> Vec<String> {
         }
     }
     out.extend(pair_issues(o));
+    for (i, p) in o.points.iter().enumerate() {
+        let same = |q: &DefinitionPoint| (q.kind, q.counter, q.sub) == (p.kind, p.counter, p.sub);
+        if o.points[..i].iter().any(same) {
+            out.push(format!("There is more than one {}", p.name()));
+        }
+    }
+    out.extend(record_issues(o));
+    out
+}
+
+/// What of the NC records no longer fits the outline as it is drawn now (MFG-006): its
+/// elements can be moved after a record was generated.
+fn record_issues(o: &Outline) -> Vec<String> {
+    let closed = o.contours().into_iter().find(|c| c.closed);
+    let mut out = Vec::new();
+    for (i, r) in o.records.iter().enumerate() {
+        if o.records[..i].iter().any(|x| x.machine == r.machine) {
+            out.push(format!(
+                "There is more than one NC record for {}",
+                r.machine
+            ));
+        }
+        let Some(c) = &closed else { continue };
+        if let Err(e) = check_start(o, r.start, start_distance(r.cutter)) {
+            out.push(format!("NC record {}: {e}", r.machine));
+        }
+        let off = r.fins.iter().filter(|f| c.straight_at(f.at).is_none());
+        let n = off.count();
+        if n > 0 {
+            out.push(format!(
+                "NC record {}: {n} fins do not lie on a straight segment",
+                r.machine
+            ));
+        }
+    }
     out
 }
 
@@ -646,9 +880,20 @@ pub fn form_path(o: &Outline) -> Result<Vec<Point>, String> {
     for e in &o.elements {
         match e {
             Element::Line { a, b } => segments.push((*a, *b)),
-            Element::Polyline { points, closed } => {
+            Element::Polyline {
+                points,
+                closed,
+                bulges,
+            } => {
                 if *closed {
                     return Err("A form is an open path: it has a closed polyline".into());
+                }
+                if bulges.iter().any(|b| *b != 0.0) {
+                    return Err(
+                        "A form is drawn with straight lines: its bends come from the bending \
+                         radius"
+                            .into(),
+                    );
                 }
                 segments.extend(points.windows(2).map(|w| (w[0], w[1])));
             }
@@ -731,6 +976,20 @@ pub fn clean_up(o: &mut Outline) -> usize {
 
 // --- Definition points (MD-055) ---------------------------------------------------------------
 
+/// The counter and subcounter the next point of `kind` gets among `points`.
+pub fn next_number(points: &[DefinitionPoint], kind: PointKind) -> (u32, u8) {
+    let same: Vec<&DefinitionPoint> = points.iter().filter(|p| p.kind == kind).collect();
+    let last = same.iter().map(|p| p.counter).max();
+    if !kind.paired() {
+        return (last.unwrap_or(0) + 1, 0);
+    }
+    match last {
+        Some(c) if same.iter().filter(|p| p.counter == c).count() == 1 => (c, 2),
+        Some(c) => (c + 1, 1),
+        None => (1, 1),
+    }
+}
+
 /// Places a definition point of `kind` at `at` (MD-055): the next counter of its kind, a
 /// paired kind's second point at the same counter. Refused on NC outlines.
 pub fn add_point(
@@ -742,22 +1001,14 @@ pub fn add_point(
     if o.kind != Kind::Extrusion {
         return Err("Outline definition points are for extrusion outlines".into());
     }
-    let same: Vec<&DefinitionPoint> = o.points.iter().filter(|p| p.kind == kind).collect();
-    let (counter, sub) = if kind.paired() {
-        match same.iter().map(|p| p.counter).max() {
-            Some(c) if same.iter().filter(|p| p.counter == c).count() == 1 => (c, 2),
-            Some(c) => (c + 1, 1),
-            None => (1, 1),
-        }
-    } else {
-        (same.iter().map(|p| p.counter).max().unwrap_or(0) + 1, 0)
-    };
+    let (counter, sub) = next_number(&o.points, kind);
     let p = DefinitionPoint {
         kind,
         counter,
         sub,
         at,
         direction: (kind == PointKind::GuideRailAligned).then(|| direction.unwrap_or(0.0)),
+        display: String::new(),
     };
     let name = p.name();
     o.points.push(p);
@@ -819,100 +1070,6 @@ pub fn pair_issues(o: &Outline) -> Vec<String> {
     out
 }
 
-// --- Transforms (MD-056) ----------------------------------------------------------------------
-
-/// What a rotate or flip works on: elements and definition points by index.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Selection {
-    pub elements: Vec<usize>,
-    pub points: Vec<usize>,
-}
-
-impl Selection {
-    /// Everything in `o`.
-    pub fn all(o: &Outline) -> Selection {
-        Selection {
-            elements: (0..o.elements.len()).collect(),
-            points: (0..o.points.len()).collect(),
-        }
-    }
-}
-
-fn apply(
-    o: &mut Outline,
-    sel: &Selection,
-    f: &dyn Fn(Point) -> Point,
-    turn: f64,
-    mirror: Option<f64>,
-    copy: bool,
-) {
-    let elements: Vec<Element> = sel
-        .elements
-        .iter()
-        .filter_map(|i| o.elements.get(*i))
-        .map(|e| e.map(f, turn, mirror))
-        .collect();
-    let points: Vec<DefinitionPoint> = sel
-        .points
-        .iter()
-        .filter_map(|i| o.points.get(*i))
-        .map(|p| DefinitionPoint {
-            at: f(p.at),
-            direction: p.direction.map(|d| match mirror {
-                Some(m) => 2.0 * m - d,
-                None => d + turn,
-            }),
-            ..p.clone()
-        })
-        .collect();
-    if copy {
-        o.elements.extend(elements);
-        o.points.extend(points);
-    } else {
-        for (i, e) in sel.elements.iter().zip(elements) {
-            o.elements[*i] = e;
-        }
-        for (i, p) in sel.points.iter().zip(points) {
-            o.points[*i] = p;
-        }
-    }
-}
-
-/// Rotate (MD-056): the selection about `center` by `angle` degrees, kept as well when
-/// `copy`.
-pub fn rotate(o: &mut Outline, sel: &Selection, center: Point, angle: f64, copy: bool) {
-    let (s, c) = angle.to_radians().sin_cos();
-    let f = move |p: Point| {
-        let d = p - center;
-        pt(center.x + d.x * c - d.y * s, center.y + d.x * s + d.y * c)
-    };
-    apply(o, sel, &f, angle, None, copy);
-}
-
-/// Flip (MD-056): the selection mirrored about the axis through `a` and `b`, kept as well
-/// when `copy`.
-pub fn flip(
-    o: &mut Outline,
-    sel: &Selection,
-    a: Point,
-    b: Point,
-    copy: bool,
-) -> Result<(), String> {
-    let d = b - a;
-    let len = d.length();
-    if len < 1e-9 {
-        return Err("The flip axis needs two different points".into());
-    }
-    let u = d * (1.0 / len);
-    let f = move |p: Point| {
-        let v = p - a;
-        let along = u * v.dot(u);
-        a + along * 2.0 - v
-    };
-    apply(o, sel, &f, 0.0, Some(d.angle()), copy);
-    Ok(())
-}
-
 // --- Wiring combs (MD-057) --------------------------------------------------------------------
 
 /// The cut-out a comb outline defines (MD-057): the width between the front points 1.1 and
@@ -939,35 +1096,6 @@ pub fn comb_cutout(o: &Outline) -> Option<(f64, f64)> {
     Some((width, depth))
 }
 
-/// A wiring comb as its outline describes it (MD-057), mm.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Comb {
-    /// The outline's width and height.
-    pub profile: (f64, f64),
-    /// The cut-out: how far from the outline's side it starts, its width and its depth.
-    pub cutout: (f64, f64, f64),
-}
-
-/// The comb `o` describes; none without its wiring comb points or a contour.
-pub fn comb(o: &Outline) -> Option<Comb> {
-    let (width, depth) = comb_cutout(o)?;
-    let ring = contours(&o.elements).into_iter().next()?.polyline();
-    let of = |pick: fn(f64, f64) -> f64, along: fn(&Point) -> f64| {
-        ring.iter().map(along).reduce(pick).unwrap_or_default()
-    };
-    let (left, right) = (of(f64::min, |p| p.x), of(f64::max, |p| p.x));
-    let (low, high) = (of(f64::min, |p| p.y), of(f64::max, |p| p.y));
-    let front = o.points.iter();
-    let start = front
-        .filter(|p| p.kind == PointKind::WiringCombFront && p.counter == 1)
-        .map(|p| p.at.x)
-        .reduce(f64::min)?;
-    Some(Comb {
-        profile: (right - left, high - low),
-        cutout: (start - left, width, depth),
-    })
-}
-
 // --- NC records (MD-058, MFG-006) -------------------------------------------------------------
 
 /// The least distance of a start point from corners and roundings for `cutter`.
@@ -975,21 +1103,16 @@ pub fn start_distance(cutter: f64) -> f64 {
     START_DISTANCE.max(cutter / 2.0)
 }
 
-/// Whether `start` may begin `o`'s milling (MFG-006): on a straight segment, far enough
+/// Whether `start` may begin `o`'s milling (MFG-006): on a straight segment, at least `min`
 /// from its ends (corners, arcs, roundings). The status bar's message when not.
-pub fn check_start(o: &Outline, start: Point, cutter: f64) -> Result<(), String> {
-    let contour = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
+pub fn check_start(o: &Outline, start: Point, min: f64) -> Result<(), String> {
+    let contour = o.closed().ok_or("The NC outline has no closed outline")?;
     let k = contour.straight_at(start).ok_or(
         "The start point must lie on a straight segment of the outline; pick another point",
     )?;
     let Piece::Straight(a, b) = contour.pieces[k] else {
         unreachable!("straight_at finds straight pieces");
     };
-    let min = start_distance(cutter);
     if start.distance(a) < min || start.distance(b) < min {
         return Err(format!(
             "The start point lies within {min} mm of a corner or rounding; pick another point"
@@ -1018,7 +1141,7 @@ pub fn add_record(o: &mut Outline, r: NcRecord) -> Result<(), String> {
             "Generate NC records only for one closed outline without illegal elements".into(),
         );
     }
-    check_start(o, r.start, r.cutter)?;
+    check_start(o, r.start, start_distance(r.cutter))?;
     o.records.push(r);
     Ok(())
 }
@@ -1045,11 +1168,7 @@ pub fn add_drill(
 
 /// Generate fin (MFG-006): a fin of `width` on a straight segment of record `machine`.
 pub fn add_fin(o: &mut Outline, machine: &str, at: Point, width: f64) -> Result<(), String> {
-    let contour = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
+    let contour = o.closed().ok_or("The NC outline has no closed outline")?;
     if width <= 0.0 {
         return Err("A fin needs a width".into());
     }
@@ -1065,109 +1184,84 @@ pub fn add_fin(o: &mut Outline, machine: &str, at: Point, width: f64) -> Result<
     Ok(())
 }
 
-/// A step of a milling path: where the cutter goes, along a line or an arc about `center`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Step {
-    /// Plunge at the start.
-    Plunge(Point),
-    Line(Point),
-    /// To the point, counter-clockwise when `ccw`.
-    Arc {
-        to: Point,
-        center: Point,
-        ccw: bool,
-    },
-    /// Lift over a fin to the point.
-    Lift(Point),
-    Retract(Point),
+/// The tool path of record `r` (ADR-0251): along the contour from the start point round to
+/// it, inside by the cutter radius, the fins lifted over.
+pub fn tool_path(o: &Outline, r: &NcRecord) -> Result<Vec<Step>, String> {
+    let c = o.closed().ok_or("The NC outline has no closed outline")?;
+    if c.straight_at(r.start).is_none() {
+        return Err("The start point is not on the outline".into());
+    }
+    milling::path(&c, r.start, r.cutter / 2.0, &r.fins)
 }
 
-/// The tool path of record `r` (ADR-0125): the contour from the start point round to it,
-/// offset outwards by the cutter radius, corners rounded about their vertex, the fins
-/// lifted over.
-pub fn tool_path(o: &Outline, r: &NcRecord) -> Result<Vec<Step>, String> {
-    let c = o
-        .contours()
-        .into_iter()
-        .find(|c| c.closed)
-        .ok_or("The NC outline has no closed outline")?;
-    let k = c
-        .straight_at(r.start)
-        .ok_or("The start point is not on the outline")?;
-    // The pieces from the start point round to it.
-    let Piece::Straight(a, b) = c.pieces[k] else {
-        unreachable!("straight_at finds straight pieces");
-    };
-    let mut pieces = vec![Piece::Straight(r.start, b)];
-    pieces.extend(c.pieces[k + 1..].iter().copied());
-    pieces.extend(c.pieces[..k].iter().copied());
-    pieces.push(Piece::Straight(a, r.start));
-    let ccw = !c.clockwise();
-    let off = r.cutter / 2.0;
-    // Outward normal of a straight piece: right of the direction on a ccw contour.
-    let normal = |p: Point, q: Point| {
-        let d = q - p;
-        let l = d.length().max(1e-12);
-        if ccw {
-            pt(d.y / l, -d.x / l)
-        } else {
-            pt(-d.y / l, d.x / l)
-        }
-    };
-    let offset = |p: &Piece| -> Piece {
-        match *p {
-            Piece::Straight(s, e) => {
-                let n = normal(s, e) * off;
-                Piece::Straight(s + n, e + n)
+/// What a mark of a record's drawing says about the cutter (MFG-006), which gives its
+/// colour: blue, green and red.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A pilot hole or drill hole.
+    Pilot,
+    /// The cutter above the workpiece.
+    Above,
+    /// The cutter in the workpiece.
+    In,
+}
+
+/// How record `r` is drawn over its outline (MFG-006): the tool path parallel to it, a
+/// circle where each program step ends, plunging as a large green circle around a small red
+/// one, retracting the other way round, and the drill holes. Nothing without a tool path.
+pub fn record_drawing(o: &Outline, r: &NcRecord) -> Vec<(Shape, Mark)> {
+    const STEP: f64 = 0.6;
+    let circle = |center: Point, radius: f64, m: Mark| (Shape::Circle { center, radius }, m);
+    let mut out: Vec<(Shape, Mark)> = r
+        .drills
+        .iter()
+        .map(|(at, d)| circle(*at, d / 2.0, Mark::Pilot))
+        .collect();
+    // The pilot hole is as wide as the cutter it makes way for.
+    let pilot = |at: Point| circle(at, (r.cutter / 2.0).max(STEP), Mark::Pilot);
+    let mut at = r.start;
+    for s in tool_path(o, r).unwrap_or_default() {
+        match s {
+            Step::Plunge(p) => {
+                out.push(pilot(p));
+                out.push(circle(p, 2.5, Mark::Above));
+                out.push(circle(p, 0.8, Mark::In));
+                at = p;
             }
-            Piece::Arc(center, radius, start, sweep) => {
-                let convex = (sweep > 0.0) == ccw;
-                let rr = if convex {
-                    radius + off
-                } else {
-                    (radius - off).max(0.0)
-                };
-                Piece::Arc(center, rr, start, sweep)
+            Step::Line(p) => {
+                out.push((Shape::Line { a: at, b: p }, Mark::In));
+                out.push(circle(p, STEP, Mark::In));
+                at = p;
             }
-        }
-    };
-    let mut steps = Vec::new();
-    let first = offset(&pieces[0]);
-    steps.push(Step::Plunge(first.start()));
-    let mut at = first.start();
-    for p in &pieces {
-        let q = offset(p);
-        // Round the corner about the original vertex.
-        if q.start().distance(at) > 1e-6 {
-            steps.push(Step::Arc {
-                to: q.start(),
-                center: p.start(),
-                ccw,
-            });
-        }
-        // Fins on this straight piece: lift over them.
-        if let Piece::Straight(s, e) = *p {
-            let mut fins: Vec<&Fin> = r.fins.iter().filter(|f| on_segment(f.at, s, e)).collect();
-            fins.sort_by(|x, y| s.distance(x.at).total_cmp(&s.distance(y.at)));
-            let n = normal(s, e) * off;
-            let d = (e - s) * (1.0 / (e - s).length().max(1e-12));
-            for f in fins {
-                steps.push(Step::Line(f.at - d * (f.width / 2.0) + n));
-                steps.push(Step::Lift(f.at + d * (f.width / 2.0) + n));
+            Step::Arc { to, center, ccw } => {
+                let (from, end) = if ccw { (at, to) } else { (to, at) };
+                let start = (from - center).angle();
+                out.push((
+                    Shape::Arc(ArcSpan {
+                        center,
+                        radius: center.distance(to),
+                        start,
+                        sweep: ccw_sweep(start, (end - center).angle()),
+                    }),
+                    Mark::In,
+                ));
+                out.push(circle(to, STEP, Mark::In));
+                at = to;
+            }
+            Step::Lift(p) => {
+                out.push((Shape::Line { a: at, b: p }, Mark::Above));
+                out.push(circle(p, STEP, Mark::Above));
+                out.push(pilot(p));
+                at = p;
+            }
+            Step::Retract(p) => {
+                out.push(circle(p, 2.0, Mark::In));
+                out.push(circle(p, 0.4, Mark::Above));
+                at = p;
             }
         }
-        match q {
-            Piece::Straight(_, e) => steps.push(Step::Line(e)),
-            Piece::Arc(center, _, _, sweep) => steps.push(Step::Arc {
-                to: q.end(),
-                center,
-                ccw: sweep > 0.0,
-            }),
-        }
-        at = q.end();
     }
-    steps.push(Step::Retract(at));
-    Ok(steps)
+    out
 }
 
 #[cfg(test)]
@@ -1339,69 +1433,6 @@ mod tests {
     }
 
     #[test]
-    fn flip_with_copy_keeps_original_and_mirror_image() {
-        // MD-056 AC; rotate by 90 degrees.
-        let mut o = Outline::new(Kind::Extrusion);
-        o.elements = vec![
-            Element::Line {
-                a: pt(10.0, 0.0),
-                b: pt(20.0, 10.0),
-            },
-            Element::Arc {
-                center: pt(30.0, 0.0),
-                radius: 5.0,
-                start: 0.0,
-                end: 90.0,
-            },
-        ];
-        add_point(&mut o, PointKind::GuideRail, pt(15.0, 5.0), None).unwrap();
-        let sel = Selection::all(&o);
-        flip(&mut o, &sel, pt(0.0, -10.0), pt(0.0, 10.0), true).unwrap();
-        assert_eq!(o.elements.len(), 4);
-        assert_eq!(o.points.len(), 2);
-        assert_eq!(
-            o.elements[0],
-            Element::Line {
-                a: pt(10.0, 0.0),
-                b: pt(20.0, 10.0)
-            }
-        );
-        assert_eq!(
-            o.elements[2],
-            Element::Line {
-                a: pt(-10.0, 0.0),
-                b: pt(-20.0, 10.0)
-            }
-        );
-        let Element::Arc {
-            center, start, end, ..
-        } = o.elements[3]
-        else {
-            panic!()
-        };
-        assert!(center.distance(pt(-30.0, 0.0)) < 1e-9);
-        // 0°…90° mirrored about the vertical axis: 90°…180°.
-        assert!(
-            (start - 90.0).abs() < 1e-9 && (end - 180.0).abs() < 1e-9,
-            "{start} {end}"
-        );
-        assert!(o.points[1].at.distance(pt(-15.0, 5.0)) < 1e-9);
-        // Without copy, replaced; rotated a quarter turn about the origin.
-        let mut r = Outline::new(Kind::Extrusion);
-        r.elements = vec![Element::Line {
-            a: pt(10.0, 0.0),
-            b: pt(20.0, 0.0),
-        }];
-        let sel = Selection::all(&r);
-        rotate(&mut r, &sel, Point::ORIGIN, 90.0, false);
-        let Element::Line { a, b } = r.elements[0] else {
-            panic!()
-        };
-        assert!(a.distance(pt(0.0, 10.0)) < 1e-9 && b.distance(pt(0.0, 20.0)) < 1e-9);
-        assert!(flip(&mut r, &sel, pt(1.0, 1.0), pt(1.0, 1.0), true).is_err());
-    }
-
-    #[test]
     fn a_comb_outline_gives_its_cut_out() {
         // MD-057: width between the front points, depth to the rear point.
         let mut o = Outline::new(Kind::Extrusion);
@@ -1457,8 +1488,8 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_path_runs_outside_the_contour_from_the_start_point() {
-        // ADR-0125: offset by the cutter radius, corners rounded, fins lifted over.
+    fn the_tool_path_runs_inside_the_contour_from_the_start_point() {
+        // ADR-0251: inside by the cutter radius, corner to corner, fins lifted over.
         let mut o = Outline::new(Kind::Nc);
         o.elements = rect_lines(false);
         add_record(
@@ -1478,16 +1509,26 @@ mod tests {
         )
         .unwrap();
         let steps = tool_path(&o, &o.records[0]).unwrap();
-        assert_eq!(steps[0], Step::Plunge(pt(50.0, -2.0)));
-        assert!(
-            matches!(steps.last(), Some(Step::Retract(p)) if p.distance(pt(50.0, -2.0)) < 1e-9)
-        );
-        let corners = steps
-            .iter()
-            .filter(|s| matches!(s, Step::Arc { .. }))
-            .count();
-        assert_eq!(corners, 4, "{steps:?}");
-        assert!(steps.contains(&Step::Lift(pt(102.0, 27.0))), "{steps:?}");
+        assert_eq!(steps[0], Step::Plunge(pt(50.0, 2.0)));
+        assert!(matches!(steps.last(), Some(Step::Retract(p)) if p.distance(pt(50.0, 2.0)) < 1e-9));
+        assert!(!steps.iter().any(|s| matches!(s, Step::Arc { .. })));
+        assert!(steps.contains(&Step::Lift(pt(98.0, 29.0))), "{steps:?}");
+    }
+
+    #[test]
+    fn a_contour_keeps_its_arcs_as_bulges() {
+        let mut o = Outline::new(Kind::Nc);
+        o.elements.push(Element::Circle {
+            center: pt(5.0, 5.0),
+            radius: 10.0,
+        });
+        let c = o.closed().unwrap();
+        let v = c.vertices();
+        assert_eq!(v.len(), 2);
+        assert!((v[0].2 - 1.0).abs() < 1e-9);
+        let back = Contour::of_vertices(&v);
+        assert!((back.area() - c.area()).abs() < 1.0);
+        assert!((back.length() - c.length()).abs() < 1e-6);
     }
 
     #[test]
@@ -1498,6 +1539,7 @@ mod tests {
         o.elements.push(Element::Polyline {
             points: vec![pt(200.0, 0.0), pt(200.0, 100.0)],
             closed: false,
+            bulges: Vec::new(),
         });
         o.elements.push(Element::Line {
             a: pt(0.0, 0.0),

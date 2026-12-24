@@ -71,7 +71,7 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen
 
-Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
+Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:insert.cut_out_legends} macht dasselbe für die Bohransichten der Seite: Deren Legende listet jeden Ausschnitt mit Lage und Größe auf. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
@@ -268,24 +268,50 @@ Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte 
 <a id="busbars"></a>
 ### Kupferschienen biegen
 
-1. {cmd:insert.copper_busbar} platziert eine Schiene aus einem Artikel und einer Form.
-2. {cmd:edit.copper_rail} ändert Länge, Winkel und Biegungen und stapelt mehrere Schienen zu einem Paket.
-3. {cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge.
+1. Zeichnen Sie die Form im Kontureditor ({cmd:master.new_outline}, Typ **Form (Kupfer)**): Linien ab dem Nullpunkt, eine nach der anderen.
+2. Wählen Sie {cmd:insert.copper_busbar}. Geben Sie Artikel, Form und Biegeradius an. **Flachkant biegen** geht über die breite Seite, **Hochkant biegen** über die schmale. Enthält das 3D-Makro des Artikels eine gebogene Schiene, kommen Form und Radius aus dem Makro.
+3. Klicken Sie auf die Stelle der Schiene. N legt sie in ein neues Kupferbündel; auf einer Schiene kommt sie in deren Bündel. **Um 180° gedreht hinter der Fläche** in der Zeile über der Ansicht setzt sie auf die Rückseite.
+
+Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**.
+
+Um eine Schiene zu formen, wählen Sie einen dieser Befehle und klicken auf einen Griff. Statt des letzten Klicks können Sie einen Wert eingeben.
+
+* {cmd:view3d.copper_length} verschiebt ein Ende.
+* {cmd:view3d.copper_angle} dreht alles hinter einer Biegung. Ein Winkel von 0 entfernt die Biegung.
+* {cmd:view3d.copper_positions} verschiebt eine Biegung oder einen Schenkel entlang der Pfeile. Beide Enden bleiben.
+* {cmd:view3d.copper_new_position} fügt eine Biegung ein: Klicken Sie auf das Ende, das bleibt, dann auf die Stelle. Eine breite Seite ergibt eine flache Biegung, eine schmale eine hochkante.
+
+{cmd:edit.copper_rail} zeigt das Kupferbündel, den Radius jeder Biegung und die gestreckte Länge. **Vorgefertigt** schützt die Form.
+
+Eine Schiene auf einer anderen übernimmt deren Ausbrüche. Wenn Sie das automatische Aktualisieren in den Einstellungen ausschalten, nutzen Sie nach einer Änderung {cmd:view3d.copper_cut_outs}. Klicken Sie auf eine Schiene und dann auf einen Schenkel einer anderen, um Ausbrüche von Hand weiterzugeben.
+
+{cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge. Klicken Sie in der Tabelle auf einen Radius oder Winkel, um ihn zu ändern oder zu löschen.
 
 <a id="thermal"></a>
 ### Wärme und Gewicht berechnen
 
-* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank oder einzelnen Geräten die Nummer ihres Felds.
+* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank, der Montageplatte oder einzelnen Geräten in ihren Eigenschaften die Nummer ihres Felds. Der Dialog listet die Felder auf. **Alle Felder des Projekts anzeigen** zeigt auch die der anderen Bauräume. Temperaturen und Aufstellung des Gehäuses können Sie dort eingeben.
 * {cmd:tools.power_distribution_check} meldet Felder, in denen eine Hälfte viel mehr Wärme bekommt als die andere.
 * {cmd:view.power_density_3d} färbt die Geräte nach der Wärme je Fläche.
+* {cmd:view.airflow_3d} zeichnet, wo Geräte kalte Luft ansaugen (blau) und warme ausblasen (rot). Bei einem Klimagerät ist es umgekehrt. {cmd:view.cooled_area_3d} zeigt, wie weit seine kalte Luft reicht. {cmd:view.airflow_area_3d} zeigt die freizuhaltenden Bereiche.
 * {cmd:tools.enclosure_weight} addiert das Gewicht.
 
-Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
+Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit. Eine Baugruppe ohne Gewicht hat das ihrer Komponenten. Die Luftströmung kommt aus den Eigenschaften der Platzierung unter **Klimatisierung**: die Winkel (0 ist gerade von der Montagefläche weg, 90 nach oben), die Reichweite und der freizuhaltende Bereich. Das 3D-Makro eines Artikels kann sie mitbringen.
+
+<a id="cut-outs"></a>
+### Bohrungen und Ausbrüche platzieren
+
+1. Wählen Sie {cmd:view3d.cutout} oder {cmd:view3d.cutout_pattern}. In der Zeile über der Ansicht stehen Typ und Maße oder das Bohrbild.
+2. Klicken Sie auf die Stelle der Bohrung. {cmd:view3d.next_handle} wechselt die Ecke oder Seite, die an der Maus hängt. Mehrere Ausbrüche lassen sich in einer Reihe mit gleichem Abstand platzieren.
+3. Doppelklicken Sie auf einen Ausbruch, um Typ, Maße oder Lage als Zahlen zu ändern.
+
+{cmd:view3d.area_size} verschiebt die Seiten einer Sperrfläche. Eine Sperrfläche nimmt keine Geräte auf, eine Ausschnitt-Sperrfläche keine Bohrungen.
 
 <a id="machining"></a>
 ### Daten an die Fertigung geben
 
-* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu.
+* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu. Der Export rechnet mit den Werten im Fenster; ein gespeichertes Schema behält sie für das nächste Mal.
+* Der Fräser läuft innerhalb der Kante eines Ausschnitts. Eine NC-Kontur wird nach ihrem NC-Satz für die Maschine gefräst; fehlt er, sagt die Meldung nach dem Export, dass sie wie ein normaler Ausschnitt gefräst wurde. Mit **Stege nachbearbeiten** nimmt ein zweites Programm weg, was das Blech hält.
 * {cmd:file.export_3d} schreibt Bauräume als STEP, VRML, IFC oder glTF. Die Einstellungen eines Formats lassen sich als **Schema** aufheben. **Auf gesamtes Projekt anwenden** nimmt alle Bauräume.
 * {cmd:file.export_design_space} schreibt eine STEP-Datei je Artikel und eine XML-Liste, wo die Artikel stehen, für ein mechanisches CAD-System.
 * {cmd:file.export_production_planning} schreibt die Bearbeitung von Gehäusen als AutomationML.

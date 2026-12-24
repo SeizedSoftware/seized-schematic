@@ -7,6 +7,7 @@ use std::sync::Arc;
 use seized_core::arrange3d as ar;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
+use seized_core::copper as cu;
 use seized_core::edit3d as e3;
 use seized_core::logic3d as lg;
 use seized_core::mechanics3d as m3;
@@ -155,6 +156,7 @@ impl AppState {
         let mut c = ar::move_items(doc, ids, base, target)?;
         let by = e3::shift(target.from(doc, base)?);
         c.extend(e3::carry_aids(doc, aids, &by)?);
+        c.extend(cu::moved(doc, ids));
         self.refuse_collisions(&c)?;
         self.commit_3d("Move", c)
     }
@@ -193,6 +195,9 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut c = ar::copy_items(doc, ids, base, target, total, mode)?;
         c.extend(e3::copy_aids(doc, aids, target.from(doc, base)?, total)?);
+        if let Some(space) = self.view3d.layout_space {
+            cu::duplicated(doc, space, ids, &mut c);
+        }
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
     }

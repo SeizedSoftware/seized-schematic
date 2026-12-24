@@ -4,13 +4,16 @@
 //! placed by hand on mounting surfaces, restricted cut-out areas, and the holes of a
 //! mounting surface the drilling view shows.
 
+use crate::arrange3d as ar;
 use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::object::{Document, Object, ObjectId};
+use crate::outline::Outline;
 use crate::part_structure::Rows;
 use crate::placement3d as p3;
 use crate::value::Value;
 use seized_geom::view3d::v3;
+use seized_geom::{Point, Shape, pt};
 
 /// A drilling pattern (FDEF-093): its keys under `drill_pat.`.
 pub const PATTERN_CLASS: &str = "drilling_pattern";
@@ -124,11 +127,13 @@ pub struct Cutout {
 impl Cutout {
     /// The checks P3D-019 asks of a cut-out's dimensions.
     pub fn check(&self) -> Result<(), String> {
-        let n = self.kind.dimensions().len();
-        if self.dimensions[..n.min(2)].iter().any(|d| *d <= 0.0) {
+        // A rectangle's third dimension, the radius or chamfer, may be zero.
+        let needed = self.kind.dimensions();
+        let needed = &needed[..needed.len().min(2)];
+        if self.dimensions[..needed.len()].iter().any(|d| *d <= 0.0) {
             return Err(format!(
                 "Enter the {} of the {}",
-                self.kind.dimensions().join(" and ").to_lowercase(),
+                needed.join(" and ").to_lowercase(),
                 self.kind.name().to_lowercase()
             ));
         }
@@ -159,6 +164,119 @@ fn int(o: &Object, k: &str) -> i64 {
 
 fn flag(o: &Object, k: &str) -> bool {
     matches!(o.get(k), Some(Value::Bool(true)))
+}
+
+/// `degrees` in 0…360, without the dust of turning back and forth.
+fn upright(degrees: f64) -> f64 {
+    let a = (degrees * 1e6).round() / 1e6;
+    a.rem_euclid(360.0)
+}
+
+/// The lines cut-out `c` is drawn with (P3D-019), in the coordinates it is given in: its
+/// contour, for a thread the core hole as well, for a user outline whose file is missing a
+/// cross at its origin.
+pub fn symbol(c: &Cutout, outline: Option<&Outline>) -> Vec<Vec<Point>> {
+    /// How far a drawn arc may be from the true one, mm.
+    const FINE: f64 = 0.05;
+    let of = |c: &Cutout| {
+        let v = crate::machining::contour(c, false, outline)?;
+        let shape = Shape::Polyline {
+            points: v.iter().map(|(x, y, _)| pt(*x, *y)).collect(),
+            closed: true,
+            bulges: v.iter().map(|(_, _, b)| *b).collect(),
+        };
+        shape.flatten(FINE).into_iter().next()
+    };
+    let Some(contour) = of(c) else {
+        let (x, y) = c.at;
+        return vec![
+            vec![pt(x - 3.0, y), pt(x + 3.0, y)],
+            vec![pt(x, y - 3.0), pt(x, y + 3.0)],
+        ];
+    };
+    let mut out = vec![contour];
+    if c.kind == DrillType::Thread {
+        let mut core = c.clone();
+        core.kind = DrillType::Drill;
+        core.dimensions[0] = crate::machining::core_hole(c.dimensions[0]);
+        out.extend(of(&core));
+    }
+    out
+}
+
+/// Cut-outs placed together (P3D-019): one, or those of a drilling pattern, held by one of
+/// the nine handles of the box around them or by their own origin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    cutouts: Vec<Cutout>,
+    lo: Point,
+    hi: Point,
+}
+
+impl Group {
+    /// `cutouts` around the origin (0, 0); `outline` gives a user outline by name.
+    pub fn new(
+        cutouts: Vec<Cutout>,
+        outline: &mut crate::machining::OutlineResolver<'_>,
+    ) -> Option<Group> {
+        let mut drawn = Vec::new();
+        for c in &cutouts {
+            let user = (c.kind == DrillType::Outline).then(|| outline(&c.outline));
+            drawn.extend(symbol(c, user.flatten().as_ref()).into_iter().flatten());
+        }
+        let first = *drawn.first()?;
+        let (lo, hi) = drawn.iter().fold((first, first), |(lo, hi), p| {
+            (
+                pt(lo.x.min(p.x), lo.y.min(p.y)),
+                pt(hi.x.max(p.x), hi.y.max(p.y)),
+            )
+        });
+        Some(Group { cutouts, lo, hi })
+    }
+
+    /// `n` of them in a row, the first one's handle at `at`, as `a` arranges them.
+    pub fn row(&self, n: usize, at: (f64, f64), a: &ar::Arrangement) -> Vec<Cutout> {
+        let one = ar::Footprint {
+            size: (self.hi.x - self.lo.x, self.hi.y - self.lo.y),
+            graphical: Some((-self.lo.x, -self.lo.y)),
+            clearances: [0.0; 4],
+        };
+        let mut out = Vec::new();
+        for t in ar::row(&vec![one; n], at, a) {
+            for c in &self.cutouts {
+                let p = t.apply(v3(c.at.0 - self.lo.x, c.at.1 - self.lo.y, 0.0));
+                let angle = if c.kind.turns() {
+                    upright(c.angle + a.angle)
+                } else {
+                    0.0
+                };
+                out.push(Cutout {
+                    at: (p.x, p.y),
+                    angle,
+                    ..c.clone()
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The diameters the project's drill holes and threads have (P3D-019), ascending: those of
+/// its cut-outs and of the drilling patterns it stores.
+pub fn used_diameters(doc: &Document) -> Vec<f64> {
+    let placed = doc
+        .of_class(CUTOUT_CLASS)
+        .filter_map(cutout_of)
+        .map(|c| c.0);
+    let stored = doc.of_class(ITEM_CLASS).map(|o| item_of(o).0);
+    let mut out: Vec<f64> = placed
+        .chain(stored)
+        .filter(|c| !c.kind.turns() && c.dimensions[0] > 0.0)
+        .map(|c| c.dimensions[0])
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
 }
 
 /// The pattern named `name` (as projects find connection point patterns).
@@ -195,6 +313,11 @@ fn item_of(o: &Object) -> (Cutout, f64, f64, i64) {
         dec(o, END_SPACING_KEY),
         int(o, EVERY_KEY),
     )
+}
+
+/// Whether pattern row `o` cuts a user-defined outline.
+pub fn is_user_outline(o: &Object) -> bool {
+    item_of(o).0.kind == DrillType::Outline
 }
 
 /// The cut-outs pattern `pattern` gives an item at `offset` (PART-027): each item's first
@@ -357,22 +480,27 @@ pub fn cutout_of(o: &Object) -> Option<(Cutout, f64)> {
     ))
 }
 
-/// From drilling pattern (P3D-019): one cut-out per hole of pattern `pattern` with its
-/// origin at `at` on `surface`, each an object of its own.
-pub fn insert_pattern(
-    doc: &Document,
-    surface: &Object,
-    pattern: &Object,
-    at: (f64, f64),
-) -> Result<Vec<Change>, String> {
-    let holes = holes(doc, pattern, at, None);
-    if holes.is_empty() {
-        return Err("The drilling pattern has no cut-outs".into());
+/// Placed cut-out `o` with the data of `c` (P3D-019): refused as a new one is, unless it
+/// stays where it is.
+pub fn change(doc: &Document, o: &Object, c: &Cutout) -> Result<Vec<Change>, String> {
+    let (was, thickness) = cutout_of(o).ok_or("Select a cut-out")?;
+    c.check()?;
+    if was.at != c.at && o.parent.is_some_and(|s| restricted(doc, s, c.at)) {
+        return Err("Cut-outs cannot be placed in a restricted cut-out area".into());
     }
-    holes
-        .iter()
-        .map(|h| insert(doc, surface, h).map(Change::Insert))
-        .collect()
+    let mut out = vec![Change::set(
+        o.id,
+        CUTOUT_KEY,
+        Value::Text(cutout_text(c, thickness)),
+    )];
+    if c.kind == DrillType::Outline {
+        out.push(Change::set(
+            o.id,
+            CUTOUT_OUTLINE_KEY,
+            Value::Text(c.outline.trim().into()),
+        ));
+    }
+    Ok(out)
 }
 
 /// A restricted cut-out area of `w` × `h` at `(x, y)` on `surface` (P3D-021).
@@ -390,7 +518,7 @@ pub fn restricts_cutouts(o: &Object) -> bool {
 /// The restricted cut-out areas acting on `surface`, in its coordinates: its own and those
 /// of the other mounting surfaces of the same item, mirrored through it (P3D-021: they pass
 /// through the whole item).
-fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
+pub(crate) fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
     let Some(s) = doc.get(surface) else {
         return Vec::new();
     };
@@ -469,12 +597,25 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
             }
             let p = to_local.apply(w.apply(v3(c.at.0, c.at.1, 0.0)));
             let at = (p.x, p.y);
+            // The hole turns with its item; one seen from behind turns the other way.
+            let angle = if c.kind.turns() {
+                let on = |v| to_local.apply_direction(w.apply_direction(v));
+                let (x, y) = (on(v3(1.0, 0.0, 0.0)), on(v3(0.0, 1.0, 0.0)));
+                let own = if x.x * y.y - x.y * y.x < 0.0 {
+                    -c.angle
+                } else {
+                    c.angle
+                };
+                upright(x.y.atan2(x.x).to_degrees() + own)
+            } else {
+                c.angle
+            };
             if restricted(doc, surface.id, at) {
                 continue;
             }
             out.push(SurfaceHole {
                 item: id,
-                cutout: Cutout { at, ..c },
+                cutout: Cutout { at, angle, ..c },
             });
         }
         stack.extend(
@@ -530,6 +671,59 @@ mod tests {
         let fixed = holes(&doc, pattern, (10.0, 5.0), None);
         assert_eq!(fixed.len(), 1);
         assert_eq!(fixed[0].at, (35.0, 25.0));
+    }
+
+    #[test]
+    fn cut_outs_are_held_by_their_handles() {
+        // P3D-019: nine handles, several in a row, a pattern held by its origin.
+        let slot = Cutout {
+            kind: DrillType::Slot,
+            subtype: Subtype::Square,
+            at: (0.0, 0.0),
+            angle: 0.0,
+            dimensions: [40.0, 10.0, 0.0],
+            outline: String::new(),
+            always: false,
+        };
+        let one = Group::new(vec![slot.clone()], &mut |_| None).unwrap();
+        let mut a = ar::Arrangement {
+            distance: 5.0,
+            ..ar::Arrangement::default()
+        };
+        let near =
+            |c: &Cutout, x: f64, y: f64| (c.at.0 - x).abs() < 0.1 && (c.at.1 - y).abs() < 0.1;
+        // By its lower left, three beside each other 5 mm apart.
+        let row = one.row(3, (100.0, 100.0), &a);
+        assert!(
+            near(&row[0], 120.0, 105.0) && near(&row[2], 210.0, 105.0),
+            "{row:?}"
+        );
+        // Turned about its centre.
+        a.handle = ar::Handle { column: 1, row: 1 };
+        a.angle = 90.0;
+        let row = one.row(1, (100.0, 100.0), &a);
+        assert!(near(&row[0], 100.0, 100.0) && row[0].angle == 90.0);
+        // Two holes of a pattern keep to its origin.
+        let hole = |x: f64| Cutout {
+            kind: DrillType::Drill,
+            at: (x, 0.0),
+            dimensions: [5.0, 0.0, 0.0],
+            ..slot.clone()
+        };
+        let pattern = Group::new(vec![hole(10.0), hole(30.0)], &mut |_| None).unwrap();
+        a.graphical = true;
+        let row = pattern.row(1, (0.0, 0.0), &a);
+        assert!(
+            near(&row[0], 0.0, 10.0) && near(&row[1], 0.0, 30.0),
+            "{row:?}"
+        );
+        // An outline without its file is a cross at its origin.
+        let lost = Cutout {
+            kind: DrillType::Outline,
+            ..slot.clone()
+        };
+        assert_eq!(symbol(&lost, None).len(), 2);
+        assert_eq!(symbol(&hole(0.0), None).len(), 1);
     }
 
     #[test]
@@ -756,8 +950,59 @@ mod tests {
             (DrillType::Rectangle, Subtype::Rounded, [40.0, 20.0, 3.0])
         );
         assert_eq!(t, 3.0);
-        // From drilling pattern: four separate cut-outs.
-        let ch = insert_pattern(&s.doc, &sf(&s), s.doc.get(pat).unwrap(), (500.0, 300.0)).unwrap();
-        assert_eq!(ch.len(), 4);
+        // P3D-020: the area smaller, all four holes again.
+        let area = s
+            .doc
+            .children(surface)
+            .find(|o| restricts_cutouts(o))
+            .unwrap();
+        let small = lg::Limits {
+            min: (0.0, 0.0),
+            max: (20.0, 20.0),
+        };
+        let c = crate::collision3d::resize_area(area, small).unwrap();
+        s.commit("size", vec![c]).unwrap();
+        assert_eq!(surface_holes(&s.doc, &sf(&s)).len(), 4);
+        // From drilling pattern: four separate cut-outs. Placed ones keep out as new ones do.
+        assert_eq!(holes_of(&s, pat).len(), 4);
+        let o = s.doc.get(id).unwrap();
+        let into = Cutout {
+            at: (10.0, 10.0),
+            ..rounded
+        };
+        assert!(change(&s.doc, o, &into).is_err());
+    }
+
+    fn holes_of(s: &Session, pattern: ObjectId) -> Vec<Cutout> {
+        let group = holes(&s.doc, s.doc.get(pattern).unwrap(), (0.0, 0.0), None);
+        let one = Group::new(group, &mut |_| None).unwrap();
+        one.row(1, (500.0, 300.0), &ar::Arrangement::default())
+    }
+
+    #[test]
+    fn cut_outs_turn_with_their_item() {
+        // MFG-002: a slot across a device turned by a right angle runs the other way.
+        let (mut s, surface, item, pat) = panel_with_device();
+        let row = ITEMS.of(&s.doc, pat)[0].id;
+        let set = |k: &str, v: Value| Change::set(row, k, v);
+        let slot = vec![
+            set(DRILL_TYPE_KEY, Value::Int(DrillType::Slot.code())),
+            set(DIMENSION_KEYS[0], Value::Dec(30.0)),
+            set(DIMENSION_KEYS[1], Value::Dec(5.0)),
+            set(ANGLE_KEY, Value::Dec(10.0)),
+        ];
+        s.commit_system("slot", slot).unwrap();
+        let angle = |s: &Session| {
+            surface_holes(&s.doc, s.doc.get(surface).unwrap())
+                .iter()
+                .find(|h| h.cutout.kind == DrillType::Slot)
+                .unwrap()
+                .cutout
+                .angle
+        };
+        assert_eq!(angle(&s), 10.0);
+        let t = p3::placement(s.doc.get(item).unwrap()).then_inner(&lg::about_z(90.0));
+        s.commit("turn", p3::set_placement(item, &t)).unwrap();
+        assert_eq!(angle(&s), 100.0);
     }
 }

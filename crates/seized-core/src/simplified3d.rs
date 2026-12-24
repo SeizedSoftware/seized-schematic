@@ -8,30 +8,43 @@ use crate::device_tag::Completion;
 use crate::function::Function;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d as p3;
+use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 pub const STRIPS_SETTING: &str = "project.view3d.simplified_terminal_strips";
 pub const MACROS_SETTING: &str = "project.view3d.simplified_macros";
 
-/// A block drawn instead of its members: its world-axis box and label.
+/// A block drawn instead of its members: a box in the axes of `at`, and its label.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub label: String,
+    /// Turned as the first of its members is.
+    pub at: Rigid,
     pub min: Vec3,
     pub max: Vec3,
     /// The placements it stands for, which are not drawn.
     pub members: Vec<ObjectId>,
 }
 
-/// The world-axis box around item `o` and its descendants, from their stored bounds.
-fn extent(doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
+impl Block {
+    /// The middle of its front, where its label stands.
+    pub fn front(&self) -> Vec3 {
+        let c = (self.min + self.max) * 0.5;
+        self.at.apply(v3(c.x, c.y, self.max.z))
+    }
+}
+
+/// The box in the axes of `at` around item `o` and its descendants, from their stored
+/// bounds.
+fn extent(doc: &Document, o: &Object, at: &Rigid) -> Option<(Vec3, Vec3)> {
     let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
     let mut hi = v3(f64::MIN, f64::MIN, f64::MIN);
     let mut found = false;
+    let to_block = at.inverse();
     let mut stack = vec![o];
     while let Some(i) = stack.pop() {
         if let Some((a, b)) = crate::collision3d::stored_bounds(doc, i) {
-            let w = p3::world(doc, i);
+            let w = to_block.then_inner(&p3::world(doc, i));
             for x in [a.x, b.x] {
                 for y in [a.y, b.y] {
                     for z in [a.z, b.z] {
@@ -83,8 +96,9 @@ pub fn blocks(
             let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
             let mut hi = v3(f64::MIN, f64::MIN, f64::MIN);
             let mut members = Vec::new();
+            let at = p3::world(doc, terms[0]);
             for t in &terms {
-                if let Some((a, b)) = extent(doc, t) {
+                if let Some((a, b)) = extent(doc, t, &at) {
                     lo = v3(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z));
                     hi = v3(hi.x.max(b.x), hi.y.max(b.y), hi.z.max(b.z));
                     descendants(doc, t.id, &mut members);
@@ -93,6 +107,7 @@ pub fn blocks(
             if !members.is_empty() {
                 out.push(Block {
                     label: crate::device_tag::shown(doc, terms[0], c),
+                    at,
                     min: lo,
                     max: hi,
                     members,
@@ -105,11 +120,13 @@ pub fn blocks(
             .iter()
             .filter(|o| !o.text(crate::macros::SOURCE_FILE_KEY).is_empty())
         {
-            if let Some((min, max)) = extent(doc, o) {
+            let at = p3::world(doc, o);
+            if let Some((min, max)) = extent(doc, o, &at) {
                 let mut members = Vec::new();
                 descendants(doc, o.id, &mut members);
                 out.push(Block {
                     label: crate::devices3d::label(doc, o),
+                    at,
                     min,
                     max,
                     members,
@@ -127,7 +144,7 @@ mod tests {
     use crate::identifier::Block as Dt;
     use crate::props::{PropertyRegistry, class};
     use crate::value::Value;
-    use seized_geom::model3d::{Model, Rigid};
+    use seized_geom::model3d::Model;
 
     #[test]
     fn a_terminal_strip_is_one_block() {
@@ -208,5 +225,12 @@ mod tests {
         assert_eq!(b.len(), 1, "{b:?}");
         assert_eq!(b[0].members.len(), 3);
         assert!((b[0].max.x - b[0].min.x - 18.0).abs() < 1e-6, "{b:?}");
+        // The panel turned: the block turns with its strip and keeps its size.
+        let t = crate::logic3d::about_z(30.0);
+        s.commit("turn", p3::set_placement(panel, &t)).unwrap();
+        let turned = blocks(&s.doc, space, true, false, &c);
+        assert!((turned[0].max.x - turned[0].min.x - 18.0).abs() < 1e-6);
+        let front = t.apply(b[0].front());
+        assert!((turned[0].front() - front).length() < 1e-6, "{turned:?}");
     }
 }

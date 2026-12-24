@@ -5571,6 +5571,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::model_view_ui::register(&mut r);
     crate::outline_ui::register(&mut r);
     crate::drilling_frame_ui::register(&mut r);
+    crate::legend_ui::register(&mut r);
     crate::machining_ui::register(&mut r);
     crate::copper_ui::register(&mut r);
     crate::thermal_ui::register(&mut r);
@@ -5903,6 +5904,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
                             button("insert.window_legends"),
+                            button("insert.cut_out_legends"),
                             button("edit.legend_items"),
                             button("edit.update_main_elements"),
                             button("edit.swap_representation"),
@@ -6540,7 +6542,30 @@ pub fn default_ribbon() -> Ribbon {
                     group(
                         "master.outline_files",
                         "Outlines",
-                        vec![button("master.outlines")],
+                        vec![
+                            button("master.outlines"),
+                            button("master.new_outline"),
+                            button("master.copy_outline"),
+                            button("master.import_nc_file"),
+                            button("master.outline_properties"),
+                            button("master.check_outline"),
+                            button("master.clean_up_outline"),
+                            button("master.save_outlines"),
+                            button("master.close_outline_editor"),
+                            button("edit.move_outline_origin"),
+                            button("insert.outline_guide_rail"),
+                            button("insert.outline_guide_rail_aligned"),
+                            button("insert.outline_mounting_surface"),
+                            button("insert.outline_mounting_surface_nc"),
+                            button("insert.outline_field_size"),
+                            button("insert.outline_comb_front"),
+                            button("insert.outline_comb_rear"),
+                            button("insert.nc_record"),
+                            button("insert.nc_drill"),
+                            button("insert.nc_fin"),
+                            button("view.previous_nc_record"),
+                            button("view.next_nc_record"),
+                        ],
                     ),
                     group(
                         "master.parts",

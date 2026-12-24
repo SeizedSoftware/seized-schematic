@@ -12,6 +12,7 @@ use crate::format::Choice;
 use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
+use crate::outline::Outline;
 use crate::placement3d as p3;
 use crate::settings::Settings;
 use crate::value::{DisplayFormat, Value};
@@ -155,14 +156,18 @@ pub struct Feature {
 }
 
 /// One machined field (MFG-002): an NC-relevant item's surface, or a length-variable item.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Field {
     pub item: ObjectId,
     pub surface: Option<ObjectId>,
     /// The item designation, with the surface's name when the item has several fields.
     pub label: String,
     pub size: (f64, f64),
+    /// Its corner on the surface.
+    pub origin: (f64, f64),
     pub features: Vec<Feature>,
+    /// The restricted cut-out areas on it (P3D-021): x, y, width and height.
+    pub restricted: Vec<[f64; 4]>,
 }
 
 /// The machining list (ADR-0126): the fields to export and what was not exported, why.
@@ -311,13 +316,142 @@ pub fn fields(doc: &Document, items: &[ObjectId], zero: Zero) -> List {
                     surface: Some(s.id),
                     label,
                     size: (w, h),
+                    origin: (fx, fy),
                     features: inside,
+                    restricted: dr::restricted_rects(doc, s.id)
+                        .into_iter()
+                        .filter_map(|r| within(r, (fx, fy, w, h)))
+                        .collect(),
                 });
             }
         }
         list.fields.extend(out);
     }
     list
+}
+
+/// The items mounted on a field, looked at from above it.
+struct Mounted<'a> {
+    items: Vec<&'a Object>,
+    models: Vec<(
+        std::sync::Arc<seized_geom::model3d::Model>,
+        seized_geom::model3d::Rigid,
+    )>,
+    basis: seized_geom::projection::Basis,
+    /// The field's corner on the view plane.
+    zero: (f64, f64),
+}
+
+impl<'a> Mounted<'a> {
+    fn on(
+        doc: &'a Document,
+        field: &Field,
+        models: &crate::model_view::Models<'_>,
+    ) -> Option<Mounted<'a>> {
+        let surface = field.surface.and_then(|id| doc.get(id))?;
+        let w = lg::world(doc, surface);
+        let basis = seized_geom::projection::Basis::facing(
+            w.apply_direction(v3(0.0, 0.0, 1.0)),
+            w.apply_direction(v3(1.0, 0.0, 0.0)),
+        );
+        let (x, y, _) = basis.project(w.apply(v3(field.origin.0, field.origin.1, 0.0)));
+        let (items, models) = crate::collision3d::items_on(doc, surface)
+            .into_iter()
+            .flat_map(|id| doc.subtree(id))
+            .filter_map(|id| doc.get(id))
+            .filter(|o| p3::is_item(o) && !crate::devices3d::hidden(doc, o))
+            .filter_map(|o| {
+                let model = crate::model_view::model_of(doc, o, models)?;
+                Some((o, (model, p3::world(doc, o))))
+            })
+            .unzip();
+        Some(Mounted {
+            items,
+            models,
+            basis,
+            zero: (x, y),
+        })
+    }
+
+    fn instances(&self) -> Vec<seized_geom::projection::Instance<'_>> {
+        self.models
+            .iter()
+            .enumerate()
+            .map(
+                |(tag, (model, transform))| seized_geom::projection::Instance {
+                    model,
+                    transform: *transform,
+                    tag,
+                },
+            )
+            .collect()
+    }
+
+    /// A point of the view plane in field coordinates.
+    fn place(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        (x - self.zero.0, y - self.zero.1)
+    }
+}
+
+/// The items mounted on `field` with the rectangle round each in field coordinates.
+pub fn mounted<'a>(
+    doc: &'a Document,
+    field: &Field,
+    models: &crate::model_view::Models<'_>,
+) -> Vec<(&'a Object, seized_geom::Rect)> {
+    let Some(m) = Mounted::on(doc, field, models) else {
+        return Vec::new();
+    };
+    m.instances()
+        .iter()
+        .filter_map(|i| {
+            let (lo, hi) = seized_geom::projection::bounds(std::slice::from_ref(i), &m.basis)?;
+            let corner = |p| {
+                let (x, y) = m.place(p);
+                seized_geom::pt(x, y)
+            };
+            let r = seized_geom::Rect::from_corners(corner(lo), corner(hi));
+            Some((m.items[i.tag], r))
+        })
+        .collect()
+}
+
+/// How the items mounted on `field` look from above it (MFG-014, MFG-017): their visible
+/// edges as lines in field coordinates, `cell` the finest detail in mm; or with `edges` off
+/// a rectangle round each.
+pub fn silhouettes(
+    doc: &Document,
+    field: &Field,
+    models: &crate::model_view::Models<'_>,
+    cell: f64,
+    edges: bool,
+) -> Vec<((f64, f64), (f64, f64))> {
+    if !edges {
+        return mounted(doc, field, models)
+            .into_iter()
+            .flat_map(|(_, r)| {
+                let (lo, hi) = (r.min, r.max);
+                let c = [(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)];
+                [0, 1, 2, 3].map(|k| (c[k], c[(k + 1) % 4]))
+            })
+            .collect();
+    }
+    let Some(m) = Mounted::on(doc, field, models) else {
+        return Vec::new();
+    };
+    seized_geom::projection::project(&m.instances(), &m.basis, cell)
+        .runs
+        .into_iter()
+        .filter(|r| r.visible && (r.a.0 - r.b.0).hypot(r.a.1 - r.b.1) > 1e-6)
+        .map(|r| (m.place(r.a), m.place(r.b)))
+        .collect()
+}
+
+/// The part of rectangle `r` inside field `f`, from the field's corner.
+fn within([x, y, w, h]: [f64; 4], f: (f64, f64, f64, f64)) -> Option<[f64; 4]> {
+    let (x0, y0) = ((x - f.0).max(0.0), (y - f.1).max(0.0));
+    let (x1, y1) = ((x + w - f.0).min(f.2), (y + h - f.1).min(f.3));
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
 }
 
 /// A length-variable item's own holes as a field of its own (MFG-003).
@@ -349,7 +483,9 @@ fn length_field(doc: &Document, item: &Object, name: &str, zero: Zero, list: &mu
         surface: None,
         label: name.to_string(),
         size: (length, width),
+        origin: (0.0, 0.0),
         features,
+        restricted: Vec::new(),
     });
 }
 
@@ -422,9 +558,8 @@ pub fn mounting_check(doc: &Document, items: &[ObjectId]) -> Vec<(ObjectId, Stri
 
 // --- Contours (MFG-014, MFG-015) ----------------------------------------------------------
 
-/// Resolves a user outline's polyline by name, relative to its origin (the outline files
-/// live outside the project).
-pub type OutlineResolver<'a> = dyn FnMut(&str) -> Option<Vec<(f64, f64)>> + 'a;
+/// Reads a user outline by name (the outline files live outside the project).
+pub type OutlineResolver<'a> = dyn FnMut(&str) -> Option<Outline> + 'a;
 
 /// A contour vertex: position and the bulge of the segment to the next vertex (DXF: tan of a
 /// quarter of the arc's angle, positive counter-clockwise).
@@ -432,9 +567,8 @@ pub type Vertex = (f64, f64, f64);
 
 /// The closed contour of a cut-out milled as an outline, in field coordinates: rectangles,
 /// slots, hexagons, octagons, and drill or thread holes as two half circles; a user outline
-/// from `outline`, the resolved polyline of its file relative to its origin. None for a user
-/// outline that cannot be resolved.
-pub fn contour(c: &Cutout, mirrored: bool, outline: Option<&[(f64, f64)]>) -> Option<Vec<Vertex>> {
+/// from `outline`, its file. None for a user outline that cannot be resolved.
+pub fn contour(c: &Cutout, mirrored: bool, outline: Option<&Outline>) -> Option<Vec<Vertex>> {
     let [d1, d2, d3] = c.dimensions;
     let local: Vec<Vertex> = match c.kind {
         DrillType::Drill | DrillType::Thread => {
@@ -486,24 +620,24 @@ pub fn contour(c: &Cutout, mirrored: bool, outline: Option<&[(f64, f64)]>) -> Op
                 })
                 .collect()
         }
-        DrillType::Outline => outline?.iter().map(|(x, y)| (*x, *y, 0.0)).collect(),
+        DrillType::Outline => outline?.vertices()?,
     };
+    let flipped = mirrored && c.kind == DrillType::Outline;
+    let vertices = local.into_iter().map(|(x, y, b)| {
+        let (x, y) = in_field(c, mirrored, (x, y));
+        (x, y, if flipped { -b } else { b })
+    });
+    Some(vertices.collect())
+}
+
+/// Where the point `at` of cut-out `c`, from its own zero point, lies in the field. A
+/// mirrored user outline is mirrored itself; the standard shapes are symmetric, their
+/// negated angle suffices.
+pub fn in_field(c: &Cutout, mirrored: bool, at: (f64, f64)) -> (f64, f64) {
+    let flipped = mirrored && c.kind == DrillType::Outline;
+    let (x, y) = (if flipped { -at.0 } else { at.0 }, at.1);
     let (sin, cos) = c.angle.to_radians().sin_cos();
-    Some(
-        local
-            .into_iter()
-            .map(|(x, y, b)| {
-                // A mirrored user outline is mirrored itself (standard shapes are symmetric,
-                // their negated angle suffices).
-                let (x, b) = if mirrored && c.kind == DrillType::Outline {
-                    (-x, -b)
-                } else {
-                    (x, b)
-                };
-                (c.at.0 + x * cos - y * sin, c.at.1 + x * sin + y * cos, b)
-            })
-            .collect(),
-    )
+    (c.at.0 + x * cos - y * sin, c.at.1 + x * sin + y * cos)
 }
 
 /// The core hole diameter of a metric thread of nominal diameter `d` (DIN 13-1, coarse
@@ -693,7 +827,13 @@ pub struct DxfScheme {
     pub output: Output,
     /// "R12", "2000", "2004", "2007", "2010", "2013", "2018".
     pub version: String,
+    /// The code page texts are written in, as `$DWGCODEPAGE` names it (MFG-014).
+    #[serde(default = "code_page")]
+    pub code_page: String,
     pub field: DxfLayer,
+    /// The edges of the items mounted on the field.
+    #[serde(default = "silhouette_layer")]
+    pub silhouettes: DxfLayer,
     pub hole_circle: DxfLayer,
     pub hole_text: DxfLayer,
     pub hole_prefix: String,
@@ -708,12 +848,26 @@ pub struct DxfScheme {
     pub exceptions: Vec<crate::nc_machines::Exception>,
 }
 
+fn code_page() -> String {
+    "ANSI_1252".into()
+}
+
+/// Off as shipped: the edges of a whole panel's devices are most of the file.
+fn silhouette_layer() -> DxfLayer {
+    DxfLayer {
+        on: false,
+        ..DxfLayer::new("NC_SILHOUETTE", 8)
+    }
+}
+
 impl Default for DxfScheme {
     fn default() -> Self {
         DxfScheme {
             output: Output::default(),
             version: "2013".into(),
+            code_page: code_page(),
             field: DxfLayer::new("NC_ITEMS", 7),
+            silhouettes: silhouette_layer(),
             hole_circle: DxfLayer::new("NC_DRILL", 1),
             hole_text: DxfLayer::new("NC_DRILL_TEXT", 1),
             hole_prefix: "D".into(),
@@ -992,6 +1146,39 @@ impl Named<'_> {
     }
 }
 
+impl Naming {
+    /// The name of `file`, the one numbered `k` from 0: its number where the rule gives none.
+    fn name(&self, k: usize, file: &Named<'_>, format: &DisplayFormat) -> String {
+        let name = match self {
+            Naming::Consecutive => String::new(),
+            Naming::ItemDesignation => clean(&file.label),
+            Naming::Properties(parts) => file.joined(parts, format),
+        };
+        if name.is_empty() {
+            (k + 1).to_string()
+        } else {
+            name
+        }
+    }
+
+    /// The names of `items` in a machine (MFG-032), a repeated one numbered on.
+    pub fn names(&self, items: &[Named<'_>], format: &DisplayFormat) -> Vec<String> {
+        let mut used: BTreeMap<String, usize> = BTreeMap::new();
+        let names = items.iter().enumerate();
+        names
+            .map(|(k, item)| {
+                let name = self.name(k, item, format);
+                let n = used.entry(name.to_lowercase()).or_insert(0);
+                *n += 1;
+                match *n {
+                    1 => name,
+                    n => format!("{name}_{n}"),
+                }
+            })
+            .collect()
+    }
+}
+
 impl Output {
     /// The relative paths of `files` (MFG-014, MFG-015, P3D-047): their subdirectories and
     /// names with `extension`, a repeated name numbered on.
@@ -1006,16 +1193,7 @@ impl Output {
             .iter()
             .enumerate()
             .map(|(k, file)| {
-                let name = match &self.naming {
-                    Naming::Consecutive => String::new(),
-                    Naming::ItemDesignation => clean(&file.label),
-                    Naming::Properties(parts) => file.joined(parts, format),
-                };
-                let name = if name.is_empty() {
-                    (k + 1).to_string()
-                } else {
-                    name
-                };
+                let name = self.naming.name(k, file, format);
                 let dirs: Vec<String> = match &self.subdirectories {
                     Subdirectories::None => Vec::new(),
                     Subdirectories::ProjectStructure => [
@@ -1489,7 +1667,7 @@ mod tests {
             surface: None,
             label: label.into(),
             size: (1.0, 1.0),
-            features: Vec::new(),
+            ..Field::default()
         };
         let fs = [field(f.panel, "MP1"), field(f.panel, "MP1")];
         let mut out = Output::default();

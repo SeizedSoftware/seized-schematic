@@ -265,6 +265,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     }
     expand_frame_fields(doc, &layers, &mut items);
     expand_placeholders(doc, o, &layers, &mut items);
+    expand_nc_records(doc, page, &mut items);
     expand_comments(doc, o, &mut items);
     expand_deletion_markers(doc, o, &mut items);
     // Boxes lie beneath what they hold: drawn first, hit last (a filled box, DEV-052).
@@ -1106,48 +1107,90 @@ fn expand_symbol_elements(
     *items = out;
 }
 
-/// Draws placeholder objects (MAC-018, ADR-0088): an anchor at their point and, as their
-/// property arrangement places them, their properties (DEV-053, ADR-0103: by default the
-/// name beside the anchor), on their layer; every part keeps the placeholder's id, so it is
-/// hit and selected as one.
+/// Draws placeholder objects (MAC-018, ADR-0088) as an anchor at their point and outline
+/// definition points (MD-055, ADR-0250) as a cross in a circle, a guide rail's direction as
+/// an arrow, and a drilling pattern frame's own origin (MFG-037) as its axes; beside them, as their property arrangement places them, their properties
+/// (DEV-053, ADR-0103: by default the name), on their layer. Every part keeps the element's
+/// id, so it is hit and selected as one.
 fn expand_placeholders(
     doc: &Document,
     o: &SceneOptions<'_>,
     layers: &seized_core::layers::Layers,
     items: &mut Vec<Item>,
 ) {
+    use seized_core::drilling_frame as df;
+    use seized_core::outline_page as op;
     use seized_core::placeholder as ph;
     let derived = seized_core::derived::Context::new(doc, o.settings, o.display.clone());
     let mut out = Vec::with_capacity(items.len());
     for it in items.drain(..) {
-        let Some(e) = doc.get(it.id).filter(|e| ph::is(e)) else {
+        let Some(e) = doc
+            .get(it.id)
+            .filter(|e| ph::is(e) || e.class == op::POINT_CLASS || df::is(e))
+        else {
             out.push(it);
             continue;
         };
-        let Shape::Point { at } = it.shape.clone() else {
-            out.push(it);
-            continue;
+        let at = match &it.shape {
+            Shape::Point { at } => *at,
+            _ if df::is(e) => {
+                let b = it.shape.bounds();
+                Point::new(b.min.x, b.max.y)
+            }
+            _ => {
+                out.push(it);
+                continue;
+            }
         };
         let part = |shape: Shape| Item {
             shape,
             text: None,
             ..it.clone()
         };
-        // An anchor: ring, shank and arms, 4 mm high, its ring at the point.
-        out.push(part(Shape::Circle {
-            center: at,
-            radius: 0.5,
-        }));
-        out.push(part(Shape::Line {
-            a: Point::new(at.x, at.y - 0.5),
-            b: Point::new(at.x, at.y - 4.0),
-        }));
-        out.push(part(Shape::Arc(seized_geom::ArcSpan {
-            center: Point::new(at.x, at.y - 2.5),
-            radius: 1.5,
-            start: 180.0,
-            sweep: 180.0,
-        })));
+        let line = |a: Point, b: Point| part(Shape::Line { a, b });
+        if df::is(e) {
+            out.push(it.clone());
+            // MFG-037: two arrows along the axes from an origin of its own.
+            if let Some(o) = df::custom_origin(e) {
+                out.push(part(Shape::Circle {
+                    center: o,
+                    radius: 1.0,
+                }));
+                for (along, a) in [(Point::new(6.0, 0.0), 0.0), (Point::new(0.0, 6.0), 90.0)] {
+                    let tip = o + along;
+                    out.push(line(o, tip));
+                    out.push(line(tip, tip.polar(1.5, a + 150.0)));
+                    out.push(line(tip, tip.polar(1.5, a - 150.0)));
+                }
+            }
+        } else {
+            out.push(part(Shape::Circle {
+                center: at,
+                radius: 0.5,
+            }));
+        }
+        if let Some(p) = op::point(e) {
+            out.push(line(at - Point::new(1.0, 0.0), at + Point::new(1.0, 0.0)));
+            out.push(line(at - Point::new(0.0, 1.0), at + Point::new(0.0, 1.0)));
+            if let Some(d) = p.direction {
+                let tip = at.polar(op::ARROW, d);
+                out.push(line(at, tip));
+                out.push(line(tip, tip.polar(2.0, d + 150.0)));
+                out.push(line(tip, tip.polar(2.0, d - 150.0)));
+            }
+        } else if ph::is(e) {
+            // An anchor: ring, shank and arms, 4 mm high, its ring at the point.
+            out.push(line(
+                Point::new(at.x, at.y - 0.5),
+                Point::new(at.x, at.y - 4.0),
+            ));
+            out.push(part(Shape::Arc(seized_geom::ArcSpan {
+                center: Point::new(at.x, at.y - 2.5),
+                radius: 1.5,
+                start: 180.0,
+                sweep: 180.0,
+            })));
+        }
         let layer = layers.of_element(e);
         let text_item = |line: String, p: Point, align: i64, angle: f64, _: i64| {
             use seized_core::format::Choice;
@@ -1171,7 +1214,9 @@ fn expand_placeholders(
                 ..it.clone()
             }
         };
-        let props = ph::arrangements(doc, e).shown.properties;
+        let props = seized_core::component::arrangements(doc, e)
+            .map(|a| a.shown.properties)
+            .unwrap_or_default();
         placed_texts(
             &derived,
             o,
@@ -1186,6 +1231,110 @@ fn expand_placeholders(
             text_item,
             &mut out,
         );
+    }
+    *items = out;
+}
+
+/// Draws an outline's origin and the NC record its page shows (MD-055, MD-058, MFG-006;
+/// ADR-0250): the origin as a red circle, the record's tool path in the colours of
+/// [`seized_core::outline::Mark`], its drill holes and fins as elements of their own. The
+/// other records are left out.
+fn expand_nc_records(doc: &Document, page: ObjectId, items: &mut Vec<Item>) {
+    use seized_core::outline::{self as ol, Mark};
+    use seized_core::outline_page as op;
+    const RED: u8 = 1;
+    const GREEN: u8 = 3;
+    const BLUE: u8 = 5;
+    let Some(header) = op::header_of(doc, page) else {
+        return;
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| op::is_outline_element(e)) else {
+            out.push(it);
+            continue;
+        };
+        if op::is_hidden(doc, e) {
+            continue;
+        }
+        let Some(at) = op::at_of(e) else {
+            out.push(it);
+            continue;
+        };
+        let part = |shape: Shape, color: u8| {
+            let mut format = it.format.clone();
+            format.color = color;
+            Item {
+                shape,
+                format,
+                ..it.clone()
+            }
+        };
+        match e.class.as_str() {
+            op::ORIGIN_CLASS => {
+                let center = at;
+                out.push(part(
+                    Shape::Circle {
+                        center,
+                        radius: 1.5,
+                    },
+                    RED,
+                ));
+                out.push(part(
+                    Shape::Circle {
+                        center,
+                        radius: 0.3,
+                    },
+                    RED,
+                ));
+            }
+            op::RECORD_CLASS => {
+                let Some(record) = op::record(e) else {
+                    continue;
+                };
+                let Ok(outline) = op::outline_of(doc, page) else {
+                    continue;
+                };
+                let Some(r) = outline.records.iter().find(|r| r.machine == record.machine) else {
+                    continue;
+                };
+                // The holes are elements of their own.
+                let r = ol::NcRecord {
+                    drills: Vec::new(),
+                    ..r.clone()
+                };
+                let place = seized_geom::Transform::translate(header.offset);
+                for (shape, mark) in ol::record_drawing(&outline, &r) {
+                    let color = match mark {
+                        Mark::Pilot => BLUE,
+                        Mark::Above => GREEN,
+                        Mark::In => RED,
+                    };
+                    out.push(part(shape.transform(&place), color));
+                }
+            }
+            op::DRILL_CLASS => {
+                let radius = op::size_of(e).map_or(1.0, |(_, d)| d / 2.0);
+                let center = at;
+                out.push(part(Shape::Circle { center, radius }, BLUE));
+                out.push(part(
+                    Shape::Circle {
+                        center,
+                        radius: 0.3,
+                    },
+                    BLUE,
+                ));
+            }
+            op::FIN_CLASS => {
+                let radius = op::size_of(e).map_or(1.0, |(_, w)| w / 2.0);
+                let (a, b) = (
+                    at - Point::new(radius, radius),
+                    at + Point::new(radius, radius),
+                );
+                out.push(part(Shape::rect(a, b), GREEN));
+            }
+            _ => out.push(it),
+        }
     }
     *items = out;
 }

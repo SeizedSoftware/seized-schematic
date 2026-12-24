@@ -60,17 +60,16 @@ impl Objects {
         }
     }
 
-    /// What can be chosen: every item of the layout space, with its mounting surfaces but in
-    /// a copper unfold (P3D-050); or the items the view can show.
+    /// What can be chosen: every item of the layout space, with its mounting surfaces
+    /// (P3D-050), only copper for an unfold (MFG-030); or the items the view can show.
     fn objects<'a>(&self, doc: &'a Document) -> Vec<&'a Object> {
         if self.purpose == Purpose::Visibility {
             return mv::selectable(doc, &self.settings);
         }
-        let items = p3::items_in(doc, self.settings.space);
         if Kind::of(&self.settings) == Kind::CopperUnfold {
-            return items;
+            return seized_core::copper_unfold::selectable(doc, self.settings.space);
         }
-        items
+        p3::items_in(doc, self.settings.space)
             .into_iter()
             .flat_map(|o| {
                 let surfaces = logic3d::of_item(doc, o.id)

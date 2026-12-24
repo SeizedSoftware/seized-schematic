@@ -1010,6 +1010,8 @@ impl AppState {
                     seized_core::value::Value::Text(v.label().into()),
                 ));
             }
+            // MD-055: a guide rail's direction turns along.
+            props.extend(seized_core::outline_page::transform_props(o, t));
             Some((shape, props))
         })
     }

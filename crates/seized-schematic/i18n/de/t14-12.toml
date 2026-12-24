@@ -83,3 +83,6 @@
 "Two fields are assigned to the same property: {}" = "Zwei Felder sind derselben Eigenschaft zugeordnet: {}"
 "No field assignment scheme {name}" = "Kein Feldzuordnungsschema {name}"
 "2D drilling views…" = "2D-Bohrbilder…"
+"Choose the busbars or copper bundles to unfold" = "Wählen Sie die abzuwickelnden Kupferschienen oder Kupferbündel"
+"0: the width of the layer" = "0: die Breite der Ebene"
+"From the output settings" = "Aus den Ausgabeeinstellungen"

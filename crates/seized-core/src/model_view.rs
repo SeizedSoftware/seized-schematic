@@ -58,12 +58,17 @@ pub const MOVED_KEY: &str = "model_view_moved_labels";
 /// Automatic dimensioning (P3D-056): rails and busbars get an incremental dimension each.
 pub const AUTO_DIMENSION_KEY: &str = "model_view_automatic_dimensioning";
 /// The gap between an item and its automatic dimension line (paper mm).
-const DIMENSION_GAP: f64 = 8.0;
+pub(crate) const DIMENSION_GAP: f64 = 8.0;
 /// Suppress generation of enclosure legend (P3D-055).
 pub const SUPPRESS_LEGEND_KEY: &str = "model_view_suppress_legend";
 /// A 2D drilling view (MFG-017, ADR-0126): the view draws its basic items' machining fields
 /// instead of projecting the layout space.
 pub const DRILLING_KEY: &str = "model_view_drilling_view";
+/// Display item silhouettes (MFG-017): a drilling view draws the mounted items with their
+/// edges, else as rectangles.
+pub const SILHOUETTES_KEY: &str = "model_view_display_item_silhouettes";
+/// The form of the view's legend (MFG-017); empty: the one of the report's output settings.
+pub const LEGEND_FORM_KEY: &str = "model_view_legend_form";
 /// A copper unfold (MFG-030, ADR-0141): what it shows (`pattern,lines,extents,notes`); absent
 /// on other views.
 pub const UNFOLD_KEY: &str = "model_view_copper_unfold";
@@ -118,7 +123,7 @@ pub fn move_contents(id: ObjectId, (dx, dy): (f64, f64)) -> Change {
 }
 
 /// The depth buffer's cell on paper (ADR-0124).
-const PAPER_CELL: f64 = 0.1;
+pub(crate) const PAPER_CELL: f64 = 0.1;
 
 /// The styles (P3D-050).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +241,8 @@ pub struct Settings {
     pub suppress_legend: bool,
     pub auto_dimension: bool,
     pub drilling: bool,
+    pub silhouettes: bool,
+    pub legend_form: String,
     /// A copper unfold view and what it shows.
     pub unfold: Option<crate::copper_unfold::Show>,
 }
@@ -304,6 +311,8 @@ impl Settings {
             suppress_legend: false,
             auto_dimension: false,
             drilling: false,
+            silhouettes: true,
+            legend_form: String::new(),
             unfold: None,
         }
     }
@@ -351,6 +360,8 @@ impl Settings {
         p.insert_raw(SUPPRESS_LEGEND_KEY, 0, Value::Bool(self.suppress_legend));
         p.insert_raw(AUTO_DIMENSION_KEY, 0, Value::Bool(self.auto_dimension));
         p.insert_raw(DRILLING_KEY, 0, Value::Bool(self.drilling));
+        p.insert_raw(SILHOUETTES_KEY, 0, Value::Bool(self.silhouettes));
+        p.insert_raw(LEGEND_FORM_KEY, 0, Value::Text(self.legend_form.clone()));
         if let Some(show) = self.unfold {
             p.insert_raw(UNFOLD_KEY, 0, Value::Text(show.to_text()));
         }
@@ -406,6 +417,8 @@ impl Settings {
             suppress_legend: flag(SUPPRESS_LEGEND_KEY),
             auto_dimension: flag(AUTO_DIMENSION_KEY),
             drilling: flag(DRILLING_KEY),
+            silhouettes: !matches!(o.get(SILHOUETTES_KEY), Some(Value::Bool(false))),
+            legend_form: o.text(LEGEND_FORM_KEY).to_string(),
             unfold: o
                 .get(UNFOLD_KEY)
                 .and_then(Value::as_text)
@@ -550,6 +563,12 @@ fn offset(o: &Object) -> (f64, f64) {
     }
 }
 
+/// The form chosen for the legend of view `o` (MFG-017), if any.
+pub fn legend_form(o: &Object) -> Option<String> {
+    let form = o.text(LEGEND_FORM_KEY).trim();
+    (!form.is_empty()).then(|| form.to_string())
+}
+
 /// The elements generated for view `id`.
 pub fn generated(doc: &Document, id: ObjectId) -> Vec<&Object> {
     let key = id.to_string();
@@ -568,6 +587,8 @@ pub type Models<'a> = dyn Fn(&Object) -> Option<Arc<Model>> + 'a;
 #[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub models: &'a Models<'a>,
+    /// A user outline by name, for the cut-outs of drilling views and unfolds (MFG-017).
+    pub outline: &'a dyn Fn(&str) -> Option<crate::outline::Outline>,
     pub fmt: &'a DisplayFormat,
     pub lang: &'a Lang,
     pub look: Look,
@@ -763,7 +784,7 @@ pub fn reset_labels(
 
 /// An item's model in its own coordinates: the loaded one, else the cuboid of its stored
 /// dimensions.
-fn model_of(doc: &Document, o: &Object, models: &Models<'_>) -> Option<Arc<Model>> {
+pub(crate) fn model_of(doc: &Document, o: &Object, models: &Models<'_>) -> Option<Arc<Model>> {
     models(o).or_else(|| {
         crate::collision3d::stored_bounds(doc, o).map(|(lo, hi)| Arc::new(Model::cuboid(lo, hi)))
     })
@@ -862,6 +883,43 @@ fn label_text(doc: &Document, o: &Object, p: &PlacedProperty, fmt: &DisplayForma
     p.shown(&value.unwrap_or_default())
 }
 
+/// The texts labelling `item` in view `s` about a point on `page`, turned by an angle; where
+/// they were moved to when they were (P3D-058).
+pub(crate) fn label(
+    doc: &Document,
+    s: &Settings,
+    item: &Object,
+    (page, at, angle): (ObjectId, Point, f64),
+    ctx: &Context<'_>,
+) -> Vec<Change> {
+    let moved = s.moved.iter().find(|(i, _)| *i == item.id);
+    let (dx, dy) = moved.map_or((0.0, 0.0), |(_, d)| *d);
+    let place = (page, pt(at.x + dx, at.y + dy), angle);
+    match labels(doc, s, &[item], ctx.schemes).remove(0) {
+        Some(a) => texts(doc, item, &a, place, ctx),
+        None => Vec::new(),
+    }
+}
+
+/// What the labels of `items` in view `s` say and how they are arranged, for its signature.
+pub(crate) fn label_signature(
+    doc: &Document,
+    s: &Settings,
+    items: &[&Object],
+    ctx: &Context<'_>,
+) -> String {
+    let mut out = String::new();
+    for (item, a) in items.iter().zip(labels(doc, s, items, ctx.schemes)) {
+        let Some(a) = a else { continue };
+        out.push_str(&a.to_text());
+        for p in &a.properties {
+            out.push_str(&label_text(doc, item, p, ctx.fmt));
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// The signature of what view `o` would be generated from (ADR-0124).
 pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
     use std::hash::{Hash, Hasher};
@@ -874,27 +932,22 @@ pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
     format!("{:?}", frame(o)).hash(&mut h);
     o.text(OFFSET_KEY).hash(&mut h);
     if s.drilling {
-        crate::drilling_view::signature_text(doc, &s).hash(&mut h);
+        crate::drilling_view::signature_text(doc, &s, ctx).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
     if s.unfold.is_some() {
-        crate::copper_unfold::signature_text(doc, &s).hash(&mut h);
+        crate::copper_unfold::signature_text(doc, &s, ctx).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
     format!("{:?}", ctx.look).hash(&mut h);
     let items = drawn(doc, &s);
-    for (item, arrangement) in items.iter().zip(labels(doc, &s, &items, ctx.schemes)) {
+    label_signature(doc, &s, &items, ctx).hash(&mut h);
+    for item in &items {
         item.id.hash(&mut h);
         item.text(p3::MODEL_KEY).hash(&mut h);
         format!("{:?}", p3::world(doc, item)).hash(&mut h);
         format!("{:?}", crate::collision3d::stored_bounds(doc, item)).hash(&mut h);
         (ctx.models)(item).is_some().hash(&mut h);
-        if let Some(a) = arrangement {
-            a.to_text().hash(&mut h);
-            for p in &a.properties {
-                label_text(doc, item, p, ctx.fmt).hash(&mut h);
-            }
-        }
     }
     for o in doc.children(s.space) {
         if o.class == crate::edit3d::AUX_CLASS {
@@ -961,8 +1014,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             page,
             frame,
             offset(o),
-            look,
-            ctx.lang,
+            ctx,
         ));
         changes.push(done);
         return Ok(changes);
@@ -975,7 +1027,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             page,
             frame,
             offset(o),
-            look,
+            ctx,
         ));
         changes.push(done);
         return Ok(changes);
@@ -1083,11 +1135,10 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             };
             o.props
                 .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(color));
-            o.props.insert_raw(
-                crate::graphics::LINE_THICKNESS_KEY,
-                0,
-                Value::Coord(s.edge_width),
-            );
+            if s.edge_width > 0.0 {
+                let key = crate::graphics::LINE_THICKNESS_KEY;
+                o.props.insert_raw(key, 0, Value::Coord(s.edge_width));
+            }
             let item = items[r.tag].id.to_string();
             o.props.insert_raw(ITEM_KEY, 0, Value::Text(item));
         }
@@ -1129,12 +1180,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
                 (bounds.min.x + bounds.max.x) / 2.0 + dx,
                 (bounds.min.y + bounds.max.y) / 2.0 + dy,
             );
-            for (at, props) in label_texts(doc, items[k], &a, at, angle, ctx) {
-                let (_, mut c) = crate::text::new_text(page, at, props);
-                if let Change::Insert(o) = &mut c {
-                    o.props
-                        .insert_raw(ITEM_KEY, 0, Value::Text(items[k].id.to_string()));
-                }
+            for c in texts(doc, items[k], &a, (page, at, angle), ctx) {
                 changes.push(tag(c));
             }
         }
@@ -1170,23 +1216,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             } else {
                 (vec![pt(x0, y0), pt(x0, y1)], 90.0, DIMENSION_GAP)
             };
-            let mut d = Object::new(crate::props::class::DIMENSION);
-            d.parent = Some(page);
-            d.props.insert_raw(
-                crate::graphics::GEOMETRY_KEY,
-                0,
-                Value::Shape(Shape::Dimension(seized_geom::Dim {
-                    kind: seized_geom::DimKind::Linear,
-                    chain: seized_geom::Chain::Incremental,
-                    points: dim_points,
-                    angle,
-                    offset,
-                    radius: 0.0,
-                    value_at: None,
-                })),
-            );
-            d.props
-                .insert_raw(crate::dimension::VALUE_FACTOR_KEY, 0, Value::Dec(n));
+            let d = dimension(page, dim_points, angle, offset, n);
             changes.push(tag(Change::Insert(d)));
         }
     }
@@ -1194,17 +1224,41 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
     Ok(changes)
 }
 
-/// The texts labelling `item` by arrangement `a` about `origin`, turned by `angle`: where
-/// each stands and its properties. The block is laid out as a component's (DEV-056), so its
-/// texts do not overlap.
-fn label_texts(
+/// An incremental dimension on `page` through `points` of a drawing at 1:`n` (P3D-056).
+pub(crate) fn dimension(
+    page: ObjectId,
+    points: Vec<Point>,
+    angle: f64,
+    offset: f64,
+    n: f64,
+) -> Object {
+    let mut d = Object::new(crate::props::class::DIMENSION);
+    d.parent = Some(page);
+    let shape = Shape::Dimension(seized_geom::Dim {
+        kind: seized_geom::DimKind::Linear,
+        chain: seized_geom::Chain::Incremental,
+        points,
+        angle,
+        offset,
+        radius: 0.0,
+        value_at: None,
+    });
+    d.props
+        .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(shape));
+    d.props
+        .insert_raw(crate::dimension::VALUE_FACTOR_KEY, 0, Value::Dec(n));
+    d
+}
+
+/// The texts labelling `item` by arrangement `a` about `origin` on `page`, turned by
+/// `angle`. The block is laid out as a component's (DEV-056), so its texts do not overlap.
+fn texts(
     doc: &Document,
     item: &Object,
     a: &Arrangement,
-    origin: Point,
-    angle: f64,
+    (page, origin, angle): (ObjectId, Point, f64),
     ctx: &Context<'_>,
-) -> Vec<(Point, Vec<(&'static str, Value)>)> {
+) -> Vec<Change> {
     use crate::text;
     let turn = seized_geom::Transform::rotate(angle, origin);
     let values: Vec<String> = a
@@ -1267,7 +1321,12 @@ fn label_texts(
                     (text::BOX_HEIGHT_KEY, Value::Dec(b.height)),
                 ]);
             }
-            (look.at, props)
+            let (_, mut c) = text::new_text(page, look.at, props);
+            if let Change::Insert(o) = &mut c {
+                let id = Value::Text(item.id.to_string());
+                o.props.insert_raw(ITEM_KEY, 0, id);
+            }
+            c
         })
         .collect()
 }
@@ -1459,6 +1518,7 @@ pub(crate) mod testing {
         let lang = Lang::new("en");
         f(&Context {
             models: &|_| None,
+            outline: &|_| None,
             fmt: &DisplayFormat::from_settings(&settings, lang.clone()),
             lang: &lang,
             look: Look::default(),
@@ -1630,7 +1690,7 @@ mod tests {
             line(v3(300.0, 300.0, 0.0), v3(300.0, 300.0, 50.0)),
         ];
         s.commit("lines", c).unwrap();
-        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), &none, &fmt()));
+        assert!(is_outdated(&s.doc, s.doc.get(whole).unwrap()));
         assert_eq!(draw(&mut s, whole), all + 2);
         assert_eq!(draw(&mut s, of_panel), one + 1);
         let xs: Vec<f64> = lines(&s, whole)

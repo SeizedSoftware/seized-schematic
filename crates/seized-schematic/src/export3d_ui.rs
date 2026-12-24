@@ -257,7 +257,7 @@ impl AppState {
             {
                 let xml = base.join(xml);
                 let dir = xml.with_extension("");
-                let mut outline = |name: &str| crate::machining_ui::outline_polyline(&macros, name);
+                let mut outline = |name: &str| crate::machining_ui::user_outline(&macros, name);
                 let parts =
                     seized_core::design_space::export(c, *space, scheme, zero, &mut outline);
                 for p in &parts {
@@ -394,7 +394,7 @@ fn scheme_ui(
                 &mut s.output.naming,
                 NAMED_BY,
             );
-            su::subdirectories_ui(ui, i, &mut s.output, NAMED_BY);
+            su::subdirectories_ui(ui, i, &mut s.output, NAMED_BY, false);
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Degree of detailing"));
                 ui.add(egui::Slider::new(&mut s.detail, 1..=3))
@@ -424,7 +424,7 @@ fn scheme_ui(
                 &mut s.output.naming,
                 NAMED_BY,
             );
-            su::subdirectories_ui(ui, i, &mut s.output, NAMED_BY);
+            su::subdirectories_ui(ui, i, &mut s.output, NAMED_BY, false);
             ui.checkbox(&mut s.mounting_data, i.tr("3D mounting data"));
             ui.checkbox(&mut s.nc_data, i.tr("NC data"));
             su::naming_ui(

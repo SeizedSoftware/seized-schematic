@@ -371,6 +371,13 @@ pub fn rect(o: &Object) -> Option<[f64; 4]> {
     <[f64; 4]>::try_from(v).ok()
 }
 
+/// Locked area `o` reaching over `to` of its surface (P3D-020, P3D-021).
+pub fn resize_area(o: &Object, to: lg::Limits) -> Result<Change, String> {
+    let (w, h) = to.size()?;
+    let text = format!("{},{},{w},{h}", to.min.0, to.min.1);
+    Ok(Change::set(o.id, LOCKED_KEY, Value::Text(text)))
+}
+
 /// Locked area `o` moved on its surface; nothing for other objects.
 pub fn shift_area(o: &Object, dx: f64, dy: f64) -> Option<Change> {
     let [x, y, w, h] = rect(o)?;

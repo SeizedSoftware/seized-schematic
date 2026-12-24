@@ -223,13 +223,6 @@ const OPEN: &[(&str, &[&str])] = &[
     ),
     ("outline_definition", &["outline.outline_type_form_type"]),
     (
-        "outline_definition_point",
-        &[
-            "outline_pt.outline_definition_point_name",
-            "outline_pt.outline_definition_point_type",
-        ],
-    ),
-    (
         "part",
         &[
             "part.control_range_full",

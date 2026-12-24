@@ -452,10 +452,10 @@ fn values(state: &AppState, ui: &mut egui::Ui, i: &I18n, o: &Object, ask: &mut O
                 ("Viewpoint", i.tr(s.viewpoint.label()).to_string()),
                 ("Scale", scale),
             ];
+            all.push(("Item labeling", named(&s.labeling, "Off")));
             if kind == Kind::ModelView {
                 all.extend([
                     ("Style", i.tr(s.style.label()).to_string()),
-                    ("Item labeling", named(&s.labeling, "Off")),
                     ("Selection scheme", named(&s.selection, "User-defined")),
                 ]);
             }
@@ -571,6 +571,8 @@ fn template_fields(ui: &mut egui::Ui, i: &I18n, t: &mut Template, labeling: &[St
             .response
             .labelled_by(l.id);
         ui.end_row();
+    }
+    if t.kind != Kind::CopperUnfold {
         let l = ui.label(i.tr("Item labeling"));
         let off = i.tr("Off");
         egui::ComboBox::from_id_salt("mv_template_labeling")

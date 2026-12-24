@@ -22,10 +22,14 @@ pub struct FrameDialog {
     pub directory: String,
     pub origin_active: bool,
     pub origin: (f64, f64),
+    display_tab: bool,
+    display: crate::arrangement_ui::Display,
+    /// It waits for its origin to be picked on the page.
+    picking: bool,
 }
 
 impl FrameDialog {
-    fn of(o: &seized_core::object::Object) -> FrameDialog {
+    fn of(o: &seized_core::object::Object, display: crate::arrangement_ui::Display) -> FrameDialog {
         let at = df::origin(o);
         FrameDialog {
             id: o.id,
@@ -34,6 +38,9 @@ impl FrameDialog {
             directory: o.text(df::DIRECTORY_KEY).to_string(),
             origin_active: matches!(o.get(df::ORIGIN_ACTIVE_KEY), Some(Value::Bool(true))),
             origin: (at.x, at.y),
+            display_tab: false,
+            display,
+            picking: false,
         }
     }
 }
@@ -69,9 +76,24 @@ impl AppState {
             .session()
             .and_then(|s| s.doc.get(id))
             .filter(|o| df::is(o))
+            && let Some(display) = self.element_display(o, df::CLASS)
         {
-            self.frame_dialog = Some(FrameDialog::of(o));
+            self.frame_dialog = Some(FrameDialog::of(o, display));
         }
+    }
+
+    /// The point picked for the origin of the frame whose window waits for one (MFG-037 Move
+    /// origin). False when none does.
+    pub(crate) fn frame_origin_picked(&mut self, p: Point) -> bool {
+        let Some(d) = self.frame_dialog.as_mut().filter(|d| d.picking) else {
+            return false;
+        };
+        (d.origin, d.origin_active, d.picking) = ((p.x, p.y), true, false);
+        let d = d.clone();
+        if let Err(e) = self.apply_drilling_frame(&d) {
+            self.status = e;
+        }
+        true
     }
 
     fn commit_frame(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
@@ -110,6 +132,9 @@ impl AppState {
         } else {
             changes.push(Change::set(d.id, df::ORIGIN_ACTIVE_KEY, Value::Bool(false)));
         }
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = doc.get(d.id).ok_or("the frame no longer exists")?;
+        changes.extend(d.display.changes(o));
         self.commit_frame("Drilling pattern frame", changes)
     }
 
@@ -188,6 +213,7 @@ enum Ask {
     Apply,
     Assign(bool),
     Generate,
+    PickOrigin,
 }
 
 /// The frame window.
@@ -195,6 +221,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut d) = state.frame_dialog.take() else {
         return;
     };
+    if d.picking {
+        // Given up: the window returns as it was.
+        if !matches!(state.tools.active, crate::tools::Tool::BasePoint) {
+            d.picking = false;
+        }
+        state.frame_dialog = Some(d);
+        return;
+    }
     let i = state.i18n.clone();
     let edit = state.can_edit() && state.is_macro_project();
     let mut open = true;
@@ -202,7 +236,25 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     egui::Window::new(i.tr("Drilling pattern frame"))
         .open(&mut open)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut d.display_tab, false, i.tr("Data"));
+                ui.selectable_value(&mut d.display_tab, true, i.tr("Display"));
+            });
+            if d.display_tab {
+                let lang = state.lang.clone();
+                let languages = state.translation_languages();
+                let asked =
+                    crate::arrangement_ui::tab_ui(ui, &i, &lang, &languages, &mut d.display, 0);
+                if let Some(crate::arrangement_ui::Request::Save(name, default)) = asked
+                    && let Err(e) = state.save_named_arrangement(&mut d.display, &name, default)
+                {
+                    state.status = e;
+                }
+            }
             egui::Grid::new("drilling_frame").show(ui, |ui| {
+                if d.display_tab {
+                    return;
+                }
                 for (label, v) in [
                     ("Name", &mut d.name),
                     ("Description", &mut d.description),
@@ -213,11 +265,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     ui.end_row();
                 }
             });
-            ui.add_enabled(
-                edit,
-                egui::Checkbox::new(&mut d.origin_active, i.tr("Point of origin active")),
-            );
+            if !d.display_tab {
+                ui.add_enabled(
+                    edit,
+                    egui::Checkbox::new(&mut d.origin_active, i.tr("Point of origin active")),
+                );
+            }
             ui.horizontal(|ui| {
+                if d.display_tab {
+                    return;
+                }
                 ui.label(i.tr("Point of origin"));
                 ui.add_enabled(
                     edit && d.origin_active,
@@ -227,6 +284,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     edit && d.origin_active,
                     egui::DragValue::new(&mut d.origin.1),
                 );
+                if ui
+                    .add_enabled(edit, egui::Button::new(i.tr("Move origin")))
+                    .clicked()
+                {
+                    ask = Some(Ask::PickOrigin);
+                }
             });
             ui.horizontal(|ui| {
                 if ui
@@ -267,6 +330,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 }
             })
         }),
+        Some(Ask::PickOrigin) => {
+            d.picking = true;
+            state.start_tool(crate::tools::Tool::BasePoint);
+            Ok(())
+        }
         None => Ok(()),
     };
     if let Err(e) = result {
@@ -373,6 +441,14 @@ mod tests {
         assert_eq!(d.name, "Drilling pattern 1");
         d.name = "DP-1".into();
         s.apply_drilling_frame(&d).unwrap();
+        // MFG-037 AC: an origin picked elsewhere shifts what is generated; back again.
+        s.frame_dialog.as_mut().unwrap().name = "DP-1".into();
+        s.frame_dialog.as_mut().unwrap().picking = true;
+        assert!(s.frame_origin_picked(pt(20.0, 20.0)));
+        let frame = |s: &AppState| s.session().unwrap().doc.get(id).unwrap().clone();
+        assert_eq!(df::origin(&frame(&s)), pt(20.0, 20.0));
+        s.apply_drilling_frame(&d).unwrap();
+        assert_eq!(df::origin(&frame(&s)), pt(10.0, 10.0));
         let (n, messages) = s.generate_drilling_patterns(&[id]).unwrap();
         assert_eq!(n, 1);
         assert!(
