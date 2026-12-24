@@ -3,7 +3,7 @@
 //! mounting clearances, locked areas, updating part placements, exchanging mounting surface
 //! contents and renumbering legend items.
 
-use crate::command::{Change, Session};
+use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
@@ -469,13 +469,20 @@ pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec
     Ok(changes)
 }
 
-/// The session `s` after `changes` would be refused for collisions: the first pair's text.
-pub fn refusal(s: &Session, pairs: &[(ObjectId, ObjectId)]) -> Option<String> {
+/// Why `changes` to `doc` are refused, for the colliding `pairs` found by [`check_changes`]: the
+/// first pair by name. One of them may only come with the changes.
+pub fn refusal(
+    doc: &Document,
+    changes: &[Change],
+    pairs: &[(ObjectId, ObjectId)],
+) -> Option<String> {
     let (a, b) = pairs.first()?;
+    let mut after = doc.clone();
+    apply(&mut after, changes);
     let name = |id: &ObjectId| {
-        s.doc
+        after
             .get(*id)
-            .map(|o| crate::devices3d::label(&s.doc, o))
+            .map(|o| crate::devices3d::label(&after, o))
             .unwrap_or_default()
     };
     Some(format!("{} collides with {}", name(a), name(b)))
@@ -484,6 +491,7 @@ pub fn refusal(s: &Session, pairs: &[(ObjectId, ObjectId)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Session;
     use crate::devices3d::{self as d3, ToPlace};
     use crate::identifier::Block;
     use crate::layout_space;
@@ -583,11 +591,12 @@ mod tests {
         assert_eq!(pairs.len(), 1);
         let (a, b) = pairs[0];
         assert!([a, b].contains(&dev) && [a, b].contains(&rail));
-        assert!(
-            refusal(&p.s, &[(dev, dev)])
-                .unwrap()
-                .contains("collides with")
-        );
+        // The refusal names the rail as well, which is not in the project yet.
+        let told = refusal(&p.s.doc, &c, &pairs).unwrap();
+        let names: Vec<&str> = told.split(" collides with ").collect();
+        assert_eq!(names.len(), 2, "{told}");
+        assert!(names.iter().all(|n| !n.trim().is_empty()), "{told}");
+        assert!(names[0] != names[1], "{told}");
         // A rail clear of it does not collide; touching is no collision.
         let (_, c2) = m3::length_item(
             p.s.doc.get(p.surface).unwrap(),

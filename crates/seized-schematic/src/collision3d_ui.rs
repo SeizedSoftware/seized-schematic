@@ -44,7 +44,7 @@ impl AppState {
         let s = &self.project.as_ref().ok_or("no project is open")?.session;
         let bounds = |o: &Object| self.item_bounds(&s.doc, o);
         let pairs = c3::check_changes(&s.doc, changes, &bounds, self.view3d.clearances);
-        let Some(text) = c3::refusal(s, &pairs) else {
+        let Some(text) = c3::refusal(&s.doc, changes, &pairs) else {
             return Ok(());
         };
         let ids: Vec<ObjectId> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect();
