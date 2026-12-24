@@ -97,7 +97,7 @@ pub fn regions(contours: &[Vec<Point>]) -> Vec<(&Vec<Point>, Vec<Vec<Point>>)> {
     let solid = contours
         .iter()
         .enumerate()
-        .filter(|(i, _)| depth[*i] % 2 == 0);
+        .filter(|(i, _)| depth[*i].is_multiple_of(2));
     solid
         .map(|(i, outer)| {
             let holes = contours
