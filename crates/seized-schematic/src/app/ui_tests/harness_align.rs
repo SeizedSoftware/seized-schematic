@@ -291,7 +291,9 @@ fn the_offset_of_a_part_on_a_surface_is_typed_in_the_panel() {
     s.selection3d = vec![b];
     h.run_steps(3);
     let before = at(&h, b);
-    // The section is folded at first.
+    // The panel's Properties tab; its Constraints are folded at first.
+    h.get_all_by_label("Properties").last().unwrap().click();
+    h.run_steps(3);
     h.get_by_label("Constraints").click_accesskit();
     h.run_steps(3);
     h.get_all_by_label("Offset").next().unwrap().scroll_to_me();
