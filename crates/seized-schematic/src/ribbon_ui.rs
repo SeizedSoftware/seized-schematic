@@ -19,6 +19,11 @@ pub const ARROW: &str = "⏷";
 
 /// Commands per column in a ribbon group.
 const ROWS: usize = 3;
+
+/// The height of the controls of a group.
+fn body_height(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y * ROWS as f32 + ui.spacing().item_spacing.y * (ROWS - 1) as f32
+}
 /// Most results the find-command field lists (the list scrolls).
 const MAX_FOUND: usize = 40;
 
@@ -268,7 +273,15 @@ impl SeizedSchematicApp {
             }
         }
         lines.extend(self.command_paths(c));
+        lines.extend(self.identifier_line(c));
         lines.join("\n")
+    }
+
+    /// The command's identifier for its tooltip, with "Display identifying numbers" on
+    /// (NEWS-028).
+    pub(crate) fn identifier_line(&self, c: &Command) -> Option<String> {
+        let shown = self.state.settings.bool("user.gui.show_ids");
+        shown.then(|| format!("{}: {}", self.state.i18n.tr("Command identifier"), c.id))
     }
 
     pub(crate) fn run_command(&mut self, c: &Command) {
@@ -427,9 +440,10 @@ impl SeizedSchematicApp {
             .and_then(|f| self.state.images.texture(ui.ctx(), std::path::Path::new(f)))
             .map(|t| egui::Image::from_texture((t, egui::vec2(size, size))));
         let icon = own.or_else(|| crate::icons::image(ui.ctx(), &e.command.id, size, colour));
+        let large = e.look.large && !in_menu;
         let mut button = match icon {
-            Some(img) => egui::Button::image_and_text(img, label),
-            None => egui::Button::new(label),
+            Some(img) if !large => egui::Button::image_and_text(img, label.as_str()),
+            _ => egui::Button::new(label.as_str()),
         };
         if in_menu && let Some(k) = self.state.keymap.keys(&e.command.id).first() {
             button = button.shortcut_text(k.as_str());
@@ -444,19 +458,21 @@ impl SeizedSchematicApp {
                 .collect::<Vec<_>>()
                 .join("\n"),
         };
-        let resp = ui
-            .add_enabled(enabled, button)
-            .on_hover_text(&tip)
-            .on_disabled_hover_text(format!(
-                "{}\n{tip}",
-                i.tr(
-                    if self.state.actions.is_allowed(&self.state, &e.command.id) {
-                        "Not available"
-                    } else {
-                        "Blocked by the rights settings"
-                    }
-                )
-            ));
+        let resp = if large {
+            self.large_button(ui, e, &label, enabled)
+        } else {
+            ui.add_enabled(enabled, button)
+        };
+        let resp = resp.on_hover_text(&tip).on_disabled_hover_text(format!(
+            "{}\n{tip}",
+            i.tr(
+                if self.state.actions.is_allowed(&self.state, &e.command.id) {
+                    "Not available"
+                } else {
+                    "Blocked by the rights settings"
+                }
+            )
+        ));
         if resp.clicked() {
             self.pending_command = Some(e.command.clone());
         }
@@ -476,6 +492,70 @@ impl SeizedSchematicApp {
                 }
                 self.bar_menu(ui);
             });
+        }
+    }
+
+    /// A button over the height of the group, its label below its icon (NEWS-028).
+    fn large_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        e: &Entry,
+        label: &str,
+        enabled: bool,
+    ) -> egui::Response {
+        let size = egui::vec2(self.entry_width(ui, e), body_height(ui));
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, resp) = ui.allocate_exact_size(size, sense);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let visuals = *ui.style().interact(&resp);
+        ui.painter()
+            .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+        let colour = if enabled {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text_height = ui.text_style_height(&egui::TextStyle::Button);
+        let side = (size.y - text_height) * 0.7;
+        let at = egui::pos2(rect.center().x, rect.top() + (size.y - text_height) / 2.0);
+        let icon = egui::Rect::from_center_size(at, egui::Vec2::splat(side));
+        let own = e.look.image.as_ref().and_then(|f| {
+            let images = &mut self.state.images;
+            images.texture(ui.ctx(), std::path::Path::new(f))
+        });
+        let own = own.map(|t| egui::Image::from_texture((t, icon.size())));
+        let image = own.or_else(|| crate::icons::image(ui.ctx(), &e.command.id, side, colour));
+        // Without an icon the label stands alone in the middle.
+        let text_at = match image {
+            Some(img) => {
+                img.paint_at(ui, icon);
+                egui::pos2(rect.center().x, rect.bottom() - text_height / 2.0 - 2.0)
+            }
+            None => rect.center(),
+        };
+        ui.painter()
+            .text(text_at, egui::Align2::CENTER_CENTER, label, font, colour);
+        resp
+    }
+
+    /// The width of the button of `e`.
+    fn entry_width(&self, ui: &egui::Ui, e: &Entry) -> f32 {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let label = self.entry_label(e);
+        let text = ui
+            .painter()
+            .layout_no_wrap(label, font, egui::Color32::WHITE);
+        let width = text.size().x + ui.spacing().button_padding.x * 2.0;
+        // A large button is never narrower than its icon.
+        if e.look.large {
+            width.max(body_height(ui) * 0.8)
+        } else {
+            width
         }
     }
 
@@ -626,8 +706,8 @@ impl SeizedSchematicApp {
         };
         let arrow = text(ARROW) + pad;
         match item {
-            Item::Button(e) => text(&self.entry_label(e)) + pad,
-            Item::Split { main, .. } => text(&self.entry_label(main)) + pad + arrow,
+            Item::Button(e) => self.entry_width(ui, e),
+            Item::Split { main, .. } => self.entry_width(ui, main) + arrow,
             Item::Dropdown { label, .. } => {
                 text(&format!("{} {ARROW}", self.state.i18n.tr(label))) + pad
             }
@@ -649,16 +729,17 @@ impl SeizedSchematicApp {
             .size()
             .x
             + pad;
-        let columns: f32 = g
-            .items
-            .chunks(ROWS)
+        let columns = g.columns(ROWS);
+        let gaps = space * columns.len().saturating_sub(1) as f32;
+        let columns: f32 = columns
+            .iter()
             .map(|col| {
                 col.iter()
                     .map(|it| self.item_width(ui, it))
                     .fold(0.0, f32::max)
             })
             .sum::<f32>()
-            + space * (g.items.len().div_ceil(ROWS).saturating_sub(1)) as f32;
+            + gaps;
         (columns.max(title), title)
     }
 
@@ -672,8 +753,7 @@ impl SeizedSchematicApp {
         let visible = ui.clip_rect().right() - ui.cursor().left();
         let avail = ui.available_width().min(visible);
         let (collapsed, overflow) = collapse_plan(&widths, gap, avail);
-        let row_h = ui.spacing().interact_size.y;
-        let body_h = row_h * ROWS as f32 + ui.spacing().item_spacing.y * (ROWS - 1) as f32;
+        let body_h = body_height(ui);
         let draw = |app: &mut Self, ui: &mut egui::Ui| {
             // Labels never wrap: widths were measured on one line.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -697,7 +777,7 @@ impl SeizedSchematicApp {
                                         app.menu_items(ui, &g.items)
                                     });
                                 } else {
-                                    for col in g.items.chunks(ROWS) {
+                                    for col in g.columns(ROWS) {
                                         ui.vertical(|ui| {
                                             for item in col {
                                                 app.ribbon_item(ui, item);

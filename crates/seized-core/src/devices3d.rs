@@ -96,12 +96,37 @@ pub struct ToPlace {
     pub pattern: Option<String>,
 }
 
+impl ToPlace {
+    pub fn footprint(&self) -> crate::arrange3d::Footprint {
+        crate::arrange3d::Footprint {
+            size: (self.size.0, self.size.1),
+            graphical: self.handle().map(|h| h.at),
+        }
+    }
+
+    /// The handle its 3D macro defines.
+    pub fn handle(&self) -> Option<&BodyHandle> {
+        self.body.as_ref()?.handle.as_ref()
+    }
+}
+
+/// The user-defined handle of a 3D macro (P3D-028).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodyHandle {
+    /// On the surface it stands on, from its lower left corner.
+    pub at: (f64, f64),
+    /// The names of the mounting points it may go to; none when all are permitted.
+    pub permitted: Option<Vec<String>>,
+}
+
 /// What a part's 3D macro draws (P3D-018): the elements of its variant (see
 /// [`crate::macro3d::elements`]), and the lower left corner of the box around them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub elements: Vec<Object>,
     pub corner: (f64, f64),
+    /// The handle defined in the macro (P3D-028).
+    pub handle: Option<BodyHandle>,
     /// The macro's name and variant.
     pub source: (String, char),
 }
@@ -155,7 +180,7 @@ pub fn place_devices(
     (gap, reference): (f64, m3::DistanceReference),
     store: &mut Store<'_>,
 ) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
-    let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+    let sizes: Vec<_> = devices.iter().map(ToPlace::footprint).collect();
     let frames = crate::arrange3d::row(
         &sizes,
         start,

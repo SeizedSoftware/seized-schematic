@@ -182,7 +182,7 @@ impl AppState {
             .collect();
         Ok((
             out.len(),
-            seized_io::aml::machining(&self.project_name(), &out),
+            seized_io::aml::machining(&self.project_name(), &out, self.env.now()),
         ))
     }
 
@@ -590,7 +590,8 @@ mod tests {
         let (n, text) = s.enclosure_machining_aml(false).unwrap();
         assert_eq!(n, 2);
         assert_eq!(
-            text.matches("RefBaseSystemUnitPath=\"Enclosure\"").count(),
+            text.matches("RefBaseSystemUnitPath=\"SeizedSchematicMachining/Enclosure\"")
+                .count(),
             2
         );
         for n in &names {

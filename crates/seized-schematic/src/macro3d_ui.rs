@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use seized_core::logic3d::{self as lg, Kind as LogicKind};
 use seized_core::macro3d as m3d;
 use seized_core::macros::{Kind, Variant};
 use seized_core::object::ObjectId;
@@ -118,6 +119,17 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
     if hi.x <= lo.x || hi.y <= lo.y || hi.z <= 0.0 {
         return Err(format!("{} draws nothing on its surface", path.display()));
     }
+    // Always projected onto the surface it stands on (P3D-028).
+    let handle = loaded.objects.iter().find_map(|o| {
+        let above = at
+            .get(&o.parent?)
+            .filter(|_| lg::kind(o) == Some(LogicKind::Handle))?;
+        let p = above.apply(p3::placement(o).translation);
+        Some(seized_core::devices3d::BodyHandle {
+            at: (p.x - lo.x, p.y - lo.y),
+            permitted: lg::permitted_points(o),
+        })
+    });
     let name = path
         .file_stem()
         .map(|n| n.to_string_lossy().to_string())
@@ -126,6 +138,7 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
         body: Arc::new(seized_core::devices3d::Body {
             elements: objects,
             corner: (lo.x, lo.y),
+            handle,
             source: (name, letter),
         }),
         size: (hi.x - lo.x, hi.y - lo.y, hi.z),
@@ -323,8 +336,10 @@ impl AppState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use seized_core::logic3d as lg;
     use seized_core::mechanics3d::{EnclosureType, LengthKind};
+    use seized_core::object::ObjectId;
     use seized_core::placement3d as p3;
     use seized_geom::view3d::Vec3;
 
@@ -387,21 +402,17 @@ mod tests {
         assert!(seized_store::models::load(&project, &hash).is_ok());
     }
 
-    #[test]
-    fn a_device_is_placed_as_the_3d_macro_of_its_part_draws_it() {
-        // P3D-018, PART-014: two items saved round a handle in their middle.
+    /// A device whose part has a 3D macro of two rails saved round their middle, with a
+    /// handle at the middle of the lower one that may go to the mounting point "Clip" only;
+    /// and the macro's file.
+    pub(crate) fn device_with_macro(
+        s: &mut crate::state::AppState,
+        dir: &std::path::Path,
+        on: ObjectId,
+    ) -> (ObjectId, std::path::PathBuf) {
         use seized_core::command::Change;
         use seized_core::value::Value;
         use seized_core::{function_template as ft, part_macro as pm, parts};
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = crate::actions::tests::test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        let space = s.new_layout_space().unwrap();
-        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
-        let surface = |s: &crate::state::AppState| {
-            crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0
-        };
-        let on = surface(&s);
         let rails = [0.0, 60.0].map(|y| {
             s.place_length_item(
                 on,
@@ -411,9 +422,22 @@ mod tests {
             )
             .unwrap()
         });
-        let file = tmp.path().join("macros").join("Relay.sschlm");
+        let file = dir.join("macros").join("Relay.sschlm");
         s.macro3d_ui.file = file.display().to_string();
         // The panel is 3 mm thick; the rails lie at 182.5 to 277.5 across.
+        // A handle of its own at the middle of the lower rail, for one mounting point only.
+        let half = Vec3 {
+            x: 40.0,
+            y: 17.5,
+            z: 7.5,
+        };
+        let handle = lg::handle(rails[0], "", &seized_core::edit3d::shift(half));
+        let mut c = vec![Change::Insert(handle.clone())];
+        c.extend(lg::set_permitted_points(
+            handle.id,
+            Some(&["Clip".to_string()]),
+        ));
+        s.commit_3d("handle", c).unwrap();
         s.save_3d_macro(
             &rails,
             Vec3 {
@@ -424,7 +448,7 @@ mod tests {
         )
         .unwrap();
         s.delete_items_3d(&rails).unwrap();
-        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+        s.create_parts_database(&dir.join("Parts")).unwrap();
         let db = s.parts.as_mut().unwrap();
         let (part, c) = parts::new_part(&db.session.doc, db.root, "K", "").unwrap();
         db.session.commit("p", vec![c]).unwrap();
@@ -438,6 +462,22 @@ mod tests {
             )
             .unwrap();
         let device = s.generate_device("K", "", &[], false).unwrap()[0];
+        (device, file)
+    }
+
+    #[test]
+    fn a_device_is_placed_as_the_3d_macro_of_its_part_draws_it() {
+        // P3D-018, PART-014: two items saved round a handle in their middle.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let surface = |s: &crate::state::AppState| {
+            crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0
+        };
+        let on = surface(&s);
+        let (device, file) = device_with_macro(&mut s, tmp.path(), on);
         let bodies = s.device_bodies(&[device]);
         assert_eq!(bodies[&device].size, (80.0, 95.0, 7.5), "{}", s.status);
         let at = (300.0, 400.0);
@@ -461,6 +501,28 @@ mod tests {
         for (c, (x, y)) in corners.iter().zip(want) {
             assert!((c.x - x).abs() < 1e-6 && (c.y - y).abs() < 1e-6, "{c:?}");
         }
+        // Held by the handle of the macro.
+        let held = bodies[&device].body.handle.clone().unwrap();
+        assert_eq!(
+            (held.at, held.permitted),
+            ((40.0, 17.5), Some(vec!["Clip".into()]))
+        );
+        let a = seized_core::arrange3d::Arrangement {
+            graphical: true,
+            ..Default::default()
+        };
+        let other = s
+            .place_devices_3d(on, &[device], (140.0, 617.5), &a, none)
+            .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let lowest = doc
+            .subtree(other[0])
+            .into_iter()
+            .filter_map(|id| doc.get(id).filter(|o| p3::is_item(o)))
+            .map(|o| p3::world(doc, o).translation)
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap();
+        assert!((lowest.x - 100.0).abs() < 1e-6 && (lowest.y - 600.0).abs() < 1e-6);
         // Without its macro file it is a cuboid of the given dimensions, and that is said.
         std::fs::remove_file(&file).unwrap();
         s.status.clear();

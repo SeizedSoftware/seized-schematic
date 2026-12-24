@@ -185,6 +185,23 @@ fn body_marks(body: &Body<ObjectId>) -> Vec<Mark3d> {
         .collect()
 }
 
+/// Aid `o` as drawn when it is selected, or carried along by `t`.
+pub fn aid_marks(doc: &Document, o: &Object, t: &Rigid, color: Color32) -> Vec<Mark3d> {
+    match e3::aid_shape(doc, o) {
+        Some(e3::AidShape::Line(a, b)) => vec![line(vec![t.apply(a), t.apply(b)], color, 3.0)],
+        Some(e3::AidShape::Points(points)) => points
+            .into_iter()
+            .take(MAX_GRID_SNAPS)
+            .map(|p| Mark3d::Point {
+                at: t.apply(p),
+                color,
+                filled: true,
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 /// The outline of mounting surface `surface`.
 pub fn surface_marks(doc: &Document, surface: &Object, color: Color32) -> Vec<Mark3d> {
     let w = lg::world(doc, surface);
@@ -283,28 +300,47 @@ impl AppState {
             .map(|o| o.id)
     }
 
-    pub(crate) fn auxiliary_line_under(&self, ray: &Ray) -> Option<ObjectId> {
+    /// The aid under the mouse that is edited by itself: an auxiliary line, and while the
+    /// mounting aids show, one of those (P3D-033, P3D-039).
+    pub(crate) fn aid_under(&self, ray: &Ray) -> Option<ObjectId> {
+        let space = self.mouse_space()?;
         let doc = &self.session()?.doc;
-        let lines = doc
-            .children(self.mouse_space()?)
-            .filter(|o| o.class == e3::AUX_CLASS);
         let reach = self.view3d.reach();
-        lines
-            .map(|o| (e3::aux_ends(o), o.id))
-            .map(|((a, b), id)| (ray.beside(ray.nearest_on(a, b)), id))
+        let bodies: &[_] = if self.view3d.show_aids {
+            &self.view3d.picker.bodies
+        } else {
+            &[]
+        };
+        bodies
+            .iter()
+            .flat_map(|b| lg::of_item(doc, b.id))
+            .chain(doc.children(space))
+            .filter_map(|o| {
+                let near = match e3::aid_shape(doc, o)? {
+                    e3::AidShape::Line(a, b) => ray.beside(ray.nearest_on(a, b)),
+                    e3::AidShape::Points(points) => points
+                        .into_iter()
+                        .map(|p| ray.beside(p))
+                        .min_by(|a, b| nearer(*a, *b))?,
+                };
+                Some((near, o.id))
+            })
             .filter(|((_, beside), _)| *beside <= reach)
             .min_by(|(a, _), (b, _)| nearer(*a, *b))
             .map(|(_, id)| id)
     }
 
-    /// The selected auxiliary lines (P3D-039).
-    pub(crate) fn selected_lines_3d(&self) -> Vec<ObjectId> {
-        let is_line = |id: &ObjectId| {
-            let o = self.session().and_then(|s| s.doc.get(*id));
-            o.is_some_and(|o| o.class == e3::AUX_CLASS)
+    /// The selected auxiliary lines and mounting aids.
+    pub(crate) fn selected_aids_3d(&self) -> Vec<ObjectId> {
+        let Some(s) = self.session() else {
+            return Vec::new();
+        };
+        let is_aid = |id: &ObjectId| {
+            let o = s.doc.get(*id);
+            o.is_some_and(|o| e3::aid_shape(&s.doc, o).is_some())
         };
         let ids = self.selection3d.iter().copied();
-        ids.filter(is_line).collect()
+        ids.filter(is_aid).collect()
     }
 
     /// The selected items with those grouped with them (P3D-023).
@@ -316,15 +352,15 @@ impl AppState {
 
     /// A click selects the item in front with its group, Ctrl adds or removes it, a click on
     /// nothing selects nothing.
-    /// An auxiliary line under the mouse comes before the item behind it.
+    /// An auxiliary line or mounting aid under the mouse comes before the item behind it.
     pub(crate) fn select_3d_click(&mut self, c: &Click) {
-        if let Some(line) = self.auxiliary_line_under(&c.ray()) {
+        if let Some(aid) = self.aid_under(&c.ray()) {
             if !c.ctrl {
-                self.selection3d = vec![line];
-            } else if self.selection3d.contains(&line) {
-                self.selection3d.retain(|id| *id != line);
+                self.selection3d = vec![aid];
+            } else if self.selection3d.contains(&aid) {
+                self.selection3d.retain(|id| *id != aid);
             } else {
-                self.selection3d.push(line);
+                self.selection3d.push(aid);
             }
             return;
         }
@@ -362,6 +398,12 @@ impl AppState {
 
     /// The marks of the item under the mouse.
     pub(crate) fn hover_marks(&self, c: &Click) -> Vec<Mark3d> {
+        let aid = self.aid_under(&c.ray());
+        if let Some(s) = self.session()
+            && let Some(o) = aid.and_then(|id| s.doc.get(id))
+        {
+            return aid_marks(&s.doc, o, &Rigid::IDENTITY, HOVER_COLOR);
+        }
         self.view3d
             .picker
             .face(&c.ray())

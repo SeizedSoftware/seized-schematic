@@ -89,6 +89,20 @@ impl<'a> Record<'a> {
     }
 }
 
+/// The graphic a placeholder shows instead of a text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Graphic {
+    /// A symbol of the project's libraries (MD-041).
+    Symbol(crate::form::GraphicRef),
+    /// The schematic macro of a part (PRE-035), by [`part_graphic_key`].
+    PartMacro(String),
+}
+
+/// The key of a part's macro among the graphics a report is given.
+pub fn part_graphic_key(number: &str, variant: &str) -> String {
+    format!("{number}\u{1f}{variant}")
+}
+
 /// A text the fill placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
@@ -101,8 +115,8 @@ pub struct Placed {
     pub display: i64,
     /// Its alignment box (width, height), where an image or QR code goes (GED-043, GED-047).
     pub box_size: Option<(f64, f64)>,
-    /// The symbol graphic shown instead of the text (MD-041).
-    pub graphic: Option<crate::form::GraphicRef>,
+    /// The graphic shown instead of the text (MD-041).
+    pub graphic: Option<Graphic>,
     /// The object the placeholder read, for jumps and global editing (EDT-036, EDT-061);
     /// the first record's of a combined row. Special texts and sums have none.
     pub source: Option<ObjectId>,
@@ -217,6 +231,18 @@ fn value_of(
             return obj.id.to_string();
         }
         _ => {}
+    }
+    if p.graphic == Some(crate::form::GraphicSource::PartMacro) {
+        use crate::part_reference as pr;
+        let (number, variant) = if obj.class == crate::parts::CLASS {
+            (crate::parts::NUMBER_KEY, crate::parts::VARIANT_KEY)
+        } else {
+            (pr::NUMBER_KEY, pr::VARIANT_KEY)
+        };
+        return match obj.text(number) {
+            "" => String::new(),
+            n => part_graphic_key(n, obj.text(variant)),
+        };
     }
     if p.graphic.is_some() {
         return form
@@ -591,9 +617,12 @@ pub fn wrap(text: &str, width: f64, size: f64) -> String {
 }
 
 fn place(p: &PlaceholderText, text: String, dx: f64, dy: f64) -> Placed {
-    let graphic = p
-        .graphic
-        .and_then(|_| crate::form::GraphicRef::from_key(&text));
+    let graphic = match p.graphic {
+        None => None,
+        Some(_) if text.is_empty() => None,
+        Some(crate::form::GraphicSource::PartMacro) => Some(Graphic::PartMacro(text.clone())),
+        Some(_) => crate::form::GraphicRef::from_key(&text).map(Graphic::Symbol),
+    };
     let text = match &p.alignment_box {
         Some(b) if b.wrap && b.width > 0.0 && graphic.is_none() => wrap(&text, b.width, p.size),
         _ => text,

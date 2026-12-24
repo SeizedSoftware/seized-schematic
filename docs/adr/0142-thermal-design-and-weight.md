@@ -83,3 +83,9 @@ The catalogue already has the keys:
 
 * All the inputs are ordinary properties, so the results are repeatable commands, never background recalculation.
 * The results are orientation values; the spec's disclaimer stands.
+
+## Amended 2026-12-23: valid CAEX 2.15 (T14.34)
+
+The enclosure machining file named CAEX 3.0 without being valid in it, and its elements referred to classes that existed
+nowhere. It is now CAEX 2.15 like the PLC files (ADR-0268), with the same header, and carries the library
+`SeizedSchematicMachining` with the classes. The layout is still ours.

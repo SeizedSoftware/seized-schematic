@@ -60,7 +60,7 @@ pub const ABBREVIATE_DTS_SETTING: &str = "project.cross_references.general.abbre
 pub const SUPPRESS_DOCUMENT_TYPE_SEPARATOR_SETTING: &str =
     "project.cross_references.general.suppress_document_type_separator";
 /// The prefix of references to main functions on pages of each type (EDT-011).
-pub const PREFIX_SETTINGS: [(PageType, &str); 3] = [
+pub const PREFIX_SETTINGS: [(PageType, &str); 5] = [
     (
         PageType::SchematicMultiLine,
         "project.cross_references.general.prefix.multi_line",
@@ -73,7 +73,22 @@ pub const PREFIX_SETTINGS: [(PageType, &str); 3] = [
         PageType::Overview,
         "project.cross_references.general.prefix.overview",
     ),
+    // PRE-038: the page type / prefix table of the pre-planning.
+    (
+        PageType::PrePlanning,
+        "project.pre_planning.prefix.pre_planning",
+    ),
+    (
+        PageType::ProcessInstrumentation,
+        "project.pre_planning.prefix.pandi",
+    ),
 ];
+/// PRE-023: segments refer to and from their placements on pre-planning pages, on P&I
+/// pages, and to their pre-planning reports.
+pub const PRE_PLANNING_SETTING: &str = "project.cross_references.display.pre_planning";
+pub const PANDI_SETTING: &str = "project.cross_references.display.pandi";
+pub const PRE_PLANNING_REPORTS_SETTING: &str =
+    "project.cross_references.display.pre_planning_reports";
 pub const MULTI_TO_SINGLE_SETTING: &str =
     "project.cross_references.display.multi_line_to_single_line";
 pub const SINGLE_TO_MULTI_SETTING: &str =
@@ -288,48 +303,92 @@ pub struct Matrix {
     /// mounting panels, and those the placements refer back to (EDT-010).
     pub to_mounting_panel: Vec<Representation>,
     pub from_mounting_panel: Vec<Representation>,
-    /// EDT-006: each additional representation type with the representation type its
-    /// placements refer to, and back; off when absent.
-    pub additional: Vec<(Representation, Representation)>,
+    /// EDT-006: which type refers to which additional one, or back.
+    pub additional: Vec<AdditionalReference>,
+    /// PRE-023: to and from segments on pre-planning and P&I pages, and to reports.
+    pub pre_planning: bool,
+    pub pandi: bool,
+    pub pre_planning_reports: bool,
 }
 
-/// EDT-006: per additional representation type, the setting naming the representation type
-/// it refers to.
-pub const ADDITIONAL_SETTINGS: [(Representation, &str); 3] = [
+/// EDT-006: which representation type refers to which additional one, or back: the rows of
+/// the setting, one [`AdditionalReference`] a line.
+pub const ADDITIONAL_SETTING: &str = "project.cross_references.display.additional";
+/// EDT-006: the palette colour additional representations are drawn in; below 0 their own,
+/// as pair cross-references have.
+pub const ADDITIONAL_COLOR_SETTING: &str = "user.display.additional_representation_color";
+/// EDT-006, EDT-011: the prefix of references to placements of each additional type.
+pub const ADDITIONAL_PREFIX_SETTINGS: [(Representation, &str); 3] = [
     (
         Representation::AdditionalMultiLine,
-        "project.cross_references.display.additional_multi_line",
+        "project.cross_references.general.prefix.additional_multi_line",
     ),
     (
         Representation::AdditionalFluidPower,
-        "project.cross_references.display.additional_fluid_power",
+        "project.cross_references.general.prefix.additional_fluid_power",
     ),
     (
         Representation::AdditionalPAndI,
-        "project.cross_references.display.additional_pandi",
+        "project.cross_references.general.prefix.additional_pandi",
     ),
 ];
 
-/// The settings' choices of what an additional representation refers to (EDT-006); "none"
-/// switches it off.
-pub const ADDITIONAL_TARGET_KEYS: [&str; 6] = [
-    "none",
-    "multi_line",
-    "single_line",
-    "pandi",
-    "fluid_power",
-    "fluid_function_overview",
-];
+/// One row of [`ADDITIONAL_SETTING`]: functions of type `from` refer to their exact
+/// counterparts of type `to`. One of the two is an additional type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdditionalReference {
+    pub from: Representation,
+    pub to: Representation,
+}
 
-/// The representation type choice `key` names.
-fn additional_target(key: &str) -> Option<Representation> {
-    match key {
-        "multi_line" => Some(Representation::MultiLine),
-        "single_line" => Some(Representation::SingleLine),
-        "pandi" => Some(Representation::PAndI),
-        "fluid_power" => Some(Representation::FluidPower),
-        "fluid_function_overview" => Some(Representation::FluidFunctionOverview),
-        _ => None,
+impl Default for AdditionalReference {
+    fn default() -> Self {
+        AdditionalReference {
+            from: Representation::MultiLine,
+            to: Representation::AdditionalPAndI,
+        }
+    }
+}
+
+impl AdditionalReference {
+    /// The ordinary types an additional one may refer to (EDT-006).
+    pub const ORDINARY: [Representation; 5] = [
+        Representation::MultiLine,
+        Representation::SingleLine,
+        Representation::PAndI,
+        Representation::FluidPower,
+        Representation::FluidFunctionOverview,
+    ];
+
+    /// The types `from` may refer to.
+    pub fn offered(from: Representation) -> &'static [Representation] {
+        if Representation::ADDITIONAL.contains(&from) {
+            &Self::ORDINARY
+        } else {
+            &Representation::ADDITIONAL
+        }
+    }
+
+    /// The rows of the setting's text; what names no allowed pair is left out.
+    pub fn read(text: &str) -> Vec<AdditionalReference> {
+        let one = |s: &str| Representation::from_code(s.trim().parse().ok()?);
+        text.lines()
+            .filter_map(|l| {
+                let (from, to) = l.split_once('>')?;
+                Some(AdditionalReference {
+                    from: one(from)?,
+                    to: one(to)?,
+                })
+            })
+            .filter(|r| Self::offered(r.from).contains(&r.to))
+            .collect()
+    }
+
+    /// The setting's text for `rows`.
+    pub fn write(rows: &[AdditionalReference]) -> String {
+        rows.iter()
+            .map(|r| format!("{}>{}\n", r.from.code(), r.to.code()))
+            .collect()
     }
 }
 
@@ -342,6 +401,8 @@ pub struct Settings {
     /// References per row (or column).
     pub per_line: usize,
     pub prefixes: Vec<(PageType, String)>,
+    /// The prefixes of references to additional representations (EDT-006).
+    pub additional_prefixes: Vec<(Representation, String)>,
     /// The marker of references to device tag list entries (EDT-011).
     pub device_tag_list_marker: String,
     /// The marker of references between main functions and part placements (EDT-010).
@@ -356,11 +417,15 @@ impl Default for Settings {
             by_column: false,
             per_line: 1,
             prefixes: Vec::new(),
+            additional_prefixes: Vec::new(),
             device_tag_list_marker: String::new(),
             panel_layout_marker: String::new(),
             matrix: Matrix {
                 overview_to_schematic: true,
                 at_supply_points: true,
+                pre_planning: true,
+                pandi: true,
+                pre_planning_reports: true,
                 ..Matrix::default()
             },
         }
@@ -385,6 +450,11 @@ impl Settings {
                 .map(|(t, path)| (*t, s.text(path)))
                 .filter(|(_, p)| !p.is_empty())
                 .collect(),
+            additional_prefixes: ADDITIONAL_PREFIX_SETTINGS
+                .iter()
+                .map(|(r, path)| (*r, s.text(path)))
+                .filter(|(_, p)| !p.is_empty())
+                .collect(),
             device_tag_list_marker: s.text(DEVICE_TAG_LIST_MARKER_SETTING),
             panel_layout_marker: s.text(PANEL_LAYOUT_MARKER_SETTING),
             matrix: Matrix {
@@ -396,17 +466,17 @@ impl Settings {
                 first_only: s.bool(FIRST_ONLY_SETTING),
                 to_device_tag_list: pairs(|p| p.to_device_tag_list),
                 device_tag_list_auxiliary: s.bool(DEVICE_TAG_LIST_AUXILIARY_SETTING),
+                pre_planning: s.bool(PRE_PLANNING_SETTING),
+                pandi: s.bool(PANDI_SETTING),
+                pre_planning_reports: s.bool(PRE_PLANNING_REPORTS_SETTING),
                 to_mounting_panel: pairs(|p| p.to_mounting_panel),
                 from_mounting_panel: pairs(|p| p.from_mounting_panel),
-                additional: ADDITIONAL_SETTINGS
-                    .iter()
-                    .filter_map(|(a, path)| additional_target(&s.text(path)).map(|t| (*a, t)))
-                    .collect(),
+                additional: AdditionalReference::read(&s.text(ADDITIONAL_SETTING)),
             },
         }
     }
 
-    fn prefix(&self, t: PageType) -> &str {
+    pub(crate) fn prefix(&self, t: PageType) -> &str {
         self.prefixes
             .iter()
             .find(|(k, _)| *k == t)
@@ -684,27 +754,17 @@ fn actuations<'a>(doc: &Document, device: &[&'a Object]) -> Vec<(&'a Object, &'a
     out
 }
 
-/// The exact counterparts of `f` among `device` across an additional representation
-/// (EDT-006): same definition and designations, `f` of an additional type and they of the
-/// type it refers to, or the other way round.
-fn additional<'a>(
-    doc: &Document,
-    m: &Matrix,
-    device: &[&'a Object],
-    f: &Object,
-) -> Vec<&'a Object> {
-    let _ = doc;
-    let mine = Function(f).representation();
-    let partner = |r: Representation| {
-        m.additional
-            .iter()
-            .any(|(a, t)| (*a == mine && *t == r) || (*t == mine && *a == r))
-    };
+/// The exact counterparts function `f` refers to among `device` across an additional
+/// representation (EDT-006): same definition and designations, their types a row of the
+/// setting.
+fn additional<'a>(m: &Matrix, device: &[&'a Object], f: &Object) -> Vec<&'a Object> {
+    let from = Function(f).representation();
+    let refers = |to: Representation| m.additional.contains(&AdditionalReference { from, to });
     device
         .iter()
         .copied()
         .filter(|g| g.id != f.id)
-        .filter(|g| partner(Function(g).representation()))
+        .filter(|g| refers(Function(g).representation()))
         .filter(|g| {
             g.text(function::DEFINITION_KEY) == f.text(function::DEFINITION_KEY)
                 && designations(g) == designations(f)
@@ -903,7 +963,7 @@ fn schematic_targets<'a>(
     }
     // EDT-006: an additional representation and its exact counterpart refer to each other,
     // pair-style; a function with none refers on as usual.
-    let counterparts = additional(doc, &s.matrix, device, f);
+    let counterparts = additional(&s.matrix, device, f);
     if Representation::ADDITIONAL.contains(&Function(f).representation()) {
         return counterparts;
     }
@@ -987,7 +1047,11 @@ pub fn text(
         .into_iter()
         .filter(|_| listed)
         .map(|g| {
-            let prefix = if Function(g).is_main() {
+            let own = Function(g).representation();
+            let additional = s.additional_prefixes.iter().find(|(r, _)| *r == own);
+            let prefix = if let Some((_, p)) = additional {
+                p
+            } else if Function(g).is_main() {
                 page_type(doc, g).map_or("", |t| s.prefix(t))
             } else {
                 ""
@@ -1015,6 +1079,10 @@ pub fn text(
                 location(doc, e, from, st, &s.format)
             )
         }))
+        // PRE-023: the planning object or loop it is linked to.
+        .chain(crate::segment_graphics::reference_of_function(
+            doc, f, s, st,
+        ))
         .collect();
     let per_line = f
         .get(PER_LINE_KEY)
@@ -1690,11 +1758,24 @@ mod tests {
         );
         let mut x = Settings::default();
         assert_eq!(refs(&s, pid, &x), "", "off until enabled");
-        x.matrix
-            .additional
-            .push((Representation::AdditionalPAndI, Representation::MultiLine));
+        let to = AdditionalReference::default();
+        x.matrix.additional.push(to);
         assert_eq!(refs(&s, ml, &x), "/2.2");
+        assert_eq!(refs(&s, pid, &x), "", "each direction has its row");
+        x.matrix.additional.push(AdditionalReference {
+            from: to.to,
+            to: to.from,
+        });
         assert_eq!(refs(&s, pid, &x), "/1.2");
+        x.additional_prefixes = vec![(Representation::AdditionalPAndI, "+".into())];
+        assert_eq!(refs(&s, ml, &x), "+/2.2");
+        x.additional_prefixes.clear();
+        let rows = &x.matrix.additional;
+        assert_eq!(
+            &AdditionalReference::read(&AdditionalReference::write(rows)),
+            rows
+        );
+        assert!(AdditionalReference::read("0>0\nx>1\n").is_empty());
         // Other designations: no exact counterpart, no reference.
         set(
             &mut s,

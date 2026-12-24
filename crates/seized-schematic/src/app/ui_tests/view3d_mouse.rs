@@ -966,7 +966,7 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
 #[test]
 fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // P3D-039, P3D-023.
-    use seized_core::edit3d as e3;
+    use seized_core::{edit3d as e3, logic3d as lg};
     let tmp = tempfile::tempdir().unwrap();
     let (mut h, panel) = with_panel(tmp.path());
     let id = rail(&mut h, panel, 400.0, (100.0, 300.0));
@@ -1011,6 +1011,26 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // While the mounting aids show, the axes of a mounting point count too.
     command(&mut h, "Mounting aids", "Mounting point");
     click_on(&mut h, panel, (450.0, 200.0));
+    // P3D-029: turned in right angles while it is defined, with an offset.
+    let at = on(&h, panel, (500.0, 600.0));
+    point(&mut h, at);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    h.run_steps(2);
+    h.state_mut().state.tools3d.offset = (10.0, 0.0, 0.0);
+    click_on(&mut h, panel, (500.0, 600.0));
+    let turned: Vec<(Vec3, Vec3)> = doc(&h)
+        .of_class(lg::CLASS)
+        .filter(|o| lg::kind(o) == Some(lg::Kind::MountingPoint))
+        .map(|o| lg::world(doc(&h), o))
+        .map(|w| (w.translation, w.apply_direction(v3(1.0, 0.0, 0.0))))
+        .collect();
+    let [(_, x), (spot, y)] = turned[..] else {
+        panic!("{turned:?}")
+    };
+    assert!(x.dot(y).abs() < 1e-6, "a right angle: {turned:?}");
+    assert!((spot - at - v3(10.0, 0.0, 0.0)).length() < 0.5, "{spot:?}");
+    h.state_mut().run("edit.undo", &mut ActionContext::new());
+    h.state_mut().state.tools3d.offset = (0.0, 0.0, 0.0);
     h.state_mut().state.cancel_tool3d();
     let axis = |h: &mut Checked, aids: bool| {
         h.state_mut().state.view3d.show_aids = aids;
@@ -1027,7 +1047,7 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // A line is selected with a click, moved, duplicated and deleted like an item.
     h.state_mut().state.view3d.show_aids = false;
     click_on(&mut h, panel, (200.0, 700.0));
-    assert_eq!(h.state().state.selected_lines_3d().len(), 1);
+    assert_eq!(h.state().state.selected_aids_3d().len(), 1);
     command(&mut h, "Edit", "Move");
     click_on(&mut h, panel, (200.0, 700.0));
     click_on(&mut h, panel, (300.0, 700.0));
@@ -1089,4 +1109,240 @@ fn the_sides_of_a_mounting_surface_are_dragged_picked_and_typed() {
     click_on(&mut h, panel, (200.0, 30.0));
     assert_eq!(field(&h), (-100.0, 30.0, width, height - 30.0));
     assert_eq!(size(&h), (width - 100.0, height - 50.0));
+}
+
+#[test]
+fn mounting_aids_are_selected_moved_turned_and_deleted_while_they_show() {
+    // P3D-033: aids are edited as graphical elements, points, lines and grids duplicated.
+    use seized_core::logic3d::{self as lg, Kind};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let aids = |h: &Checked, kind: Kind| -> Vec<(ObjectId, Vec3, Vec3)> {
+        let of_class = doc(h).of_class(lg::CLASS);
+        of_class
+            .filter(|o| lg::kind(o) == Some(kind))
+            .map(|o| (o.id, lg::world(doc(h), o)))
+            .map(|(id, w)| (id, w.translation, w.apply_direction(v3(1.0, 0.0, 0.0))))
+            .collect()
+    };
+    command(&mut h, "Mounting aids", "Mounting point");
+    click_on(&mut h, panel, (200.0, 200.0));
+    h.state_mut().state.cancel_tool3d();
+    let [(id, start, x)] = aids(&h, Kind::MountingPoint)[..] else {
+        panic!()
+    };
+    // Hidden, it is not in the way of the panel behind it.
+    click_on(&mut h, panel, (200.0, 200.0));
+    assert!(!h.state().state.selection3d.contains(&id));
+    h.state_mut().state.view3d.show_aids = true;
+    click_on(&mut h, panel, (200.0, 200.0));
+    assert_eq!(h.state().state.selection3d, [id]);
+
+    let v = |h: &Checked, at| h.state().state.view3d.on_screen(on(h, panel, at));
+    let (a, b) = (v(&h, (200.0, 200.0)), v(&h, (300.0, 400.0)));
+    drag(&mut h, a, b, egui::Modifiers::NONE);
+    let (_, moved, _) = aids(&h, Kind::MountingPoint)[0];
+    let expected = on(&h, panel, (300.0, 400.0)) - on(&h, panel, (200.0, 200.0));
+    assert!((moved - start - expected).length() < 6.0, "{moved:?}");
+    h.state_mut().state.rotate_quarter_3d().unwrap();
+    let (_, spot, turned) = aids(&h, Kind::MountingPoint)[0];
+    assert!((spot - moved).length() < 1e-6 && turned.dot(x).abs() < 1e-6);
+
+    h.state_mut().state.edit3d_ui.total = 3;
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (300.0, 400.0));
+    click_on(&mut h, panel, (350.0, 400.0));
+    assert_eq!(aids(&h, Kind::MountingPoint).len(), 3);
+    point(&mut h, start);
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    let left = aids(&h, Kind::MountingPoint);
+    assert!(left.len() == 2 && left.iter().all(|p| p.0 != id));
+
+    // A base point is one of its kind.
+    command(&mut h, "Mounting aids", "Base point");
+    h.state_mut().state.logic_ui.base_point_name = "B".into();
+    click_on(&mut h, panel, (450.0, 600.0));
+    h.state_mut().state.cancel_tool3d();
+    click_on(&mut h, panel, (450.0, 600.0));
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (450.0, 600.0));
+    click_on(&mut h, panel, (450.0, 500.0));
+    assert_eq!(aids(&h, Kind::BasePoint).len(), 1);
+}
+
+#[test]
+fn devices_are_lined_up_against_the_end_of_their_rail() {
+    // P3D-036.
+    use seized_core::object::Object;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
+    let s = &mut h.state_mut().state;
+    let doc_ = &s.session().unwrap().doc;
+    let on_rail = seized_core::logic3d::of_item(doc_, id)
+        .into_iter()
+        .find(|o| {
+            seized_core::logic3d::kind(o) == Some(seized_core::logic3d::Kind::MountingSurface)
+        })
+        .unwrap()
+        .id;
+    let project = s.project.as_mut().unwrap();
+    let mut functions = Vec::new();
+    for tag in ["K1", "K2"] {
+        let mut f = Object::new(seized_core::function::CLASS);
+        f.parent = Some(project.root);
+        for (key, text) in [
+            (seized_core::identifier::Block::Device.key(), tag),
+            (
+                seized_core::function::DEFINITION_KEY,
+                seized_core::panel_layout::PLACEMENT,
+            ),
+        ] {
+            f.props.insert_raw(key, 0, Value::Text(text.into()));
+        }
+        functions.push(f.id);
+        let insert = vec![seized_core::command::Change::Insert(f)];
+        project.session.commit_system("f", insert).unwrap();
+    }
+    let a = ar::Arrangement {
+        distance: 40.0,
+        ..Default::default()
+    };
+    let size = (30.0, 80.0, 60.0);
+    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, size)
+        .unwrap();
+    h.run_steps(3);
+    let placed: Vec<ObjectId> = doc(&h)
+        .children(id)
+        .filter(|o| p3::is_item(o))
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(placed.len(), 2);
+    h.state_mut().state.select_3d(&placed, false);
+    command(&mut h, "Align", "Line up against a rail end");
+    click_on(&mut h, panel, (505.0, 400.0));
+    let mut xs: Vec<f64> = placed
+        .iter()
+        .map(|id| p3::placement(doc(&h).get(*id).unwrap()).translation.x)
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    assert_eq!(xs, [340.0, 370.0], "{}", h.state().state.status);
+    // Items that stand on no rail have no end to go to.
+    h.state_mut().state.select_3d(&[id], false);
+    let e = h.state_mut().state.start_tool3d(Command::LineUpEnd);
+    assert!(e.unwrap_err().contains("rail"));
+}
+
+#[test]
+fn a_device_with_a_restricted_handle_goes_to_its_mounting_points_only() {
+    // P3D-028, NEWS-017: the points are assigned on the handle's Handle logic tab.
+    use seized_core::command::Change;
+    use seized_core::logic3d::{self as lg, Kind};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    // On a handle of the project, a point is assigned, added by name and removed again.
+    for at in [(200.0, 200.0), (400.0, 200.0)] {
+        command(&mut h, "Mounting aids", "Mounting point");
+        click_on(&mut h, panel, at);
+        h.state_mut().state.cancel_tool3d();
+    }
+    command(&mut h, "Mounting aids", "Handle");
+    click_on(&mut h, panel, (300.0, 600.0));
+    h.state_mut().state.cancel_tool3d();
+    let aids = |h: &Checked, kind: Kind| -> Vec<ObjectId> {
+        let all = doc(h).of_class(lg::CLASS);
+        let mut of_kind: Vec<_> = all.filter(|o| lg::kind(o) == Some(kind)).collect();
+        of_kind.sort_by(|a, b| {
+            let x = |o| lg::world(doc(h), o).translation.x;
+            x(a).total_cmp(&x(b))
+        });
+        of_kind.iter().map(|o| o.id).collect()
+    };
+    let points = aids(&h, Kind::MountingPoint);
+    let names = [("Clip", "Snap-on foot"), ("Hole", "")];
+    let c = points.iter().zip(names).flat_map(|(id, (name, text))| {
+        [(lg::NAME_KEY, name), (lg::DESCRIPTION_KEY, text)]
+            .map(|(key, text)| Change::set(*id, key, Value::Text(text.into())))
+    });
+    let c = c.collect();
+    h.state_mut().state.commit_3d("names", c).unwrap();
+    let handle = aids(&h, Kind::Handle)[0];
+    let permitted = |h: &Checked| lg::permitted_points(doc(h).get(handle).unwrap());
+    h.state_mut().state.open_properties(handle, false);
+    h.run_steps(6);
+    let press = |h: &mut Checked, label: &str| {
+        // The uppermost, in a list the first row's.
+        h.get_all_by_role_and_label(Role::Button, label)
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap()
+            .click();
+        h.run_steps(4);
+    };
+    press(&mut h, "Handle logic");
+    assert_eq!(permitted(&h), None);
+    let _ = h.get_by_label("Snap-on foot");
+    h.get_by_role_and_label(Role::CheckBox, "All mounting points permitted")
+        .click();
+    h.run_steps(4);
+    assert_eq!(permitted(&h), Some(vec![]), "{}", h.state().state.status);
+    press(&mut h, "Assign");
+    assert_eq!(permitted(&h), Some(vec!["Clip".to_string()]));
+    let add = |h: &mut Checked, name: &str| {
+        h.state_mut().state.logic_ui.new_point = name.into();
+        h.run_steps(2);
+        // The one below the lists; the ribbon has a New as well.
+        h.get_all_by_role_and_label(Role::Button, "New")
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap()
+            .click();
+        h.run_steps(4);
+    };
+    add(&mut h, "A;B");
+    assert_eq!(permitted(&h).unwrap().len(), 1, "refused");
+    add(&mut h, "Screw");
+    assert_eq!(permitted(&h).unwrap(), ["Clip", "Screw"]);
+    press(&mut h, "Remove");
+    assert_eq!(permitted(&h).unwrap(), ["Screw"]);
+    press(&mut h, "Close");
+
+    // The device hangs on the handle of its macro, 40 to the right of and 17.5 above its
+    // lower left, and goes to "Clip" only.
+    let s = &mut h.state_mut().state;
+    let (device, _) = crate::macro3d_ui::tests::device_with_macro(s, tmp.path(), panel);
+    s.place_generated_3d(&[device]).unwrap();
+    h.run_steps(3);
+    look(&mut h, Viewpoint::Top);
+    let before = count(&h);
+    for beside in [(400.0, 200.0), (300.0, 400.0)] {
+        click_on(&mut h, panel, beside);
+        assert_eq!(count(&h), before, "{beside:?}");
+    }
+    let lowest = |h: &Checked, from: usize| {
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let new = p3::items_in(doc(h), space).into_iter().skip(from);
+        new.map(|o| p3::world(doc(h), o).translation)
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap()
+    };
+    click_on(&mut h, panel, (203.0, 202.0));
+    assert!(count(&h) > before, "{}", h.state().state.status);
+    let clip = on(&h, panel, (200.0, 200.0));
+    let at = lowest(&h, before);
+    assert!((at.x - (clip.x - 40.0)).abs() < 1e-3, "{at:?}");
+    assert!((at.y - (clip.y - 17.5)).abs() < 1e-3, "{at:?}");
+
+    // Without the extended handle logic it goes anywhere.
+    h.state_mut().state.cancel_tool3d();
+    h.state_mut().run("edit.undo", &mut ActionContext::new());
+    h.run_steps(3);
+    let s = &mut h.state_mut().state;
+    s.place_generated_3d(&[device]).unwrap();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::CheckBox, "Extended handle logic")
+        .click();
+    h.run_steps(3);
+    let before = count(&h);
+    click_on(&mut h, panel, (300.0, 400.0));
+    assert!(count(&h) > before, "{}", h.state().state.status);
 }

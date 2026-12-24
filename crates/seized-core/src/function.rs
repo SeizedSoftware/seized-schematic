@@ -61,10 +61,12 @@ pub enum Representation {
     AdditionalPAndI,
     /// A device placed in a layout space (ADR-0119); last, so stored codes keep.
     MountingLayout3d,
+    /// Segments drawn on pre-planning pages (PRE-029).
+    PrePlanning,
 }
 
 impl Representation {
-    pub const ALL: [Representation; 17] = [
+    pub const ALL: [Representation; 18] = [
         Representation::MultiLine,
         Representation::SingleLine,
         Representation::Overview,
@@ -82,7 +84,16 @@ impl Representation {
         Representation::AdditionalFluidPower,
         Representation::AdditionalPAndI,
         Representation::MountingLayout3d,
+        Representation::PrePlanning,
     ];
+
+    /// The representation types a function can have: pre-planning is one of macros only
+    /// (PRE-029).
+    pub fn of_functions() -> impl Iterator<Item = Representation> {
+        Representation::ALL
+            .into_iter()
+            .filter(|r| *r != Representation::PrePlanning)
+    }
 
     /// The additional representation types (EDT-006).
     pub const ADDITIONAL: [Representation; 3] = [
@@ -124,6 +135,7 @@ impl Representation {
             Representation::AdditionalFluidPower => "Additional representation: fluid power",
             Representation::AdditionalPAndI => "Additional representation: P&I diagram",
             Representation::MountingLayout3d => "3D mounting layout",
+            Representation::PrePlanning => "Pre-planning",
         }
     }
 

@@ -233,6 +233,42 @@ pub fn choice(
     }
 }
 
+/// A combo box over the named choices `all`, for a value kept as its code.
+pub fn code_choice<C: seized_core::format::Choice + PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    id: &str,
+    all: &[C],
+    code: &mut i64,
+) -> egui::Response {
+    let current = C::from_code(*code);
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(i.tr(current.name()))
+        .show_ui(ui, |ui| {
+            for c in all {
+                if ui.selectable_label(*c == current, i.tr(c.name())).clicked() {
+                    *code = c.code();
+                }
+            }
+        })
+        .response
+}
+
+/// What was dropped on `r`, when it is a `T`. Asking egui for the payload takes it away
+/// whatever its type, so that a drop target of several kinds would lose all but the first.
+pub fn dropped<T: std::any::Any + Send + Sync>(r: &egui::Response) -> Option<std::sync::Arc<T>> {
+    egui::DragAndDrop::has_payload_of_type::<T>(&r.ctx)
+        .then(|| r.dnd_release_payload::<T>())
+        .flatten()
+}
+
+/// Names a control that shows no text, such as a check box in a table: its tooltip and
+/// accessible name.
+pub fn name_control(r: egui::Response, name: &str) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name));
+    r.on_hover_text(name)
+}
+
 /// The value-editing pop-up of a text field (UI-032): Cut, Copy, Paste, Delete, Special
 /// characters, Line break and Multi-line input, acting on the field's selection. While the menu is open the
 /// field has no focus: callers that store an edit when the field loses focus wait until no

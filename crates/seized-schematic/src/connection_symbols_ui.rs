@@ -7,6 +7,7 @@
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
 use crate::tools::Tool;
+use seized_core::command::Change;
 use seized_core::connection_symbol::{self as cs, Insertion, Kind, Placement};
 use seized_core::object::ObjectId;
 use seized_core::symbol::{Direction, VariantName};
@@ -21,6 +22,8 @@ pub struct JunctionDialog {
     pub insert_at: Option<(ObjectId, Point)>,
     /// Editing a placed one (double-click).
     pub edit: Option<ObjectId>,
+    /// Whether the branch of a piping junction carries a substance of its own (PRE-050).
+    pub separate: bool,
 }
 
 /// An insert command of a connection symbol (CON-007, CON-008, CON-011).
@@ -35,7 +38,7 @@ pub struct Command {
 }
 
 /// The insert commands of the special library's symbols (the shortcuts after GED's key list).
-pub const COMMANDS: [Command; 6] = [
+pub const COMMANDS: [Command; 10] = [
     Command {
         id: "insert.angle",
         label: "Angle",
@@ -84,6 +87,39 @@ pub const COMMANDS: [Command; 6] = [
         variant: VariantName::A,
         shortcut: None,
     },
+    // PRE-042, PRE-050, PRE-051: what is drawn on pipings.
+    Command {
+        id: "insert.direction_arrow",
+        label: "Direction arrow",
+        description: "Insert arrows that show which way a piping flows, in place of the automatic ones of the line",
+        number: cs::DIRECTION_ARROW,
+        variant: VariantName::A,
+        shortcut: None,
+    },
+    Command {
+        id: "insert.junction_gap",
+        label: "Gap",
+        description: "Interrupt one of two pipings that cross without a junction; Ctrl and mouse movement choose which",
+        number: cs::GAP,
+        variant: VariantName::A,
+        shortcut: None,
+    },
+    Command {
+        id: "insert.piping_junction",
+        label: "Piping junction",
+        description: "Insert junctions of pipings: the piping runs straight through and a branch starts",
+        number: cs::PIPING_JUNCTION,
+        variant: VariantName::A,
+        shortcut: None,
+    },
+    Command {
+        id: "insert.piping_junction_angular",
+        label: "Piping junction (angular)",
+        description: "Insert junctions of pipings: the piping turns the corner and a branch starts",
+        number: cs::PIPING_JUNCTION_ANGULAR,
+        variant: VariantName::A,
+        shortcut: None,
+    },
 ];
 
 /// The English name of a direction, lower case, for variant descriptions.
@@ -113,7 +149,8 @@ pub fn describe(i: &I18n, number: u32, variant: VariantName, k: u16) -> String {
         .join("; ")
 }
 
-/// A variant's connection directions, for its radio button.
+/// What tells variant `variant` of `number` from the others, for its radio button: its
+/// connection directions; which line a gap interrupts, where an arrow points.
 fn variant_label(i: &I18n, number: u32, variant: VariantName) -> String {
     let lib = cs::library();
     let Some(v) = lib
@@ -123,7 +160,15 @@ fn variant_label(i: &I18n, number: u32, variant: VariantName) -> String {
     else {
         return variant.label().into();
     };
-    let sides: Vec<&str> = v.points.iter().map(|p| i.tr(side(p.direction))).collect();
+    let sides: Vec<&str> = match kind_of(number) {
+        Some(Kind::Gap) => vec![i.tr(match variant {
+            VariantName::A => "the vertical line",
+            VariantName::B => "the horizontal line",
+            _ => "both lines",
+        })],
+        Some(Kind::DirectionArrow) => vec![i.tr(side(cs::pointing(variant)))],
+        _ => v.points.iter().map(|p| i.tr(side(p.direction))).collect(),
+    };
     format!("{} ({})", variant.label(), sides.join(", "))
 }
 
@@ -146,6 +191,9 @@ impl AppState {
         variant: VariantName,
         existing: Vec<ObjectId>,
     ) -> Result<(), String> {
+        if self.start_loop_symbol(&library, number, &existing)? {
+            return Ok(());
+        }
         // CAB-047: picked in the insert center, a partial routing path is placed on a
         // routing point like by its command.
         let partial = self.session().is_some_and(|s| {
@@ -204,6 +252,7 @@ impl AppState {
             }
             cs::NET_DEFINITION_POINT => Tool::PlaceNetPoint,
             cs::PIPING_DEFINITION_POINT => Tool::PlacePipingPoint { object: None },
+            cs::PIPING_INTERRUPTION => Tool::InterruptPiping { first: None },
             cs::POTENTIAL_DEFINITION_POINT | cs::POTENTIAL_CONNECTION_POINT => {
                 Tool::PlacePotentialPoint {
                     connection_point: number == cs::POTENTIAL_CONNECTION_POINT,
@@ -272,7 +321,11 @@ impl AppState {
             }
             Tool::EditPipingRoute { pdp } => {
                 self.tools.on_page(page);
-                Some(self.toggle_piping_line(page, p, tol, pdp))
+                Some(self.edit_piping_route(page, p, tol, pdp))
+            }
+            Tool::InterruptPiping { .. } => {
+                self.tools.on_page(page);
+                Some(self.interrupt_piping(page, p, tol))
             }
             Tool::PlacePotentialPoint {
                 connection_point,
@@ -332,6 +385,15 @@ impl AppState {
                 }
                 Some(self.place_diagonal(page, variant, a, p))
             }
+            Tool::PlaceConnectionSymbol { choice, .. }
+                if matches!(
+                    kind_of(choice.number),
+                    Some(Kind::DirectionArrow | Kind::Gap)
+                ) =>
+            {
+                self.tools.on_page(page);
+                Some(self.place_piping_mark(page, p, tol, choice))
+            }
             Tool::PlaceConnectionSymbol { choice, .. } => {
                 self.tools.on_page(page);
                 let p = self.constrain(p);
@@ -341,6 +403,7 @@ impl AppState {
                         choice,
                         insert_at: Some((page, p)),
                         edit: None,
+                        separate: false,
                     }));
                     return Some(Ok(()));
                 }
@@ -400,7 +463,13 @@ impl AppState {
         let o = doc.get(id)?;
         let c = cs::ConnectionSymbol::of(o)?;
         let r = seized_core::component::SymbolRef::of(o)?;
-        if r.library != cs::LIBRARY || !kind_of(r.number)?.is_junction() {
+        let kind = kind_of(r.number)?;
+        let has_variants = kind.is_junction()
+            || matches!(
+                kind,
+                Kind::DirectionArrow | Kind::Gap | Kind::PipingJunction
+            );
+        if r.library != cs::LIBRARY || !has_variants {
             return None;
         }
         Some(JunctionDialog {
@@ -413,18 +482,34 @@ impl AppState {
             },
             insert_at: None,
             edit: Some(id),
+            separate: matches!(
+                o.get(seized_core::piping::SEPARATE_KEY),
+                Some(seized_core::value::Value::Bool(true))
+            ),
         })
     }
 
-    fn apply_junction_dialog(&mut self, d: &JunctionDialog) -> Result<(), String> {
+    pub(crate) fn apply_junction_dialog(&mut self, d: &JunctionDialog) -> Result<(), String> {
         if let Some((page, at)) = d.insert_at {
-            return self.place_connection_symbol(page, at, d.choice).map(|_| ());
+            let id = self.place_connection_symbol(page, at, d.choice)?;
+            if d.separate {
+                let label = self.i18n.tr("Connection symbol").to_string();
+                let apart = crate::piping_tools_ui::separate(id, true);
+                self.commit_on_page(page, label, vec![apart])?;
+            }
+            return Ok(());
         }
         let Some(id) = d.edit else { return Ok(()) };
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the connection symbol is gone")?;
         let page = o.parent.ok_or("the connection symbol is not placed")?;
-        let changes = cs::change(doc, o, &d.choice)?;
+        let mut changes = cs::change(doc, o, &d.choice)?;
+        let apart = crate::piping_tools_ui::separate(id, d.separate);
+        if let Change::SetProp { key, value, .. } = &apart
+            && o.get(key) != value.as_ref()
+        {
+            changes.push(apart);
+        }
         let label = self.i18n.tr("Connection symbol").to_string();
         self.commit_on_page(page, label, changes)
     }
@@ -532,6 +617,21 @@ pub fn junction_dialog_ui(
         ui.checkbox(&mut d.choice.specify_targets, i.tr("Specify targets"));
         ui.checkbox(&mut d.choice.draw_as_point, i.tr("Draw as point"));
     }
+    // PRE-050: the junction with its arrow into the branch, whatever the page shows.
+    if kind == Some(Kind::PipingJunction) {
+        if let Some(v) = lib
+            .symbols
+            .get(&number)
+            .and_then(|s| s.variants.get(&d.choice.variant))
+        {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::hover());
+            crate::symbol_select_ui::paint_variant(ui, ui.painter(), rect, v);
+        }
+        ui.checkbox(&mut d.separate, i.tr("Separate substance at junction"))
+            .on_hover_text(
+                i.tr("The branch carries another substance: no piping data cross the junction"),
+            );
+    }
     match crate::app::ok_cancel(ui, i, "OK") {
         Some(true) => {
             if let Err(e) = state.apply_junction_dialog(d) {
@@ -550,6 +650,9 @@ pub fn dialog_title(number: u32) -> &'static str {
         Some(Kind::TNode) => "T-node",
         Some(Kind::DoubleJunction) => "Double junction",
         Some(Kind::Jumper) => "Jumper",
+        Some(Kind::PipingJunction) => "Piping junction",
+        Some(Kind::DirectionArrow) => "Direction arrow",
+        Some(Kind::Gap) => "Gap",
         _ => "Angle",
     }
 }

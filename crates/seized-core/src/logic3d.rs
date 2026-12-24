@@ -425,17 +425,22 @@ pub fn handle_fits(handle: &Object, point: &Object, extended: bool) -> bool {
     }
 }
 
-/// The distinct names of the project's mounting points (P3D-028: listed once each).
-pub fn project_point_names(doc: &Document) -> Vec<String> {
-    let mut v: Vec<String> = doc
-        .of_class(CLASS)
-        .filter(|o| kind(o) == Some(Kind::MountingPoint))
-        .map(|o| o.text(NAME_KEY).to_string())
-        .filter(|n| !n.is_empty())
-        .collect();
-    v.sort();
-    v.dedup();
-    v
+/// The project's mounting points, each name once with the first description it has
+/// (P3D-028, NEWS-017).
+pub fn project_points(doc: &Document) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let points = doc.of_class(CLASS);
+    for o in points.filter(|o| kind(o) == Some(Kind::MountingPoint)) {
+        let name = o.text(NAME_KEY);
+        if name.is_empty() {
+            continue;
+        }
+        let known: &mut String = out.entry(name.to_string()).or_default();
+        if known.is_empty() {
+            *known = o.text(DESCRIPTION_KEY).to_string();
+        }
+    }
+    out
 }
 
 // --- Mounting lines (P3D-029) ----------------------------------------------------------
@@ -1118,7 +1123,8 @@ mod tests {
             vec![Change::Insert(h), Change::Insert(p1), Change::Insert(p2)],
         )
         .unwrap();
-        assert_eq!(project_point_names(&s.doc), ["Hole 5.2", "Hole 6.5"]);
+        let points = project_points(&s.doc);
+        assert!(points.keys().eq(["Hole 5.2", "Hole 6.5"]), "{points:?}");
         s.commit(
             "restrict",
             set_permitted_points(hid, Some(&["Hole 5.2".to_string()])),
