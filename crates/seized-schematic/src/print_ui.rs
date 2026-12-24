@@ -511,7 +511,7 @@ impl AppState {
                 None => jobs.push((job, vec![sheet])),
             }
         }
-        for (n, ((printer, mut driver, paper), sheets)) in jobs.into_iter().enumerate() {
+        for ((printer, mut driver, paper), sheets) in jobs {
             if let Some(p) = paper {
                 driver = self
                     .spooler
@@ -519,10 +519,10 @@ impl AppState {
                     .ok_or_else(|| p.refused_by(&printer))?;
             }
             let bytes = self.print_pdf(&sheets, s)?;
+            // Two prints in one second must not share a file: the first to end deletes it.
             let file = std::env::temp_dir().join(format!(
-                "seized-schematic-print-{}-{}-{n}.pdf",
-                std::process::id(),
-                self.env.now()
+                "seized-schematic-print-{}.pdf",
+                uuid::Uuid::new_v4()
             ));
             std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
             let sent = self
