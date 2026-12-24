@@ -35,6 +35,7 @@ pub enum Command {
     Devices,
     Length(LengthKind),
     AdoptLength,
+    PlaceCentred,
     Enclosure,
     Panel,
     Busbars,
@@ -148,6 +149,10 @@ impl Command {
             Command::AdoptLength => &[
                 (LengthItem, "Pick a rail or duct whose length to adopt"),
                 (Surface, "Pick where the new one goes"),
+            ],
+            Command::PlaceCentred => &[
+                (LengthItem, "Pick a rail or duct whose length to adopt"),
+                (LengthItem, "Pick the rail or duct on the other side"),
             ],
             Command::Enclosure | Command::Panel => &[(Ground, "Pick where it stands")],
             Command::Busbars => &[(Surface, "Pick the start point")],
@@ -481,6 +486,13 @@ const COMMANDS: &[Entry] = &[
         "Place a rail or duct as long as another one, beside it",
         None,
         Command::AdoptLength,
+    ),
+    (
+        "view3d.place_centred",
+        "Place centred",
+        "Place a rail or duct as long as another one, half way between that one and a second",
+        None,
+        Command::PlaceCentred,
     ),
     (
         "view3d.enclosure",
@@ -944,6 +956,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.user_rail",
             "view3d.wiring_comb",
             "view3d.adopt_length",
+            "view3d.place_centred",
             "view3d.enclosure",
             "view3d.panel",
             "view3d.busbars",
@@ -1962,6 +1975,9 @@ impl AppState {
                 let width = m3::profile_of(o).0;
                 self.adopt_length(item, y - width / 2.0)?;
             }
+            Command::PlaceCentred => {
+                self.place_centred(item_of(&first)?, item_of(&last)?)?;
+            }
             Command::Enclosure => {
                 let (w, d, _) = self.logic_ui.mechanics.enclosure;
                 let (parent, t) = self.standing_at(space, &last, (w, d))?;
@@ -2228,6 +2244,22 @@ impl AppState {
                     &t,
                     v3(0.0, low, 0.0),
                     v3(m3::length_of(o), low + width, height),
+                    PREVIEW_COLOR,
+                ));
+            }
+            (Command::PlaceCentred, _, _) => {
+                let item = |p: &Pick| p.item.and_then(|id| doc.get(id));
+                let Some((a, b)) = first.and_then(item).zip(item(p)) else {
+                    return out;
+                };
+                let Ok(across) = m3::half_way(doc, a, b) else {
+                    return out;
+                };
+                let (width, height) = m3::profile_of(a);
+                out.extend(box_marks(
+                    &p3::world(doc, a),
+                    v3(0.0, across, 0.0),
+                    v3(m3::length_of(a), across + width, height),
                     PREVIEW_COLOR,
                 ));
             }
@@ -3674,12 +3706,11 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             let typed = !part_option(state, ui, i, FromPart::Enclosure);
             let m = &mut state.logic_ui.mechanics;
             ui.label(i.tr("W × D × H"));
-            ui.add_enabled_ui(typed, |ui| {
-                for v in [&mut m.enclosure.0, &mut m.enclosure.1, &mut m.enclosure.2] {
-                    ui.add(egui::DragValue::new(v).range(60.0..=10_000.0));
-                }
-                ui.checkbox(&mut m.component_type, i.tr("Component-type enclosure"));
-            });
+            for v in [&mut m.enclosure.0, &mut m.enclosure.1, &mut m.enclosure.2] {
+                ui.add_enabled(typed, egui::DragValue::new(v).range(60.0..=10_000.0));
+            }
+            let label = i.tr("Component-type enclosure");
+            ui.add_enabled(typed, egui::Checkbox::new(&mut m.component_type, label));
             corner_option(ui, i, &mut m.corner, |c| c.labels().0);
             hierarchy_option(state, ui, i);
         }
@@ -3687,11 +3718,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             let typed = !part_option(state, ui, i, FromPart::Panel);
             let m = &mut state.logic_ui.mechanics;
             ui.label(i.tr("W × H × D"));
-            ui.add_enabled_ui(typed, |ui| {
-                for v in [&mut m.panel.0, &mut m.panel.1, &mut m.panel.2] {
-                    ui.add(egui::DragValue::new(v).range(0.5..=10_000.0));
-                }
-            });
+            for v in [&mut m.panel.0, &mut m.panel.1, &mut m.panel.2] {
+                ui.add_enabled(typed, egui::DragValue::new(v).range(0.5..=10_000.0));
+            }
             corner_option(ui, i, &mut m.corner, |c| c.labels().1);
             hierarchy_option(state, ui, i);
         }

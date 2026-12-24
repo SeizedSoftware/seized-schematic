@@ -932,7 +932,7 @@ fn dec(o: &Object, key: &str) -> f64 {
 }
 
 /// Adopt length (P3D-016, method 2): a new item like `existing`, as long, moved `offset`
-/// across it (parallel only).
+/// across it (parallel only), of the same part.
 pub fn adopt_length(
     doc: &Document,
     existing: &Object,
@@ -942,7 +942,7 @@ pub fn adopt_length(
     let kind = length_kind(existing).ok_or("Pick a placed length-variable item")?;
     let parent = existing.parent.ok_or("The item is not placed")?;
     let frame = p3::placement(existing).then_inner(&at(0.0, offset, 0.0));
-    build_length_item(
+    let (id, mut changes) = build_length_item(
         parent,
         kind,
         &Section::of(existing)?,
@@ -950,7 +950,30 @@ pub fn adopt_length(
         dec(existing, LENGTH_KEY),
         &frame,
         store,
-    )
+    )?;
+    let rows = crate::part_reference::rows(doc, existing.id);
+    if !rows.is_empty() {
+        if let Some(Change::Insert(o)) = changes.first_mut() {
+            let main = Value::Bool(true);
+            o.props.insert_raw(crate::function::MAIN_KEY, 0, main);
+        }
+        changes.extend(crate::part_reference::new_references(id, &rows)?);
+    }
+    Ok((id, changes))
+}
+
+/// How far across length-variable item `a` a copy of it lies in the middle between it and
+/// `b` (P3D-016, method 3): their centre lines count.
+pub fn half_way(doc: &Document, a: &Object, b: &Object) -> Result<f64, String> {
+    let placed = |o: &Object| length_kind(o).map(|_| (p3::world(doc, o), profile_of(o).0 / 2.0));
+    let pick = "Pick a placed length-variable item";
+    let ((ta, ma), (tb, mb)) = (placed(a).ok_or(pick)?, placed(b).ok_or(pick)?);
+    let along = tb.apply_direction(v3(1.0, 0.0, 0.0));
+    let on_a = ta.inverse().apply(tb.apply(v3(0.0, mb, 0.0)));
+    if ta.apply_direction(v3(1.0, 0.0, 0.0)).cross(along).length() > 1e-6 || on_a.z.abs() > 1e-6 {
+        return Err("The two items are not parallel on one surface".into());
+    }
+    Ok((on_a.y - ma) / 2.0)
 }
 
 /// What a multiple placement's distance is measured between (P3D-013).

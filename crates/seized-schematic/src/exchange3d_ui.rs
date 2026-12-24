@@ -3,11 +3,13 @@
 
 use std::path::PathBuf;
 
+use seized_core::catalogue3d as cat;
 use seized_core::exchange3d as x3;
 use seized_core::macros::Kind;
 use seized_core::object::ObjectId;
 use seized_store::macro_file;
 
+use crate::device_insert_ui::ACCESSORIES_SETTING;
 use crate::macro3d_ui::DeviceBody;
 use crate::parts_editor::PartsEditor;
 use crate::state::AppState;
@@ -74,7 +76,8 @@ impl AppState {
         let body = self.enclosure_body(part, letter)?;
         let central = self.parts.as_ref().ok_or("no parts database is open")?;
         let central = central.session.doc.clone();
-        let to = x3::NewEnclosure {
+        let to = cat::Source {
+            accessories: self.settings.bool(ACCESSORIES_SETTING),
             db: &central,
             part,
             drawing: body.as_ref().map(DeviceBody::drawing),
@@ -83,7 +86,7 @@ impl AppState {
             let mut copy = doc.clone();
             let (mut changes, mut without, mut unplaced) = (Vec::new(), Vec::new(), Vec::new());
             for id in ids {
-                let x = x3::enclosure(&copy, *id, &to, store)?;
+                let x = x3::enclosure(&copy, *id, to, store)?;
                 seized_core::collision3d::apply(&mut copy, &x.changes);
                 changes.extend(x.changes);
                 without.extend(x.without);

@@ -305,9 +305,16 @@ impl AppState {
             return self.place_enclosure_at(parent, t, m.enclosure, m.enclosure_type());
         };
         let body = self.enclosure_body(part, None)?;
-        let drawing = body.as_ref().map(DeviceBody::drawing);
+        let from = cat::Source {
+            db: &db,
+            part,
+            drawing: body.as_ref().map(DeviceBody::drawing),
+            accessories: self
+                .settings
+                .bool(crate::device_insert_ui::ACCESSORIES_SETTING),
+        };
         self.place_built("Enclosure", |doc, store| {
-            let placed = cat::enclosure(doc, (parent, t), &db, part, drawing, store)?;
+            let placed = cat::enclosure(doc, (parent, t), from, store)?;
             Ok((placed.enclosure, placed.changes()?))
         })
     }
@@ -384,6 +391,15 @@ impl AppState {
         self.place_combs("Adopt length", |doc, store| {
             let o = doc.get(item).ok_or("the item no longer exists")?;
             m3::adopt_length(doc, o, offset, store)
+        })
+    }
+
+    /// Place centred (P3D-016): a copy of length-variable item `first` half way to `second`.
+    pub fn place_centred(&mut self, first: ObjectId, second: ObjectId) -> Result<ObjectId, String> {
+        self.place_combs("Place centred", |doc, store| {
+            let gone = "the item no longer exists";
+            let (a, b) = (doc.get(first).ok_or(gone)?, doc.get(second).ok_or(gone)?);
+            m3::adopt_length(doc, a, m3::half_way(doc, a, b)?, store)
         })
     }
 

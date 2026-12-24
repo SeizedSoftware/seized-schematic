@@ -233,9 +233,35 @@ struct Accessory {
     movable: bool,
 }
 
+/// The base points a macro has defined, by name, where they are on its first item `root`.
+fn base_points_of(changes: &[Change], root: ObjectId) -> Vec<(String, Rigid)> {
+    let mut at = std::collections::HashMap::from([(root, Rigid::IDENTITY)]);
+    let mut out = Vec::new();
+    for c in changes {
+        // Parents come first.
+        if let Change::Insert(o) = c
+            && let Some(above) = o.parent.and_then(|p| at.get(&p))
+        {
+            let t = above.then_inner(&p3::placement(o));
+            if lg::kind(o) == Some(Kind::BasePoint) {
+                out.push((o.text(lg::NAME_KEY).to_string(), t));
+            }
+            at.insert(o.id, t);
+        }
+    }
+    out
+}
+
 /// The accessories that come with part `part` of `db` without being chosen (PART-022), those
-/// with a place on an enclosure of `size` and the others.
-fn accessories(db: &Document, part: &Object, size: (f64, f64, f64)) -> (Vec<Accessory>, Vec<Row>) {
+/// with a place on an enclosure of `size` and the others. The base point is the one of that
+/// name among `own`, the enclosure's macro's, else the automatic one, counted from `corner`.
+fn accessories(
+    db: &Document,
+    part: &Object,
+    (size, corner): ((f64, f64, f64), &Rigid),
+    own: &[(String, Rigid)],
+) -> (Vec<Accessory>, Vec<Row>) {
+    let names = lg::automatic_base_point_names();
     let rows = |rows: Rows, id: ObjectId| rows.of(db, id);
     let (mut placed, mut others) = (Vec::new(), Vec::new());
     let mut take = |number: &str, variant: &str, placement: &str| {
@@ -249,10 +275,15 @@ fn accessories(db: &Document, part: &Object, size: (f64, f64, f64)) -> (Vec<Acce
                 };
                 let offset = ["x", "y", "z"]
                     .map(|a| dec(r, &format!("acc_item.offset_in_{a}_direction")).unwrap_or(0.0));
-                let at = base_point(size, number)? + v3(offset[0], offset[1], offset[2]);
+                let name = names.get(usize::try_from(number).ok()?.checked_sub(1)?)?;
+                let point = match own.iter().find(|(n, _)| n == name) {
+                    Some((_, t)) => *t,
+                    None => corner.then_inner(&moved(base_point(size, number)?)),
+                };
+                let offset = moved(v3(offset[0], offset[1], offset[2]));
                 let turn = lg::about_z(dec(r, "acc_item.rotation").unwrap_or(0.0));
                 let movable = matches!(r.get(ps::PLACEMENT_MOVABLE_KEY), Some(Value::Bool(true)));
-                Some((moved(at).then_inner(&turn), movable))
+                Some((point.then_inner(&offset).then_inner(&turn), movable))
             });
         match spot {
             Some((at, movable)) => placed.push(Accessory { row, at, movable }),
@@ -325,6 +356,18 @@ pub fn enclosure_size(
     Ok((w, d, h))
 }
 
+/// The part an enclosure is placed from.
+#[derive(Clone, Copy)]
+pub struct Source<'a> {
+    /// The parts database with part `part`.
+    pub db: &'a Document,
+    pub part: ObjectId,
+    /// What the part's 3D macro draws; without one it is built from its sizes and tables.
+    pub drawing: Option<Drawing<'a>>,
+    /// Whether the accessories come with it that need no choice (PART-022).
+    pub accessories: bool,
+}
+
 /// An enclosure of a part as it is put into a layout space.
 pub struct Placed {
     pub enclosure: ObjectId,
@@ -349,16 +392,16 @@ impl Placed {
     }
 }
 
-/// An enclosure of part `part` of parts database `db` below `parent` at `t`, drawn by the
-/// part's 3D macro where it has one, else built from its sizes and tables.
+/// An enclosure of part `from` below `parent` at `t`.
 pub fn enclosure(
     doc: &Document,
     (parent, t): (ObjectId, &Rigid),
-    db: &Document,
-    part: ObjectId,
-    drawing: Option<Drawing<'_>>,
+    from: Source<'_>,
     store: &mut Store<'_>,
 ) -> Result<Placed, String> {
+    let Source {
+        db, part, drawing, ..
+    } = from;
     let record = db.get(part).ok_or("the part no longer exists")?;
     let size = enclosure_size(record, drawing)?;
     let mut given: Vec<(ObjectId, Vec<Row>)> = Vec::new();
@@ -416,9 +459,6 @@ pub fn enclosure(
             (b.enclosure, changes)
         }
     };
-    let (placed, others) = accessories(db, record, size);
-    let own = Row::new(Part(record).number(), Part(record).variant());
-    given.push((id, std::iter::once(own).chain(others).collect()));
     // A macro's first item may stand off the corner of the enclosure.
     let corner = changes
         .iter()
@@ -427,8 +467,15 @@ pub fn enclosure(
             _ => None,
         })
         .unwrap_or(Rigid::IDENTITY);
-    for mut a in placed {
-        a.at = corner.then_inner(&a.at);
+    let (placed, others) = if from.accessories {
+        let own = base_points_of(&changes, id);
+        accessories(db, record, (size, &corner), &own)
+    } else {
+        Default::default()
+    };
+    let own = Row::new(Part(record).number(), Part(record).variant());
+    given.push((id, std::iter::once(own).chain(others).collect()));
+    for a in placed {
         let (item, c) = accessory(db, id, &a, store)?;
         changes.extend(c);
         given.push((item, vec![a.row]));
@@ -616,6 +663,16 @@ pub(crate) mod tests {
             self.0.commit_system("r", vec![c]).unwrap();
         }
 
+        /// Enclosures of `part` with all that comes with it.
+        pub(crate) fn source(&self, part: ObjectId) -> Source<'_> {
+            Source {
+                db: &self.0.doc,
+                part,
+                drawing: None,
+                accessories: true,
+            }
+        }
+
         pub(crate) fn set(&mut self, part: ObjectId, key: &str, v: Value) {
             self.0
                 .commit_system("s", vec![Change::set(part, key, v)])
@@ -691,7 +748,7 @@ pub(crate) mod tests {
         let (mut s, space) = project();
         let at = moved(v3(500.0, 0.0, 0.0));
         let store = &mut store();
-        let placed = enclosure(&s.doc, (space, &at), &db.0.doc, part, None, store).unwrap();
+        let placed = enclosure(&s.doc, (space, &at), db.source(part), store).unwrap();
         let id = placed.enclosure;
         s.commit_system("e", placed.changes().unwrap()).unwrap();
         let doc = &s.doc;
@@ -765,7 +822,7 @@ pub(crate) mod tests {
         }
         let (s, space) = project();
         let stand = (space, &Rigid::IDENTITY);
-        let p = enclosure(&s.doc, stand, &db.0.doc, part, None, &mut store()).unwrap();
+        let p = enclosure(&s.doc, stand, db.source(part), &mut store()).unwrap();
         let rows = &p.rows.iter().find(|(id, _)| *id == p.enclosure).unwrap().1;
         let numbers: Vec<&str> = rows.iter().map(|r| r.number.as_str()).collect();
         assert_eq!(numbers, ["CAB", "KEY"]);
@@ -863,8 +920,8 @@ pub(crate) mod tests {
         let bare = db.part("BARE", None);
         let (s, space) = project();
         let stand = (space, &Rigid::IDENTITY);
-        assert!(enclosure(&s.doc, stand, &db.0.doc, bare, None, &mut store()).is_err());
-        let p = enclosure(&s.doc, stand, &db.0.doc, plain, None, &mut store()).unwrap();
+        assert!(enclosure(&s.doc, stand, db.source(bare), &mut store()).is_err());
+        let p = enclosure(&s.doc, stand, db.source(plain), &mut store()).unwrap();
         // One item and the panel on its rear wall.
         let items = p.items.iter().filter(|c| match c {
             Change::Insert(o) => p3::is_item(o),

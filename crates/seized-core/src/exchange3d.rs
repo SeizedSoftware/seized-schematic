@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::arrange3d as ar;
-use crate::catalogue3d::{self as cat, Drawing, EQUIPMENT_KEY};
+use crate::catalogue3d::{self as cat, EQUIPMENT_KEY, Source};
 use crate::command::{Change, remove_subtree};
 use crate::devices3d as d3;
 use crate::function;
@@ -24,15 +24,6 @@ use seized_geom::model3d::Rigid;
 
 /// Marks the entry below an enclosure that collects what cannot be placed in it.
 pub const MISPLACED_KEY: &str = "misplaced3d";
-
-/// The enclosure put in the old one's place.
-pub struct NewEnclosure<'a> {
-    /// Its part, in parts database `db`.
-    pub db: &'a Document,
-    pub part: ObjectId,
-    /// What the part's 3D macro draws; without one it is built from its sizes and tables.
-    pub drawing: Option<Drawing<'a>>,
-}
 
 /// An exchange, to be committed as a system change since sizes are read-only.
 pub struct Exchanged {
@@ -136,7 +127,7 @@ fn surfaces<'a>(all: impl Iterator<Item = &'a Object>, item: ObjectId) -> Vec<&'
 pub fn enclosure(
     doc: &Document,
     id: ObjectId,
-    to: &NewEnclosure<'_>,
+    to: Source<'_>,
     store: &mut Store<'_>,
 ) -> Result<Exchanged, String> {
     let o = doc
@@ -148,7 +139,7 @@ pub fn enclosure(
     let (old, corner) = drawn(doc, o)?;
     let base = was.then_inner(&corner);
 
-    let placed = cat::enclosure(doc, (space, &base), to.db, to.part, to.drawing, store)?;
+    let placed = cat::enclosure(doc, (space, &base), to, store)?;
     let mut made: Vec<Object> = placed
         .items
         .into_iter()
@@ -505,12 +496,8 @@ mod tests {
             let area = area.unwrap();
             let area_id = area.id;
             p.s.commit_system("l", vec![Change::Insert(area)]).unwrap();
-            let to = NewEnclosure {
-                db: &db.0.doc,
-                part,
-                drawing: None,
-            };
-            let x = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
+            let to = db.source(part);
+            let x = enclosure(&p.s.doc, p.enclosure, to, &mut store()).unwrap();
             p.s.commit_system("x", x.changes).unwrap();
             let doc = &p.s.doc;
             assert!(x.unplaced.is_empty());
@@ -557,13 +544,12 @@ mod tests {
         let size = (800.0, 300.0, 1000.0);
         let mut db = Db::new();
         let part = db.part("New", Some([800.0, 1000.0, 300.0]));
-        let to = NewEnclosure {
-            db: &db.0.doc,
-            part,
-            drawing: Some(Drawing { body: &body, size }),
+        let to = Source {
+            drawing: Some(cat::Drawing { body: &body, size }),
+            ..db.source(part)
         };
         let was = stands(&p.s.doc, p.rail).1;
-        let x = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
+        let x = enclosure(&p.s.doc, p.enclosure, to, &mut store()).unwrap();
         p.s.commit_system("x", x.changes).unwrap();
         assert_eq!(x.unplaced, [p.rail]);
         let doc = &p.s.doc;
@@ -579,11 +565,8 @@ mod tests {
         );
 
         // Back: the holder stays while something is in it, and goes with the last.
-        let to = NewEnclosure {
-            drawing: None,
-            ..to
-        };
-        let x = enclosure(doc, p.enclosure, &to, &mut store()).unwrap();
+        let to = db.source(part);
+        let x = enclosure(doc, p.enclosure, to, &mut store()).unwrap();
         assert!(x.unplaced.is_empty());
         let mut copy = doc.clone();
         apply(&mut copy, &x.changes);
@@ -619,12 +602,7 @@ mod tests {
         let mut db = Db::new();
         let part = cabinet(&mut db);
         let plain = db.part("Plain", Some([800.0, 1000.0, 300.0]));
-        let to = |part| NewEnclosure {
-            db: &db.0.doc,
-            part,
-            drawing: None,
-        };
-        let x = enclosure(&p.s.doc, p.enclosure, &to(part), &mut store()).unwrap();
+        let x = enclosure(&p.s.doc, p.enclosure, db.source(part), &mut store()).unwrap();
         assert!(x.unplaced.is_empty());
         p.s.commit_system("x", x.changes).unwrap();
         let doc = &p.s.doc;
@@ -634,7 +612,7 @@ mod tests {
         let areas = |doc: &Document| doc.of_class(crate::collision3d::LOCKED_CLASS).count();
         assert_eq!(areas(doc), 2);
 
-        let x = enclosure(doc, p.enclosure, &to(plain), &mut store()).unwrap();
+        let x = enclosure(doc, p.enclosure, db.source(plain), &mut store()).unwrap();
         p.s.commit_system("x", x.changes).unwrap();
         let doc = &p.s.doc;
         assert_eq!(door_of(doc), [door]);

@@ -2292,6 +2292,22 @@ fn panels_and_rails_are_placed_from_their_parts() {
     let o = doc(&h).get(id).unwrap();
     assert_eq!(m3::profile_of(o), (50.0, 70.0));
     assert_eq!(pr::rows(doc(&h), id)[0].number, "DUCT");
+    // As long as this one, half way to another one below it, and of the same part.
+    let below = h.state_mut().state.place_length_item(
+        panel,
+        LengthKind::WireDuct,
+        (50.0, 70.0),
+        ((100.0, 50.0), (300.0, 50.0)),
+    );
+    let below = below.unwrap();
+    h.run_steps(3);
+    let was = all(&h);
+    let middle = h.state_mut().state.place_centred(id, below).unwrap();
+    assert!(!was.contains(&middle));
+    let o = doc(&h).get(middle).unwrap();
+    assert_eq!(m3::length_of(o), 300.0);
+    assert_eq!(place_of(&h, middle), (100.0, 100.0));
+    assert_eq!(pr::rows(doc(&h), middle)[0].number, "DUCT");
     // Without a part the next one has none.
     h.get_by_role_and_label(Role::Button, "No part").click();
     h.run_steps(3);
