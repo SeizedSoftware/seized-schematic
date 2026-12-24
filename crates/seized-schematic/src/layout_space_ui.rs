@@ -66,7 +66,14 @@ impl AppState {
 
     /// The layout space's properties (P3D-002): name, description and structure blocks, in
     /// the block editing dialog with every property shown, since a new one has none filled.
+    /// Curves, ranges and cut-outs open their shape first (RTE-014, RTE-016, RTE-017).
     pub fn layout_space_properties(&mut self, id: ObjectId) {
+        if !self.open_aid_properties(id) {
+            self.block_properties(id);
+        }
+    }
+
+    pub(crate) fn block_properties(&mut self, id: ObjectId) {
         self.open_properties(id, false);
         if let Some(crate::state::Dialog::BlockEdit(d)) = self.dialog.as_mut() {
             d.mode = crate::property_panel::Mode::All;
@@ -214,7 +221,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     let mut state_supports = state.place_ui.supports;
     let mut cui = std::mem::take(&mut state.layout_copy_ui);
     let mut mui = std::mem::take(&mut state.macro3d_ui);
-    let mut aui = std::mem::take(&mut state.aids_ui);
     let mut wui = std::mem::take(&mut state.wiring_tools);
     if !wui.schemes_loaded {
         wui.schemes = state.bundling_schemes();
@@ -290,8 +296,8 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     }
     // ADR-0133: routing aids of the open layout space.
     if let Some(space) = open {
-        let aids = crate::routing_aids_ui::listed(&s.doc, space);
-        if let Some(a) = crate::routing_aids_ui::section(ui, &mut aui, &i, edit, &aids) {
+        let aids = crate::routing_aids_ui::listed(&i, &s.doc, space);
+        if let Some(a) = crate::routing_aids_ui::section(ui, &i, edit, &aids, &state.selection3d) {
             ask = Some(Ask::Aid(a));
         }
         // ADR-0135: phase busbars, net optimisation and bundling.
@@ -419,6 +425,8 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         "view.connection_points_3d",
                         "view.connection_directions_3d",
                         "view.routing_network_3d",
+                        "view.routing_paths_3d",
+                        "view.fill_3d",
                         "routing3d.route",
                         "routing3d.delete_routes",
                     ] {
@@ -771,7 +779,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     state.place_ui.supports = state_supports;
     state.layout_copy_ui = cui;
     state.macro3d_ui = mui;
-    state.aids_ui = aui;
     state.wiring_tools = wui;
     let r = match ask {
         // P3D-004: New asks for the properties of the layout space.

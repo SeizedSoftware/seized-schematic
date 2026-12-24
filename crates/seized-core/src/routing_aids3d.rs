@@ -40,6 +40,9 @@ pub const AT_KEY: &str = "accessory3d_at";
 /// Bundle diameter limits (RTE-007), mm.
 pub const MIN_DIAMETER_KEY: &str = "accessory3d_min_bundle_diameter";
 pub const MAX_DIAMETER_KEY: &str = "accessory3d_max_bundle_diameter";
+/// The same of an accessory's part, mm.
+pub const PART_MIN_BUNDLE_KEY: &str = "part.minimum_bundle_diameter";
+pub const PART_MAX_BUNDLE_KEY: &str = "part.maximum_bundle_diameter";
 
 /// How far a cut-out's path reaches out of its front and rear faces (mm, ADR-0133).
 pub const APPROACH: f64 = 10.0;

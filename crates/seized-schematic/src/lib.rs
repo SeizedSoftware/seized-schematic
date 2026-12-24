@@ -397,6 +397,7 @@ mod widgets;
 mod wirefab_machine_ui;
 mod wirefab_ui;
 mod wiring3d_ui;
+mod wiring_commands3d_ui;
 mod wiring_tools3d_ui;
 mod working_sections_ui;
 mod workspace_ui;

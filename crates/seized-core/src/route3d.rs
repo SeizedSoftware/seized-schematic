@@ -235,6 +235,13 @@ pub fn is_path(o: &Object) -> bool {
         .contains(&o.class.as_str())
 }
 
+/// Whether path `o` lets connections with one of `values` through (RTE-020): one without a
+/// filter lets all of them.
+pub fn open_to(o: &Object, values: &[String]) -> bool {
+    let filter = crate::topology_network::filter_values(o, FILTER_KEY, FILTER_OFF_KEY);
+    values.is_empty() || filter.is_empty() || filter.iter().any(|v| values.contains(v))
+}
+
 /// `net` without the edges of sources whose connection filter excludes `value` (RTE-018).
 fn filtered(doc: &Document, net: &Network, value: &str) -> Option<Network> {
     let refused = |src: ObjectId| {
