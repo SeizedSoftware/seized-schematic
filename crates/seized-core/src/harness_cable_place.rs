@@ -49,10 +49,22 @@ pub fn admits(organizer: &Object, inner: &Object) -> bool {
 
 /// Whether path `o` may be connected to a pin (HWS-003): not a non-conductive shield.
 pub fn can_connect(doc: &Document, o: &Object) -> bool {
-    !node(doc, o).is_some_and(|n| {
-        hc::node_kind(n) == Some(Node::Shield)
-            && n.get(hc::NODE_CONDUCTIVE_KEY).and_then(Value::as_bool) != Some(true)
-    })
+    shield(doc, o) != Some(false)
+}
+
+/// Whether path `o` is a cable's shield, and then whether that is conductive.
+pub fn shield(doc: &Document, o: &Object) -> Option<bool> {
+    let n = node(doc, o).filter(|n| hc::node_kind(n) == Some(Node::Shield))?;
+    Some(n.get(hc::NODE_CONDUCTIVE_KEY).and_then(Value::as_bool) == Some(true))
+}
+
+/// Whether the ends of path `o` go on pins of their own (HPRJ-073, HPRT-021): a wire, or a
+/// conductive shield, also one around other conductors, which is a level of the cable.
+pub fn conductor(doc: &Document, o: &Object) -> bool {
+    match shield(doc, o) {
+        Some(conductive) => conductive,
+        None => o.text(hd::PATH_KIND_KEY) == "wire",
+    }
 }
 
 /// Whether path `o` is a latent wire of an empty cable (HWS-006).
@@ -395,6 +407,54 @@ mod tests {
         let foreign = Object::new(hd::PATH_CLASS);
         assert!(!admits(doc.get(cable).unwrap(), &foreign));
         assert!(admits(doc.get(pair).unwrap(), doc.get(a).unwrap()));
+    }
+
+    #[test]
+    fn a_conductive_shield_around_wires_goes_onto_a_pin_and_off_again() {
+        let (mut doc, document, x1, group) = fixture();
+        let shield = doc
+            .iter()
+            .find(|o| o.text(hc::NODE_NAME_KEY) == "S")
+            .unwrap()
+            .id;
+        node(&mut doc, shield, Node::Wire, "c", 0);
+        apply_raw(
+            &mut doc,
+            vec![Change::set(
+                shield,
+                hc::NODE_CONDUCTIVE_KEY,
+                Value::Bool(true),
+            )],
+        );
+        let ends = (End::Free([0.0; 3]), End::Free([200.0, 0.0, 0.0]));
+        let (cable, cs) = place(&doc, document, "CAB", "", ends.0, &[], ends.1, false).unwrap();
+        apply_raw(&mut doc, cs);
+        let cs = attach(&doc, document, cable, EndSide::B, x1, group).unwrap();
+        apply_raw(&mut doc, cs);
+        let waiting = |doc: &Document| -> Vec<String> {
+            let mut names: Vec<String> = hcn::connections(doc, document, x1)
+                .unwrap()
+                .unconnected
+                .into_iter()
+                .map(|e| e.name)
+                .collect();
+            names.sort();
+            names
+        };
+        // The shield waits like the wires; the pair and the cable itself connect nowhere.
+        assert_eq!(waiting(&doc), ["S", "a", "b", "c"]);
+        let s = content(&doc, document, cable)
+            .into_iter()
+            .find(|o| o.text(hd::NAME_KEY) == "S")
+            .unwrap()
+            .id;
+        let pin = pn::pins(&doc, doc.get(group).unwrap().parent.unwrap())[0].id;
+        let cs = hcn::connect(&doc, s, EndSide::B, pin).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(waiting(&doc), ["a", "b", "c"]);
+        let cs = hcn::disconnect(&doc, s, EndSide::B).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(waiting(&doc), ["S", "a", "b", "c"]);
     }
 
     #[test]

@@ -275,7 +275,7 @@ fn build(t: ReportType) -> Vec<Column> {
         ReportType::Cable => &[PATH],
         ReportType::WireList => &[PATH, WIRE],
         ReportType::ConnectableObject => &[CONNECTABLE, ROTATION],
-        ReportType::SpecialComponents => &[CONNECTABLE, SPECIAL],
+        ReportType::SpecialComponents => &[CONNECTABLE, CRIMP, SPECIAL],
         ReportType::SurfaceProtection => &[PROTECTION],
         _ => &[],
     };
@@ -555,27 +555,6 @@ fn labels<'d>(doc: &'d Document, o: &Object) -> Vec<&'d Object> {
         .collect()
 }
 
-fn label_text(doc: &Document, o: &Object, l: &Object) -> String {
-    let (n, v) = part_of(l);
-    let Some(part) = crate::part_reference::stored(doc, &n, &v) else {
-        return String::new();
-    };
-    let (from, to) = (end(doc, o, EndSide::A), end(doc, o, EndSide::B));
-    hs::resolve_label(
-        doc,
-        part,
-        &hs::LabelPlace {
-            name: o.text(hd::NAME_KEY).to_string(),
-            version: o.text(hpa::VARIANT_KEY).to_string(),
-            connector_1: from.name(),
-            connector_2: to.name(),
-            pin_1: from.pin_name(),
-            pin_2: to.pin_name(),
-            parent_cable: parents(doc, o, &["cable"]),
-        },
-    )
-}
-
 fn path_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) -> Option<String> {
     let of_part = |k: &str| part.map(|p| text(p, k));
     // A cable's wire has its data on the cable's node, a wire of its own on its part.
@@ -624,7 +603,7 @@ fn path_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) -> Op
             .collect()),
         "label_text" => all(labels(doc, o)
             .iter()
-            .map(|l| label_text(doc, o, l))
+            .map(|l| crate::harness_ties::label_text(doc, l))
             .collect()),
         "parent_bundles" => parents(doc, o, &["bundle", "duct", "tray"]),
         "parent_cables" => parents(doc, o, &["cable"]),
@@ -730,6 +709,27 @@ fn attached(
         .copied()
 }
 
+/// What the reports show of a terminal's crimp applicator (HPRT-034, HPRT-035).
+const CRIMP: Set = &[
+    ("crimp_applicator", "Crimp applicator"),
+    ("crimp_applicator_variant", "Crimp applicator variant"),
+    ("crimp_applicator_id", "Crimp applicator ID"),
+    ("crimp_force", "Crimp force"),
+    ("tool_options", "Tool options"),
+];
+
+fn applicator_cell(applicator: &Object, key: &str) -> Option<String> {
+    let property = match key {
+        "crimp_applicator" => crate::parts::NUMBER_KEY,
+        "crimp_applicator_variant" => crate::parts::VARIANT_KEY,
+        "crimp_applicator_id" => hc::APPLICATOR_ID_KEY,
+        "crimp_force" => hc::CRIMP_FORCE_KEY,
+        "tool_options" => hc::TOOL_OPTIONS_KEY,
+        _ => return None,
+    };
+    Some(text(applicator, property))
+}
+
 fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<String> {
     let c = end(doc, o, side);
     let object_part = || {
@@ -746,11 +746,9 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
             o.parent,
         )
     };
-    let terminal_part = || {
-        let (n, v) = part_of(on(at::Kind::Terminal)?);
-        crate::part_reference::stored(doc, &n, &v)
-    };
-    let applicator = || hc::applicators(doc, terminal_part()?).into_iter().next();
+    // The terminal on the end, or the free-standing one it ends at.
+    let terminal = || on(at::Kind::Terminal).or(c.object.filter(|x| at::is_terminal(x)));
+    let crimp = |k: &str| applicator_cell(at::applicator(doc, terminal()?)?, k);
     let pin = |k: &str| c.pin.map(|p| text(p, k));
     Some(match key {
         "object" => c.name(),
@@ -769,17 +767,12 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
         "connection_point" => pin(pn::CP_KEY)?,
         "function_text" => text(c.object?, FUNCTION_TEXT_KEY),
         "terminal" => pin(pn::TERMINAL_KEY)?,
-        "wire_terminal" => part_of(on(at::Kind::Terminal)?).0,
-        "wire_terminal_variant" => part_of(on(at::Kind::Terminal)?).1,
+        "wire_terminal" => part_of(terminal()?).0,
+        "wire_terminal_variant" => part_of(terminal()?).1,
         "cavity_seal" => part_of(on(at::Kind::Seal)?).0,
-        "crimp_applicator" => applicator()?.text(crate::parts::NUMBER_KEY).to_string(),
-        "crimp_applicator_variant" => applicator()?.text(crate::parts::VARIANT_KEY).to_string(),
-        "crimp_applicator_id" => text(applicator()?, hc::APPLICATOR_ID_KEY),
-        "crimp_force" => text(applicator()?, hc::CRIMP_FORCE_KEY),
-        "tool_options" => text(applicator()?, hc::TOOL_OPTIONS_KEY),
         "contact_index" => pin(pn::INDEX_KEY)?,
         "device_position" => text(c.object?, crate::harness_terminal_strips::POSITION_KEY),
-        _ => return None,
+        _ => return crimp(key),
     })
 }
 
@@ -842,7 +835,8 @@ pub fn pin_cells(
         .map(|d| at::wires_on(doc, d, host.id, pin.id))
         .unwrap_or_default();
     // A terminal sits on the pin or on the wire that ends there.
-    let terminal = on(at::Kind::Terminal).or_else(|| {
+    let own = Some(host).filter(|h| at::is_terminal(h));
+    let terminal = own.or_else(|| on(at::Kind::Terminal)).or_else(|| {
         wires.iter().find_map(|(w, s)| {
             attached(
                 doc,
@@ -868,7 +862,12 @@ pub fn pin_cells(
             format!("{a} - {b}")
         }
     };
-    vec![
+    let applicator = terminal.and_then(|t| at::applicator(doc, t));
+    let crimp = CRIMP.iter().filter_map(|(k, _)| {
+        let cell = applicator.and_then(|a| applicator_cell(a, k));
+        Some((*k, cell?))
+    });
+    let mut out = vec![
         ("pin", pin.text(pn::DESIGNATION_KEY).to_string()),
         ("pin_level", text(pin, pn::LEVEL_KEY)),
         ("connection_point", text(pin, pn::CP_KEY)),
@@ -903,7 +902,9 @@ pub fn pin_cells(
             "terminal_outside_diameter",
             of_terminal(pn::OUTSIDE_DIAMETER_KEY),
         ),
-    ]
+    ];
+    out.extend(crimp);
+    out
 }
 
 fn protection_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) -> Option<String> {
@@ -1327,6 +1328,55 @@ mod tests {
         // W1 runs through the bundle, W2 beside it.
         assert!(!rows[0].cells[6].is_empty());
         assert!(rows[1].cells[6].is_empty());
+    }
+
+    #[test]
+    fn a_wire_row_shows_the_crimp_applicator_chosen_for_its_terminal() {
+        use crate::part_reference::{store, store_parts, stored};
+        let (mut doc, r) = rep::tests::slice();
+        let mut lib = Document::new();
+        for (n, t) in [
+            ("T", ItemType::WireTerminal),
+            ("A1", ItemType::CrimpApplicator),
+            ("A2", ItemType::CrimpApplicator),
+        ] {
+            let mut p = Object::new(crate::parts::CLASS);
+            p.props.insert_raw(crate::parts::NUMBER_KEY, 0, text(n));
+            p.props.insert_raw(hl::TYPE_KEY, 0, text(t.key()));
+            if n == "T" {
+                p.props.insert_raw(hc::APPLICATORS_KEY, 0, text("A1\nA2"));
+            } else {
+                p.props
+                    .insert_raw(hc::TOOL_OPTIONS_KEY, 0, text(&format!("Die {n}")));
+            }
+            lib.insert(p);
+        }
+        // HPRT-034: the applicators come into the project with the terminal.
+        let cs = store_parts(&doc, &lib, &[("T".into(), String::new())]).unwrap();
+        apply_raw(&mut doc, cs);
+        assert!(store(&doc).is_some() && stored(&doc, "A2", "").is_some());
+        let wire = doc
+            .iter()
+            .find(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "wire")
+            .unwrap();
+        let (w, document) = (wire.id, wire.parent.unwrap());
+        let (t, c) = at::place_terminal_on_end(&doc, document, w, EndSide::A, "T", "").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let columns = "from_wire_terminal,from_crimp_applicator,from_tool_options";
+        let row = |doc: &mut Document| {
+            shown(doc, r, columns)
+                .into_iter()
+                .find(|x| x.cells[0] == "T")
+                .unwrap()
+                .cells
+        };
+        // The first of the list until another is chosen.
+        assert_eq!(row(&mut doc), ["T", "A1", "Die A1"]);
+        let terminal = doc.get(t).unwrap();
+        assert!(at::choose_applicator(&doc, terminal, "T").is_err());
+        let c = at::choose_applicator(&doc, terminal, "A2").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        assert_eq!(row(&mut doc), ["T", "A2", "Die A2"]);
     }
 
     #[test]

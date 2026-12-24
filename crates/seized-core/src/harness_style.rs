@@ -63,7 +63,7 @@ impl Default for Material {
             diffuse: [0.7, 0.7, 0.7],
             ambient: [0.0; 3],
             emissive: [0.0; 3],
-            specular: [1.0; 3],
+            specular: [0.2; 3],
             exponent: 20.0,
             transparency: 0.0,
             textures: Vec::new(),
@@ -79,10 +79,9 @@ impl Material {
         seized_geom::texture::shade(self.diffuse, self.ambient, self.emissive, self.transparency)
     }
 
-    /// The bytes of its diffuse map's image.
-    pub fn diffuse_image(&self) -> Option<Vec<u8>> {
-        let name = self.diffuse_map.as_ref()?;
-        let t = self.textures.iter().find(|t| &t.name == name)?;
+    /// The file of its texture `name`.
+    pub fn texture(&self, name: &str) -> Option<Vec<u8>> {
+        let t = self.textures.iter().find(|t| t.name == name)?;
         crate::base64::decode(&t.data).ok()
     }
 
@@ -373,14 +372,21 @@ pub fn copy(doc: &Document, id: ObjectId) -> Result<(ObjectId, Change), String> 
 /// The material object `o` shows (HLIB-038, HPRJ-075): its own copy, else the library
 /// material it names (a surface protection part through its material field).
 pub fn material_of(doc: &Document, o: &Object) -> Option<Material> {
-    if let Ok(m) = serde_json::from_str(o.text(OWN_MATERIAL_KEY)) {
-        return Some(m);
+    serde_json::from_str(material_text(doc, o)?).ok()
+}
+
+/// The definition of [`material_of`] as it is stored: what a drawing that shows many objects
+/// tells materials apart by without reading each.
+pub fn material_text<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a str> {
+    let own = o.text(OWN_MATERIAL_KEY);
+    if !own.is_empty() {
+        return Some(own);
     }
     let name = match o.text(MATERIAL_KEY) {
         "" => o.text(crate::harness_special::MATERIAL_KEY),
         n => n,
     };
-    find(doc, MATERIAL_CLASS, name).and_then(material)
+    find(doc, MATERIAL_CLASS, name).map(|m| m.text(DEFINITION_KEY))
 }
 
 /// The hatch object `o` shows (HDOC-045): its own copy, else the library hatch it names.
@@ -395,9 +401,73 @@ pub fn hatch_of(doc: &Document, o: &Object) -> Option<Hatch> {
     find(doc, HATCH_CLASS, name).and_then(hatch)
 }
 
-/// The change assigning library material `name` to object `id`.
-pub fn assign_material(id: ObjectId, name: &str) -> Change {
-    Change::set(id, MATERIAL_KEY, Value::Text(name.into()))
+/// The hatch an object has on one drawing only (HDOC-045): under the nailboard or cable
+/// drawing, naming the object, and with a hatch assigned as an object of a document has it.
+pub const DRAWING_CLASS: &str = "harness_drawing_style";
+pub const DRAWING_OF_KEY: &str = "harness_drawing_style.of";
+
+/// Object `of`'s hatch for drawing `board` alone, if it has one.
+pub fn on_drawing(doc: &Document, board: ObjectId, of: ObjectId) -> Option<&Object> {
+    let of = of.to_string();
+    doc.children(board)
+        .find(|o| o.class == DRAWING_CLASS && o.text(DRAWING_OF_KEY) == of)
+}
+
+/// The change giving object `of` a hatch of its own on drawing `board`: at first the one it
+/// has everywhere.
+pub fn add_to_drawing(doc: &Document, board: ObjectId, of: ObjectId) -> Result<Change, String> {
+    if on_drawing(doc, board, of).is_some() {
+        return Err("The object has a hatch on this drawing already".into());
+    }
+    let from = doc.get(of).ok_or("No such object")?;
+    let mut o = Object::new(DRAWING_CLASS);
+    o.parent = Some(board);
+    o.props
+        .insert_raw(DRAWING_OF_KEY, 0, Value::Text(of.to_string()));
+    for key in keys(HATCH_CLASS) {
+        if let Some(v) = from.get(key) {
+            o.props.insert_raw(key, 0, v.clone());
+        }
+    }
+    Ok(Change::Insert(o))
+}
+
+/// The keys a style of class `class` is assigned with: by its name, and as an own copy.
+fn keys(class: &str) -> [&'static str; 2] {
+    if class == HATCH_CLASS {
+        [HATCH_KEY, OWN_HATCH_KEY]
+    } else {
+        [MATERIAL_KEY, OWN_MATERIAL_KEY]
+    }
+}
+
+/// The style of class `class` assigned to `o` itself: its name, or that it is an own copy.
+pub fn assigned<'a>(o: &'a Object, class: &str) -> (&'a str, bool) {
+    let [name, own] = keys(class);
+    (o.text(name), o.get(own).is_some())
+}
+
+/// The changes assigning style `name` of class `class` to object `o`, in place of an own
+/// copy it has.
+pub fn assign(o: &Object, class: &str, name: &str) -> Vec<Change> {
+    let [key, own] = keys(class);
+    let mut out = vec![Change::set(o.id, key, Value::Text(name.into()))];
+    if o.get(own).is_some() {
+        out.push(clear(o.id, own));
+    }
+    out
+}
+
+/// The change bringing library style `name` of class `class` into `project`, so what is
+/// assigned it there looks so without the library; none when the project has it.
+pub fn bring(project: &Document, library: &Document, class: &str, name: &str) -> Option<Change> {
+    if find(project, class, name).is_some() {
+        return None;
+    }
+    let mut c = find(library, class, name)?.clone();
+    c.id = ObjectId::new();
+    c.parent = crate::part_reference::store(project).map(|o| o.id);
+    Some(Change::Insert(c))
 }
 
 /// The change giving document object `id` its own material `m` (HPRJ-075: the library is
@@ -422,18 +492,10 @@ fn clear(id: ObjectId, key: &str) -> Change {
     }
 }
 
-/// Reset (HLIB-038, HPRJ-075): object `o`'s material assignment and own copy removed.
-pub fn reset_material(o: &Object) -> Vec<Change> {
-    [MATERIAL_KEY, OWN_MATERIAL_KEY]
-        .into_iter()
-        .filter(|k| o.get(k).is_some())
-        .map(|k| clear(o.id, k))
-        .collect()
-}
-
-/// Reset (HLIB-039): object `o`'s hatch assignment and own copy removed.
-pub fn reset_hatch(o: &Object) -> Vec<Change> {
-    [HATCH_KEY, OWN_HATCH_KEY]
+/// Reset (HLIB-038, HLIB-039, HPRJ-075): object `o`'s style of class `class` and its own
+/// copy removed.
+pub fn reset(o: &Object, class: &str) -> Vec<Change> {
+    keys(class)
         .into_iter()
         .filter(|k| o.get(k).is_some())
         .map(|k| clear(o.id, k))
@@ -472,11 +534,14 @@ mod tests {
         )
         .unwrap();
         s.commit("cylinder", cs).unwrap();
-        s.commit("assign", vec![assign_material(cyl, "Glass")])
-            .unwrap();
+        s.commit(
+            "assign",
+            assign(s.doc.get(cyl).unwrap(), MATERIAL_CLASS, "Glass"),
+        )
+        .unwrap();
         let shown = material_of(&s.doc, s.doc.get(cyl).unwrap()).unwrap();
         assert!((shown.color()[3] - 0.6).abs() < 1e-6);
-        assert_eq!(shown.diffuse_image(), Some(vec![137, 80, 78, 71]));
+        assert_eq!(shown.texture("grain.png"), Some(vec![137, 80, 78, 71]));
         // A map naming no texture is refused.
         let bad = Material {
             diffuse_map: Some("missing.png".into()),
@@ -487,7 +552,7 @@ mod tests {
         let (c2, c) = copy(&s.doc, id).unwrap();
         s.commit("copy", vec![c]).unwrap();
         assert_eq!(s.doc.get(c2).unwrap().text(NAME_KEY), "Glass copy");
-        let cs = reset_material(s.doc.get(cyl).unwrap());
+        let cs = reset(s.doc.get(cyl).unwrap(), MATERIAL_CLASS);
         s.commit("reset", cs).unwrap();
         assert!(material_of(&s.doc, s.doc.get(cyl).unwrap()).is_none());
     }
@@ -540,7 +605,7 @@ mod tests {
         }
         assert_eq!(material_of(&doc, doc.get(pid).unwrap()), Some(own));
         assert_eq!(material(doc.get(lib).unwrap()), Some(Material::default()));
-        for c in reset_material(doc.get(pid).unwrap()) {
+        for c in reset(doc.get(pid).unwrap(), MATERIAL_CLASS) {
             if let Change::SetProp { key, .. } = c {
                 doc.get_mut(pid).unwrap().props.remove(&key, 0);
             }

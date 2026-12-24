@@ -28,6 +28,9 @@ pub const SIGNAL_RANGE_KEY: &str = "func_tpl.signal_range";
 pub const CONNECTION_DIMENSION_KEY: &str = "func_tpl.connection_dimension";
 /// The terminal level the template is for (FUN-054); none for any.
 pub const LEVEL_KEY: &str = "func_tpl.level";
+/// The index for additional data, its first slot: a relay's contact or coil index, which the
+/// pins of a harness library part carry too (HPRT-013).
+pub const INDEX_KEY: &str = "func_tpl.index_for_additional_data";
 /// The template's row in its part's list, from 1.
 pub const POSITION_KEY: &str = "func_tpl.position";
 /// Templates of a multi-line device that are placed together (FUN-028).

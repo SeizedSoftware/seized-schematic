@@ -1,6 +1,6 @@
 # ADR-0164: Materials and hatches
 
-**Status:** accepted (2026-11-23) · **Spec:** HLIB-038, HLIB-039, HPRJ-075, HDOC-045 (T10.29) · **Builds on:** ADR-0118
+**Status:** accepted (2026-11-23), rendering replaced by ADR-0287 · **Spec:** HLIB-038, HLIB-039, HPRJ-075, HDOC-045 (T10.29) · **Builds on:** ADR-0118
 (3D viewport), ADR-0153 (harness library), ADR-0160 (library part windows)
 
 ## Context

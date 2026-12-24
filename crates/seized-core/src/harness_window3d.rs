@@ -309,16 +309,38 @@ pub fn meshes_with_hidden(
     color: [f32; 4],
     all: bool,
 ) -> Vec<(ObjectId, Mesh)> {
-    meshes_at(
-        doc,
-        part,
-        color,
-        Draw {
-            depth: crate::harness_part_logic::MAX_DEPTH,
-            held: None,
-            all,
-        },
-    )
+    let draw = Draw {
+        depth: crate::harness_part_logic::MAX_DEPTH,
+        held: None,
+        all,
+    };
+    picked(bodies_at(doc, part, color, draw))
+}
+
+/// A body as a window or a document draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// The object it is picked as: of an inserted item always the insert.
+    pub id: ObjectId,
+    /// The object whose material it shows (HLIB-038).
+    pub look: ObjectId,
+    /// Where its own coordinates lie, for a material's images to stay in place on it.
+    pub frame: Placement,
+    pub mesh: Mesh,
+}
+
+impl Body {
+    pub(crate) fn placed(&self, at: &Placement) -> Body {
+        Body {
+            frame: at.compose(&self.frame),
+            mesh: at.mesh(&self.mesh),
+            ..*self
+        }
+    }
+}
+
+fn picked(bodies: Vec<Body>) -> Vec<(ObjectId, Mesh)> {
+    bodies.into_iter().map(|b| (b.id, b.mesh)).collect()
 }
 
 /// How deep inserted items are drawn, with what kept contents, and whether hidden objects
@@ -334,7 +356,7 @@ struct Draw<'a> {
 /// by part number and variant, each about its main handle (HPRT-029: an item edited
 /// meanwhile shows its change only once the window is opened again).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Contents(std::collections::HashMap<(String, String), Vec<Mesh>>);
+pub struct Contents(std::collections::HashMap<(String, String), Vec<Body>>);
 
 /// Part `part`'s inserted items drawn now, to hold while its window is open.
 pub fn contents(doc: &Document, part: ObjectId, color: [f32; 4]) -> Contents {
@@ -346,7 +368,7 @@ pub fn contents(doc: &Document, part: ObjectId, color: [f32; 4]) -> Contents {
             continue;
         }
         if let Some(item) = crate::parts::find(doc, &i.number, &i.variant) {
-            out.insert(key, item_meshes(doc, item.id, color, lg::MAX_DEPTH - 1));
+            out.insert(key, item_bodies(doc, item.id, color, lg::MAX_DEPTH - 1));
         }
     }
     Contents(out)
@@ -360,20 +382,26 @@ pub fn meshes_held(
     color: [f32; 4],
     held: &Contents,
 ) -> Vec<(ObjectId, Mesh)> {
-    meshes_at(
-        doc,
-        part,
-        color,
-        Draw {
-            depth: crate::harness_part_logic::MAX_DEPTH,
-            held: Some(held),
-            all: false,
-        },
-    )
+    picked(bodies(doc, part, color, Some(held)))
+}
+
+/// [`meshes_held`] with what each body looks like and where it lies.
+pub fn bodies(
+    doc: &Document,
+    part: ObjectId,
+    color: [f32; 4],
+    held: Option<&Contents>,
+) -> Vec<Body> {
+    let draw = Draw {
+        depth: crate::harness_part_logic::MAX_DEPTH,
+        held,
+        all: false,
+    };
+    bodies_at(doc, part, color, draw)
 }
 
 /// Item `item`'s window drawn with its main handle at the origin.
-fn item_meshes(doc: &Document, item: ObjectId, color: [f32; 4], depth: usize) -> Vec<Mesh> {
+fn item_bodies(doc: &Document, item: ObjectId, color: [f32; 4], depth: usize) -> Vec<Body> {
     let (origin, _) = crate::harness_part_logic::main_handle(doc, item);
     let shift = Placement {
         t: -origin,
@@ -384,27 +412,34 @@ fn item_meshes(doc: &Document, item: ObjectId, color: [f32; 4], depth: usize) ->
         held: None,
         all: false,
     };
-    meshes_at(doc, item, color, draw)
-        .into_iter()
-        .map(|(_, m)| shift.mesh(&m))
+    bodies_at(doc, item, color, draw)
+        .iter()
+        .map(|b| b.placed(&shift))
         .collect()
 }
 
-fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec<(ObjectId, Mesh)> {
+fn bodies_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec<Body> {
     let Draw { depth, held, all } = draw;
     use crate::harness_part_logic as lg;
+    let body = |id, frame, mesh| Body {
+        id,
+        look: id,
+        frame,
+        mesh,
+    };
     let mut out = Vec::new();
     // HPRT-018: a special component's sphere, always at the origin.
     if let Some((r, c)) = doc
         .get(part)
         .and_then(crate::harness_special::representation)
     {
-        out.push((part, Primitive::Sphere { r }.mesh(c)));
+        let ball = Primitive::Sphere { r }.mesh(c);
+        out.push(body(part, Placement::default(), ball));
     }
     for o in objects(doc, part).into_iter().filter(|o| all || visible(o)) {
         let w = world(doc, o);
         if let Some(p) = primitive(o) {
-            out.push((o.id, w.mesh(&p.mesh(color))));
+            out.push(body(o.id, w, w.mesh(&p.mesh(color))));
         } else if let Some(Aux::LeadingPath {
             points,
             diameter,
@@ -415,7 +450,7 @@ fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
             for m in
                 seized_geom::leading::mesh(&points, diameter, min_radius, AUX_COLOR, TIGHT_COLOR)
             {
-                out.push((o.id, w.mesh(&m)));
+                out.push(body(o.id, w, w.mesh(&m)));
             }
         } else if let Some(a) = aux(o) {
             let drawn = a.mesh(logic_color(o));
@@ -423,9 +458,9 @@ fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
                 scale: marker_scale(o),
                 ..Placement::default()
             };
-            out.push((o.id, w.mesh(&size.mesh(&drawn))));
+            out.push(body(o.id, w, w.mesh(&size.mesh(&drawn))));
         } else if let Some(m) = crate::harness_window_exchange::placed_mesh(doc, o, color) {
-            out.push((o.id, m));
+            out.push(body(o.id, w, m));
         } else if let Some(i) = lg::inserted(o).filter(|i| i.graphical)
             && depth > 0
         {
@@ -434,16 +469,21 @@ fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
             let drawn = match held.and_then(|h| h.0.get(&key)) {
                 Some(kept) => kept.clone(),
                 None => crate::parts::find(doc, &i.number, &i.variant)
-                    .map(|item| item_meshes(doc, item.id, color, depth - 1))
+                    .map(|item| item_bodies(doc, item.id, color, depth - 1))
                     .unwrap_or_default(),
             };
-            out.extend(drawn.iter().map(|m| (o.id, w.mesh(m))));
+            let own = crate::harness_style::material_text(doc, o).is_some();
+            out.extend(drawn.iter().map(|b| Body {
+                id: o.id,
+                look: if own { o.id } else { b.look },
+                ..b.placed(&w)
+            }));
         }
     }
     out.extend(
         pn::pins(doc, part)
             .into_iter()
-            .map(|pin| (pin.id, pin_mesh(pin))),
+            .map(|pin| body(pin.id, Placement::default(), pin_mesh(pin))),
     );
     out
 }

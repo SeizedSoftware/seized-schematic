@@ -150,7 +150,11 @@ impl AppState {
         }
     }
 
-    fn commit_routing(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
+    pub(crate) fn commit_routing(
+        &mut self,
+        label: &str,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
         let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()
@@ -332,6 +336,15 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             },
         ),
         (
+            "view.routing_paths_3d",
+            "Routing path view",
+            "Show what wires may run through: wire ducts, routing paths and aids; all else is see-through",
+            |s: &mut AppState| {
+                s.view3d.show_paths = !s.view3d.show_paths;
+                Ok(())
+            },
+        ),
+        (
             "view.drilling_view_3d",
             "Drilling view",
             "Show the drilling patterns' holes and the cut-outs through transparent placements",
@@ -353,10 +366,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             AppState::delete_automatic_paths,
         ),
     ] {
-        r.register(
-            ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON),
-            move |s: &mut AppState, _| run(s).map_err(crate::actions::fail),
-        );
+        let mut def = ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON);
+        def.ui_only = id == "view.routing_paths_3d";
+        r.register(def, move |s: &mut AppState, _| {
+            run(s).map_err(crate::actions::fail)
+        });
         r.enabled_when(id, in_space);
     }
     r.enabled_when("routing3d.generate", |s| {

@@ -551,6 +551,7 @@ impl Aux {
                     triangles: vec![[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]],
                     color,
                     vertex_colors: Vec::new(),
+                    surface: None,
                 }
             }
             Aux::Grid {

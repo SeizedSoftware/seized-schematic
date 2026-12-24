@@ -6,7 +6,7 @@
 
 use crate::command::Change;
 use crate::harness_doc as hd;
-use crate::harness_library::{self as hl, ItemType};
+use crate::harness_library as hl;
 use crate::harness_navigator as hn;
 use crate::harness_part_logic as lg;
 use crate::harness_paths as hpa;
@@ -181,71 +181,38 @@ pub fn clip_onto_point(
     )
 }
 
-/// A bill of materials line: part number, variant and how many.
+/// A bill of materials line: part number, variant, how many, and of parts used by the length
+/// how much together, mm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub number: String,
     pub variant: String,
-    pub quantity: usize,
+    pub quantity: f64,
+    pub length: Option<f64>,
 }
 
-/// Document `document`'s bill of materials (HWS-011, HWS-019): its placements and
-/// non-graphical accessories, as [`bill_of_materials_of`] counts them.
+/// Document `document`'s bill of materials (HWS-011, HWS-019) by part, of the pieces its
+/// reports count.
 pub fn bill_of_materials(doc: &Document, document: ObjectId) -> Vec<Line> {
     let objects: Vec<&Object> = doc.children(document).collect();
-    bill_of_materials_of(doc, &objects)
-}
-
-/// The bill of materials of `objects` (HWS-011, HWS-019; HDOC-026 for a drawing's
-/// harnesses): each placed part once per placement and each non-graphical accessory, in
-/// bills of materials unless suppressed; an assembly or device with Break up in bill of
-/// materials is left out and its inserted parts counted instead (those stored in the
-/// project are suppressed as their own flags say). Other objects are ignored.
-pub fn bill_of_materials_of(doc: &Document, objects: &[&Object]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
-    let mut add = |n: &str, v: &str| match out.iter_mut().find(|l| l.number == n && l.variant == v)
-    {
-        Some(l) => l.quantity += 1,
-        None => out.push(Line {
-            number: n.to_string(),
-            variant: v.to_string(),
-            quantity: 1,
-        }),
-    };
-    for o in objects.iter().filter(|o| o.class == hd::PLACEMENT_CLASS) {
-        let (n, v) = (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY));
-        let part = crate::part_reference::stored(doc, n, v);
-        let breaks_up = part.is_some_and(|p| {
-            matches!(
-                hl::item_type(p),
-                Some(ItemType::Assembly | ItemType::Device)
-            ) && p.get(BREAK_UP_KEY).and_then(Value::as_bool) == Some(true)
-        });
-        if breaks_up {
-            for (_, i) in lg::contents(doc, part.expect("checked").id) {
-                let shown = crate::part_reference::stored(doc, &i.number, &i.variant)
-                    .is_none_or(crate::harness_part::in_bill_of_materials);
-                if shown {
-                    add(&i.number, &i.variant);
-                }
-            }
-        } else if part.is_none_or(crate::harness_part::in_bill_of_materials) {
-            add(n, v);
-        }
-    }
-    // HWS-019: non-graphical accessories count as their parts.
-    for a in objects
-        .iter()
-        .filter(|o| o.class == crate::harness_accessories::CLASS)
-    {
-        let (n, v) = (
-            a.text(crate::harness_accessories::PART_KEY),
-            a.text(crate::harness_accessories::VARIANT_KEY),
-        );
-        if crate::part_reference::stored(doc, n, v)
-            .is_none_or(crate::harness_part::in_bill_of_materials)
+    for e in crate::harness_report_types::bill(doc, &objects) {
+        let (number, variant) = e.part;
+        let length = e.length.map(|l| l * e.quantity);
+        match out
+            .iter_mut()
+            .find(|l| l.number == number && l.variant == variant)
         {
-            add(n, v);
+            Some(l) => {
+                l.quantity += e.quantity;
+                l.length = l.length.into_iter().chain(length).reduce(|a, b| a + b);
+            }
+            None => out.push(Line {
+                number,
+                variant,
+                quantity: e.quantity,
+                length,
+            }),
         }
     }
     out.sort_by(|a, b| (&a.number, &a.variant).cmp(&(&b.number, &b.variant)));
@@ -256,6 +223,7 @@ pub fn bill_of_materials_of(doc: &Document, objects: &[&Object]) -> Vec<Line> {
 mod tests {
     use super::*;
     use crate::command::apply_raw;
+    use crate::harness_library::ItemType;
     use crate::harness_paths::{Draft, End, PathKind};
     use seized_geom::harness_path::Interpolation;
 
@@ -418,7 +386,7 @@ mod tests {
     #[test]
     fn with_break_up_an_assemblys_parts_replace_it_in_the_bill_of_materials() {
         let (mut doc, document, _) = fixture();
-        let (_, c) = hd::new_placement(document, "ASM", "", ItemType::Assembly, "A1", [0.0; 3]);
+        let (a, c) = hd::new_placement(document, "ASM", "", ItemType::Assembly, "A1", [0.0; 3]);
         apply_raw(&mut doc, vec![c]);
         let lines = |doc: &Document| {
             bill_of_materials(doc, document)
@@ -426,7 +394,7 @@ mod tests {
                 .map(|l| (l.number, l.quantity))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(lines(&doc), vec![("ASM".to_string(), 1)]);
+        assert_eq!(lines(&doc), vec![("ASM".to_string(), 1.0)]);
         // HWS-011 AC: with break up on, its parts replace it; a suppressed one stays out.
         let asm = stored(&doc, "ASM").id;
         let fuse = stored(&doc, "FUSE").id;
@@ -441,6 +409,17 @@ mod tests {
                 ),
             ],
         );
-        assert_eq!(lines(&doc), vec![("C".to_string(), 2)]);
+        assert_eq!(lines(&doc), vec![("C".to_string(), 2.0)]);
+        // HPRT-029: what the assembly has without graphics counts by its amount or length.
+        for amount in ["3", "150 mm", "5 cm"] {
+            let (_, c) =
+                crate::harness_accessories::attach(&doc, document, a, "CLIP", "", amount).unwrap();
+            apply_raw(&mut doc, vec![c]);
+        }
+        let clip = bill_of_materials(&doc, document)
+            .into_iter()
+            .find(|l| l.number == "CLIP")
+            .unwrap();
+        assert_eq!((clip.quantity, clip.length), (5.0, Some(200.0)));
     }
 }

@@ -648,6 +648,11 @@ impl AppState {
                 Some(s) => hp::set_status(o, s),
                 None => vec![Change::set(part, key, Value::Text(t.clone()))],
             },
+            // HPRT-013: the index is the function's and its other pins' too.
+            (pn::INDEX_KEY, v) => {
+                let v = v.as_ref().and_then(Value::as_text).unwrap_or("");
+                seized_core::harness_functions::set_index(&db.session.doc, part, v)
+            }
             (seized_core::parts::DISCONTINUED_KEY, Some(Value::Bool(on))) => {
                 hp::set_discontinued(o, *on)
             }

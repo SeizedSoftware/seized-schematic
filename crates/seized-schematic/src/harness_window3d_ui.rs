@@ -127,16 +127,13 @@ impl AppState {
         let Ok(doc) = self.library_doc() else { return };
         let mut key = Vec::new();
         let mut meshes = Vec::new();
-        for (id, m) in w3::meshes_held(doc, part, COLOR, &w.contents) {
-            let mut m = m;
-            if w.selection.contains(&id) {
+        let painter = crate::style_ui::Painter::new(doc);
+        for b in w3::bodies(doc, part, COLOR, Some(&w.contents)) {
+            let mut m = b.mesh;
+            if w.selection.contains(&b.id) {
                 m.color = SELECTED;
-            } else if let Some(mat) = doc
-                .get(id)
-                .and_then(|o| seized_core::harness_style::material_of(doc, o))
-            {
-                // ADR-0164: the object's material, its texture baked in.
-                crate::style_ui::paint(&mut m, &mat);
+            } else if let Some(o) = doc.get(b.look) {
+                painter.paint(&mut m, o, &b.frame);
             }
             let size = m
                 .bounds()
@@ -782,14 +779,15 @@ fn tools(
             // HLIB-038: primitives and imported geometry take a material.
             if o.class == w3::CLASS && w3::aux(o).is_none() {
                 let mut asks = Vec::new();
-                crate::style_ui::material_row(
+                crate::style_ui::style_row(
                     ui,
                     i,
-                    doc,
+                    state,
+                    crate::style_ui::Home::Library,
                     o,
+                    seized_core::harness_style::MATERIAL_CLASS,
                     None,
                     &mut asks,
-                    crate::style_ui::commit_library,
                 );
                 if let Some(a) = asks.pop() {
                     *ask = Some(a);
@@ -862,7 +860,6 @@ mod tests {
                 diffuse_map: Some("rb.png".into()),
                 ..st::Material::default()
             },
-            texture_file: String::new(),
         };
         s.save_style(&editing).unwrap();
         s.open_part_window3d(part).unwrap();
@@ -873,7 +870,9 @@ mod tests {
                 "Cylinder",
             )
             .unwrap();
-        crate::style_ui::commit_library(&mut s, vec![st::assign_material(cyl, "Glass")]).unwrap();
+        let library = crate::style_ui::Home::Library;
+        s.assign_style(library, cyl, st::MATERIAL_CLASS, "Glass")
+            .unwrap();
         // Selected objects show the selection colour, not their material.
         s.harness_w3d.as_mut().unwrap().selection.clear();
         s.sync_window3d_view();
@@ -882,23 +881,21 @@ mod tests {
             .scene
             .meshes
             .iter()
-            .find(|m| !m.vertex_colors.is_empty())
+            .find(|m| m.surface.is_some())
             .expect("the textured cylinder");
-        assert!(m.vertex_colors.iter().all(|c| (c[3] - 0.5).abs() < 1e-6));
-        assert!(m.vertex_colors.iter().any(|c| c[0] > 0.9 && c[2] < 0.1));
-        assert!(m.vertex_colors.iter().any(|c| c[2] > 0.9 && c[0] < 0.1));
+        assert!((m.color[3] - 0.5).abs() < 1e-6);
+        // On its top, 10 mm up, red left of the middle of a tile and blue right of it.
+        let surface = m.surface.as_ref().unwrap();
+        let up = v3(0.0, 0.0, 1.0);
+        let at = |x: f64| surface.lit(v3(x, 0.0, 10.0), up, up, -up);
+        assert!(at(10.0)[0] > 0.9 && at(10.0)[2] < 0.3);
+        assert!(at(-10.0)[2] > 0.9 && at(-10.0)[0] < 0.3);
         // Reset: back to the default look.
         let o = s.library_doc().unwrap().get(cyl).unwrap();
-        let reset = st::reset_material(o);
-        crate::style_ui::commit_library(&mut s, reset).unwrap();
+        let reset = st::reset(o, st::MATERIAL_CLASS);
+        library.commit(&mut s, reset).unwrap();
         s.sync_window3d_view();
-        assert!(
-            s.view3d
-                .scene
-                .meshes
-                .iter()
-                .all(|m| m.vertex_colors.is_empty())
-        );
+        assert!(s.view3d.scene.meshes.iter().all(|m| m.surface.is_none()));
     }
 
     #[test]

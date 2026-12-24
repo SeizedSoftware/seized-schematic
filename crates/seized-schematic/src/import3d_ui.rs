@@ -25,6 +25,10 @@ use seized_core::mechanics3d::visible as m3_visible;
 
 /// The colour of 3D items, and of selected ones.
 const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
+/// Wire ducts in the routing path view (RTE-020).
+const PATH_ITEM_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
+/// How opaque a wire duct is while its filling shows (RTE-026).
+const FILLED_DUCT: f32 = 0.2;
 const SELECTED_COLOR: [f32; 4] = [0.95, 0.6, 0.2, 1.0];
 
 /// What a STEP file becomes: items of a layout space in a macro project (P3D-048), or the
@@ -217,24 +221,18 @@ impl AppState {
             return;
         };
         use crate::viewport3d::Highlight;
-        // RTE-026: the ducts' fill states while shown.
-        let fill: std::collections::BTreeMap<ObjectId, seized_core::route_control3d::FillState> =
-            if self.view3d.show_fill {
-                seized_core::route_control3d::fill(
-                    &s.doc,
-                    space,
-                    self.routing_tolerance(),
-                    self.settings
-                        .dec(seized_core::route_control3d::FILL_LIMIT_SETTING),
-                    self.settings
-                        .dec(seized_core::route_control3d::FILL_ALERT_SETTING),
-                )
-                .into_iter()
-                .filter_map(|f| Some((f.source, f.state?)))
-                .collect()
-            } else {
-                Default::default()
-            };
+        // RTE-026: how full the ducts and paths are, as last asked.
+        let shown = self.view3d.fill.as_ref().filter(|(of, _)| *of == space);
+        let full = shown.is_some();
+        let fills = shown.map_or(Vec::new(), |(_, fills)| {
+            crate::wiring_commands3d_ui::fill_meshes(&s.doc, space, fills)
+        });
+        // RTE-020: what is open to the connections chosen for the routing path view.
+        let open = |o: &seized_core::object::Object| {
+            seized_core::route3d::is_path(o)
+                && seized_core::route3d::open_to(o, &self.view3d.path_filter)
+        };
+        let paths_shown = self.view3d.show_paths;
         // P3D-011: the simplified representation's blocks stand for their members.
         let blocks = seized_core::simplified3d::blocks(
             &s.doc,
@@ -285,10 +283,10 @@ impl AppState {
                     p3::world(&s.doc, o),
                     if self.view3d.collisions.contains(&o.id) {
                         Highlight::Colliding
-                    } else if let Some(state) = fill.get(&o.id) {
-                        Highlight::Fill(*state)
                     } else if self.selection3d.contains(&o.id) {
                         Highlight::Selected
+                    } else if paths_shown && open(o) {
+                        Highlight::Path
                     } else {
                         Highlight::None
                     },
@@ -326,10 +324,21 @@ impl AppState {
                 Vec::new()
             };
         // RTE-012: with their designations their items are see-through.
-        let clear: std::collections::HashSet<ObjectId> = points
+        let mut clear: std::collections::HashSet<ObjectId> = points
             .iter()
             .filter(|_| self.view3d.show_points)
             .map(|(id, _)| *id)
+            .collect();
+        // RTE-020: in the routing path view all but the wire ducts wires may use are.
+        if paths_shown {
+            let shut = items.iter().filter(|(.., h)| *h != Highlight::Path);
+            clear.extend(shut.map(|(id, ..)| *id));
+            key.push(("paths".into(), [0; 7], Highlight::None));
+        }
+        let ducts: std::collections::HashSet<ObjectId> = items
+            .iter()
+            .filter(|(id, ..)| full && s.doc.get(*id).is_some_and(seized_core::route3d::is_path))
+            .map(|(id, ..)| *id)
             .collect();
         aids.extend(crate::routing3d_ui::point_meshes(
             &points,
@@ -348,6 +357,12 @@ impl AppState {
                 .text(seized_core::connection_data::COLOR_TABLE_SETTING),
         );
         aids.extend(crate::routing3d_ui::route_meshes(&s.doc, space, &colors));
+        aids.extend(crate::wiring_commands3d_ui::aid_meshes(
+            &s.doc,
+            space,
+            &|o| !paths_shown || open(o),
+        ));
+        aids.extend(fills);
         for b in &blocks {
             key.push((
                 "block".into(),
@@ -400,7 +415,9 @@ impl AppState {
         // P3D-011: placements at 50 % transparency in the drilling view.
         let drilling_view = self.view3d.drilling_view;
         let alpha = |id: &ObjectId| {
-            if drilling_view || clear.contains(id) {
+            if ducts.contains(id) {
+                FILLED_DUCT
+            } else if drilling_view || clear.contains(id) {
                 0.5
             } else {
                 1.0
@@ -415,7 +432,7 @@ impl AppState {
                 Highlight::Colliding => collision,
                 Highlight::Selected => SELECTED_COLOR,
                 Highlight::None => ITEM_COLOR,
-                Highlight::Fill(state) => crate::routing_aids_ui::fill_color(*state),
+                Highlight::Path => PATH_ITEM_COLOR,
             };
             color[3] *= alpha(id);
             match self.drawn3d(hash) {

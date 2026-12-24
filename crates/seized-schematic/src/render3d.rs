@@ -1,7 +1,8 @@
 //! The 3D viewport's GPU side (T8.1, ADR-0118): the scene drawn into an offscreen target of
 //! its own (depth buffer, multisampling at the workstation's sample count, resolved), then
 //! blitted into egui's pass by a paint callback. Opaque triangles come first, then the edges,
-//! then what is transparent from back to front (ADR-0245). Without a wgpu device (tests, the glow
+//! then what is transparent from back to front (ADR-0245). Bodies in a material are lit per
+//! pixel with their images (ADR-0287). Without a wgpu device (tests, the glow
 //! backend) nothing is drawn and the viewport still works.
 
 use std::collections::HashMap;
@@ -10,7 +11,8 @@ use std::sync::{Arc, Weak};
 use eframe::{egui, egui_wgpu, wgpu};
 use seized_geom::drawn::{Drawn, Placed, around, mesh_normals};
 use seized_geom::model3d::Rigid;
-use seized_geom::view3d::{Camera, Mesh, Vec3, basis};
+use seized_geom::texture::{Image, Relief, Surface, TILE, headlight};
+use seized_geom::view3d::{Camera, Mesh, Vec3, basis, v3};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Bytes of a vertex: position, normal, colour.
@@ -20,11 +22,15 @@ const EDGE_SIZE: u64 = 4 * 4;
 /// Bytes of an instance: the three rows of its transform, colour, whether faces keep theirs.
 const INSTANCE_SIZE: u64 = 17 * 4;
 /// Bytes of the uniform block: the clip matrix, the light with the pixels per millimetre, the
-/// two background colours.
-const UNIFORM_SIZE: u64 = 16 * 4 + 3 * 4 * 4;
+/// two background colours, the direction of view.
+const UNIFORM_SIZE: u64 = 16 * 4 + 4 * 4 * 4;
+/// Bytes of a material: the three rows from the scene to its body in image tiles; the diffuse
+/// colour with the alpha; the ambient colour with what the second image is; the emissive
+/// colour; the specular colour with its exponent.
+const MATERIAL_SIZE: u64 = 7 * 4 * 4;
 
 const SCENE_SHADER: &str = r#"
-struct U { clip: mat4x4<f32>, light: vec4<f32>, top: vec4<f32>, bottom: vec4<f32> };
+struct U { clip: mat4x4<f32>, light: vec4<f32>, top: vec4<f32>, bottom: vec4<f32>, forward: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
 
@@ -68,6 +74,66 @@ fn place(i: Instance, p: vec4<f32>) -> vec3<f32> { return vec3<f32>(dot(i.x, p),
 }
 
 @fragment fn fs(v: VOut) -> @location(0) vec4<f32> { return v.color; }
+
+// A body in a material: the sums of seized_geom::texture::Surface::lit.
+struct M {
+    x: vec4<f32>, y: vec4<f32>, z: vec4<f32>,
+    diffuse: vec4<f32>, ambient: vec4<f32>, emissive: vec4<f32>, specular: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> m: M;
+@group(1) @binding(1) var image: texture_2d<f32>;
+@group(1) @binding(2) var relief: texture_2d<f32>;
+@group(1) @binding(3) var smp: sampler;
+struct SOut { @builtin(position) pos: vec4<f32>, @location(0) p: vec3<f32>, @location(1) n: vec3<f32> };
+
+@vertex fn vs_surface(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, i: Instance) -> SOut {
+    var o: SOut;
+    o.p = place(i, vec4<f32>(p, 1.0));
+    o.n = place(i, vec4<f32>(n, 0.0));
+    o.pos = u.clip * vec4<f32>(o.p, 1.0);
+    return o;
+}
+
+@fragment fn fs_surface(v: SOut) -> @location(0) vec4<f32> {
+    let forward = u.forward.xyz;
+    let raw = normalize(v.n);
+    var n = select(raw, -raw, dot(raw, forward) > 0.0);
+    // The body's axes in the scene; an image runs along two of them.
+    let axes = mat3x3<f32>(normalize(m.x.xyz), normalize(m.y.xyz), normalize(m.z.xyz));
+    let own = abs(raw * axes);
+    let p = vec4<f32>(v.p, 1.0);
+    let at = vec3<f32>(dot(m.x, p), dot(m.y, p), dot(m.z, p));
+    // Taken before the plane is chosen: at the plane's edge the image position jumps.
+    let dx = dpdx(at);
+    let dy = dpdy(at);
+    var a = 0u;
+    var b = 1u;
+    if !(own.z >= own.x && own.z >= own.y) {
+        a = select(0u, 1u, own.x >= own.y);
+        b = 2u;
+    }
+    // An image's rows run from its top.
+    let uv = vec2<f32>(at[a], -at[b]);
+    let ddx = vec2<f32>(dx[a], -dx[b]);
+    let ddy = vec2<f32>(dy[a], -dy[b]);
+    let second = textureSampleGrad(relief, smp, uv, ddx, ddy).rgb;
+    if m.ambient.w == 1.0 {
+        let t = second * 2.0 - 1.0;
+        n = normalize(axes[a] * t.x + axes[b] * t.y + n * max(t.z, 0.01));
+    }
+    let color = textureSampleGrad(image, smp, uv, ddx, ddy).rgb;
+    let k = 0.3 + 0.7 * abs(dot(n, u.light.xyz));
+    var shine = vec3<f32>(pow(max(dot(n, normalize(u.light.xyz - forward)), 0.0), m.specular.w));
+    if m.ambient.w == 2.0 {
+        let r = reflect(forward, n);
+        let round = atan2(r.y, r.x) / 6.283185307;
+        // Not quite the edge, where the image would wrap to its other end.
+        let height = clamp(0.5 - asin(clamp(r.z, -1.0, 1.0)) / 3.141592654, 0.0005, 0.9995);
+        shine += textureSampleLevel(relief, smp, vec2<f32>(round, height), 0.0).rgb;
+    }
+    let body = max(m.diffuse.rgb * k, m.ambient.rgb) * color;
+    return vec4<f32>(min(body + m.emissive.rgb + m.specular.rgb * shine, vec3<f32>(1.0)), m.diffuse.a);
+}
 "#;
 
 const BLIT_SHADER: &str = r#"
@@ -144,10 +210,8 @@ impl Frame3d {
     fn uniforms(&self) -> Vec<u8> {
         let size = (f64::from(self.size_px[0]), f64::from(self.size_px[1]));
         let m = self.camera.clip_matrix(size, self.depth);
-        let (right, up, forward) = basis(self.camera.view);
-        // The headlight comes from above and to the right of the eye, so faces at equal
-        // angles to the view still differ in shade.
-        let light = (-forward + right * 0.5 + up * 0.25).normalized();
+        let (_, _, forward) = basis(self.camera.view);
+        let light = headlight(self.camera.view);
         let mut out = Vec::with_capacity(UNIFORM_SIZE as usize);
         for col in m {
             for v in col {
@@ -159,10 +223,12 @@ impl Frame3d {
             out.extend_from_slice(&v.to_ne_bytes());
         }
         for c in self.background {
-            for v in c {
-                out.extend_from_slice(&v.to_ne_bytes());
-            }
+            put(&mut out, c);
         }
+        put(
+            &mut out,
+            [forward.x, forward.y, forward.z, 0.0].map(|v| v as f32),
+        );
         out
     }
 }
@@ -225,6 +291,37 @@ fn put_instance(out: &mut Vec<u8>, at: &Rigid, color: [f32; 4], own_colors: bool
     put(out, [f32::from(u8::from(own_colors))]);
 }
 
+/// A material's uniform block; `alpha` is its body's.
+fn material_bytes(s: &Surface, alpha: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(MATERIAL_SIZE as usize);
+    // The columns of the way from the scene to the body, in tiles.
+    let origin = s.frame.apply(Vec3::default());
+    let [x, y, z] = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)]
+        .map(|e| s.frame.apply(e) - origin);
+    for row in [
+        [x.x, y.x, z.x, origin.x],
+        [x.y, y.y, z.y, origin.y],
+        [x.z, y.z, z.z, origin.z],
+    ] {
+        put(&mut out, row.map(|v| (v / TILE) as f32));
+    }
+    let relief = match s.relief {
+        None => 0.0,
+        Some(Relief::Normal(_)) => 1.0,
+        Some(Relief::Reflection(_)) => 2.0,
+    };
+    for (c, w) in [
+        (s.diffuse, alpha),
+        (s.ambient, relief),
+        (s.emissive, 0.0),
+        (s.specular, s.exponent),
+    ] {
+        put(&mut out, c);
+        put(&mut out, [w]);
+    }
+    out
+}
+
 /// Vertices on the graphics card.
 struct Vertices {
     buffer: wgpu::Buffer,
@@ -265,6 +362,66 @@ struct ModelBuffers {
 /// The part models on the graphics card, by [`key`].
 type Models = HashMap<usize, ModelBuffers>;
 
+/// An image on the graphics card, as long as some scene holds it.
+struct Texture {
+    image: Weak<Image>,
+    view: wgpu::TextureView,
+}
+
+/// `img` with its smaller copies, the first within what the card takes. An empty image is
+/// white.
+fn upload(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) -> wgpu::TextureView {
+    let mut level =
+        if img.pixels.len() == img.width as usize * img.height as usize && !img.pixels.is_empty() {
+            img.clone()
+        } else {
+            Image {
+                width: 1,
+                height: 1,
+                pixels: vec![[255; 4]],
+            }
+        };
+    let most = device.limits().max_texture_dimension_2d;
+    while level.width.max(level.height) > most {
+        level = level.half();
+    }
+    let extent = |i: &Image| wgpu::Extent3d {
+        width: i.width,
+        height: i.height,
+        depth_or_array_layers: 1,
+    };
+    let count = level.width.max(level.height).ilog2() + 1;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("view3d_image"),
+        size: extent(&level),
+        mip_level_count: count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for n in 0..count {
+        if n > 0 {
+            level = level.half();
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                mip_level: n,
+                ..texture.as_image_copy()
+            },
+            level.pixels.as_flattened(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(level.width * 4),
+                rows_per_image: None,
+            },
+            extent(&level),
+        );
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 /// A model's address. No other model gets it while the weak reference beside its buffers
 /// lives.
 fn key(m: &Arc<Drawn>) -> usize {
@@ -278,6 +435,8 @@ struct Draw {
     model: Option<usize>,
     vertices: std::ops::Range<u32>,
     instances: std::ops::Range<u32>,
+    /// The scene's mesh whose material this is drawn in.
+    material: Option<usize>,
 }
 
 /// A scene in the order it is drawn.
@@ -297,7 +456,8 @@ fn batches(scene: &Scene) -> (Vec<u8>, Vec<u8>, Batches) {
     let centre = |b: Option<(Vec3, Vec3)>| b.map(|(lo, hi)| (lo + hi) * 0.5);
     let transparent = |m: &Mesh| m.color[3] < 1.0 || m.vertex_colors.iter().any(|c| c[3] < 1.0);
     let end = |v: &[u8]| (v.len() as u64 / VERTEX_SIZE) as u32;
-    for m in scene.meshes.iter().filter(|m| !transparent(m)) {
+    let plain = |m: &&Mesh| !transparent(m) && m.surface.is_none();
+    for m in scene.meshes.iter().filter(plain) {
         mesh_vertices(m, &mut vertices);
     }
     if !vertices.is_empty() {
@@ -305,18 +465,25 @@ fn batches(scene: &Scene) -> (Vec<u8>, Vec<u8>, Batches) {
             model: None,
             vertices: 0..end(&vertices),
             instances: 0..1,
+            material: None,
         });
     }
-    for m in scene.meshes.iter().filter(|m| transparent(m)) {
+    for (k, m) in scene.meshes.iter().enumerate().filter(|(_, m)| !plain(m)) {
         let from = end(&vertices);
         mesh_vertices(m, &mut vertices);
-        if let Some(c) = centre(m.bounds()) {
-            let draw = Draw {
-                model: None,
-                vertices: from..end(&vertices),
-                instances: 0..1,
-            };
+        let Some(c) = centre(m.bounds()) else {
+            continue;
+        };
+        let draw = Draw {
+            model: None,
+            vertices: from..end(&vertices),
+            instances: 0..1,
+            material: m.surface.is_some().then_some(k),
+        };
+        if transparent(m) {
             out.transparent.push((c, draw));
+        } else {
+            out.opaque.push(draw);
         }
     }
     // The placements of one model lie together, so one call draws them all.
@@ -329,6 +496,7 @@ fn batches(scene: &Scene) -> (Vec<u8>, Vec<u8>, Batches) {
             model,
             vertices: 0..p.model.corners.len() as u32,
             instances: n..n + 1,
+            material: None,
         };
         if p.transparent() {
             out.transparent
@@ -356,6 +524,8 @@ struct Target {
     vertex: Option<Vertices>,
     instance: Option<Vertices>,
     batches: Batches,
+    /// The materials of the scene's meshes, by the mesh.
+    materials: HashMap<usize, wgpu::BindGroup>,
     scene_revision: Option<u64>,
 }
 
@@ -366,6 +536,9 @@ struct Pipelines {
     /// The sides facing away, then the ones facing the eye: a transparent part's own order.
     transparent: [wgpu::RenderPipeline; 2],
     edges: wgpu::RenderPipeline,
+    /// The same for bodies in a material.
+    opaque_material: wgpu::RenderPipeline,
+    transparent_material: [wgpu::RenderPipeline; 2],
 }
 
 /// The pipelines and targets, kept in egui-wgpu's callback resources.
@@ -376,23 +549,35 @@ pub struct Renderer3d {
     scene_module: wgpu::ShaderModule,
     uniform_layout: wgpu::BindGroupLayout,
     scene_layout: wgpu::PipelineLayout,
+    material_layout: wgpu::BindGroupLayout,
+    material_pipeline_layout: wgpu::PipelineLayout,
     /// Per sample count.
     pipelines: HashMap<u32, Pipelines>,
     blit_layout: wgpu::BindGroupLayout,
     blit_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    /// For the images of materials: repeated, and even from afar.
+    image_sampler: wgpu::Sampler,
+    white: wgpu::TextureView,
+    /// The images of materials, by address as the models.
+    images: HashMap<usize, Texture>,
     targets: HashMap<egui::Id, Target>,
     models: Models,
 }
 
 /// Installs the renderer into eframe's wgpu state (once, at start-up).
 pub fn install(rs: &egui_wgpu::RenderState) {
-    let r = Renderer3d::new(&rs.device, &rs.adapter, rs.target_format);
+    let r = Renderer3d::new(&rs.device, &rs.queue, &rs.adapter, rs.target_format);
     rs.renderer.write().callback_resources.insert(r);
 }
 
 impl Renderer3d {
-    fn new(device: &wgpu::Device, adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        adapter: &wgpu::Adapter,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         // UI-051: 1 and 4 samples every device renders; 2 and 8 only where the adapter says.
         let specific = device
             .features()
@@ -430,30 +615,53 @@ impl Renderer3d {
             bind_group_layouts: &[Some(&uniform_layout)],
             immediate_size: 0,
         });
+        let image = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let sampling = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("view3d_material"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(MATERIAL_SIZE),
+                    },
+                    count: None,
+                },
+                image(1),
+                image(2),
+                sampling(3),
+            ],
+        });
+        let material_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("view3d_material"),
+                bind_group_layouts: &[Some(&uniform_layout), Some(&material_layout)],
+                immediate_size: 0,
+            });
         let blit_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("view3d_blit"),
             source: wgpu::ShaderSource::Wgsl(BLIT_SHADER.into()),
         });
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view3d_blit"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &[image(0), sampling(1)],
         });
         let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("view3d_blit"),
@@ -491,16 +699,39 @@ impl Renderer3d {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("view3d_image"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let white = upload(
+            device,
+            queue,
+            &Image {
+                width: 1,
+                height: 1,
+                pixels: vec![[255; 4]],
+            },
+        );
         Renderer3d {
             format,
             supported,
             scene_module,
             uniform_layout,
             scene_layout,
+            material_layout,
+            material_pipeline_layout,
             pipelines: HashMap::new(),
             blit_layout,
             blit_pipeline,
             sampler,
+            image_sampler,
+            white,
+            images: HashMap::new(),
             targets: HashMap::new(),
             models: Models::new(),
         }
@@ -522,6 +753,8 @@ impl Renderer3d {
         }
         struct Kind<'a> {
             vertex: &'a str,
+            /// The fragment stage, and whether it draws a material.
+            fragment: (&'a str, bool),
             buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
             lines: bool,
             cull: Option<wgpu::Face>,
@@ -531,7 +764,11 @@ impl Renderer3d {
         let make = |k: Kind| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(k.vertex),
-                layout: Some(&self.scene_layout),
+                layout: Some(if k.fragment.1 {
+                    &self.material_pipeline_layout
+                } else {
+                    &self.scene_layout
+                }),
                 vertex: wgpu::VertexState {
                     module: &self.scene_module,
                     entry_point: Some(k.vertex),
@@ -570,7 +807,7 @@ impl Renderer3d {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &self.scene_module,
-                    entry_point: Some("fs"),
+                    entry_point: Some(k.fragment.0),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -603,9 +840,10 @@ impl Renderer3d {
             }),
             Some(instance),
         ];
-        let faces = |cull, depth_write| {
+        let faces = |material: bool, cull, depth_write| {
             make(Kind {
-                vertex: "vs_mesh",
+                vertex: if material { "vs_surface" } else { "vs_mesh" },
+                fragment: (if material { "fs_surface" } else { "fs" }, material),
                 buffers: &mesh,
                 lines: false,
                 cull,
@@ -613,19 +851,24 @@ impl Renderer3d {
                 depth_compare: wgpu::CompareFunction::Less,
             })
         };
+        let sides = [wgpu::Face::Front, wgpu::Face::Back];
         let pipelines = Pipelines {
             background: make(Kind {
                 vertex: "vs_background",
+                fragment: ("fs", false),
                 buffers: &[],
                 lines: false,
                 cull: None,
                 depth_write: false,
                 depth_compare: wgpu::CompareFunction::Always,
             }),
-            opaque: faces(None, true),
-            transparent: [wgpu::Face::Front, wgpu::Face::Back].map(|f| faces(Some(f), false)),
+            opaque: faces(false, None, true),
+            transparent: sides.map(|f| faces(false, Some(f), false)),
+            opaque_material: faces(true, None, true),
+            transparent_material: sides.map(|f| faces(true, Some(f), false)),
             edges: make(Kind {
                 vertex: "vs_edge",
+                fragment: ("fs", false),
                 buffers: &edge,
                 lines: true,
                 cull: None,
@@ -649,6 +892,66 @@ impl Renderer3d {
                     edges: Vertices::new(device, queue, &edge_vertices(&p.model), EDGE_SIZE),
                 });
         }
+    }
+
+    /// The materials of `scene`'s meshes for drawing, their images brought to the graphics card
+    /// and the ones no scene holds any more dropped.
+    fn load_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+    ) -> HashMap<usize, wgpu::BindGroup> {
+        self.images.retain(|_, t| t.image.strong_count() > 0);
+        let address = |i: &Arc<Image>| Arc::as_ptr(i).addr();
+        let mut out = HashMap::new();
+        for (k, m) in scene.meshes.iter().enumerate() {
+            let Some(s) = &m.surface else { continue };
+            let relief = s.relief.as_ref().map(|r| match r {
+                Relief::Normal(i) | Relief::Reflection(i) => i,
+            });
+            for i in s.image.iter().chain(relief) {
+                self.images.entry(address(i)).or_insert_with(|| Texture {
+                    image: Arc::downgrade(i),
+                    view: upload(device, queue, i),
+                });
+            }
+            let view = |i: Option<&Arc<Image>>| {
+                let t = i.and_then(|i| self.images.get(&address(i)));
+                wgpu::BindingResource::TextureView(t.map_or(&self.white, |t| &t.view))
+            };
+            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("view3d_material"),
+                size: MATERIAL_SIZE,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&uniform, 0, &material_bytes(s, m.color[3]));
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("view3d_material"),
+                layout: &self.material_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: view(s.image.as_ref()),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: view(relief),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                    },
+                ],
+            });
+            out.insert(k, bind);
+        }
+        out
     }
 
     /// The target of `f`, made anew when its size or sample count changed.
@@ -744,6 +1047,7 @@ impl Renderer3d {
             vertex: None,
             instance: None,
             batches: Batches::default(),
+            materials: HashMap::new(),
             scene_revision: None,
         }
     }
@@ -764,15 +1068,19 @@ impl egui_wgpu::CallbackTrait for Frame3d {
         let samples = r.samples(self.samples);
         r.pipelines(device, samples);
         let stale = r.target(device, self, samples).scene_revision != Some(self.scene.revision);
-        if stale {
+        let materials = if stale {
             r.load_models(device, queue, &self.scene);
-        }
+            r.load_materials(device, queue, &self.scene)
+        } else {
+            HashMap::new()
+        };
         let t = r.target(device, self, samples);
         if stale {
             let (vertices, instances, batches) = batches(&self.scene);
             t.vertex = Vertices::new(device, queue, &vertices, VERTEX_SIZE);
             t.instance = Vertices::new(device, queue, &instances, INSTANCE_SIZE);
             t.batches = batches;
+            t.materials = materials;
             t.scene_revision = Some(self.scene.revision);
         }
         queue.write_buffer(&t.uniform, 0, &self.uniforms());
@@ -815,7 +1123,15 @@ impl egui_wgpu::CallbackTrait for Frame3d {
             return Vec::new();
         };
         pass.set_vertex_buffer(1, instance.buffer.slice(..));
-        let faces = |pass: &mut wgpu::RenderPass, d: &Draw| {
+        // `plain` or `material` by what `d` is drawn in.
+        let faces = |pass: &mut wgpu::RenderPass, d: &Draw, plain, material| {
+            match d.material.and_then(|m| t.materials.get(&m)) {
+                Some(m) => {
+                    pass.set_pipeline(material);
+                    pass.set_bind_group(1, m, &[]);
+                }
+                None => pass.set_pipeline(plain),
+            }
             let v = match d.model {
                 Some(m) => r.models.get(&m).and_then(|m| m.triangles.as_ref()),
                 None => t.vertex.as_ref(),
@@ -832,9 +1148,8 @@ impl egui_wgpu::CallbackTrait for Frame3d {
                 pass.draw(0..v.count, d.instances.clone());
             }
         };
-        pass.set_pipeline(&p.opaque);
         for d in &t.batches.opaque {
-            faces(&mut pass, d);
+            faces(&mut pass, d, &p.opaque, &p.opaque_material);
         }
         pass.set_pipeline(&p.edges);
         for d in &t.batches.opaque {
@@ -845,9 +1160,8 @@ impl egui_wgpu::CallbackTrait for Frame3d {
         let mut order: Vec<&(Vec3, Draw)> = t.batches.transparent.iter().collect();
         order.sort_by(|a, b| b.0.dot(forward).total_cmp(&a.0.dot(forward)));
         for (_, d) in order {
-            for side in &p.transparent {
-                pass.set_pipeline(side);
-                faces(&mut pass, d);
+            for (plain, material) in p.transparent.iter().zip(&p.transparent_material) {
+                faces(&mut pass, d, plain, material);
             }
             pass.set_pipeline(&p.edges);
             edges(&mut pass, d);
@@ -927,6 +1241,7 @@ mod tests {
                 model: Some(key(&a)),
                 vertices: 0..36,
                 instances: 1..3,
+                material: None,
             }]
         );
         let centres: Vec<f64> = got.transparent.iter().map(|(c, _)| c.x).collect();
@@ -990,7 +1305,7 @@ mod tests {
                 pollster::block_on(adapter.request_device(&Default::default())).unwrap();
             let mut resources = egui_wgpu::CallbackResources::default();
             let format = wgpu::TextureFormat::Rgba8Unorm;
-            resources.insert(Renderer3d::new(&device, &adapter, format));
+            resources.insert(Renderer3d::new(&device, &queue, &adapter, format));
             Gpu {
                 name: adapter.get_info().name,
                 device,
@@ -1143,12 +1458,127 @@ mod tests {
             card.save(dir.join("card.png")).unwrap();
             export.save(dir.join("export.png")).unwrap();
         }
-        // The two light the scene from slightly different sides and only one smooths the
-        // edges, so they are alike on the whole, not pixel by pixel.
+        // Only the card smooths the edges, so they are alike on the whole, not pixel by pixel.
         let far = card
             .pixels()
             .zip(export.pixels())
             .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 50))
+            .count();
+        assert!(far * 50 < card.pixels().len(), "{far} pixels differ");
+    }
+
+    /// Bodies in materials, on the card and in the image export: images, a bumpy one, a
+    /// mirroring one, a transparent one, a turned one.
+    #[test]
+    #[ignore = "needs a Vulkan device (mesa's llvmpipe does)"]
+    fn the_card_draws_materials_as_the_image_export_does() {
+        use seized_geom::primitives::{Placement, Primitive};
+        let image = |f: &dyn Fn(u32, u32) -> [u8; 4]| {
+            Arc::new(Image {
+                width: 64,
+                height: 64,
+                pixels: (0..64 * 64).map(|k| f(k % 64, k / 64)).collect(),
+            })
+        };
+        // An arrow-like pattern that is no mirror image of itself.
+        let marks = image(&|x, y| {
+            if y < 32 && x < 32 {
+                [220, 40, 40, 255]
+            } else if y < 32 {
+                [240, 220, 60, 255]
+            } else {
+                [60, 90, 200, 255]
+            }
+        });
+        let bumps = image(&|x, _| {
+            if x % 32 < 16 {
+                [200, 128, 220, 255]
+            } else {
+                [56, 128, 220, 255]
+            }
+        });
+        let sky = image(&|_, y| {
+            if y < 32 {
+                [120, 180, 250, 255]
+            } else {
+                [90, 70, 40, 255]
+            }
+        });
+        let surface = |image: Option<&Arc<Image>>, relief: Option<Relief>| Surface {
+            diffuse: [0.8, 0.8, 0.8],
+            ambient: [0.1; 3],
+            emissive: [0.0; 3],
+            specular: [0.4; 3],
+            exponent: 30.0,
+            image: image.cloned(),
+            relief,
+            frame: Placement::default(),
+        };
+        let ball = Primitive::Sphere { r: 45.0 }.mesh([1.0; 4]);
+        let cube = Mesh::cuboid(v3(-40.0, -40.0, -40.0), v3(40.0, 40.0, 40.0), [1.0; 4]);
+        let about_z = |degrees: f64| {
+            let (y, x) = degrees.to_radians().sin_cos();
+            let z = v3(0.0, 0.0, 1.0);
+            seized_geom::model3d::Quat::from_axes(v3(x, y, 0.0), v3(-y, x, 0.0), z)
+        };
+        let put = |m: &Mesh, x: f64, turn: f64, alpha: f32, s: Surface| {
+            let mut m = m.clone();
+            m.surface = Some(s);
+            m.color[3] = alpha;
+            Placement {
+                t: v3(x, -x, 0.0),
+                q: about_z(turn),
+                scale: 1.0,
+            }
+            .mesh(&m)
+        };
+        let mut view = crate::viewport3d::Viewport3d::default();
+        view.set_items(
+            Vec::new(),
+            vec![
+                put(&cube, -150.0, 0.0, 1.0, surface(Some(&marks), None)),
+                put(&cube, -75.0, 30.0, 1.0, surface(Some(&marks), None)),
+                put(
+                    &ball,
+                    0.0,
+                    0.0,
+                    1.0,
+                    surface(None, Some(Relief::Normal(bumps))),
+                ),
+                put(
+                    &ball,
+                    75.0,
+                    0.0,
+                    1.0,
+                    surface(None, Some(Relief::Reflection(sky))),
+                ),
+                put(&cube, 150.0, 0.0, 0.5, surface(Some(&marks), None)),
+            ],
+            Vec::new(),
+        );
+        view.camera.view = seized_geom::view3d::Viewpoint::SouthWest.view();
+        view.camera.target = v3(0.0, 0.0, 0.0);
+        view.camera.scale = 0.9;
+        let size = [640, 256];
+        let f = view.frame(egui::Id::unique("m"), size, 4, [[0.9; 4]; 2]);
+        let card = Gpu::new().picture(&f);
+        let export = seized_io::raster3d::render(
+            &view.scene.meshes,
+            &[],
+            &view.camera,
+            (size[0], size[1]),
+            f.background,
+        );
+        if let Some(dir) = std::env::var_os("SEIZED_PICTURES") {
+            let dir = std::path::Path::new(&dir);
+            card.save(dir.join("materials_card.png")).unwrap();
+            export.save(dir.join("materials_export.png")).unwrap();
+        }
+        // Only the card smooths edges and images.
+        let far = card
+            .pixels()
+            .zip(export.pixels())
+            .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 40))
             .count();
         assert!(far * 50 < card.pixels().len(), "{far} pixels differ");
     }

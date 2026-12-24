@@ -833,13 +833,13 @@ pub fn path_section(
     }
 }
 
-/// The meshes of the document's paths (HWS-023): tubes of their diameters.
+/// The meshes of the document's paths (HWS-023): tubes of their
+/// diameters, each with its path.
 pub fn path_meshes(
     doc: &Document,
     document: ObjectId,
     looks: &crate::harness_visibility_ui::Looks,
-) -> Vec<([u64; 7], seized_geom::view3d::Mesh)> {
-    use std::hash::{Hash, Hasher};
+) -> Vec<(ObjectId, seized_geom::view3d::Mesh)> {
     doc.children(document)
         .filter(|o| o.class == hd::PATH_CLASS)
         // HPRJ-023: the document's electrical configuration.
@@ -848,10 +848,16 @@ pub fn path_meshes(
             let e = hpa::evaluate(doc, o);
             let kind = o.text(hd::PATH_KIND_KEY);
             if kind == PathKind::Tray.key() {
-                return crate::harness_trays_ui::tray_mesh(o, &e.polyline, looks);
+                return Some((
+                    o.id,
+                    crate::harness_trays_ui::tray_mesh(o, &e.polyline, looks)?,
+                ));
             }
             if kind == PathKind::Duct.key() {
-                return crate::harness_trays_ui::duct_mesh(doc, o, &e.polyline, looks);
+                return Some((
+                    o.id,
+                    crate::harness_trays_ui::duct_mesh(doc, o, &e.polyline, looks)?,
+                ));
             }
             let organizer = kind == PathKind::Bundle.key() || kind == PathKind::Twist.key();
             let radius = if organizer {
@@ -871,22 +877,8 @@ pub fn path_meshes(
             };
             // HPRJ-065, HPRJ-079: drawn as its look says.
             let color = looks.of(o).color(base)?;
-            // The scene's key: a digest of the geometry, so any moved point redraws.
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            for p in &e.polyline {
-                [p.x, p.y, p.z].map(f64::to_bits).hash(&mut h);
-            }
-            let key = [
-                e.polyline.len() as u64,
-                h.finish(),
-                radius.to_bits(),
-                f64::from(color[0]).to_bits(),
-                0,
-                0,
-                0,
-            ];
             Some((
-                key,
+                o.id,
                 seized_geom::view3d::Mesh::tube(&e.polyline, radius, 10, color),
             ))
         })
