@@ -116,6 +116,7 @@ pub(crate) fn next_revision(
         sha,
         size,
     } = file;
+    may_change(kind, who)?;
     let current = find(c, kind, who, &db.id)?;
     if current.revision != base {
         return Err(conflict(kind, current.revision));
@@ -164,11 +165,7 @@ pub(crate) async fn create(
 ) -> Result<(StatusCode, axum::Json<RevisionedFile>), ApiError> {
     let dir = s.dir.clone();
     let name = check_name(&n.name)?.to_string();
-    let org = with(s.clone(), h.clone(), move |_, who| {
-        may_change(kind, &who)?;
-        Ok(who.organization)
-    })
-    .await?;
+    with(s.clone(), h.clone(), move |_, who| may_change(kind, &who)).await?;
     let d = dir.clone();
     let db_name = name.clone();
     let (incoming, sha, size) = tokio::task::spawn_blocking(move || {
@@ -180,13 +177,14 @@ pub(crate) async fn create(
     .await
     .map_err(internal)??;
     with(s, h, move |c, who| {
+        may_change(kind, &who)?;
         let taken: i64 = c
             .query_row(
                 &format!(
                     "SELECT COUNT(*) FROM {} WHERE organization = ?1 AND name = ?2",
                     kind.table
                 ),
-                params![org, name],
+                params![who.organization, name],
                 |r| r.get(0),
             )
             .map_err(internal)?;
@@ -206,7 +204,7 @@ pub(crate) async fn create(
             ),
             params![
                 id,
-                org,
+                who.organization,
                 name,
                 n.description.trim(),
                 size as i64,

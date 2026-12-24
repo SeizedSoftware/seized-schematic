@@ -130,6 +130,14 @@ pub(crate) async fn download(
     Ok(send_blob(file, size, &name, false))
 }
 
+fn may_upload(who: &Caller) -> Result<(), ApiError> {
+    if role_allows(who.role, Op::Upload) {
+        Ok(())
+    } else {
+        Err(forbidden("upload master data"))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct Modified {
     #[serde(default)]
@@ -147,17 +155,11 @@ pub(crate) async fn upload(
 ) -> Result<(StatusCode, axum::Json<SchemeFile>), ApiError> {
     let name = check_name(&name)?.to_string();
     let path = check_path(&path)?;
-    with(s.clone(), h.clone(), |_, who| {
-        if role_allows(who.role, Op::Upload) {
-            Ok(())
-        } else {
-            Err(forbidden("upload master data"))
-        }
-    })
-    .await?;
+    with(s.clone(), h.clone(), |_, who| may_upload(&who)).await?;
     let (incoming, sha, size) = receive(&s, &h, body).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
+        may_upload(&who)?;
         let t = now();
         let id: String = match c
             .query_row(
