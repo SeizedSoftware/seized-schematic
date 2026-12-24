@@ -130,7 +130,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
 
-Die Eigenschaften eines Bezugspunkts haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
+Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 

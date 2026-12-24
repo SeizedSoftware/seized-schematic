@@ -402,6 +402,7 @@ pub fn handle_logic_ui(
         let list = |ui: &mut egui::Ui, title: &str, names: &[&String], button: Option<&str>| {
             let mut clicked = None;
             ui.vertical(|ui| {
+                ui.set_min_width(220.0);
                 ui.strong(i.tr(title));
                 egui::ScrollArea::vertical()
                     .id_salt(title)
