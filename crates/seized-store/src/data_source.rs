@@ -347,4 +347,60 @@ mod tests {
             [[Some("1".to_string())]]
         );
     }
+
+    /// ECM-025 against a real server: what a formula gets is what PostgreSQL would give.
+    #[test]
+    fn sql_server_values_come_as_plain_text() {
+        let Some(server) = crate::sql_server::test_server("master") else {
+            return;
+        };
+        let mut s = source(Kind::SqlServer);
+        s.url = server.connection_string;
+        let sources = Sources::new(Settings::default());
+        let run =
+            |s: &Source, q: &str| sources.query(Path::new("."), s, &Request::Perform(q.into()));
+        let t = run(
+            &s,
+            "SELECT CAST(5 AS DECIMAL(9,0)) a, CAST(-0.5 AS DECIMAL(9,2)) b, \
+             CAST('2026-12-24' AS DATE) c, CAST('2026-12-24T10:20:30' AS DATETIME) d, \
+             CAST('2026-12-24T10:20:30.25' AS DATETIME2) e, CAST('10:20:30' AS TIME) f, \
+             CAST('2026-12-24T10:20:30+01:00' AS DATETIMEOFFSET) g, \
+             CAST('2026-12-24T10:20:00' AS SMALLDATETIME) h, CAST('<a/>' AS XML) i, \
+             CAST(1 AS BIT) j, 0x01 k, N'Ж' l, 1.5e0 m, CAST(2.5 AS MONEY) n \
+             UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, \
+             NULL, NULL, NULL, NULL",
+        )
+        .unwrap();
+        let row: Vec<&str> = t.rows[0].iter().flatten().map(String::as_str).collect();
+        assert_eq!(
+            row,
+            [
+                "5",
+                "-0.50",
+                "2026-12-24",
+                "2026-12-24 10:20:30",
+                "2026-12-24 10:20:30.250",
+                "10:20:30",
+                "2026-12-24 10:20:30 +01:00",
+                "2026-12-24 10:20:00",
+                "<a/>",
+                "true",
+                "<binary>",
+                "Ж",
+                "1.5",
+                "2.5",
+            ]
+        );
+        assert!(t.rows[1].iter().all(Option::is_none));
+        let none = run(
+            &s,
+            "SELECT name, database_id FROM sys.databases WHERE 1 = 0",
+        )
+        .unwrap();
+        assert_eq!(none.columns, ["name", "database_id"]);
+        assert!(none.rows.is_empty());
+        s.user = "nobody".into();
+        s.password = "wrong".into();
+        assert!(run(&s, "SELECT 1").is_err(), "the source's login counts");
+    }
 }
