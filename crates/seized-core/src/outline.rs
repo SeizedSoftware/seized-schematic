@@ -99,6 +99,12 @@ pub enum Element {
     },
 }
 
+/// `p` to a millionth of a micrometre; no negative zero.
+pub(crate) fn tidy(p: Point) -> Point {
+    let near = |v: f64| (v * 1e9).round() / 1e9 + 0.0;
+    pt(near(p.x), near(p.y))
+}
+
 impl Element {
     pub(crate) fn legal(&self) -> bool {
         !matches!(
@@ -167,6 +173,27 @@ impl Element {
             },
             Element::Block { .. } => return None,
         })
+    }
+
+    /// The element without the dust of turning and moving it about on a page, so that a file
+    /// read, shown and written again stays the same.
+    pub(crate) fn tidy(mut self) -> Element {
+        let points: &mut [Point] = match &mut self {
+            Element::Line { a, b } => {
+                (*a, *b) = (tidy(*a), tidy(*b));
+                return self;
+            }
+            Element::Polyline { points, .. } | Element::Spline { points } => points,
+            Element::Rectangle { corner, .. } => std::slice::from_mut(corner),
+            Element::Circle { center, .. }
+            | Element::Arc { center, .. }
+            | Element::Ellipse { center, .. } => std::slice::from_mut(center),
+            Element::Block { .. } => return self,
+        };
+        for p in points {
+            *p = tidy(*p);
+        }
+        self
     }
 
     /// The element drawn as `s`: a turned rectangle as a closed polyline, a sector as its

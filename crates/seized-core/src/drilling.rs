@@ -126,11 +126,13 @@ pub struct Cutout {
 impl Cutout {
     /// The checks P3D-019 asks of a cut-out's dimensions.
     pub fn check(&self) -> Result<(), String> {
-        let n = self.kind.dimensions().len();
-        if self.dimensions[..n.min(2)].iter().any(|d| *d <= 0.0) {
+        // A rectangle's third dimension, the radius or chamfer, may be zero.
+        let needed = self.kind.dimensions();
+        let needed = &needed[..needed.len().min(2)];
+        if self.dimensions[..needed.len()].iter().any(|d| *d <= 0.0) {
             return Err(format!(
                 "Enter the {} of the {}",
-                self.kind.dimensions().join(" and ").to_lowercase(),
+                needed.join(" and ").to_lowercase(),
                 self.kind.name().to_lowercase()
             ));
         }

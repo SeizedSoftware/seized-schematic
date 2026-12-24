@@ -398,19 +398,20 @@ pub fn is_outline_element(o: &Object) -> bool {
 pub fn outline_of(doc: &Document, page: ObjectId) -> Result<Outline, String> {
     let h = header_of(doc, page).ok_or("Open an outline first")?;
     let back = Transform::translate(pt(-h.offset.x, -h.offset.y));
+    let own = |p: Point| crate::outline::tidy(back.apply(p));
     let mut o = Outline::new(h.kind);
     o.description = h.description;
     let all = crate::graphics::elements(doc, page);
     let mut blocks: Vec<ObjectId> = Vec::new();
     for e in &all {
         if let Some(p) = point(e) {
-            let at = back.apply(p.at);
+            let at = own(p.at);
             o.points.push(DefinitionPoint { at, ..p });
         } else if let Some(r) = record(e) {
-            let start = back.apply(r.start);
+            let start = own(r.start);
             o.records.push(NcRecord { start, ..r });
         } else if e.class == ORIGIN_CLASS {
-            o.origin = at_of(e).map_or(o.origin, |at| back.apply(at));
+            o.origin = at_of(e).map_or(o.origin, own);
         } else if e.class == class::GRAPHICAL_ELEMENT {
             // The outermost block it is in stands for it, once.
             let unit = crate::groups::unit_of(doc, e.id, false);
@@ -430,7 +431,7 @@ pub fn outline_of(doc: &Document, page: ObjectId) -> Result<Outline, String> {
         let (Some((machine, size)), Some(at)) = (size_of(e), at_of(e)) else {
             continue;
         };
-        let at = back.apply(at);
+        let at = own(at);
         if let Some(r) = o.records.iter_mut().find(|r| r.machine == machine) {
             if e.class == DRILL_CLASS {
                 r.drills.push((at, size));
@@ -443,7 +444,7 @@ pub fn outline_of(doc: &Document, page: ObjectId) -> Result<Outline, String> {
 }
 
 fn drawn(e: &Object, back: &Transform) -> Option<Element> {
-    Element::of_shape(&shape_of(e)?.transform(back))
+    Element::of_shape(&shape_of(e)?.transform(back)).map(Element::tidy)
 }
 
 /// What on `page` an outline file cannot keep, by its kind's name, and how many.

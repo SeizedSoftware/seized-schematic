@@ -97,7 +97,7 @@ impl CutoutUi {
 /// The properties of a placed cut-out or a locked area (P3D-019…021).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AreaDialog {
-    id: ObjectId,
+    pub id: ObjectId,
     pub what: OnSurface,
     error: Option<String>,
 }
@@ -260,6 +260,31 @@ impl AppState {
             .map(|(id, r)| (id, limits_of(r)))
     }
 
+    /// The cut-out drawn where `ray` first meets an item (P3D-019), the last placed where
+    /// several overlap. Only the drilling view draws them.
+    pub(crate) fn cutout_under(&self, ray: &seized_geom::pick3d::Ray) -> Option<ObjectId> {
+        /// How near a contour that encloses nothing, the cross of a missing outline, counts.
+        const NEAR: f64 = 3.0;
+        if !self.view3d.drilling_view {
+            return None;
+        }
+        let doc = &self.session()?.doc;
+        let hit = self.view3d.picker.faces(ray).into_iter().next()?;
+        let surface = seized_core::arrange3d::surface_at(doc, hit.id, hit.point, hit.normal)?;
+        let q = lg::world(doc, surface).inverse().apply(hit.point);
+        doc.children(surface.id)
+            .filter_map(|o| Some((o.id, dr::cutout_of(o)?.0)))
+            .filter(|(_, c)| {
+                let lines = self.cutout_symbol(c);
+                match lines.first() {
+                    Some(l) if l.len() > 2 => encloses(l, (q.x, q.y)),
+                    _ => (q.x - c.at.0).hypot(q.y - c.at.1) <= NEAR,
+                }
+            })
+            .map(|(id, _)| id)
+            .last()
+    }
+
     /// Locked area `id` reaches over `to` (P3D-020, P3D-021).
     pub(crate) fn resize_area_3d(&mut self, id: ObjectId, to: Limits) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -378,6 +403,14 @@ impl AppState {
             surface: None,
         });
     }
+}
+
+/// Whether the closed line through `points` goes around `(x, y)`.
+fn encloses(points: &[seized_geom::Point], (x, y): (f64, f64)) -> bool {
+    let ends = points.iter().zip(points.iter().cycle().skip(1));
+    let crossed = ends
+        .filter(|(a, b)| (a.y > y) != (b.y > y) && x < a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y));
+    crossed.count() % 2 == 1
 }
 
 fn limits_of([x, y, w, h]: [f64; 4]) -> Limits {
