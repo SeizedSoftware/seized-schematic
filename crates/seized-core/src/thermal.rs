@@ -143,7 +143,9 @@ fn length_of(o: &Object) -> Option<f64> {
         return crate::bending::length(o)
             .or_else(|| crate::copper::rail(o).map(|r| r.unfolded_length()));
     }
-    crate::mechanics3d::length_kind(o).and_then(|_| number(o, crate::mechanics3d::LENGTH_KEY))
+    crate::mechanics3d::varies_in_length(o)
+        .then(|| number(o, crate::mechanics3d::LENGTH_KEY))
+        .flatten()
 }
 
 /// The power dissipation of placement `o` (MFG-042): a busbar's from its current, else a

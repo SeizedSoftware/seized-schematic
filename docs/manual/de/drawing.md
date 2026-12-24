@@ -111,7 +111,7 @@ Jedes Element liegt auf einer Ebene. {cmd:view.layers} öffnet die Tabelle aller
 
 * Eine neue Ebene kopiert die gewählte. Die Ebenen des Programms können nicht gelöscht werden.
 * **Objekte suchen** listet auf, was auf einer Ebene liegt.
-* **Ebenenzuordnung ändern…** verschiebt Objekte von einer Ebene auf eine andere, auf einer Seite oder im ganzen Projekt.
+* **Ebenenzuordnung ändern…** verschiebt Objekte von einer Ebene auf eine andere, auf einer Seite, in einem Bauraum oder im ganzen Projekt.
 * **Exportieren…** und **Importieren…** übertragen die Ebenen in andere Projekte.
 
 Elemente auf Hintergrundebenen lassen sich nur ändern, wenn {cmd:view.edit_background} eingeschaltet ist.

@@ -83,7 +83,7 @@ Boxes can lie inside each other. The next box around a component counts.
 
 {cmd:data.devices} shows every device with its functions, placed and unplaced. A double-click goes to the function on its page.
 
-* **Place…** or dragging a function onto the page places it. A device made from a part places its functions one after another: N goes to the next one, Space starts again with the first, Escape leaves the rest unplaced.
+* **Place…** or dragging a function onto the page places it. A device made from a part places its functions one after another: N goes to the next one, Space starts again with the first, Escape leaves the rest unplaced. An enclosure part or another mechanical device goes into the open layout space instead, all of it together.
 * If a part of the device has a macro, the macro is placed instead. The variant that holds most of the functions you chose comes first. Press Backspace before you place it to choose another macro or **Individual functions**.
 * With the project setting **Consider macro when generating devices** a device also gets the functions that only other variants of its macro hold. They stay unplaced.
 * **Rename…** renames a device with all its functions.
@@ -173,5 +173,5 @@ A block property joins several properties into one text beside a symbol. Its **F
 |---|---|
 | {cmd:edit.go_to_counterpiece} | the main function, or the partner of an [interruption point](glossary.md#interruption-point) |
 | {cmd:edit.go_to_cross_referenced} | the functions named in the cross-references |
-| {cmd:edit.go_to_all_representations} | every place where the device is shown |
+| {cmd:edit.go_to_all_representations} | every place where the device is shown, in the layout spaces too |
 | {cmd:edit.go_to_part_assemblies} | the reports that name the device's parts |

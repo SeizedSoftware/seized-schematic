@@ -1005,6 +1005,38 @@ pub fn distributes(part: &Object) -> bool {
 /// positions then go to no macro element.
 pub const DISTRIBUTED_ASSEMBLY_KEY: &str = "part.distributed_placement_of_assembly";
 
+/// The parts of assembly `part` that are placed separately in the 3D layout (PART-023), each as
+/// often as its position asks, those of a sub-assembly placed separately itself included.
+/// Empty for a part placed as a whole. Supplemental parts are never placed (PART-026).
+pub fn placed_separately<'a>(doc: &'a Document, part: &Object) -> Vec<&'a Object> {
+    fn walk<'a>(doc: &'a Document, part: &Object, depth: usize, out: &mut Vec<&'a Object>) {
+        for (row, p) in components(doc, part) {
+            if record_type(p) == RecordType::Supplemental {
+                continue;
+            }
+            let n = row.get(POS_QUANTITY_KEY).and_then(Value::as_int);
+            for _ in 0..n.unwrap_or(1).max(1) {
+                if depth < 16 && is_separate(p) {
+                    walk(doc, p, depth + 1, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if is_separate(part) {
+        walk(doc, part, 0, &mut out);
+    }
+    out
+}
+
+/// Whether `part` is an assembly whose parts are placed separately.
+fn is_separate(part: &Object) -> bool {
+    record_type(part) == RecordType::Assembly
+        && matches!(part.get(DISTRIBUTED_ASSEMBLY_KEY), Some(Value::Bool(true)))
+}
+
 /// The parts a part inserted through its schematic macro gives the inserted `functions`
 /// (PART-014, PART-023, PART-024), by function: a module goes on the macro's device box
 /// (none: the main function) and each of its positions on the device it names by DT ID or
@@ -1044,8 +1076,7 @@ pub fn macro_parts(
             1,
         )],
     )];
-    let spread = has_positions(part)
-        && (module || !matches!(part.get(DISTRIBUTED_ASSEMBLY_KEY), Some(Value::Bool(true))));
+    let spread = has_positions(part) && (module || !is_separate(part));
     if spread {
         // The devices: the main function among them, the device box not.
         let inside: Vec<&Object> = functions

@@ -18,6 +18,7 @@ use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
+use crate::collision3d_ui::TARGET_COLOR;
 use crate::copper_commands3d_ui::{self as cc, Copper, CopperTools};
 use crate::i18n::I18n;
 use crate::mechanics3d_ui::{Corner, FromPart, part_option};
@@ -143,7 +144,7 @@ impl Command {
             Command::Wiring(w) => w.steps(),
             Command::Copper(c) => c.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
-            Command::Length(_) => &[
+            Command::Length(_) | Command::Busbars => &[
                 (Surface, "Pick the start point"),
                 (Surface, "Pick the end point"),
             ],
@@ -156,7 +157,6 @@ impl Command {
                 (LengthItem, "Pick the rail or duct on the other side"),
             ],
             Command::Enclosure | Command::Panel => &[(Ground, "Pick where it stands")],
-            Command::Busbars => &[(Surface, "Pick the start point")],
             Command::LockedArea | Command::RestrictedArea => &[
                 (Surface, "Pick a corner"),
                 (Surface, "Pick the opposite corner"),
@@ -259,11 +259,24 @@ impl Command {
         )
     }
 
+    /// Whether it puts something new on the mounting surface under the mouse, which the mouse
+    /// activates by resting on it (P3D-012).
+    fn places(self) -> bool {
+        matches!(
+            self,
+            Command::Devices
+                | Command::Length(_)
+                | Command::Busbars
+                | Command::Enclosure
+                | Command::Panel
+        )
+    }
+
     /// Whether every step is on the surface of the first.
     fn stays_on_surface(self) -> bool {
         matches!(
             self,
-            Command::Length(_) | Command::LockedArea | Command::RestrictedArea
+            Command::Length(_) | Command::Busbars | Command::LockedArea | Command::RestrictedArea
         ) || matches!(self, Command::Wiring(w) if w.stays_on_surface())
             || self.moves_sides()
     }
@@ -320,7 +333,7 @@ pub struct Running {
     /// The first of two points whose middle is picked (Ctrl).
     half: Option<Pick>,
     /// The devices still to place.
-    devices: Vec<ObjectId>,
+    devices: Vec<d3::Unit>,
     /// The items it works on.
     pub(crate) items: Vec<ObjectId>,
     /// The auxiliary lines and mounting aids moved, duplicated or turned with them.
@@ -360,7 +373,7 @@ pub struct Tools3d {
     pub updating: Option<Vec<ObjectId>>,
     pub update_unasked: bool,
     /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
-    pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+    pub(crate) sizes: std::collections::HashMap<d3::Unit, crate::devices3d_ui::Size>,
     pub asking: Option<crate::devices3d_ui::AskDimensions>,
     /// Where the connections of the devices in hand end on those placed already, by device
     /// (P3D-006), and whether they are not to be shown.
@@ -384,6 +397,13 @@ pub struct Tools3d {
     /// The input box with the value typed for the current step, and where the mouse was last.
     pub input: Option<crate::coord_input::InputBox>,
     input_at: Option<egui::Pos2>,
+    resting: Option<Rest>,
+    /// The mounting surface the mouse activated by resting on it: it stays on that one until
+    /// the command ends, another node is gone to or it is released (P3D-012).
+    pub held_surface: Option<ObjectId>,
+    /// The placing command that waits while a mounting surface is defined (P3D-027).
+    suspended: Option<Running>,
+    pub merging: Option<Merging>,
     /// The mounting surface chosen with Tab for an exchange (P3D-042).
     pub(crate) previewed: Option<ObjectId>,
     /// The Alt+click list: the items at a spot, and where on the screen.
@@ -392,7 +412,7 @@ pub struct Tools3d {
     pub coinciding: Option<Coinciding>,
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
-    pub(crate) bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
+    pub(crate) bodies: std::collections::HashMap<d3::Unit, crate::macro3d_ui::DeviceBody>,
     /// What Insert 3D macro places (P3D-044).
     pub(crate) macro_in_hand: Option<crate::macro3d_ui::MacroInHand>,
     /// The drilling patterns chosen above the view (P3D-018).
@@ -405,6 +425,25 @@ pub struct Tools3d {
     pub wiring: WiringTools,
     /// Of the commands for copper busbars (ADR-0252).
     pub copper: CopperTools,
+}
+
+/// The mounting surface the mouse rests on while something is placed (P3D-012).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rest {
+    /// None right after a click, until the mouse moves: it now lies on what was just placed.
+    surface: Option<ObjectId>,
+    /// Where on the screen, and since when (s).
+    at: egui::Pos2,
+    since: f64,
+}
+
+/// The question before a mounting surface is defined on a face that shares its plane with
+/// others (P3D-027).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merging {
+    pub item: ObjectId,
+    /// The face picked, then the others.
+    pub faces: Vec<usize>,
 }
 
 impl Tools3d {
@@ -1229,6 +1268,25 @@ impl AppState {
     pub fn start_tool3d(&mut self, command: Command) -> Result<(), String> {
         self.mouse_space()
             .ok_or("Open a layout space in the layout space navigator")?;
+        if command == Command::Surface
+            && let Some(r) = self
+                .tools3d
+                .running
+                .take_if(|r| r.command.places() && r.held == Held::Not)
+        {
+            // P3D-027: defined in the middle of placing, which goes on afterwards.
+            self.tools3d.input = None;
+            self.tools3d.running = Some(Running {
+                command,
+                picks: Vec::new(),
+                half: None,
+                devices: Vec::new(),
+                under: None,
+                ..r.clone()
+            });
+            self.tools3d.suspended = Some(r);
+            return Ok(());
+        }
         let moves = matches!(command, Command::Move | Command::Copy);
         let aids = if moves || command == Command::Rotate {
             self.selected_aids_3d()
@@ -1309,7 +1367,7 @@ impl AppState {
         &mut self,
         command: Command,
         items: Vec<ObjectId>,
-        devices: Vec<ObjectId>,
+        devices: Vec<d3::Unit>,
         held: Held,
     ) {
         self.tools3d.measured = None;
@@ -1336,12 +1394,23 @@ impl AppState {
         });
     }
 
+    /// Places `unit` alone with the next click (PART-023).
+    pub(crate) fn place_unit_3d(&mut self, unit: d3::Unit) -> Result<(), String> {
+        self.view3d.layout_space.ok_or("Open a layout space")?;
+        self.cancel_tool3d();
+        self.tools3d.sizes.clear();
+        if !self.ask_dimensions(&[unit], None) {
+            self.run_tool3d(Command::Devices, Vec::new(), vec![unit], Held::Not);
+        }
+        Ok(())
+    }
+
     /// Goes on placing `devices` once their `sizes` are typed: with the next click, or at
     /// `dropped`.
     pub(crate) fn place_sized_3d(
         &mut self,
-        devices: Vec<ObjectId>,
-        sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+        devices: Vec<d3::Unit>,
+        sizes: std::collections::HashMap<d3::Unit, crate::devices3d_ui::Size>,
         dropped: Option<Pick>,
     ) {
         self.tools3d.sizes = sizes;
@@ -1380,6 +1449,9 @@ impl AppState {
 
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
+        self.tools3d.suspended = None;
+        self.tools3d.merging = None;
+        self.release_surface_3d();
         self.tools3d.asking = None;
         self.tools3d.coinciding = None;
         self.tools3d.input = None;
@@ -1387,6 +1459,70 @@ impl AppState {
         self.tools3d.macro_in_hand = None;
         self.macro_handle_kept();
         self.wiring_cancelled();
+    }
+
+    /// Ends the running command; the placing command it interrupted goes on.
+    pub(crate) fn end_tool3d(&mut self) {
+        let waiting = self.tools3d.suspended.take();
+        self.cancel_tool3d();
+        self.tools3d.running = waiting;
+    }
+
+    /// Whether a placing command waits for the running one.
+    pub(crate) fn placing_waits_3d(&self) -> bool {
+        self.tools3d.suspended.is_some()
+    }
+
+    /// The mouse is free again to choose a mounting surface (P3D-012).
+    pub(crate) fn release_surface_3d(&mut self) {
+        self.tools3d.held_surface = None;
+        self.tools3d.resting = None;
+    }
+
+    /// P3D-012: the mounting surface the mouse has rested on for a second while something is
+    /// placed is activated: the mouse stays on it.
+    fn rest_3d(&mut self, ui: &egui::Ui, r: &Running) {
+        /// How long the mouse rests, s, and how far it may tremble meanwhile, points.
+        const REST: f64 = 1.0;
+        const TREMBLE: f32 = 3.0;
+        let was = self.tools3d.resting.take();
+        let waits = r.command.places()
+            && r.held == Held::Not
+            && self.tools3d.held_surface.is_none()
+            && self.view3d.active_surface.is_none()
+            && self.tools3d.coinciding.is_none()
+            && self.permitted(r).is_none();
+        let (Some(c), Some(p), Some(s)) =
+            (self.view3d.hover.filter(|_| waits), r.under, self.session())
+        else {
+            return;
+        };
+        let was = was.filter(|w| w.at.distance(c.screen) <= TREMBLE);
+        if was.is_some_and(|w| w.surface.is_none()) {
+            self.tools3d.resting = was;
+            return;
+        }
+        let Some((surface, _)) = p.surface else {
+            return;
+        };
+        // Where several lie the list asks for one (P3D-018).
+        if self.surfaces_there(&s.doc, &p).len() > 1 {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let rest = was.filter(|w| w.surface == Some(surface)).unwrap_or(Rest {
+            surface: Some(surface),
+            at: c.screen,
+            since: now,
+        });
+        let left = rest.since + REST - now;
+        if left <= 0.0 {
+            self.tools3d.held_surface = Some(surface);
+        } else {
+            self.tools3d.resting = Some(rest);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
     }
 
     /// The step the running command `r` is at: what it picks, and its prompt.
@@ -1400,8 +1536,13 @@ impl AppState {
     /// What limits the next pick of the running command.
     pub(crate) fn limits_3d(&self, r: &Running) -> Limits {
         let mut l = Limits::default();
-        if r.command.stays_on_surface() {
-            l.surface = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        if r.command.places() {
+            l.surface = self.tools3d.held_surface;
+        }
+        if r.command.stays_on_surface()
+            && let Some((surface, _)) = r.picks.first().and_then(|p| p.surface)
+        {
+            l.surface = Some(surface);
         }
         let (Command::Move | Command::Copy, Some(base), Some(s)) =
             (r.command, r.picks.first(), self.session())
@@ -1463,7 +1604,7 @@ impl AppState {
             p.surface = Some((below.id, (at.x, at.y)));
             p.at = w.apply(v3(at.x, at.y, 0.0));
         }
-        if let (Command::Length(_), Some((_, from)), Some((s, at))) = (
+        if let (Command::Length(_) | Command::Busbars, Some((_, from)), Some((s, at))) = (
             r.command,
             r.picks.first().and_then(|p| p.surface),
             p.surface,
@@ -1534,6 +1675,11 @@ impl AppState {
                         at: c.screen,
                     });
                 } else {
+                    self.tools3d.resting = Some(Rest {
+                        surface: None,
+                        at: c.screen,
+                        since: 0.0,
+                    });
                     self.tool3d_pick(p);
                 }
                 return;
@@ -1575,6 +1721,9 @@ impl AppState {
             return;
         }
         match self.finish_tool3d(&r) {
+            Ok(()) if self.tools3d.suspended.is_some() && self.tools3d.merging.is_none() => {
+                self.end_tool3d();
+            }
             Ok(()) => {
                 let placed = match r.command {
                     Command::Devices => self.devices_per_click(&r),
@@ -1837,7 +1986,7 @@ impl AppState {
         aid: Option<ObjectId>,
     ) -> ((f64, f64), ar::Arrangement) {
         let mut a = self.arrangement_on(doc, r, surface, aid);
-        let next = r.devices.first().and_then(|id| doc.get(*id));
+        let next = r.devices.first().and_then(|d| doc.get(d.function));
         let seat = next
             .filter(|o| seized_core::phase_busbar::is_busbar(o))
             .zip(doc.get(surface))
@@ -1978,7 +2127,11 @@ impl AppState {
 
     /// How many of the devices in hand the next click places.
     fn devices_per_click(&self, r: &Running) -> usize {
-        let n = r.devices.len();
+        // The parts of an assembly go to places of their own (PART-023).
+        let n = match r.devices.iter().position(|d| d.part.is_some()) {
+            Some(first) => first.max(1),
+            None => r.devices.len(),
+        };
         match self.tools3d.arrangement.mode {
             PlacingMode::Individual => n.min(1),
             _ => self.tools3d.quantity.unwrap_or(n).clamp(n.min(1), n),
@@ -2058,19 +2211,21 @@ impl AppState {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let next = self.next_devices(doc, r);
-                let functions: Vec<ObjectId> = next.iter().map(|d| d.function).collect();
+                let units: Vec<d3::Unit> = next.iter().map(|d| d.unit).collect();
                 let sizes: std::collections::HashMap<_, _> =
-                    next.iter().map(|d| (d.function, d.size)).collect();
+                    next.iter().map(|d| (d.unit, d.size)).collect();
                 let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
                 let prints: Vec<_> = next.iter().map(|d| d.footprint(doc)).collect();
-                self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
+                self.place_devices_3d(surface, &units, at, &a, |u| sizes[&u])?;
                 self.tools3d.row_end = ar::row(&prints, at, &a)
                     .pop()
                     .zip(prints.last())
                     .map(|(t, print)| (surface, t, *print));
-                self.mounting_nav
-                    .selected
-                    .retain(|id| !functions.contains(id));
+                let left = &r.devices[units.len()..];
+                self.mounting_nav.selected.retain(|id| {
+                    units.iter().all(|u| u.function != *id)
+                        || left.iter().any(|u| u.function == *id)
+                });
             }
             Command::Length(kind) => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -2099,9 +2254,8 @@ impl AppState {
                 self.place_free_panel_at(parent, &t, size)?;
             }
             Command::Busbars => {
-                let (surface, at) = on(&last)?;
-                let (b, supports) = (self.place_ui.busbars, self.place_ui.supports);
-                self.place_busbar_system(surface, at, b, supports)?;
+                let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
+                self.place_busbar_system(surface, (a, b))?;
             }
             Command::LockedArea => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -2178,7 +2332,15 @@ impl AppState {
                 let face = last
                     .face
                     .ok_or("The item's model has no planar face there")?;
-                self.mounting_surface_on(item_of(&last)?, face)?;
+                let item = item_of(&last)?;
+                let model = self.item_model(item)?;
+                let mut faces = seized_geom::pick3d::coplanar(&model, face);
+                if faces.len() > 1 {
+                    faces.sort_by_key(|f| *f != face);
+                    self.tools3d.merging = Some(Merging { item, faces });
+                } else {
+                    self.define_surface_3d(item, &[face])?;
+                }
             }
             Command::Area => {
                 let face = last
@@ -2250,12 +2412,15 @@ impl AppState {
     }
 
     /// Finds where the connections of `devices` end in the open layout space.
-    fn connections_in_hand(&mut self, devices: &[ObjectId]) {
+    fn connections_in_hand(&mut self, devices: &[d3::Unit]) {
         let (Some(s), Some(space)) = (self.session(), self.view3d.layout_space) else {
             return;
         };
         let c = self.completion();
-        let ends = |f: &ObjectId| (*f, route3d::connected_ends(&s.doc, *f, space, &c));
+        let ends = |d: &d3::Unit| {
+            let f = d.function;
+            (f, route3d::connected_ends(&s.doc, f, space, &c))
+        };
         self.tools3d.ends = devices.iter().map(ends).collect();
     }
 
@@ -2315,7 +2480,12 @@ impl AppState {
                 if !self.tools3d.hide_connections {
                     for ((t, lo, hi), d) in boxes.iter().zip(&devices) {
                         let from = t.apply((*lo + *hi) * 0.5);
-                        let ends = self.tools3d.ends.get(&d.function).into_iter().flatten();
+                        let ends = self
+                            .tools3d
+                            .ends
+                            .get(&d.unit.function)
+                            .into_iter()
+                            .flatten();
                         out.extend(ends.map(|to| line(vec![from, *to], PREVIEW_COLOR, 1.5)));
                     }
                 }
@@ -2388,19 +2558,35 @@ impl AppState {
                 let (w, h, d) = self.logic_ui.mechanics.panel;
                 out.extend(self.standing_marks(doc, p, v3(w, h, d)));
             }
-            (Command::Busbars, _, Some(w)) => {
-                let b = &self.place_ui.busbars;
-                let at = p.surface.map_or((0.0, 0.0), |s| s.1);
+            (Command::Busbars, Some(s), Some(w)) => {
+                let Some((_, a)) = first.and_then(|p| p.surface) else {
+                    return out;
+                };
+                let b = p.surface.map_or(a, |s| s.1);
+                let handle = self.logic_ui.mechanics.length_handle;
+                let Ok((b, start, angle)) = self.place_ui.busbars.between((a, b), handle) else {
+                    return out;
+                };
+                let t = w.then_inner(&Rigid {
+                    translation: v3(start.0, start.1, 0.0),
+                    rotation: Quat::axis_angle(v3(0.0, 0.0, 1.0), angle),
+                });
+                let mut boxes = Vec::new();
                 for k in 0..b.poles {
-                    let y = at.1 + f64::from(k) * b.spacing;
-                    let lo = v3(at.0, y, b.support_height);
-                    out.extend(box_marks(
-                        &w,
-                        lo,
-                        lo + v3(b.length, b.profile.0, b.profile.1),
-                        PREVIEW_COLOR,
-                    ));
+                    let y = f64::from(k) * b.spacing - b.profile.0 / 2.0;
+                    let lo = v3(0.0, y, b.support_height);
+                    boxes.push((t, lo, lo + v3(b.length, b.profile.0, b.profile.1)));
                 }
+                for x in b.even_supports(self.place_ui.supports) {
+                    let lo = v3(x, b.low(), 0.0);
+                    let size = v3(b.support.along, b.across(), b.support_height);
+                    boxes.push((t, lo, lo + size));
+                }
+                out.extend(self.placed_marks(doc, &boxes, s.parent, &[]));
+                out.push(Mark3d::Text {
+                    at: p.at,
+                    text: format!("{:.1} mm", b.length),
+                });
             }
             (Command::LockedArea | Command::RestrictedArea, _, Some(w)) => {
                 let Some((_, a)) = first.and_then(|p| p.surface) else {
@@ -2529,19 +2715,15 @@ impl AppState {
         let (Some(body), Some(face)) = (body, p.face) else {
             return Vec::new();
         };
-        let faces = if coplanar {
-            seized_geom::pick3d::coplanar(&body.model, face)
+        if coplanar {
+            outlines(
+                body,
+                &seized_geom::pick3d::coplanar(&body.model, face),
+                SNAP_COLOR,
+            )
         } else {
-            vec![face]
-        };
-        faces
-            .into_iter()
-            .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, f))
-            .map(|(a, b)| {
-                let points = vec![body.at.apply(a), body.at.apply(b)];
-                line(points, SNAP_COLOR, 3.0)
-            })
-            .collect()
+            outlines(body, &[face], SNAP_COLOR)
+        }
     }
 
     /// The routing paths with their snap points, drawn while a path is drawn or picked
@@ -2732,6 +2914,8 @@ impl AppState {
             .collect();
         self.open_layout_space(space)?;
         self.sync_view3d();
+        // P3D-012: the next surface is chosen anew.
+        self.release_surface_3d();
         if let Some((lo, hi)) = self.bounds_3d(&here) {
             self.view3d.zoom_to(lo, hi);
         }
@@ -2779,6 +2963,7 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut ids = to_move(doc, &self.selected_items_3d());
         ids.extend(self.selected_aids_3d());
+        ids.extend(self.selected_surfaces_3d());
         ids.extend(self.selected_routing_aids_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
@@ -2805,7 +2990,7 @@ impl AppState {
             // The list closes first, the command goes on.
             && self.tools3d.coinciding.take().is_none()
         {
-            self.cancel_tool3d();
+            self.end_tool3d();
         }
         // P3D-027: the space bar confirms the size.
         let sized = self.tools3d.running.as_ref();
@@ -2847,6 +3032,12 @@ impl AppState {
             };
             if let Some(c) = at {
                 r.under = self.under_mouse(&r, &c).map(|p| self.offset_3d(&r, p));
+            }
+            self.rest_3d(ui, &r);
+            if let Some(s) = self.session()
+                && let Some(o) = self.tools3d.held_surface.and_then(|id| s.doc.get(id))
+            {
+                marks.extend(surface_marks(&s.doc, o, SNAP_COLOR));
             }
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
@@ -3140,6 +3331,11 @@ impl AppState {
             .map(|s| self.grid_lines(s))
             .unwrap_or_default();
         out.extend(self.keep_out_marks());
+        if let Some(m) = &self.tools3d.merging
+            && let Some(body) = self.view3d.picker.body(m.item)
+        {
+            out.extend(outlines(body, &m.faces, TARGET_COLOR));
+        }
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
@@ -3364,6 +3560,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
+    merge_window(state, ui.ctx(), &i);
     wc::windows(state, ui.ctx());
     crate::mechanics3d_ui::part_window(state, ui.ctx());
     state.measure_window(ui.ctx(), resp.rect);
@@ -3380,14 +3577,64 @@ impl AppState {
         if self.view3d.active_surface.as_ref().is_some_and(gone) {
             self.view3d.active_surface = None;
         }
+        if self.tools3d.held_surface.as_ref().is_some_and(gone) {
+            self.tools3d.held_surface = None;
+        }
         let lost = |r: &Running| {
-            r.items.iter().chain(&r.devices).any(gone)
+            let functions = r.devices.iter().map(|d| &d.function);
+            r.items.iter().chain(functions).any(gone)
                 || r.picks.iter().any(|p| p.item.as_ref().is_some_and(gone))
         };
+        if self.tools3d.suspended.as_ref().is_some_and(lost) {
+            self.tools3d.suspended = None;
+        }
         if self.tools3d.running.as_ref().is_some_and(lost) {
             self.tools3d.running = None;
         }
+        let merging = self.tools3d.merging.as_ref();
+        if merging.is_some_and(|m| gone(&m.item)) {
+            self.tools3d.merging = None;
+        }
         self.selection3d.retain(|id| !gone(id));
+    }
+}
+
+/// The outlines of `faces` of `body`.
+fn outlines(
+    body: &seized_geom::pick3d::Body<ObjectId>,
+    faces: &[usize],
+    color: egui::Color32,
+) -> Vec<Mark3d> {
+    faces
+        .iter()
+        .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, *f))
+        .map(|(a, b)| line(vec![body.at.apply(a), body.at.apply(b)], color, 3.0))
+        .collect()
+}
+
+/// The question whether the faces in one plane become one mounting surface (P3D-027).
+fn merge_window(state: &mut AppState, ctx: &egui::Context, i: &I18n) {
+    let Some(m) = state.tools3d.merging.clone() else {
+        return;
+    };
+    let mut answer = None;
+    egui::Window::new(i.tr("Merge surfaces"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let text = "{n} surfaces framed in yellow lie in the same plane. Merge them into one mounting surface?";
+            ui.label(i.tr(text).replace("{n}", &m.faces.len().to_string()));
+            answer = crate::panel_layout_nav::yes_no(ui, i);
+        });
+    let Some(all) = answer else {
+        return;
+    };
+    state.tools3d.merging = None;
+    let faces = if all { &m.faces[..] } else { &m.faces[..1] };
+    if let Err(e) = state.define_surface_3d(m.item, faces) {
+        state.status = i.tr(&e).to_string();
+    } else if state.tools3d.suspended.is_some() {
+        state.end_tool3d();
     }
 }
 
@@ -3408,7 +3655,7 @@ fn context_menu(state: &mut AppState, resp: &egui::Response, i: &I18n) {
     egui::Popup::context_menu(resp).show(|ui| {
         if state.tools3d.running.is_some() {
             if ui.button(i.tr("Cancel")).clicked() {
-                state.cancel_tool3d();
+                state.end_tool3d();
                 ui.close();
             }
             return;
@@ -3541,8 +3788,18 @@ const INPUT_BOX_SETTING: &str = "user.graphics.input_box_3d";
 
 fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if ui.button(i.tr("Cancel")).clicked() {
-        state.cancel_tool3d();
+        state.end_tool3d();
         return;
+    }
+    if state.tools3d.held_surface.is_some()
+        && ui
+            .button(i.tr("Release surface"))
+            .on_hover_text(i.tr(
+                "The mouse rested on this mounting surface and stays on it; choose another one",
+            ))
+            .clicked()
+    {
+        state.release_surface_3d();
     }
     if state.wiring_open_ended(r)
         && ui
@@ -3668,7 +3925,7 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     let mut choices: Vec<Vec<String>> = Vec::new();
     if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
         for d in state.next_devices(&s.doc, r) {
-            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.function);
+            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.unit);
             if let Some(c) = c.filter(|c| !choices.contains(c)) {
                 choices.push(c);
             }
@@ -3854,13 +4111,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add_enabled(!drawn, egui::DragValue::new(v).range(1.0..=500.0));
             }
             m.set_profile(kind, p);
-            egui::ComboBox::from_label(i.tr("Handle"))
-                .selected_text(i.tr(length_handle_label(m.length_handle)))
-                .show_ui(ui, |ui| {
-                    for h in LENGTH_HANDLES {
-                        ui.selectable_value(&mut m.length_handle, h, i.tr(length_handle_label(h)));
-                    }
-                });
+            length_handle_option(ui, i, &mut m.length_handle);
             ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
         Command::Enclosure => {
@@ -3886,14 +4137,31 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             hierarchy_option(state, ui, i);
         }
         Command::Busbars => {
+            let had = state
+                .logic_ui
+                .mechanics
+                .part_of(FromPart::Busbars)
+                .is_some();
+            let typed = !part_option(state, ui, i, FromPart::Busbars);
             let p = &mut state.place_ui;
+            if had && typed {
+                // What the part said goes with it.
+                p.busbars = crate::devices3d_ui::PlaceUi::default().busbars;
+            }
             let l = ui.label(i.tr("Poles"));
-            ui.add(egui::DragValue::new(&mut p.busbars.poles).range(1..=8))
-                .labelled_by(l.id);
-            number(ui, i, "Length", &mut p.busbars.length, " mm");
+            ui.add_enabled(
+                typed,
+                egui::DragValue::new(&mut p.busbars.poles).range(1..=8),
+            )
+            .labelled_by(l.id);
             let l = ui.label(i.tr("Supports"));
             ui.add(egui::DragValue::new(&mut p.supports).range(0..=20))
                 .labelled_by(l.id);
+            // The handle of the supports' 3D macro goes first.
+            if p.busbars.support.handle.is_none() {
+                length_handle_option(ui, i, &mut state.logic_ui.mechanics.length_handle);
+            }
+            ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
         Command::InsertMacro => macro_options(state, ui, i),
         Command::Cutout | Command::CutoutPattern => {
@@ -3999,6 +4267,16 @@ const LENGTH_HANDLES: [LengthHandle; 3] = [
     LengthHandle::Top,
     LengthHandle::Bottom,
 ];
+
+fn length_handle_option(ui: &mut egui::Ui, i: &I18n, handle: &mut LengthHandle) {
+    egui::ComboBox::from_label(i.tr("Handle"))
+        .selected_text(i.tr(length_handle_label(*handle)))
+        .show_ui(ui, |ui| {
+            for h in LENGTH_HANDLES {
+                ui.selectable_value(handle, h, i.tr(length_handle_label(h)));
+            }
+        });
+}
 
 fn length_handle_label(h: LengthHandle) -> &'static str {
     match h {
@@ -4269,7 +4547,7 @@ impl AppState {
         let Some(r) = &self.tools3d.running else {
             return;
         };
-        if let Command::Length(_) = r.command {
+        if matches!(r.command, Command::Length(_) | Command::Busbars) {
             let h = &mut self.logic_ui.mechanics.length_handle;
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];

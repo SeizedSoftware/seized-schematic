@@ -106,7 +106,7 @@ pub struct Arrangements {
 /// The property arrangement `o` shows: its own when made for its variant, else the named
 /// one it chooses (the project's, else the symbol's) or its variant's default, else the
 /// placeholders. Placeholder objects (ADR-0103), part placements and mounting panels
-/// (ADR-0256) have no symbol but a fixed subject.
+/// (ADR-0256) have no symbol but a fixed subject, 3D placements their function definition.
 pub fn arrangements(doc: &Document, o: &Object) -> Option<Arrangements> {
     use crate::arrangement::Arrangement;
     use crate::project_arrangements as pa;
@@ -124,6 +124,10 @@ pub fn arrangements(doc: &Document, o: &Object) -> Option<Arrangements> {
     }
     if let Some(subject) = crate::panel_layout::arrangement_subject(o) {
         let default = crate::panel_layout::default_arrangement(o);
+        return Some(resolve(doc, o, subject, default, Vec::new()));
+    }
+    if let Some(subject) = crate::placement3d::arrangement_subject(o) {
+        let default = crate::placement3d::default_arrangement(doc, o);
         return Some(resolve(doc, o, subject, default, Vec::new()));
     }
     let r = SymbolRef::of(o)?;

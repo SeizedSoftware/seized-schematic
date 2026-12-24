@@ -119,7 +119,7 @@ Every element lies on a layer. {cmd:view.layers} opens the table of all layers. 
 
 * A new layer copies the chosen one. Layers of the program cannot be deleted.
 * **Find objects** lists what lies on a layer.
-* **Change layer assignment…** moves objects from one layer to another, on a page or in the whole project.
+* **Change layer assignment…** moves objects from one layer to another, on a page, in a layout space or in the whole project.
 * **Export…** and **Import…** carry a layer configuration to other projects.
 
 Elements on background layers can only be changed with {cmd:view.edit_background} on.

@@ -46,6 +46,11 @@ pub const IMPORT_CORRECT_NORMALS_SETTING: &str = "project.import3d.correct_norma
 /// (P3D-041) goes to the same corner, however the item was moved and turned since.
 pub const CORNER_KEY: &str = "device3d_corner";
 
+/// On an item that is one of several of its device: the number and variant of the part it
+/// stands for, when that is not the device's own (PART-023: a part of an assembly placed
+/// separately). The device keeps its part references, so the lists count nothing twice.
+pub const OWN_PART_KEYS: [&str; 2] = ["placed_part3d_number", "placed_part3d_variant"];
+
 /// The corner stored on item `o`, see [`CORNER_KEY`].
 pub fn corner(o: &Object) -> Option<Rigid> {
     let text = o.text(CORNER_KEY);
@@ -94,6 +99,36 @@ pub fn is_item(o: &Object) -> bool {
         && matches!(
             o.get(function::REPRESENTATION_KEY),
             Some(Value::Int(c)) if *c == Representation::MountingLayout3d.code()
+        )
+}
+
+/// What the arrangements of 3D placements are bound to (DEV-040): their function definition,
+/// after this in the place of a symbol library.
+const ARRANGEMENT: &str = "<3D part placement> ";
+
+/// What the arrangements of 3D placement `o` are bound to.
+pub fn arrangement_subject(o: &Object) -> Option<crate::component::SymbolRef> {
+    is_item(o).then(|| crate::component::SymbolRef {
+        library: format!("{ARRANGEMENT}{}", o.text(function::DEFINITION_KEY)),
+        number: 0,
+        variant: crate::symbol::VariantName::A,
+    })
+}
+
+/// The function definition an arrangement bound to `library` is for, when it is one of 3D
+/// placements.
+pub fn arranged_definition(library: &str) -> Option<&str> {
+    library.strip_prefix(ARRANGEMENT)
+}
+
+/// The "Default setting" of 3D placement `o`: the properties its layout space labels items
+/// with (P3D-057).
+pub fn default_arrangement(doc: &Document, o: &Object) -> crate::arrangement::Arrangement {
+    layout_space_of(doc, o)
+        .and_then(|id| doc.get(id))
+        .map_or_else(
+            || crate::view_schemes::block(&[]),
+            crate::view_schemes::space_arrangement,
         )
 }
 
@@ -242,8 +277,14 @@ pub fn part_holder<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
 }
 
 /// The part of item or function `o`, from the project's stored copies: the first one its
-/// [`part_holder`] names.
+/// [`part_holder`] names, or the one of them it stands for alone ([`OWN_PART_KEYS`]).
 pub fn part_of<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Object> {
+    let [number, variant] = OWN_PART_KEYS.map(|k| o.text(k));
+    if !number.is_empty()
+        && let Some(part) = crate::part_reference::stored(doc, number, variant)
+    {
+        return Some(part);
+    }
     let r = crate::part_reference::references(doc, part_holder(doc, o).id)
         .into_iter()
         .next()?;

@@ -116,6 +116,8 @@ pub enum Tab {
     ConnectedStructures,
     /// A topology function's connection point pattern (CAB-060).
     Pattern,
+    /// The function templates of a 3D placement's part (P3D-045).
+    Templates,
     /// A 3D placement's connection points (P3D-035).
     Points3d,
     /// A wire harness or cable unit definition's name (CAB-075).
@@ -2126,6 +2128,9 @@ pub fn dialog_ui(
         if d.topology.pattern.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Pattern, i.tr("Connection point pattern"));
         }
+        if placement {
+            ui.selectable_value(&mut d.tab, Tab::Templates, i.tr("Function templates"));
+        }
         if d.points3d.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Points3d, i.tr("Connection point pattern"));
         }
@@ -2153,6 +2158,7 @@ pub fn dialog_ui(
         }
         Tab::Harness => crate::harness_nav::harness_tab(state, ui, i, d),
         Tab::Pattern => crate::topology_tabs::pattern_tab(state, ui, i, d.id, &mut d.topology),
+        Tab::Templates => crate::devices3d_ui::templates_tab(state, ui, i, d.id),
         Tab::Points3d => {
             if let Some(t) = d.points3d.as_mut() {
                 crate::connection_points3d_ui::tab_ui(state, ui, i, d.id, t);

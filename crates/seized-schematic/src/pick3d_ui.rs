@@ -205,6 +205,9 @@ fn body_marks(body: &Body<ObjectId>) -> Vec<Mark3d> {
 
 /// Aid `o` as drawn when it is selected, or carried along by `t`.
 pub fn aid_marks(doc: &Document, o: &Object, t: &Rigid, color: Color32) -> Vec<Mark3d> {
+    if is_outline(o) {
+        return surface_marks(doc, o, color);
+    }
     if lg::kind(o) == Some(Kind::MountingGrid) {
         // Its outline: a mark on every crossing would hide the panel below a fine grid.
         let w = t.then_inner(&lg::world(doc, o));
@@ -243,7 +246,16 @@ pub fn on_grid(doc: &Document, grid: &Object, p: &Pick, reach: f64) -> Option<Pi
     })
 }
 
-/// The outline of mounting surface `surface`.
+/// Whether `o` is a mounting surface or a placement area: outlined, and selected by its
+/// outline.
+fn is_outline(o: &Object) -> bool {
+    matches!(
+        lg::kind(o),
+        Some(Kind::MountingSurface | Kind::PlacementArea)
+    )
+}
+
+/// The outline of mounting surface or placement area `surface`.
 pub fn surface_marks(doc: &Document, surface: &Object, color: Color32) -> Vec<Mark3d> {
     let w = lg::world(doc, surface);
     let mut points: Vec<Vec3> = lg::outline(surface)
@@ -391,6 +403,43 @@ impl AppState {
             .map(|(_, id)| id)
     }
 
+    /// The mounting surface or placement area whose outline is under the mouse while the
+    /// mounting aids show (P3D-033). Apart from [`AppState::aid_under`], since they are not
+    /// moved: an item dragged by its edge is.
+    fn outline_under(&self, ray: &Ray) -> Option<ObjectId> {
+        let doc = &self.session()?.doc;
+        let reach = self.view3d.reach();
+        let bodies = self.view3d.picker.bodies.iter();
+        bodies
+            .filter(|_| self.view3d.show_aids)
+            .flat_map(|b| lg::of_item(doc, b.id))
+            .filter(|o| is_outline(o))
+            .filter_map(|o| {
+                let w = lg::world(doc, o);
+                let corners: Vec<Vec3> = lg::outline(o)
+                    .into_iter()
+                    .map(|(x, y)| w.apply(v3(x, y, 0.0)))
+                    .collect();
+                let next = corners.iter().cycle().skip(1);
+                let near = corners
+                    .iter()
+                    .zip(next)
+                    .map(|(a, b)| ray.beside(ray.nearest_on(*a, *b)))
+                    .min_by(|a, b| nearer(*a, *b))?;
+                Some((near, o.id))
+            })
+            .filter(|((_, beside), _)| *beside <= reach)
+            .min_by(|(a, _), (b, _)| nearer(*a, *b))
+            .map(|(_, id)| id)
+    }
+
+    /// The selected mounting surfaces and placement areas.
+    pub(crate) fn selected_surfaces_3d(&self) -> Vec<ObjectId> {
+        let doc = self.session().map(|s| &s.doc);
+        let is = |id: &ObjectId| doc.and_then(|d| d.get(*id)).is_some_and(is_outline);
+        self.selection3d.iter().copied().filter(is).collect()
+    }
+
     /// The selected auxiliary lines and mounting aids.
     pub(crate) fn selected_aids_3d(&self) -> Vec<ObjectId> {
         let Some(s) = self.session() else {
@@ -415,7 +464,8 @@ impl AppState {
     /// nothing selects nothing.
     /// An auxiliary line or mounting aid under the mouse comes before the item behind it.
     pub(crate) fn select_3d_click(&mut self, c: &Click) {
-        if let Some(aid) = self.aid_under(&c.ray()) {
+        let ray = c.ray();
+        if let Some(aid) = self.aid_under(&ray).or_else(|| self.outline_under(&ray)) {
             if !c.ctrl {
                 self.selection3d = vec![aid];
             } else if self.selection3d.contains(&aid) {
@@ -480,7 +530,8 @@ impl AppState {
 
     /// The marks of the item under the mouse.
     pub(crate) fn hover_marks(&self, c: &Click) -> Vec<Mark3d> {
-        let aid = self.aid_under(&c.ray());
+        let ray = c.ray();
+        let aid = self.aid_under(&ray).or_else(|| self.outline_under(&ray));
         if let Some(s) = self.session()
             && let Some(o) = aid.and_then(|id| s.doc.get(id))
         {
@@ -627,7 +678,7 @@ impl AppState {
     }
 
     /// `p` on each mounting surface that lies where it was picked, the one picked first.
-    fn surfaces_there(&self, doc: &Document, p: &Pick) -> Vec<Pick> {
+    pub(crate) fn surfaces_there(&self, doc: &Document, p: &Pick) -> Vec<Pick> {
         let Some((picked, _)) = p.surface else {
             return vec![*p];
         };
@@ -852,7 +903,7 @@ impl AppState {
             Want::LengthItem => picker
                 .faces(&ray)
                 .iter()
-                .find(|h| doc.get(h.id).and_then(m3::length_kind).is_some())
+                .find(|h| doc.get(h.id).is_some_and(m3::varies_in_length))
                 .map(from_face),
             // `wiring_pick` and `copper_pick` pick these: they depend on the running command.
             Want::Wiring(_) | Want::Copper(_) => None,

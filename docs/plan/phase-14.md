@@ -151,7 +151,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.5 | Installers, releases and updates | see mapping | – (publishing: D1, D5) | 1 |
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
-| [ ] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
+| [x] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
 | [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
 | [x] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
@@ -681,9 +681,6 @@ T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 
   ECA-052~
 T14.6: UI-004 UI-005
 T14.7: PRJ-004
-T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FUN-015~ GED-003~
-  P3D-012~ P3D-016~ P3D-017~ P3D-027..029~ P3D-031~ P3D-033~
-  P3D-045~ PART-023~ PDAT-018~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
 T14.12: API-044 AUTO-045 GED-065 MFG-034 MFG-035 P3D-002 P3D-003 P3D-005 P3D-034 P3D-044 P3D-046 P3D-049..051
   P3D-053 P3D-054 P3D-056..058 PAGE-045 PAGE-046 PART-017

@@ -1588,7 +1588,7 @@ pub(crate) mod tests {
                 self.s.doc.get(self.surface).unwrap(),
                 at,
                 &[crate::devices3d::ToPlace {
-                    function: fid,
+                    unit: fid.into(),
                     size: (40.0, 80.0, 60.0),
                     body: None,
                     pattern: None,
