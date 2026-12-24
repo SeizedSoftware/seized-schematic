@@ -1,6 +1,6 @@
 # ADR-0211: The project generator's formula language
 
-**Status:** accepted (2026-12-02) · **Spec:** BLD-019…021 (T12.2); BLD-010…017 use it · **Builds on:** ADR-0210
+**Status:** accepted (2026-12-02) · **Spec:** BLD-019…021 (T12.2); BLD-010…017 use it · **Amended by:** ADR-0297 (errors shown while typing) · **Builds on:** ADR-0210
 
 ## Context
 
@@ -34,4 +34,5 @@ Phase 11 configurator's (`$Param`, typed datums, collections), and its users are
 
 ## Consequences
 
-* Rules are checked when they are edited (parse errors, visibility reading later variables), not first at generation.
+* Rules are checked when they are edited, not first at generation: a visibility that reads later variables is refused,
+  another formula with an error is shown as such (ADR-0297).

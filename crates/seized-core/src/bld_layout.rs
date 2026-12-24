@@ -50,9 +50,10 @@ pub struct RailAssignment {
 }
 
 impl RailAssignment {
-    /// Whether function definition `definition` is assigned, itself or by its category.
-    pub fn takes(&self, definition: &str) -> bool {
-        self.definitions.iter().any(|d| {
+    /// The position of what takes function definition `definition`, the definition itself or
+    /// its category; none when the rail does not take it.
+    pub fn position_of(&self, definition: &str) -> Option<usize> {
+        self.definitions.iter().position(|d| {
             definition == d
                 || definition
                     .strip_prefix(d.as_str())
@@ -352,9 +353,18 @@ mod tests {
         assert_eq!(l.x_offset, "20");
         assert_eq!(l.rails[0].definitions, ["terminals"]);
         assert!(l.rails[1].definitions.is_empty());
-        assert!(l.rails[0].takes("terminals/feed_through"));
-        assert!(l.rails[0].takes("terminals"));
-        assert!(!l.rails[0].takes("terminalsX"));
+        // Synchronized: the rail that is gone is told with what was assigned to it.
+        let messages = crate::bld_typicals::sync_macros(&mut c.clone(), &|m| Ok(m.clone()), &|m| {
+            Ok((m.clone(), content(1, 0, &["R3"])))
+        });
+        assert_eq!(
+            messages,
+            ["Cabinet: cabinet.ema3 no longer has the rail R2"]
+        );
+        let l = c.typicals[0].layout.as_ref().unwrap();
+        assert_eq!(l.rails[0].position_of("terminals/feed_through"), Some(0));
+        assert_eq!(l.rails[0].position_of("terminals"), Some(0));
+        assert_eq!(l.rails[0].position_of("terminalsX"), None);
         // Only on Layout Space Typicals.
         create(&mut c, TypicalKind::Macro, "M").unwrap();
         assert!(set_layout_macro(&mut c, "M", layout_ref(), &content(1, 0, &["R"])).is_err());

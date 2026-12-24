@@ -20,6 +20,13 @@ pub enum VarType {
 }
 
 impl VarType {
+    pub const ALL: [VarType; 4] = [
+        VarType::Integer,
+        VarType::Float,
+        VarType::Text,
+        VarType::Boolean,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             VarType::Integer => "integer",
@@ -146,36 +153,6 @@ pub fn edit(vars: &mut [Variable], at: usize, v: Variable) -> Result<(), String>
     Ok(())
 }
 
-/// Moves the variables at `picked` to position `to` (from 1), keeping their order (BLD-019).
-pub fn move_to(vars: &mut Vec<Variable>, picked: &[usize], to: usize) -> Result<(), String> {
-    if to == 0 || to > vars.len() {
-        return Err(format!("Give a position from 1 to {}", vars.len()));
-    }
-    let mut taken = Vec::new();
-    let mut rest = Vec::new();
-    for (k, v) in vars.drain(..).enumerate() {
-        if picked.contains(&k) {
-            taken.push(v);
-        } else {
-            rest.push(v);
-        }
-    }
-    let at = (to - 1).min(rest.len());
-    rest.splice(at..at, taken);
-    *vars = rest;
-    Ok(())
-}
-
-/// Deletes the variables at `picked` (BLD-019).
-pub fn delete(vars: &mut Vec<Variable>, picked: &[usize]) {
-    let mut k = 0;
-    vars.retain(|_| {
-        let keep = !picked.contains(&k);
-        k += 1;
-        keep
-    });
-}
-
 /// Refuses a visibility formula that reads anything but the variables before it, or the
 /// element index (BLD-021).
 pub fn check_visibility(earlier: &[Variable], v: &Variable) -> Result<(), String> {
@@ -270,27 +247,6 @@ pub fn require_complete(vars: &[Variable], values: &Values) -> Result<(), String
     }
 }
 
-/// Where variable `name` is read among `vars` (BLD-019 "show usage"): the variables whose
-/// default or visibility formula names it.
-pub fn usage(vars: &[Variable], name: &str) -> Vec<String> {
-    let reads = |text: &str| {
-        let t = text.trim();
-        if t.is_empty() {
-            return false;
-        }
-        let t = if f::is_formula(t) {
-            t.to_string()
-        } else {
-            format!("={t}")
-        };
-        f::parse(&t).is_ok_and(|e| f::references(&e).iter().any(|r| r == name))
-    };
-    vars.iter()
-        .filter(|v| reads(&v.visibility) || (f::is_formula(&v.default) && reads(&v.default)))
-        .map(|v| v.name.clone())
-        .collect()
-}
-
 /// What the formula editor offers at the end of `before` (BLD-020): after `==` or `!=`
 /// following a variable, its selection values in quotes; otherwise the variables whose names
 /// start with the word being typed, as `name: display name` in `lang` where it has one.
@@ -334,6 +290,7 @@ pub fn suggest(before: &str, vars: &[Variable], lang: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bld::{delete_rows, move_rows};
 
     fn var(name: &str, ty: VarType) -> Variable {
         Variable {
@@ -419,7 +376,6 @@ mod tests {
         );
         bad.visibility = "=bLight".into();
         assert!(edit(&mut vars, 0, bad).unwrap_err().contains("before it"));
-        assert_eq!(usage(&vars, "s24V"), ["bLight"]);
     }
 
     #[test]
@@ -444,11 +400,11 @@ mod tests {
         for n in ["A", "B", "C", "D"] {
             create(&mut vars, n).unwrap();
         }
-        move_to(&mut vars, &[0, 2], 3).unwrap();
+        move_rows(&mut vars, &[0, 2], 3).unwrap();
         let names: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["B", "D", "A", "C"]);
-        assert!(move_to(&mut vars, &[0], 0).is_err());
-        delete(&mut vars, &[1, 3]);
+        assert!(move_rows(&mut vars, &[0], 0).is_err());
+        delete_rows(&mut vars, &[1, 3]);
         let names: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["B", "A"]);
     }

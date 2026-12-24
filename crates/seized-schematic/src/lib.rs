@@ -13,6 +13,8 @@ mod autostart;
 mod backstage;
 mod backup_ui;
 mod bld_area_ui;
+mod bld_edit_ui;
+mod bld_formula_ui;
 mod bld_ui;
 mod block_edit;
 mod bom_nav;

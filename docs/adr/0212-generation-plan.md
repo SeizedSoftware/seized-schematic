@@ -1,6 +1,6 @@
 # ADR-0212: Generation from a generator library
 
-**Status:** accepted (2026-12-02) · **Spec:** BLD-023, BLD-024 (T12.6) · **Builds on:** ADR-0210, ADR-0211,
+**Status:** accepted (2026-12-02) · **Spec:** BLD-023, BLD-024 (T12.6) · **Amended by:** ADR-0297 (instances at every level, ladder numbers, clearances, data management) · **Builds on:** ADR-0210, ADR-0211,
 ADR-0088 (placeholder objects and value sets), ADR-0099 (unattended insertion, one step per run)
 
 ## Context
@@ -72,7 +72,5 @@ step.
 ## Consequences
 
 * Macros saved before this change have no origin; "from the macro" places their handle at 0,0.
-* The application has no ladder numbers yet; the plan carries them and the run reports that they were not applied.
-* Nested instantiable elements generate once; only the configurator's elements are instantiated by the questionnaire.
 * Choosing or creating the target project interactively is the generation area's (T12.10); the command line does it
   (T12.7).

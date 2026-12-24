@@ -17,6 +17,7 @@ pub mod bld_formula;
 pub mod bld_groups;
 pub mod bld_layout;
 pub mod bld_plan;
+pub mod bld_refs;
 pub mod bld_rules;
 pub mod bld_typicals;
 pub mod bld_vars;

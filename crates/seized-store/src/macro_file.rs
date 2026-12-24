@@ -35,7 +35,12 @@ pub fn load(path: &Path, letter: char) -> Result<Loaded, String> {
 /// The preview image of variant `letter`, if the file holds one.
 pub fn preview(path: &Path, letter: char) -> Option<Vec<u8>> {
     let db = ProjectDb::open(path, true).ok()?;
-    db.basic_file(&format!("previews/{letter}.png")).ok()?
+    db.basic_file(&preview_file(letter)).ok()?
+}
+
+/// The embedded preview of variant `letter`.
+fn preview_file(letter: char) -> String {
+    format!("previews/{letter}.png")
 }
 
 /// The embedded file of model `hash` in a 3D macro file (ADR-0131).
@@ -123,10 +128,22 @@ pub fn save(path: &Path, v: NewVariant<'_>, overwrite: bool) -> Result<(), SaveE
         .map_err(failed)?;
     db.write(&changes).map_err(|e| failed(e.to_string()))?;
     if let Some(png) = v.preview {
-        db.add_basic_file(&format!("previews/{}.png", v.variant.letter), png)
+        db.add_basic_file(&preview_file(v.variant.letter), png)
             .map_err(|e| failed(e.to_string()))?;
     }
     Ok(())
+}
+
+/// Deletes variant `letter` of the macro file at `path` with its preview; its other variants
+/// stay.
+pub fn delete_variant(path: &Path, letter: char) -> Result<(), String> {
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let mut db = ProjectDb::open(path, false).map_err(|e| failed(e.to_string()))?;
+    let doc = db.load().map_err(|e| failed(e.to_string()))?;
+    let changes = macros::delete_variant(&doc, letter)?;
+    db.write(&changes).map_err(|e| failed(e.to_string()))?;
+    db.remove_basic_file(&preview_file(letter))
+        .map_err(|e| failed(e.to_string()))
 }
 
 /// Copies the macro file at `path` into `dir` without its variants of representation type
@@ -205,5 +222,12 @@ mod tests {
         assert_eq!(save(&path, again, false), Err(SaveError::Exists('A')));
         assert_eq!(load(&path, 'B').unwrap().objects.len(), 1);
         assert_eq!(preview(&path, 'B').as_deref(), Some(&b"png"[..]));
+        // One variant goes with its preview; the last one stays.
+        assert!(delete_variant(&path, 'C').is_err());
+        delete_variant(&path, 'B').unwrap();
+        assert!(load(&path, 'B').is_err());
+        assert_eq!(preview(&path, 'B'), None);
+        assert!(delete_variant(&path, 'A').is_err());
+        assert_eq!(load(&path, 'A').unwrap().objects.len(), 1);
     }
 }
