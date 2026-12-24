@@ -47,6 +47,11 @@ pub struct Viewport3d {
     pub scene: Arc<Scene>,
     /// The layout space shown (ADR-0119); none: the view is empty.
     pub layout_space: Option<ObjectId>,
+    /// The view shows something else than a layout space of the open project, so it does not
+    /// ask for one (BLD-042: a production order's layout).
+    pub own_scene: bool,
+    /// The background instead of the setting's, top and bottom.
+    pub background: Option<[[f32; 4]; 2]>,
     /// The camera was fitted to the scene once it had a size.
     fitted: bool,
     /// The view's size in pixels in the last frame (HPRJ-050: an image shows what it showed).
@@ -257,6 +262,8 @@ impl Default for Viewport3d {
             rotate_mode: false,
             scene: Arc::new(Scene::default()),
             layout_space: None,
+            own_scene: false,
+            background: None,
             fitted: false,
             size_px: (1280, 800),
             zoom_request: None,
@@ -822,6 +829,22 @@ impl Viewport3d {
                 false,
             );
         }
+        // Two fingers on a touch screen: apart and together zoom about the point between them.
+        let pinch = ui.input(|inp| inp.multi_touch().map(|t| (t.zoom_delta, t.center_pos)));
+        if let Some((zoom, at)) = pinch
+            && rect.contains(at)
+            && zoom > 0.0
+            && zoom != 1.0
+        {
+            let c = rect.center();
+            self.gesture(
+                Gesture::Scroll {
+                    cursor: (f64::from(at.x - c.x) * ppp, f64::from(at.y - c.y) * ppp),
+                    steps: f64::from(zoom).ln() / seized_geom::view3d::ZOOM_STEP.ln(),
+                },
+                false,
+            );
+        }
         self.read_pointer(ui, rect, &resp);
         if self.tick(f64::from(ui.input(|inp| inp.stable_dt))) {
             ui.ctx().request_repaint();
@@ -830,13 +853,13 @@ impl Viewport3d {
             resp.id,
             [size.0.round() as u32, size.1.round() as u32],
             vs::samples(settings),
-            background(settings),
+            self.background.unwrap_or_else(|| background(settings)),
         );
         ui.painter()
             .add(eframe::egui_wgpu::Callback::new_paint_callback(rect, frame));
         self.draw_overlay(&ui.painter_at(rect));
         // The status bar below the view first: the overlays placed after it do not move it.
-        if self.layout_space.is_none() {
+        if self.layout_space.is_none() && !self.own_scene {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
