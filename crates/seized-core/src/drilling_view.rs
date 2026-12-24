@@ -331,14 +331,7 @@ mod tests {
         };
         let (view, c) = mv::new(&s.doc, page, frame, &set);
         s.commit("view", vec![c]).unwrap();
-        let models = |_: &Object| None;
-        let fmt = crate::value::DisplayFormat::new(
-            crate::value::Lang::new("en"),
-            crate::value::Lang::new("en"),
-        );
-        let lang = crate::value::Lang::new("en");
-        let look = Look::default();
-        let ch = mv::update(&s.doc, view, &models, &fmt, &lang, &look).unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         assert_eq!(records(&s.doc).len(), 4);
@@ -350,10 +343,10 @@ mod tests {
         assert_eq!(drawn, 5);
         // A change: the view is out of date but unchanged until Update.
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(!mv::outdated(&s.doc, &vo, &models, &fmt));
+        assert!(!mv::testing::is_outdated(&s.doc, &vo));
         s.commit("del", vec![Change::Remove(rect)]).unwrap();
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(mv::outdated(&s.doc, &vo, &models, &fmt));
+        assert!(mv::testing::is_outdated(&s.doc, &vo));
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         // Frozen: Update is refused and the view stays.
         s.commit(
@@ -361,13 +354,13 @@ mod tests {
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(true))],
         )
         .unwrap();
-        assert!(mv::update(&s.doc, view, &models, &fmt, &lang, &look).is_err());
+        assert!(mv::testing::updated(&s.doc, view).is_err());
         s.commit(
             "thaw",
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(false))],
         )
         .unwrap();
-        let ch = mv::update(&s.doc, view, &models, &fmt, &lang, &look).unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 3);
         // Suppressed: no legend.

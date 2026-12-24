@@ -300,6 +300,8 @@ pub enum Tool {
         original: (f64, f64),
         first: Option<Point>,
     },
+    /// The content of model view `view` hangs centred on the cursor until placed (P3D-052).
+    MoveViewContents { view: ObjectId },
     /// An interaction a plugin contributes, asking for its points (ADR-0220).
     Contributed {
         interaction: &'static crate::plugin_contributions::Interaction,
@@ -332,6 +334,8 @@ pub enum BoxKind {
     Loop,
     /// CAB-071: a wire harness or cable unit definition.
     Harness(seized_core::harness::Kind),
+    /// P3D-050: the frame of a model view, 2D drilling view or copper unfold.
+    ModelView(seized_core::model_view::Kind),
 }
 
 impl BoxKind {
@@ -362,6 +366,7 @@ impl BoxKind {
             BoxKind::Loop => "PCT loop",
             BoxKind::Harness(Kind::Harness) => "Wire harness definition",
             BoxKind::Harness(Kind::CableUnit) => "Cable unit definition",
+            BoxKind::ModelView(kind) => kind.label(),
         }
     }
 
@@ -379,6 +384,7 @@ impl BoxKind {
             BoxKind::Container => "Insert container box",
             BoxKind::Loop => "Insert PCT loop",
             BoxKind::Harness(_) => "Insert wire harness definition",
+            BoxKind::ModelView(_) => "Insert model view",
         }
     }
 
@@ -396,7 +402,8 @@ impl BoxKind {
             | BoxKind::PrePlanningObject
             | BoxKind::DrillingFrame
             | BoxKind::Container
-            | BoxKind::Loop => None,
+            | BoxKind::Loop
+            | BoxKind::ModelView(_) => None,
         }
     }
 }
@@ -500,6 +507,8 @@ pub enum Outcome {
     Stretch { window: Rect, d: Point },
     /// The clipboard placed, moved by this offset from its original place.
     Place(Point),
+    /// The middle of model view `view`'s content goes to `to` (P3D-052).
+    MoveViewContents { view: ObjectId, to: Point },
     /// Ask the scaling factor about this origin.
     AskScale(Point),
     /// Ask how many in all, the first copy at this offset.
@@ -573,6 +582,7 @@ impl Tool {
                 from_center: true, ..
             } => "Rectangle through centre",
             Tool::Move { .. } => "Move",
+            Tool::MoveViewContents { .. } => "Move contents",
             Tool::Rotate { .. } => "Rotate",
             Tool::Mirror { .. } => "Mirror",
             Tool::Scale => "Scale",
@@ -665,6 +675,7 @@ impl Tool {
                 ..
             } => "Pick the base point",
             Tool::Move { .. } => "Pick the target point; Ctrl copies",
+            Tool::MoveViewContents { .. } => "Pick the middle of the content",
             Tool::Rotate { pivot: None } => "Pick the pivot",
             Tool::Rotate { .. } => "Pick the direction; Ctrl copies",
             Tool::Mirror { first: None } => "Pick the first point of the mirror axis",
@@ -890,6 +901,7 @@ impl Tool {
             | Tool::PlaceQr { first, .. }
             | Tool::InterruptPiping { first }
             | Tool::PlaceDiagonal { first, .. } => *first,
+            Tool::MoveViewContents { .. } => None,
         }
     }
 
@@ -938,6 +950,7 @@ impl Tool {
             | Tool::CutOff
             | Tool::SymbolPoint { .. }
             | Tool::SymbolProperty { .. }
+            | Tool::MoveViewContents { .. }
             | Tool::FormElement(_) => false,
             Tool::ChangeLength { target } => target.is_some(),
             Tool::RoutingPath { points, .. } | Tool::Contributed { points, .. } => {
@@ -1118,6 +1131,7 @@ impl Tool {
             | Tool::PlaceDrawing { .. }
             | Tool::PlaceText { .. }
             | Tool::PlaceComment { .. }
+            | Tool::MoveViewContents { .. }
             | Tool::PlaceSymbol { .. } => self.clone(),
         }
     }
@@ -1155,6 +1169,8 @@ impl Tool {
                 center: cursor,
                 radius: 0.5,
             }],
+            // The shapes given lie about the origin.
+            Tool::MoveViewContents { .. } => moved(Transform::translate(cursor)),
             Tool::Move { base: Some(b) } | Tool::Duplicate { base: Some(b) } => {
                 moved(Transform::translate(cursor - *b))
             }
@@ -1457,6 +1473,7 @@ impl Tool {
                 None => return step(base, p),
                 Some(b) => Outcome::Transform(Transform::translate(p - *b)),
             },
+            Tool::MoveViewContents { view } => Outcome::MoveViewContents { view: *view, to: p },
             Tool::Rotate { pivot } => match pivot {
                 None => return step(pivot, p),
                 Some(c) => match rotation(*c, p) {
@@ -2009,6 +2026,10 @@ impl AppState {
             Outcome::Transform(t) => self.transform_elements(page, &t, false),
             Outcome::Stretch { window, d } => self.stretch_elements(page, window, d),
             Outcome::Place(offset) => self.place_clipboard(page, offset),
+            Outcome::MoveViewContents { view, to } => {
+                self.tools.cancel();
+                self.place_view_contents(view, to)
+            }
             Outcome::AskScale(origin) => {
                 self.ask_scale(page, origin);
                 Ok(())
@@ -2129,6 +2150,7 @@ impl AppState {
                 .map(|c| c.items.iter().map(|it| it.shape.clone()).collect())
                 .unwrap_or_default(),
             t if t.edits_selection() => self.selected_shapes(page),
+            Tool::MoveViewContents { view } => self.view_contents(*view),
             Tool::InsertCorner { element, .. } => self
                 .session()
                 .and_then(|s| s.doc.get(*element))
@@ -2476,6 +2498,8 @@ impl AppState {
             })?;
         } else if kind == BoxKind::DrillingFrame {
             self.insert_drilling_frame(page, shape)?;
+        } else if let BoxKind::ModelView(kind) = kind {
+            self.new_model_view(page, kind, &shape)?;
         } else if kind == BoxKind::Macro {
             // MAC-003: a box drawn in a macro project is defining.
             let (id, change) =

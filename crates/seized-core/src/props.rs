@@ -681,18 +681,20 @@ impl PropertyRegistry {
                 (mv::FROZEN_KEY, "Frozen", ValueType::Bool),
                 (mv::OFFSET_KEY, "Content offset", ValueType::Text),
                 (mv::SIGNATURE_KEY, "Generated from", ValueType::Text),
-                (mv::LABELS_KEY, "Labels", ValueType::Text),
+                (mv::LABELING_KEY, "Item labeling", ValueType::Text),
+                (mv::SELECTION_KEY, "Selection scheme", ValueType::Text),
+                (mv::EDGE_WIDTH_KEY, "Edge width", ValueType::Coord),
+                (
+                    mv::BLACK_EDGES_KEY,
+                    "Display item edges in black",
+                    ValueType::Bool,
+                ),
                 (
                     mv::AUTO_DIMENSION_KEY,
                     "Automatic dimensioning",
                     ValueType::Bool,
                 ),
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
-                (
-                    mv::FROM_SPACE_KEY,
-                    "Labeling from layout space",
-                    ValueType::Bool,
-                ),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),
                 (
                     mv::SUPPRESS_LEGEND_KEY,
@@ -723,6 +725,20 @@ impl PropertyRegistry {
                 PropertyDef::new(crate::graphics::GEOMETRY_KEY, "Geometry", ValueType::Shape)
                     .internal(),
             );
+            for (key, label) in [
+                (crate::arrangement::KEY, "Property arrangement"),
+                (
+                    crate::project_arrangements::REF_KEY,
+                    "Property arrangement name",
+                ),
+            ] {
+                self.define(
+                    mv::CLASS,
+                    PropertyDef::new(key, label, ValueType::Text)
+                        .category("Model view")
+                        .internal(),
+                );
+            }
             for c in [
                 class::GRAPHICAL_ELEMENT,
                 class::TEXT,
@@ -4339,6 +4355,17 @@ impl PropertyRegistry {
                 PropertyDef::new(f::FILL_ANGLE_KEY, "Pattern angle", Dec),
             ] {
                 r.define(class::GRAPHICAL_ELEMENT, d.category("Format"));
+            }
+            // The border of a model view (P3D-050).
+            for d in [
+                PropertyDef::new(f::COLOR_KEY, "Colour", Int).editor(Editor::Color),
+                PropertyDef::new(crate::graphics::LINE_THICKNESS_KEY, "Line thickness", Coord),
+                PropertyDef::new(f::LINE_TYPE_KEY, "Line type", Int).choices::<LineType>(),
+                PropertyDef::new(f::PATTERN_LENGTH_KEY, "Pattern length", Coord),
+                PropertyDef::new(f::VISIBILITY_KEY, "Visibility", Int).choices::<f::Visibility>(),
+                PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
+            ] {
+                r.define(crate::model_view::CLASS, d.category("Format"));
             }
             // A component's symbol graphics take a format too (DEV-052, GED-032).
             for d in [

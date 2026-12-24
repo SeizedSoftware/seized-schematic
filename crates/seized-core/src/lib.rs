@@ -410,6 +410,7 @@ pub mod user_properties;
 pub mod value;
 pub mod verification;
 pub mod view3d_settings;
+pub mod view_schemes;
 pub mod viewer;
 pub mod wire_bundles;
 pub mod wirefab;

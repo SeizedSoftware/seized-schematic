@@ -886,8 +886,21 @@ impl AppState {
         // The placement's symbol reference is read-only to users: Seized Schematic removes it.
         let mut unplace = seized_core::component::unplace(doc, root, &unplaced);
         unplace.extend(reset);
+        // P3D-049: a model view goes with what it drew.
+        let is_view = |id: &&ObjectId| {
+            doc.get(**id)
+                .is_some_and(|o| o.class == seized_core::model_view::CLASS)
+        };
+        let drawn: Vec<ObjectId> = rest
+            .iter()
+            .filter(is_view)
+            .flat_map(|id| seized_core::model_view::generated(doc, *id))
+            .map(|o| o.id)
+            .filter(|id| !rest.contains(id))
+            .collect();
         let changes = rest
             .into_iter()
+            .chain(drawn)
             .chain(emptied)
             .map(Change::Remove)
             .chain(extra)
@@ -954,6 +967,11 @@ impl AppState {
                 .i18n
                 .tr("Symbols turn in 90° steps and flip across horizontal or vertical axes")
                 .to_string());
+        }
+        // P3D-058: the property texts of a model view are moved for its next updates.
+        let texts = self.selected_view_texts(page);
+        if !copy && !t.turns() && !texts.is_empty() {
+            return self.move_view_texts(page, &texts, t.apply(Point::ORIGIN));
         }
         let label = if copy {
             "Copy elements"
@@ -1104,7 +1122,7 @@ impl AppState {
         copy: bool,
         f: impl Fn(&Object) -> Option<(Shape, Vec<(&'static str, Value)>)>,
     ) -> Result<(), String> {
-        let elements = self.selected_elements(page);
+        let elements = self.with_view_contents(self.selected_elements(page));
         let label = self.i18n.tr(label).to_string();
         if copy {
             let (objects, note) = self.copy_set(&elements);

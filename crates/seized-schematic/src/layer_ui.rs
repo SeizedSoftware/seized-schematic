@@ -708,7 +708,7 @@ fn table(
 }
 
 /// A layer chooser: name and description of each layer.
-fn layer_combo(
+pub(crate) fn layer_combo(
     ui: &mut egui::Ui,
     id: &str,
     label: &str,

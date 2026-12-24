@@ -705,6 +705,20 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_placed_segment(id);
     }
+    // P3D-050: a double-click on a model view, or on what it drew, opens its properties.
+    let view_hit = view
+        .cursor_mm
+        .filter(|_| response.double_clicked() && !running && !on_block)
+        .and_then(|p| {
+            let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+            let doc = &state.session()?.doc;
+            seized_core::model_view::view_of(doc, doc.get(id)?)
+        });
+    let on_block = on_block || view_hit.is_some();
+    if let Some(id) = view_hit {
+        state.pending_direct_edit = None;
+        state.open_model_view(id);
+    }
     // MAC-019: a double-click on a placeholder object opens its tab.
     let placeholder_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
@@ -911,7 +925,16 @@ fn editor_input(
             let placed = view.move_placed.take();
             if let (Some(from), Some(to)) = (view.move_from.take(), view.cursor_mm) {
                 // With snap to grid on, elements on the grid stay on it (GED-018).
-                let d = geom(view.snapped(to)) - geom(view.snapped(from));
+                let fine =
+                    ui.input(|x| x.modifiers.shift) && !state.selected_view_texts(page).is_empty();
+                let snap = |p| {
+                    geom(if fine {
+                        view.snapped_finely(p)
+                    } else {
+                        view.snapped(p)
+                    })
+                };
+                let d = snap(to) - snap(from);
                 if let Some(placed) = placed {
                     if !d.approx_eq(seized_geom::Point::ORIGIN) {
                         result = state.move_property_text(page, placed.index, d);
@@ -990,6 +1013,21 @@ fn editor_input(
                 ui.close();
             }
         });
+    }
+    // P3D-052, P3D-057, P3D-058: the commands of a model view on its pop-up menu.
+    if !running {
+        if response.secondary_clicked()
+            && let Some(id) = view
+                .cursor_mm
+                .and_then(|p| Some(state.page_content(page)?.hit(geom(p), tol)?.id))
+            && !state.element_selection.contains(id)
+        {
+            state.element_selection.page = Some(page);
+            state.element_selection.ids = [id].into_iter().collect();
+        }
+        if state.selected_model_view().is_some() {
+            response.context_menu(|ui| crate::model_view_ui::menu(state, ui));
+        }
     }
     let free = !ui.ctx().memory(|m| m.focused().is_some())
         && !egui::Popup::is_any_open(ui.ctx())

@@ -938,6 +938,8 @@ fn go_to_subject(o: &seized_core::object::Object) -> bool {
         || seized_core::segment_graphics::is(o)
         // EDT-038: a report entry stands for the object it was read from.
         || !o.text(seized_core::report::SOURCE_KEY).is_empty()
+        // P3D-049: what a model view shows, for its 3D item.
+        || !o.text(seized_core::model_view::ITEM_KEY).is_empty()
 }
 
 #[cfg(test)]

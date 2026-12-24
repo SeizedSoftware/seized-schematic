@@ -648,7 +648,7 @@ pub struct AppState {
     /// The device or wiring list import dialog (MFG-035).
     pub list_import: Option<crate::list_import_ui::ListImportDialog>,
     /// The Model views dialog (P3D-053).
-    pub model_views: Option<crate::model_view_ui::ModelViewsDialog>,
+    pub model_views: crate::model_view_ui::Windows,
     /// T8.22: the outline editor (ADR-0125) and whether its window is shown.
     pub outline_editor: crate::outline_ui::OutlineEditor,
     pub outline_editor_shown: bool,
@@ -1397,7 +1397,7 @@ impl AppState {
             net_point: None,
             segment_import: None,
             list_import: None,
-            model_views: None,
+            model_views: Default::default(),
             outline_editor: Default::default(),
             outline_editor_shown: false,
             frame_dialog: None,

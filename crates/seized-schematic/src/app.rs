@@ -3006,7 +3006,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::net_ui::window(&mut self.state, &ctx);
         crate::preplanning_import_ui::windows(&mut self.state, &ctx);
         crate::list_import_ui::windows(&mut self.state, &ctx);
-        crate::model_view_ui::window(&mut self.state, &ctx);
+        crate::model_view_ui::windows(&mut self.state, &ctx);
         crate::outline_ui::window(&mut self.state, &ctx);
         crate::drilling_frame_ui::window(&mut self.state, &ctx);
         crate::machining_ui::window(&mut self.state, &ctx);

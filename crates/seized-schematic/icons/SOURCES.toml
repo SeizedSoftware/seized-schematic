@@ -630,3 +630,14 @@
 "insert.container_connection_point" = { kind = "own", from = "container-connection-point" }
 "tools.wire_fabrication" = { kind = "own", from = "stripped wire + arrow-down" }
 "tools.wire_removal_list" = { kind = "own", from = "stripped wire + list + cross" }
+"insert.model_view" = { kind = "own", from = "frame with an isometric cube + plus" }
+"insert.drilling_view" = { kind = "own", from = "frame with holes + plus" }
+"insert.copper_unfold" = { kind = "own", from = "frame with an unfolded busbar + plus" }
+"tools.drilling_views" = { kind = "own", from = "frame with holes and a cut-out" }
+"tools.copper_unfolds" = { kind = "own", from = "frame with an unfolded busbar and its bending lines" }
+"edit.model_view_properties" = { kind = "own", from = "frame with an isometric cube + list" }
+"edit.model_view_update" = { kind = "own", from = "frame with an isometric cube + sync" }
+"edit.model_view_center" = { kind = "own", from = "frame with a centred square" }
+"edit.model_view_move" = { kind = "own", from = "frame with four arrows" }
+"edit.model_view_visibility" = { kind = "own", from = "frame with an isometric cube + eye" }
+"edit.model_view_reset_texts" = { kind = "own", from = "frame with a T and an arrow back" }

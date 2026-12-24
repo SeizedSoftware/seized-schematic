@@ -293,16 +293,7 @@ mod tests {
         };
         let (view, c) = mv::new(&s.doc, page_id, frame, &set);
         s.commit("view", vec![c]).unwrap();
-        let fmt = crate::value::DisplayFormat::new(Lang::new("en"), Lang::new("en"));
-        let ch = mv::update(
-            &s.doc,
-            view,
-            &|_: &Object| None,
-            &fmt,
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         let count = |part: &str| {
             mv::generated(&s.doc, view)

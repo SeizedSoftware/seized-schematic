@@ -2,7 +2,7 @@
 //! page, generated on the CPU as ordinary page elements that carry their view, out of date
 //! when what they were generated from changed, frozen on request and numbered project-wide.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use seized_geom::model3d::{Model, Rigid};
@@ -10,12 +10,14 @@ use seized_geom::projection::{self as pj, Basis, Instance};
 use seized_geom::view3d::Viewpoint;
 use seized_geom::{Point, Rect, Shape, pt};
 
+use crate::arrangement::{self, Arrangement, PlacedProperty};
 use crate::command::Change;
 use crate::format::Choice;
 use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d as p3;
 use crate::value::{DisplayFormat, Lang, MlText, Value};
+use crate::view_schemes::{self, ViewSchemes};
 
 pub const CLASS: &str = "model_view";
 pub const NAME_KEY: &str = "model_view_name";
@@ -31,19 +33,25 @@ pub const SCALE_KEY: &str = "model_view_scale";
 /// Quarter turns counter-clockwise, 0…3.
 pub const ROTATION_KEY: &str = "model_view_rotation";
 /// Texts are not rotated with the view (P3D-050).
-pub const UPRIGHT_KEY: &str = "model_view_texts_upright";
+pub const UPRIGHT_KEY: &str = "model_view_do_not_automatically_rotate_texts_from";
 /// The view direction follows the first basic item's mounting surface (P3D-049).
-pub const ALIGN_KEY: &str = "model_view_align_to_surface";
+pub const ALIGN_KEY: &str = "model_view_apply_viewpoint_to_mounting_surface";
 pub const FROZEN_KEY: &str = "model_view_frozen";
 /// The content offset from the frame centre, "x,y" in paper millimetres (Move contents).
 pub const OFFSET_KEY: &str = "model_view_offset";
 pub const SIGNATURE_KEY: &str = "model_view_signature";
-/// The Display tab (P3D-051): the properties labelling each drawn item, one key per line.
-pub const LABELS_KEY: &str = "model_view_labels";
-/// Show/hide 3D objects (P3D-057): the items the view leaves out, comma-separated.
+/// The item labeling scheme (P3D-057); empty: no labels.
+pub const LABELING_KEY: &str = "model_view_item_labeling";
+/// The item selection scheme (P3D-057); empty: user-defined, the hidden items are chosen by
+/// hand.
+pub const SELECTION_KEY: &str = "model_view_selection_scheme";
+/// The width of the edges (mm on paper; P3D-050).
+pub const EDGE_WIDTH_KEY: &str = "model_view_edge_width";
+/// The edges in black instead of the project's colour (P3D-050).
+pub const BLACK_EDGES_KEY: &str = "model_view_display_item_edges_in_black";
+/// Show/hide 3D objects (P3D-057): the items the view leaves out, comma-separated. With a
+/// selection scheme, those it left out at the last update.
 pub const HIDDEN_KEY: &str = "model_view_hidden_items";
-/// Labeling "from layout space" (P3D-057): the layout space's label list instead of the view's.
-pub const FROM_SPACE_KEY: &str = "model_view_labels_from_layout_space";
 /// Moved property texts (P3D-058): per item, its label block's offset in paper mm, one
 /// `item,dx,dy` per line.
 pub const MOVED_KEY: &str = "model_view_moved_labels";
@@ -61,7 +69,7 @@ pub const DRILLING_KEY: &str = "model_view_drilling_view";
 pub const UNFOLD_KEY: &str = "model_view_copper_unfold";
 /// On a generated element: the view it belongs to.
 pub const OF_KEY: &str = "model_view_of";
-/// On a generated label: the item it labels.
+/// On a generated line or label: the item it shows.
 pub const ITEM_KEY: &str = "model_view_item";
 
 /// The model view colours (GED-048): project settings, `#rrggbb`.
@@ -213,10 +221,18 @@ pub struct Settings {
     pub rotation: u8,
     pub upright: bool,
     pub align: bool,
-    pub labels: Vec<String>,
+    pub description: String,
+    /// Shown when the item labeling scheme takes the view's own arrangement (P3D-051): how
+    /// each item's properties are placed around its middle.
+    pub display: DisplayChoice,
+    pub labeling: String,
+    pub selection: String,
     pub hidden: Vec<ObjectId>,
-    pub labels_from_space: bool,
+    pub edge_width: f64,
+    pub black_edges: bool,
     pub moved: Vec<(ObjectId, (f64, f64))>,
+    /// Not updated, moved or relabelled (P3D-057).
+    pub frozen: bool,
     pub suppress_legend: bool,
     pub auto_dimension: bool,
     pub drilling: bool,
@@ -224,7 +240,47 @@ pub struct Settings {
     pub unfold: Option<crate::copper_unfold::Show>,
 }
 
+/// The Display tab's choice (P3D-051): the view's own arrangement, or one of the project by
+/// name; the default without either.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DisplayChoice {
+    pub named: String,
+    pub own: Option<Arrangement>,
+}
+
+/// The standard edge width (mm; P3D-050).
+pub const EDGE_WIDTH: f64 = 0.25;
+
+/// Stands for the symbol a named arrangement of the project is bound to.
+pub fn arrangement_subject() -> crate::component::SymbolRef {
+    crate::component::SymbolRef {
+        library: "<model view>".into(),
+        number: 0,
+        variant: crate::symbol::VariantName::A,
+    }
+}
+
+/// The Display tab of view `o` (P3D-051): what it shows and what can be chosen. The default
+/// is the item's designation in its middle.
+pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangements {
+    let default = crate::view_schemes::block(&[crate::symbol_starter::DT_KEY]);
+    crate::component::resolve(doc, o, arrangement_subject(), default, Vec::new())
+}
+
 impl Settings {
+    pub fn set_kind(&mut self, kind: Kind) {
+        self.drilling = kind == Kind::DrillingView;
+        self.unfold =
+            (kind == Kind::CopperUnfold).then(crate::copper_unfold::Show::default);
+    }
+
+    /// The Display tab these settings give.
+    pub fn arrangements(&self, doc: &Document) -> crate::component::Arrangements {
+        let mut o = Object::new(CLASS);
+        self.write(&mut o);
+        arrangements(doc, &o)
+    }
+
     pub fn new(space: ObjectId) -> Settings {
         Settings {
             name: String::new(),
@@ -237,10 +293,15 @@ impl Settings {
             rotation: 0,
             upright: false,
             align: false,
-            labels: Vec::new(),
+            description: String::new(),
+            display: DisplayChoice::default(),
+            labeling: String::new(),
+            selection: view_schemes::DEFAULT.into(),
             hidden: Vec::new(),
-            labels_from_space: false,
+            edge_width: EDGE_WIDTH,
+            black_edges: false,
             moved: Vec::new(),
+            frozen: false,
             suppress_legend: false,
             auto_dimension: false,
             drilling: false,
@@ -248,7 +309,8 @@ impl Settings {
         }
     }
 
-    fn write(&self, o: &mut Object) {
+    /// Stores the settings on view `o`.
+    pub fn write(&self, o: &mut Object) {
         let ids = |v: &[ObjectId]| {
             v.iter()
                 .map(ToString::to_string)
@@ -270,15 +332,23 @@ impl Settings {
         p.insert_raw(ROTATION_KEY, 0, Value::Int(i64::from(self.rotation % 4)));
         p.insert_raw(UPRIGHT_KEY, 0, Value::Bool(self.upright));
         p.insert_raw(ALIGN_KEY, 0, Value::Bool(self.align));
-        p.insert_raw(LABELS_KEY, 0, Value::Text(self.labels.join("\n")));
+        p.insert_raw(DESCRIPTION_KEY, 0, Value::Text(self.description.clone()));
+        let own = self.display.own.as_ref().map(Arrangement::to_text);
+        p.insert_raw(arrangement::KEY, 0, Value::Text(own.unwrap_or_default()));
+        let named = Value::Text(self.display.named.clone());
+        p.insert_raw(crate::project_arrangements::REF_KEY, 0, named);
+        p.insert_raw(LABELING_KEY, 0, Value::Text(self.labeling.clone()));
+        p.insert_raw(SELECTION_KEY, 0, Value::Text(self.selection.clone()));
         p.insert_raw(HIDDEN_KEY, 0, Value::Text(ids(&self.hidden)));
-        p.insert_raw(FROM_SPACE_KEY, 0, Value::Bool(self.labels_from_space));
+        p.insert_raw(EDGE_WIDTH_KEY, 0, Value::Coord(self.edge_width));
+        p.insert_raw(BLACK_EDGES_KEY, 0, Value::Bool(self.black_edges));
         let moved: Vec<String> = self
             .moved
             .iter()
             .map(|(id, (x, y))| format!("{id},{x},{y}"))
             .collect();
         p.insert_raw(MOVED_KEY, 0, Value::Text(moved.join("\n")));
+        p.insert_raw(FROZEN_KEY, 0, Value::Bool(self.frozen));
         p.insert_raw(SUPPRESS_LEGEND_KEY, 0, Value::Bool(self.suppress_legend));
         p.insert_raw(AUTO_DIMENSION_KEY, 0, Value::Bool(self.auto_dimension));
         p.insert_raw(DRILLING_KEY, 0, Value::Bool(self.drilling));
@@ -309,15 +379,19 @@ impl Settings {
             rotation: (int(ROTATION_KEY).rem_euclid(4)) as u8,
             upright: flag(UPRIGHT_KEY),
             align: flag(ALIGN_KEY),
-            labels: o
-                .text(LABELS_KEY)
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect(),
+            description: o.text(DESCRIPTION_KEY).to_string(),
+            display: DisplayChoice {
+                named: o.text(crate::project_arrangements::REF_KEY).to_string(),
+                own: Arrangement::from_text(o.text(arrangement::KEY)),
+            },
+            labeling: o.text(LABELING_KEY).to_string(),
+            selection: o.text(SELECTION_KEY).to_string(),
             hidden: o.text(HIDDEN_KEY).split(',').filter_map(id).collect(),
-            labels_from_space: flag(FROM_SPACE_KEY),
+            edge_width: match o.get(EDGE_WIDTH_KEY) {
+                Some(Value::Coord(d)) if *d >= 0.0 => *d,
+                _ => EDGE_WIDTH,
+            },
+            black_edges: flag(BLACK_EDGES_KEY),
             moved: o
                 .text(MOVED_KEY)
                 .lines()
@@ -329,6 +403,7 @@ impl Settings {
                     Some((item, (x, y)))
                 })
                 .collect(),
+            frozen: frozen(o),
             suppress_legend: flag(SUPPRESS_LEGEND_KEY),
             auto_dimension: flag(AUTO_DIMENSION_KEY),
             drilling: flag(DRILLING_KEY),
@@ -357,12 +432,7 @@ pub fn new(doc: &Document, page: ObjectId, frame: Rect, settings: &Settings) -> 
     o.props.insert_raw(
         crate::graphics::GEOMETRY_KEY,
         0,
-        Value::Shape(Shape::Rectangle {
-            corner: frame.min,
-            width: frame.max.x - frame.min.x,
-            height: frame.max.y - frame.min.y,
-            angle: 0.0,
-        }),
+        Value::Shape(rectangle(frame)),
     );
     s.write(&mut o);
     (o.id, Change::Insert(o))
@@ -383,6 +453,55 @@ pub fn set(doc: &Document, id: ObjectId, settings: &Settings) -> Result<Vec<Chan
         .collect())
 }
 
+/// Whether view `id` (none: a new one) may be called `name`: names are unique in the project
+/// (P3D-050). An empty name is the next number.
+pub fn check_name(doc: &Document, id: Option<ObjectId>, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    match views(doc)
+        .into_iter()
+        .any(|v| Some(v.id) != id && v.text(NAME_KEY) == name)
+    {
+        true => Err("There is already a model view of this name".into()),
+        false => Ok(()),
+    }
+}
+
+/// The view `o` is or was generated by.
+pub fn view_of(doc: &Document, o: &Object) -> Option<ObjectId> {
+    let id = if o.class == CLASS {
+        o.id
+    } else {
+        ObjectId::parse(o.text(OF_KEY))?
+    };
+    doc.get(id).filter(|v| v.class == CLASS).map(|v| v.id)
+}
+
+/// The 3D item generated element `o` shows.
+pub fn item_of(doc: &Document, o: &Object) -> Option<ObjectId> {
+    let id = ObjectId::parse(o.text(ITEM_KEY))?;
+    doc.get(id).map(|x| x.id)
+}
+
+/// The views showing any of `items` (P3D-049), by name.
+pub fn showing(doc: &Document, items: &[ObjectId]) -> Vec<ObjectId> {
+    views(doc)
+        .into_iter()
+        .filter(|v| shown(doc, v).iter().any(|o| items.contains(&o.id)))
+        .map(|v| v.id)
+        .collect()
+}
+
+/// What of view `id` shows `items` (P3D-049: Go to (graphic)): their lines and texts; the
+/// view as a whole where it has none of their own, as when shaded or a drilling view.
+pub fn representation(doc: &Document, id: ObjectId, items: &[ObjectId]) -> Vec<ObjectId> {
+    let own: Vec<ObjectId> = generated(doc, id)
+        .into_iter()
+        .filter(|o| item_of(doc, o).is_some_and(|i| items.contains(&i)))
+        .map(|o| o.id)
+        .collect();
+    if own.is_empty() { vec![id] } else { own }
+}
+
 /// The project's model views, by name (P3D-053).
 pub fn views(doc: &Document) -> Vec<&Object> {
     let mut v: Vec<&Object> = doc.of_class(CLASS).collect();
@@ -395,6 +514,20 @@ pub fn views(doc: &Document) -> Vec<&Object> {
 
 pub fn frozen(o: &Object) -> bool {
     matches!(o.get(FROZEN_KEY), Some(Value::Bool(true)))
+}
+
+/// View `id` given the frame `r`.
+pub fn set_frame(id: ObjectId, r: Rect) -> Change {
+    Change::set(id, crate::graphics::GEOMETRY_KEY, Value::Shape(rectangle(r)))
+}
+
+fn rectangle(r: Rect) -> Shape {
+    Shape::Rectangle {
+        corner: r.min,
+        width: r.width(),
+        height: r.height(),
+        angle: 0.0,
+    }
 }
 
 /// The frame of view `o`.
@@ -428,27 +561,105 @@ pub fn generated(doc: &Document, id: ObjectId) -> Vec<&Object> {
 /// A model's source: the loaded model of an item, if any.
 pub type Models<'a> = dyn Fn(&Object) -> Option<Arc<Model>> + 'a;
 
+/// What a view is generated with.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    pub models: &'a Models<'a>,
+    pub fmt: &'a DisplayFormat,
+    pub lang: &'a Lang,
+    pub look: Look,
+    pub schemes: &'a ViewSchemes,
+}
+
+/// The items basic item `id` stands for (P3D-050): itself; those on it for a mounting
+/// surface, with the item it belongs to; else the next item above that has graphics.
+fn basis_items(doc: &Document, id: ObjectId) -> Vec<ObjectId> {
+    let Some(o) = doc.get(id) else {
+        return Vec::new();
+    };
+    if p3::is_item(o) {
+        return vec![id];
+    }
+    let mut at = o.parent.and_then(|p| doc.get(p));
+    while let Some(p) = at.filter(|p| !p3::is_item(p)) {
+        at = p.parent.and_then(|q| doc.get(q));
+    }
+    let Some(owner) = at else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if crate::logic3d::kind(o) == Some(crate::logic3d::Kind::MountingSurface) {
+        let to_surface = crate::logic3d::world(doc, o).inverse();
+        out.extend(
+            doc.children(owner.id)
+                .filter(|c| p3::is_item(c))
+                .filter(|c| {
+                    let at = p3::world(doc, c).translation;
+                    to_surface.apply(at).z.abs() < SURFACE_TOLERANCE
+                })
+                .map(|c| c.id),
+        );
+    }
+    out.push(owner.id);
+    out
+}
+
+/// How far the origin of an item mounted on a surface may lie off it (mm).
+const SURFACE_TOLERANCE: f64 = 1.0;
+
+/// The items below view `s`'s basic items, or of its whole layout space, whether shown or
+/// not.
+pub fn selectable<'a>(doc: &'a Document, s: &Settings) -> Vec<&'a Object> {
+    let all = p3::items_in(doc, s.space);
+    if s.items.is_empty() {
+        return all;
+    }
+    // A surface's owner is drawn without what is mounted on its other sides.
+    let mut with_all: HashSet<ObjectId> = HashSet::new();
+    let mut alone: HashSet<ObjectId> = HashSet::new();
+    for id in &s.items {
+        let whole = doc.get(*id).is_some_and(p3::is_item);
+        let mut found = basis_items(doc, *id);
+        if !whole {
+            alone.extend(found.pop());
+        }
+        with_all.extend(found);
+    }
+    all.into_iter()
+        .filter(|o| {
+            let mut at = Some(*o);
+            let mut depth = 0;
+            while let Some(x) = at.filter(|_| depth < 256) {
+                if with_all.contains(&x.id) {
+                    return true;
+                }
+                at = x.parent.and_then(|p| doc.get(p));
+                depth += 1;
+            }
+            alone.contains(&o.id)
+        })
+        .collect()
+}
+
+/// The items view `s` leaves out: by its selection scheme, else those hidden by hand.
+pub fn hidden(doc: &Document, s: &Settings, schemes: &ViewSchemes) -> Vec<ObjectId> {
+    match schemes.selection.get(&s.selection) {
+        Some(scheme) => selectable(doc, s)
+            .into_iter()
+            .filter(|o| !scheme.value.shows(o))
+            .map(|o| o.id)
+            .collect(),
+        None => s.hidden.clone(),
+    }
+}
+
 /// The items view `s` draws: its basic items with everything mounted below them, or every
 /// item of its layout space; hidden ones left out (P3D-004).
 fn drawn<'a>(doc: &'a Document, s: &Settings) -> Vec<&'a Object> {
-    let all = p3::items_in(doc, s.space);
-    let wanted = |o: &Object| {
-        if s.items.is_empty() {
-            return true;
-        }
-        let mut at = Some(o);
-        let mut depth = 0;
-        while let Some(x) = at.filter(|_| depth < 256) {
-            if s.items.contains(&x.id) {
-                return true;
-            }
-            at = x.parent.and_then(|p| doc.get(p));
-            depth += 1;
-        }
-        false
-    };
-    all.into_iter()
-        .filter(|o| wanted(o) && !s.hidden.contains(&o.id) && !crate::devices3d::hidden(doc, o))
+    let hidden: HashSet<ObjectId> = s.hidden.iter().copied().collect();
+    selectable(doc, s)
+        .into_iter()
+        .filter(|o| !hidden.contains(&o.id) && !crate::devices3d::hidden(doc, o))
         .collect()
 }
 
@@ -457,22 +668,21 @@ pub fn shown<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
     Settings::of(o).map(|s| drawn(doc, &s)).unwrap_or_default()
 }
 
-/// The property keys labelling the items of view `s` (P3D-051, P3D-057): its own list, or
-/// the layout space's with "from layout space".
-pub fn label_keys(doc: &Document, s: &Settings) -> Vec<String> {
-    if !s.labels_from_space {
-        return s.labels.clone();
-    }
-    doc.get(s.space)
-        .map(|o| {
-            o.text(crate::layout_space::LABELS_KEY)
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default()
+/// The arrangement labelling each of `items` in view `s` (P3D-051, P3D-057).
+fn labels(
+    doc: &Document,
+    s: &Settings,
+    items: &[&Object],
+    schemes: &ViewSchemes,
+) -> Vec<Option<Arrangement>> {
+    let own = s.arrangements(doc).shown;
+    let Some(space) = doc.get(s.space).filter(|_| !s.labeling.is_empty()) else {
+        return vec![None; items.len()];
+    };
+    items
+        .iter()
+        .map(|o| schemes.arrangement(doc, &s.labeling, &own, space, o))
+        .collect()
 }
 
 /// Move property text (P3D-058): the label block of `item` in view `id` moved by `delta`
@@ -598,19 +808,34 @@ fn basis(doc: &Document, s: &Settings) -> Basis {
 
 /// The text a label shows for item `o`: its navigator label for the device tag, else the
 /// property's displayed value.
-fn label_text(doc: &Document, o: &Object, key: &str, fmt: &DisplayFormat) -> String {
-    if key == crate::identifier::Block::Device.key() || key == p3::NAME_KEY {
-        return crate::devices3d::label(doc, o);
+fn label_text(doc: &Document, o: &Object, p: &PlacedProperty, fmt: &DisplayFormat) -> String {
+    let key = p.property.as_str();
+    if key == crate::symbol_starter::DT_KEY
+        || key == crate::identifier::Block::Device.key()
+        || key == p3::NAME_KEY
+    {
+        return p.shown(&crate::devices3d::label(doc, o));
     }
-    o.get(key).map(|v| v.display(fmt)).unwrap_or_default()
+    // An item placed for a device leaves the device's data with the function that has its
+    // parts.
+    let of = |o: &Object| o.props.get(key, p.slot).map(|v| v.display(fmt));
+    let value = of(o)
+        .filter(|v| !v.is_empty())
+        .or_else(|| of(p3::part_holder(doc, o)))
+        .or_else(|| {
+            let part = p3::part_of(doc, o)?;
+            of(part)
+        });
+    p.shown(&value.unwrap_or_default())
 }
 
 /// The signature of what view `o` would be generated from (ADR-0124).
-pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayFormat) -> String {
+pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
     use std::hash::{Hash, Hasher};
-    let Some(s) = Settings::of(o) else {
+    let Some(mut s) = Settings::of(o) else {
         return String::new();
     };
+    s.hidden = hidden(doc, &s, ctx.schemes);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     format!("{s:?}").hash(&mut h);
     format!("{:?}", frame(o)).hash(&mut h);
@@ -623,22 +848,27 @@ pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayF
         crate::copper_unfold::signature_text(doc, &s).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
-    for item in drawn(doc, &s) {
+    format!("{:?}", ctx.look).hash(&mut h);
+    let items = drawn(doc, &s);
+    for (item, arrangement) in items.iter().zip(labels(doc, &s, &items, ctx.schemes)) {
         item.id.hash(&mut h);
         item.text(p3::MODEL_KEY).hash(&mut h);
         format!("{:?}", p3::world(doc, item)).hash(&mut h);
         format!("{:?}", crate::collision3d::stored_bounds(doc, item)).hash(&mut h);
-        models(item).is_some().hash(&mut h);
-        for k in &s.labels {
-            label_text(doc, item, k, fmt).hash(&mut h);
+        (ctx.models)(item).is_some().hash(&mut h);
+        if let Some(a) = arrangement {
+            a.to_text().hash(&mut h);
+            for p in &a.properties {
+                label_text(doc, item, p, ctx.fmt).hash(&mut h);
+            }
         }
     }
     format!("{:016x}", h.finish())
 }
 
 /// Whether view `o` no longer shows its layout space as it is (P3D-052).
-pub fn outdated(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayFormat) -> bool {
-    o.text(SIGNATURE_KEY) != signature(doc, o, models, fmt)
+pub fn outdated(doc: &Document, o: &Object, ctx: &Context<'_>) -> bool {
+    o.text(SIGNATURE_KEY) != signature(doc, o, ctx)
 }
 
 /// The scale (n of 1:n) view `s` takes for content of `size` in `frame` (P3D-050).
@@ -657,14 +887,7 @@ pub fn scale_for(s: &Settings, size: (f64, f64), frame: (f64, f64)) -> f64 {
 
 /// Update (P3D-052): the changes replacing view `id`'s generated elements with new ones from
 /// its layout space as it is now. Refused for frozen views.
-pub fn update(
-    doc: &Document,
-    id: ObjectId,
-    models: &Models<'_>,
-    fmt: &DisplayFormat,
-    lang: &Lang,
-    look: &Look,
-) -> Result<Vec<Change>, String> {
+pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Change>, String> {
     let o = doc
         .get(id)
         .filter(|o| o.class == CLASS)
@@ -675,13 +898,22 @@ pub fn update(
             o.text(NAME_KEY)
         ));
     }
-    let s = Settings::of(o).ok_or("the model view names no layout space")?;
+    let mut s = Settings::of(o).ok_or("the model view names no layout space")?;
     let page = o.parent.ok_or("the model view lies on no page")?;
     let frame = frame(o).ok_or("the model view has no frame")?;
     let mut changes: Vec<Change> = generated(doc, id)
         .iter()
         .map(|g| Change::Remove(g.id))
         .collect();
+    // With a selection scheme the view keeps what it leaves out, for its legend.
+    let left_out = hidden(doc, &s, ctx.schemes);
+    if s.hidden != left_out {
+        s.hidden = left_out;
+        let ids: Vec<String> = s.hidden.iter().map(ToString::to_string).collect();
+        changes.push(Change::set(id, HIDDEN_KEY, Value::Text(ids.join(","))));
+    }
+    let done = Change::set(id, SIGNATURE_KEY, Value::Text(signature(doc, o, ctx)));
+    let look = &ctx.look;
     if let Some(show) = s.unfold {
         changes.extend(crate::copper_unfold::generate(
             doc,
@@ -692,13 +924,9 @@ pub fn update(
             frame,
             offset(o),
             look,
-            lang,
+            ctx.lang,
         ));
-        changes.push(Change::set(
-            id,
-            SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
-        ));
+        changes.push(done);
         return Ok(changes);
     }
     if s.drilling {
@@ -711,15 +939,11 @@ pub fn update(
             offset(o),
             look,
         ));
-        changes.push(Change::set(
-            id,
-            SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
-        ));
+        changes.push(done);
         return Ok(changes);
     }
     let items = drawn(doc, &s);
-    let inst = instances(doc, &s, &items, models);
+    let inst = instances(doc, &s, &items, ctx.models);
     let basis = basis(doc, &s);
     let refs: Vec<Instance<'_>> = inst
         .iter()
@@ -730,11 +954,7 @@ pub fn update(
         })
         .collect();
     let Some((lo, hi)) = pj::bounds(&refs, &basis) else {
-        changes.push(Change::set(
-            id,
-            SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
-        ));
+        changes.push(done);
         return Ok(changes);
     };
     let fw = frame.max.x - frame.min.x;
@@ -806,65 +1026,55 @@ pub fn update(
             },
         );
         if let Change::Insert(o) = &mut c {
-            let color = if r.visible { look.line } else { look.hidden };
+            let color = match (r.visible, s.black_edges && !s.style.shaded()) {
+                (_, true) => i64::from(crate::color::INK),
+                (true, _) => look.line,
+                (false, _) => look.hidden,
+            };
             o.props
                 .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(color));
+            o.props.insert_raw(
+                crate::graphics::LINE_THICKNESS_KEY,
+                0,
+                Value::Coord(s.edge_width),
+            );
+            let item = items[r.tag].id.to_string();
+            o.props.insert_raw(ITEM_KEY, 0, Value::Text(item));
         }
         changes.push(tag(c));
     }
-    // Labels (P3D-051): not in isometric views; each item's texts docked to its first.
-    let keys = label_keys(doc, &s);
-    if s.viewpoint.is_orthogonal() && !keys.is_empty() {
-        let angle = if s.upright {
-            0.0
-        } else {
-            f64::from(s.rotation % 4) * 90.0
-        };
-        for (k, item) in items.iter().enumerate() {
-            let runs: Vec<&pj::Run> = projected.runs.iter().filter(|r| r.tag == k).collect();
-            if runs.is_empty() {
+    // Labels (P3D-051): not in isometric views; an item's texts around its middle.
+    if s.viewpoint.is_orthogonal() {
+        let turned = f64::from(s.rotation % 4) * 90.0;
+        for (k, a) in labels(doc, &s, &items, ctx.schemes).into_iter().enumerate() {
+            let points = projected
+                .runs
+                .iter()
+                .filter(|r| r.tag == k)
+                .flat_map(|r| [to_paper(r.a), to_paper(r.b)]);
+            let (Some(a), Some(bounds)) = (a, Rect::around(points)) else {
                 continue;
-            }
-            let (mut a, mut b) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-            for r in &runs {
-                for p in [r.a, r.b] {
-                    a = (a.0.min(p.0), a.1.min(p.1));
-                    b = (b.0.max(p.0), b.1.max(p.1));
-                }
-            }
-            let at = to_paper(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+            };
+            let from_space = ctx.schemes.takes_space(&s.labeling, items[k]);
+            // P3D-050: only texts taken from the layout space can be kept upright.
+            let angle = if s.upright && from_space { 0.0 } else { turned };
             let (dx, dy) = s
                 .moved
                 .iter()
-                .find(|(i, _)| *i == item.id)
+                .find(|(i, _)| *i == items[k].id)
                 .map(|(_, d)| *d)
                 .unwrap_or((0.0, 0.0));
-            let at = pt(at.x + dx, at.y + dy);
-            let mut previous: Option<ObjectId> = None;
-            for key in &keys {
-                let text = label_text(doc, item, key, fmt);
-                if text.is_empty() {
-                    continue;
-                }
-                let mut props: Vec<(&'static str, Value)> = vec![
-                    (
-                        crate::text::CONTENT_KEY,
-                        Value::MlText(MlText::single(lang.clone(), &text)),
-                    ),
-                    (crate::text::ANGLE_KEY, Value::Dec(angle)),
-                ];
-                if let Some(p) = previous {
-                    props.push((crate::text::DOCKED_TO_KEY, Value::Text(p.to_string())));
-                    props.push((crate::text::DOCK_X_KEY, Value::Dec(0.0)));
-                    props.push((crate::text::DOCK_Y_KEY, Value::Dec(0.0)));
-                }
-                let (tid, mut c) = crate::text::new_text(page, at, props);
+            let at = pt(
+                (bounds.min.x + bounds.max.x) / 2.0 + dx,
+                (bounds.min.y + bounds.max.y) / 2.0 + dy,
+            );
+            for (at, props) in label_texts(doc, items[k], &a, at, angle, ctx) {
+                let (_, mut c) = crate::text::new_text(page, at, props);
                 if let Change::Insert(o) = &mut c {
                     o.props
-                        .insert_raw(ITEM_KEY, 0, Value::Text(item.id.to_string()));
+                        .insert_raw(ITEM_KEY, 0, Value::Text(items[k].id.to_string()));
                 }
                 changes.push(tag(c));
-                previous = Some(tid);
             }
         }
     }
@@ -919,13 +1129,90 @@ pub fn update(
             changes.push(tag(Change::Insert(d)));
         }
     }
-    changes.push(Change::set(
-        id,
-        SIGNATURE_KEY,
-        Value::Text(signature(doc, o, models, fmt)),
-    ));
+    changes.push(done);
     Ok(changes)
 }
+
+/// The texts labelling `item` by arrangement `a` about `origin`, turned by `angle`: where
+/// each stands and its properties. The block is laid out as a component's (DEV-056), so its
+/// texts do not overlap.
+fn label_texts(
+    doc: &Document,
+    item: &Object,
+    a: &Arrangement,
+    origin: Point,
+    angle: f64,
+    ctx: &Context<'_>,
+) -> Vec<(Point, Vec<(&'static str, Value)>)> {
+    use crate::text;
+    let turn = seized_geom::Transform::rotate(angle, origin);
+    let values: Vec<String> = a
+        .properties
+        .iter()
+        .map(|p| label_text(doc, item, p, ctx.fmt))
+        .collect();
+    let shown: Vec<bool> = a
+        .properties
+        .iter()
+        .zip(&values)
+        .map(|(p, v)| p.visible && !v.is_empty())
+        .collect();
+    let mut looks: Vec<text::TextLook> = a
+        .properties
+        .iter()
+        .zip(&values)
+        .map(|(p, v)| {
+            let size = p.size.unwrap_or(LABEL_SIZE);
+            text::TextLook {
+                lines: match &p.align_box {
+                    Some(r) => r.layout(v, size),
+                    None => v.split('\n').map(String::from).collect(),
+                },
+                at: turn.apply(pt(origin.x + p.at.x, origin.y + p.at.y)),
+                size,
+                font: 1,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment: text::Alignment::from_code(p.align),
+                angle: p.angle + angle,
+                row_spacing: p.row_spacing.unwrap_or(1.0),
+                text_box: crate::layers::TextBox::from_code(p.text_box.unwrap_or(0)),
+                align_box: p.align_box.map(|r| (r.width, r.height)),
+            }
+        })
+        .collect();
+    arrangement::dock(&a.properties, &mut looks, &shown);
+    looks
+        .into_iter()
+        .zip(&a.properties)
+        .zip(shown)
+        .filter(|(_, shown)| *shown)
+        .map(|((look, p), _)| {
+            // Lines as laid out: a box has wrapped them already.
+            let content = MlText::single(ctx.lang.clone(), look.lines.join("\n"));
+            let mut props = vec![
+                (text::CONTENT_KEY, Value::MlText(content)),
+                (text::ANGLE_KEY, Value::Dec(look.angle)),
+                (text::SIZE_KEY, Value::Dec(look.size)),
+                (text::ALIGNMENT_KEY, Value::Int(look.alignment.code())),
+                (text::ROW_SPACING_KEY, Value::Dec(look.row_spacing)),
+                (text::TEXT_BOX_KEY, Value::Int(look.text_box.code())),
+            ];
+            if let Some(b) = &p.align_box {
+                props.extend([
+                    (text::BOX_ACTIVE_KEY, Value::Bool(true)),
+                    (text::BOX_WIDTH_KEY, Value::Dec(b.width)),
+                    (text::BOX_HEIGHT_KEY, Value::Dec(b.height)),
+                ]);
+            }
+            (look.at, props)
+        })
+        .collect()
+}
+
+/// The height of label texts without a size of their own (mm).
+const LABEL_SIZE: f64 = 2.5;
 
 /// The view page templates (P3D-054): a project setting of named templates.
 pub const TEMPLATES_SETTING: &str = "project.model_view.templates";
@@ -941,6 +1228,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::ModelView, Kind::DrillingView, Kind::CopperUnfold];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::ModelView => "Model view",
+            Kind::DrillingView => "2D drilling view",
+            Kind::CopperUnfold => "Copper unfold",
+        }
+    }
+
+    pub fn plural(self) -> &'static str {
+        match self {
+            Kind::ModelView => "Model views",
+            Kind::DrillingView => "2D drilling views",
+            Kind::CopperUnfold => "Copper unfolds",
+        }
+    }
+
     /// The kind of a view with `settings`.
     pub fn of(settings: &Settings) -> Kind {
         if settings.drilling {
@@ -972,7 +1277,7 @@ pub struct Template {
     /// The view's frame on the page: lower left corner and size, mm.
     pub frame: (f64, f64, f64, f64),
     #[serde(default)]
-    pub labels: Vec<String>,
+    pub labeling: String,
     /// The page description.
     #[serde(default)]
     pub description: String,
@@ -987,7 +1292,7 @@ impl Default for Template {
             viewpoint: "front".into(),
             style: Style::HiddenLines.code(),
             frame: (20.0, 20.0, 380.0, 250.0),
-            labels: Vec::new(),
+            labeling: String::new(),
             description: String::new(),
         }
     }
@@ -1021,9 +1326,8 @@ impl Template {
         s.items = item.into_iter().collect();
         s.viewpoint = Viewpoint::from_code(&self.viewpoint).unwrap_or(Viewpoint::Front);
         s.style = Style::from_code(self.style).unwrap_or(Style::HiddenLines);
-        s.labels = self.labels.clone();
-        s.drilling = self.kind == Kind::DrillingView;
-        s.unfold = (self.kind == Kind::CopperUnfold).then(crate::copper_unfold::Show::default);
+        s.labeling = self.labeling.clone();
+        s.set_kind(self.kind);
         s
     }
 
@@ -1084,21 +1388,40 @@ pub fn delete(doc: &Document, id: ObjectId) -> Vec<Change> {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// `f` with what a view is generated with in a new project without stored models.
+    pub(crate) fn with<R>(f: impl FnOnce(&Context<'_>) -> R) -> R {
+        let settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let lang = Lang::new("en");
+        f(&Context {
+            models: &|_| None,
+            fmt: &DisplayFormat::from_settings(&settings, lang.clone()),
+            lang: &lang,
+            look: Look::default(),
+            schemes: &ViewSchemes::of(&settings),
+        })
+    }
+
+    pub(crate) fn updated(doc: &Document, view: ObjectId) -> Result<Vec<Change>, String> {
+        with(|c| update(doc, view, c))
+    }
+
+    pub(crate) fn is_outdated(doc: &Document, o: &Object) -> bool {
+        with(|c| outdated(doc, o, c))
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::testing::{is_outdated, updated, with};
     use super::*;
     use crate::command::Session;
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::Quat;
     use seized_geom::view3d::v3;
-
-    fn fmt() -> DisplayFormat {
-        let s = crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
-        DisplayFormat::from_settings(&s, Lang::new("en"))
-    }
-
-    fn none(_: &Object) -> Option<Arc<Model>> {
-        None
-    }
 
     /// A project with a page and a layout space holding a 600 × 800 panel.
     fn project() -> (Session, ObjectId, ObjectId, ObjectId) {
@@ -1153,18 +1476,10 @@ mod tests {
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
         assert_eq!(s.doc.get(view).unwrap().text(NAME_KEY), "1");
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        assert!(is_outdated(&s.doc, s.doc.get(view).unwrap()));
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
-        assert!(!outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(!is_outdated(&s.doc, s.doc.get(view).unwrap()));
         // 600 × 800 in a 200 × 200 frame: 1:5 (1:4 is no standard scale), 120 × 160 mm.
         let ls = lines(&s, view);
         let xs = ls.iter().flat_map(|(a, b)| [a.x, b.x]);
@@ -1191,16 +1506,8 @@ mod tests {
         )
         .unwrap();
         s.commit("rail", c).unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        assert!(is_outdated(&s.doc, s.doc.get(view).unwrap()));
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         let with_rail = lines(&s, view).len();
         s.commit(
@@ -1208,46 +1515,22 @@ mod tests {
             crate::devices3d::delete_with_subordinates(&s.doc, rail),
         )
         .unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        assert!(is_outdated(&s.doc, s.doc.get(view).unwrap()));
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         assert!(lines(&s, view).len() < with_rail);
         // Move contents shifts every line; Center contents brings them back.
         let before = lines(&s, view);
         s.commit("move", vec![move_contents(view, (10.0, -5.0))])
             .unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        assert!(is_outdated(&s.doc, s.doc.get(view).unwrap()));
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         let moved = lines(&s, view);
         assert!((moved[0].0.x - before[0].0.x - 10.0).abs() < 1e-6);
         assert!((moved[0].0.y - before[0].0.y + 5.0).abs() < 1e-6);
         s.commit("center", vec![center(view)]).unwrap();
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         assert!((lines(&s, view)[0].0.x - before[0].0.x).abs() < 1e-6);
         // Frozen: refused.
@@ -1256,17 +1539,7 @@ mod tests {
             vec![Change::set(view, FROZEN_KEY, Value::Bool(true))],
         )
         .unwrap();
-        assert!(
-            update(
-                &s.doc,
-                view,
-                &none,
-                &fmt(),
-                &Lang::new("en"),
-                &Look::default()
-            )
-            .is_err()
-        );
+        assert!(updated(&s.doc, view).is_err());
     }
 
     #[test]
@@ -1279,18 +1552,11 @@ mod tests {
         set_.scale_mode = ScaleMode::Manual;
         set_.scale = 5.0;
         set_.rotation = 1;
-        set_.labels = vec![p3::NAME_KEY.into(), m3::GROUPING_KEY.into()];
+        set_.labeling = view_schemes::DEFAULT.into();
+        set_.display.own = Some(view_schemes::block(&[p3::NAME_KEY, m3::GROUPING_KEY]));
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         let texts: Vec<&Object> = generated(&s.doc, view)
             .into_iter()
@@ -1302,10 +1568,15 @@ mod tests {
                 .iter()
                 .all(|t| t.get(crate::text::ANGLE_KEY) == Some(&Value::Dec(90.0)))
         );
-        // Docked: the second text follows the first (P3D-051).
-        assert_eq!(
-            texts[1].text(crate::text::DOCKED_TO_KEY),
-            texts[0].id.to_string()
+        // Docked: the second text stands beside the first, in the turned block (P3D-051).
+        let at = |t: &Object| match crate::graphics::shape_of(t) {
+            Some(Shape::Point { at }) => *at,
+            _ => panic!("a text has a place"),
+        };
+        let (a, b) = (at(texts[0]), at(texts[1]));
+        assert!(
+            (a.x - b.x).abs() > 2.0 && (a.y - b.y).abs() < 1e-6,
+            "{a:?} {b:?}"
         );
         // Rotated 90°: 800 × 600 on paper at 1:5.
         let ls = lines(&s, view);
@@ -1313,19 +1584,18 @@ mod tests {
         let w = xs.iter().cloned().fold(f64::MIN, f64::max)
             - xs.iter().cloned().fold(f64::MAX, f64::min);
         assert!((w - 160.0).abs() < 1e-6, "{w}");
+        // Only the layout space's texts can be kept upright.
         let mut upright = set_.clone();
         upright.upright = true;
-        let c = set(&s.doc, view, &upright).unwrap();
+        upright.labeling = view_schemes::FROM_SPACE.into();
+        let mut c = set(&s.doc, view, &upright).unwrap();
+        c.push(Change::set(
+            space,
+            crate::layout_space::LABELS_KEY,
+            Value::Text(p3::NAME_KEY.into()),
+        ));
         s.commit("upright", c).unwrap();
-        let c = update(
-            &s.doc,
-            view,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let c = updated(&s.doc, view).unwrap();
         s.commit("update", c).unwrap();
         assert!(
             generated(&s.doc, view)
@@ -1339,30 +1609,14 @@ mod tests {
         wire.style = Style::WireFrame;
         let (w2, c) = new(&s.doc, page, frame(), &wire);
         s.commit("view", vec![c]).unwrap();
-        let c = update(
-            &s.doc,
-            w2,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let c = updated(&s.doc, w2).unwrap();
         s.commit("update", c).unwrap();
         let mut hidden = wire.clone();
         hidden.style = Style::HiddenLines;
         let c = set(&s.doc, w2, &hidden).unwrap();
         s.commit("hidden", c).unwrap();
         let n_wire = lines(&s, w2).len();
-        let c = update(
-            &s.doc,
-            w2,
-            &none,
-            &fmt(),
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let c = updated(&s.doc, w2).unwrap();
         s.commit("update", c).unwrap();
         assert!(lines(&s, w2).len() < n_wire);
     }
@@ -1393,15 +1647,7 @@ mod tests {
             set_.scale = 10.0;
             let (view, ch) = new(&s.doc, page, frame(), &set_);
             s.commit("view", vec![ch]).unwrap();
-            let ch = update(
-                &s.doc,
-                view,
-                &none,
-                &fmt(),
-                &Lang::new("en"),
-                &Look::default(),
-            )
-            .unwrap();
+            let ch = updated(&s.doc, view).unwrap();
             s.commit("update", ch).unwrap();
             let ys: Vec<f64> = lines(s, view)
                 .iter()
@@ -1456,25 +1702,18 @@ mod tests {
         s.commit("rail", c).unwrap();
         let mut set_ = Settings::new(space);
         set_.viewpoint = Viewpoint::Top;
-        set_.labels = vec![p3::NAME_KEY.into()];
+        set_.labeling = view_schemes::DEFAULT.into();
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
         let regen = |s: &mut Session| {
-            let c = update(
-                &s.doc,
-                view,
-                &none,
-                &fmt(),
-                &Lang::new("en"),
-                &Look::default(),
-            )
-            .unwrap();
+            let c = updated(&s.doc, view).unwrap();
             s.commit("update", c).unwrap();
         };
         regen(&mut s);
         assert_eq!(shown(&s.doc, s.doc.get(view).unwrap()).len(), 2);
         // Hide all, show the rail: only the rail is drawn and labelled.
         let mut only_rail = Settings::of(s.doc.get(view).unwrap()).unwrap();
+        only_rail.selection = String::new();
         only_rail.hidden = vec![panel];
         let c = set(&s.doc, view, &only_rail).unwrap();
         s.commit("hide", c).unwrap();
@@ -1516,7 +1755,7 @@ mod tests {
         )
         .unwrap();
         let mut from_space = Settings::of(s.doc.get(view).unwrap()).unwrap();
-        from_space.labels_from_space = true;
+        from_space.labeling = view_schemes::FROM_SPACE.into();
         let c = set(&s.doc, view, &from_space).unwrap();
         s.commit("from space", c).unwrap();
         regen(&mut s);
@@ -1562,15 +1801,7 @@ mod tests {
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
         let regen = |s: &mut Session| {
-            let c = update(
-                &s.doc,
-                view,
-                &none,
-                &fmt(),
-                &Lang::new("en"),
-                &Look::default(),
-            )
-            .unwrap();
+            let c = updated(&s.doc, view).unwrap();
             s.commit("update", c).unwrap();
         };
         regen(&mut s);
@@ -1659,5 +1890,83 @@ mod tests {
         let back: crate::numbering::Schemes<Template> =
             crate::numbering::read_schemes(&crate::numbering::write_schemes(&all));
         assert_eq!(back["Panels"].value, t);
+    }
+
+    #[test]
+    fn a_selection_scheme_picks_the_items_and_a_mounting_surface_brings_what_is_on_it() {
+        // P3D-057, P3D-050.
+        let (mut s, page, space, panel) = project();
+        let surface = crate::logic3d::of_item(&s.doc, panel)
+            .into_iter()
+            .find(|o| crate::logic3d::kind(o) == Some(crate::logic3d::Kind::MountingSurface))
+            .unwrap()
+            .clone();
+        let mut store = |_m: &Model| Ok("0".repeat(64));
+        let (rail, c) = m3::length_item(
+            &surface,
+            m3::LengthKind::MountingRail,
+            (35.0, 7.5),
+            ((0.0, 100.0), (400.0, 100.0)),
+            m3::LengthHandle::Center,
+            &mut store,
+        )
+        .unwrap();
+        s.commit("rail", c).unwrap();
+        let mut set_ = Settings::new(space);
+        set_.items = vec![surface.id];
+        let ids = |s: &Session, set_: &Settings| -> Vec<ObjectId> {
+            let mut v: Vec<ObjectId> = selectable(&s.doc, set_).iter().map(|o| o.id).collect();
+            v.sort();
+            v
+        };
+        let mut both = vec![panel, rail];
+        both.sort();
+        assert_eq!(ids(&s, &set_), both);
+
+        set_.items.clear();
+        set_.selection = "Rails".into();
+        set_.edge_width = 0.5;
+        set_.black_edges = true;
+        let (view, c) = new(&s.doc, page, frame(), &set_);
+        s.commit("view", vec![c]).unwrap();
+        let mut settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let mut schemes = crate::numbering::Schemes::new();
+        schemes.insert(
+            "Rails".to_string(),
+            crate::numbering::Scheme {
+                description: String::new(),
+                value: view_schemes::Selection {
+                    rows: vec![view_schemes::Items::of_kind(crate::devices3d::Entry::Rail)],
+                },
+            },
+        );
+        settings
+            .set(
+                view_schemes::SELECTION_SETTING,
+                Value::Text(crate::numbering::write_schemes(&schemes)),
+            )
+            .unwrap();
+        let schemes = ViewSchemes::of(&settings);
+        let c = with(|c| {
+            let c = Context {
+                schemes: &schemes,
+                ..*c
+            };
+            update(&s.doc, view, &c)
+        })
+        .unwrap();
+        s.commit("update", c).unwrap();
+        let left: Vec<ObjectId> = shown(&s.doc, s.doc.get(view).unwrap())
+            .iter()
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(left, [rail]);
+        let edges = generated(&s.doc, view);
+        assert!(!edges.is_empty());
+        assert!(edges.iter().all(|e| {
+            e.get(crate::graphics::LINE_THICKNESS_KEY) == Some(&Value::Coord(0.5))
+                && e.get(crate::format::COLOR_KEY) == Some(&Value::Int(0))
+        }));
     }
 }
