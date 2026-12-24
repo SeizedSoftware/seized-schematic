@@ -122,6 +122,8 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    (T14.1: 0214 to 0216, T14.36: 0319 to 0321). Unused numbers stay free.
 5. Write tests from the Acceptance lines first. Every new text gets its German translation, in a file of your portion
    (`crates/seized-schematic/i18n/de/t14-22.toml`), not in `general.toml`; `tools/check_i18n.py` checks them.
+   A new action says what it does for agents and other programs, with `.effect(…)` or `.ui_only()` on its definition; a
+   test names those that do not (ADR-0298).
 6. Your gap rows are in `docs/spec/gaps/t14-n.md` (section 8 of KNOWN-GAPS explains them). When a gap is closed, delete its text
    in the same pull request; when nothing of a requirement is left, take its ID out of the state and its `~` out of the mapping
    below; a row with no open ID is deleted or becomes `Decided`, with the reason for the deviation. Touch only your own
@@ -175,7 +177,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 9 gap rows | T14.30 | 4 |
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
-| [ ] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
+| [x] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
 | [ ] T14.35 | Formats and systems that need outside material | ECA-015 MFG-044 P3D-047~ P3D-048~ | D4 | 4 |
 | [ ] T14.36 | Release candidate and acceptance | – | all others | 5 |
 
@@ -569,7 +571,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** `seized-schematic`: mcp, mcp_check, mcp_config, mcp_edit, mcp_live, mcp_prompts, mcp_read, mcp_review, mcp_view, mcp_conformance.
 
-**Gap rows.** 11, marked `Open T14.29` in section 8 of KNOWN-GAPS.
+**Gap rows.** 7 left of 11, marked `Open T14.29` in section 8 of KNOWN-GAPS.
 
 **Done when.** The conformance suite covers each new tool; a second recorded session (a wired cabinet) replays in CI. The common rules hold.
 
@@ -680,7 +682,7 @@ T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 
 T14.6: UI-004 UI-005
 T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
-  P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
+  P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..029~ P3D-031..033~
   P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
 T14.10: API-052~ FLU-034~ FLU-044~ MFG-046~ RTE-005~ RTE-007~ RTE-009..011~ RTE-014..018~ RTE-020..024~ RTE-026~
   RTE-029..039~
@@ -709,7 +711,7 @@ T14.23: HLIB-047 HLIB-004~ HLIB-040~ HPRJ-003..005~ HPRJ-007~ HPRJ-008~ HPRJ-011
 T14.24: HDOC-001~ HDOC-006..010~ HDOC-012..015~ HDOC-019~ HDOC-020~ HDOC-022~ HDOC-023~ HDOC-025..037~ HDOC-039..044~ HDOC-046..050~
   HDOC-052..054~ HDOC-056~ HDOC-057~ HDOC-060..062~ HDOC-064~ HDOC-066..075~ HLIB-065~ HLIB-067..069~ HLIB-071~
   HLIB-072~
-T14.25: HLIB-024 HLIB-025 HDOC-045~ HLIB-009~ HLIB-010~ HLIB-023~ HLIB-028~ HLIB-029~ HLIB-031~ HLIB-032~
+T14.25: HLIB-024 HLIB-025 HDOC-045~
   HLIB-038~ HLIB-054~ HLIB-055~ HPRJ-042~ HPRJ-075~ HPRT-018~ HPRT-021~ HPRT-029~ HPRT-032~ HPRT-034..036~
 T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009 ECC-013~ ECC-015~ ECC-022~ ECC-023 ECC-026..029
   ECC-030~ ECC-034 ECC-035 ECC-043..045~ ECF-039~ ECM-002 ECM-004 ECM-005 ECM-008 ECM-009~ ECM-010~ ECM-012~ ECM-013~
@@ -719,7 +721,7 @@ T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009 ECC-013~ ECC-0
 T14.27: ECA-064
 T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-032..039~
   BLD-041~ BLD-042~ BLD-044..051~
-T14.29: MCP-002..012~ MCP-014~
+T14.29: MCP-004..008~ MCP-011~ MCP-012~
 T14.30: CLD-001..013 CLD-016..026 NEWS-031 SYS-016 UI-026
 T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ CLD-064..067~ CLD-070~ CLD-072~
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~

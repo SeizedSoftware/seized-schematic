@@ -110,15 +110,23 @@ impl AppState {
         what: &str,
         changes: Vec<seized_core::command::Change>,
     ) -> Result<(), String> {
-        let lib = self
-            .harness_library
+        self.harness_library
             .as_mut()
-            .ok_or("Open a harness library first")?;
-        lib.db
+            .ok_or("Open a harness library first")?
+            .db
             .session
             .commit(what, changes)
-            .map(drop)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // Writing locks what it writes; only the open parts stay locked (HLIB-008).
+        let doc = self.library_doc()?;
+        let keep: Vec<ObjectId> = self
+            .open_parts()
+            .into_iter()
+            .chain(self.harness_w2d.as_ref().map(|w| w.part))
+            .chain(self.harness_w3d.as_ref().map(|w| w.part))
+            .flat_map(|id| doc.subtree(id))
+            .collect();
+        self.release_harness_locks(&keep)
     }
 
     pub(crate) fn library_doc(&self) -> Result<&seized_core::object::Document, String> {
@@ -197,6 +205,8 @@ impl AppState {
         ids: &[ObjectId],
         save_invalid: bool,
     ) -> Result<Vec<(ObjectId, Vec<lo::Issue>)>, String> {
+        // What the part's function definitions say and it lacks, before it is checked.
+        self.complete_harness_parts(ids)?;
         let (changes, refused) = lo::save(self.library_doc()?, ids, save_invalid);
         if !changes.is_empty() {
             self.library_commit("Save parts", changes)?;
@@ -446,7 +456,7 @@ fn part_row(
     let Ok(doc) = state.library_doc() else { return };
     let fmt = state.display_format();
     let id = o.id;
-    let list_state = lo::list_state(doc, o, &w.locked, &[]);
+    let list_state = lo::list_state(doc, o, &w.locked, &w.waiting);
     for (n, k) in cols.iter().enumerate() {
         let mut cell = lo::cell(o, k, &fmt);
         if k == hp::STATUS_KEY {
@@ -713,15 +723,27 @@ pub fn part_info(
 pub enum BatchAction {
     IncrementVersion,
     UpgradeSpecial,
+    Complete,
+    ImportMacros,
+    UpdatePatterns,
 }
 
 impl BatchAction {
-    pub const ALL: [BatchAction; 2] = [BatchAction::IncrementVersion, BatchAction::UpgradeSpecial];
+    pub const ALL: [BatchAction; 5] = [
+        BatchAction::IncrementVersion,
+        BatchAction::UpgradeSpecial,
+        BatchAction::Complete,
+        BatchAction::ImportMacros,
+        BatchAction::UpdatePatterns,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             BatchAction::IncrementVersion => "Increment part version",
             BatchAction::UpgradeSpecial => "Upgrade special components",
+            BatchAction::Complete => "Complete from function definitions",
+            BatchAction::ImportMacros => "Import 3D macros from master data",
+            BatchAction::UpdatePatterns => "Update connection point pattern",
         }
     }
 
@@ -730,6 +752,15 @@ impl BatchAction {
             BatchAction::IncrementVersion => "Adds 1 to the revision counter of every part",
             BatchAction::UpgradeSpecial => {
                 "Gives older special components their 3D sphere in the size and colour they have"
+            }
+            BatchAction::Complete => {
+                "Gives parts the pins and wires their function definitions name, and function definitions to parts without any"
+            }
+            BatchAction::ImportMacros => {
+                "Gives parts without a 3D body the one of their graphical macro"
+            }
+            BatchAction::UpdatePatterns => {
+                "Puts the pins of every part where its macro or its connection point pattern has them"
             }
         }
     }
@@ -748,6 +779,9 @@ impl AppState {
         match a {
             BatchAction::IncrementVersion => self.increment_harness_revisions(),
             BatchAction::UpgradeSpecial => self.upgrade_special_components(),
+            BatchAction::Complete => self.complete_harness_library(),
+            BatchAction::ImportMacros => self.import_harness_macros(),
+            BatchAction::UpdatePatterns => self.update_harness_patterns(),
         }
     }
 
@@ -895,12 +929,15 @@ fn statistics(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n) {
                 i.tr("SQL Server")
             });
             ui.end_row();
-            // ADR-0153: the library is its own master data.
+            // ADR-0153: without a link the library is its own master data.
             ui.label(i.tr("Master data"));
-            ui.label(file.map_or_else(
-                || i.tr("In the library's database").to_string(),
-                |f| f.display().to_string(),
-            ));
+            ui.label(match state.harness_master() {
+                Some(m) => crate::library_sync_ui::shown(&m),
+                None => file.map_or_else(
+                    || i.tr("In the library's database").to_string(),
+                    |f| f.display().to_string(),
+                ),
+            });
             ui.end_row();
         });
 }
@@ -1225,8 +1262,12 @@ impl AppState {
             all.or_else(|| d.conflicts.iter().find(|c| c.0 == number).map(|c| c.2))
                 .unwrap_or(lx::Resolution::KeepBoth)
         };
-        let (changes, r) = lx::import(self.library_doc()?, &f, &mut resolve)?;
+        let (changes, mut r) = lx::import(self.library_doc()?, &f, &mut resolve)?;
         self.library_commit("Import library", changes)?;
+        if self.harness_master().is_some() && r.created + r.overwritten + r.kept_both > 0 {
+            let note = "The next synchronization makes the imported parts in the master data";
+            r.messages.push(self.i18n.tr(note).to_string());
+        }
         Ok(r)
     }
 }

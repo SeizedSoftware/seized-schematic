@@ -3,8 +3,7 @@
 
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
 use seized_core::object::ObjectId;
-use seized_geom::model3d::{Quat, Rigid};
-use seized_geom::view3d::Vec3;
+use seized_geom::model3d::Rigid;
 
 use crate::state::AppState;
 
@@ -62,13 +61,6 @@ impl Default for MechanicsUi {
 }
 
 /// Upright at `at` in the layout space.
-fn standing(at: Vec3) -> Rigid {
-    Rigid {
-        translation: at,
-        rotation: Quat::IDENTITY,
-    }
-}
-
 impl AppState {
     /// Enclosure (P3D-014) in layout space `space` at its origin.
     #[cfg(test)]
@@ -78,19 +70,20 @@ impl AppState {
         size: (f64, f64, f64),
         kind: EnclosureType,
     ) -> Result<ObjectId, String> {
-        self.place_enclosure_at(space, Vec3::default(), size, kind)
+        self.place_enclosure_at(space, &Rigid::IDENTITY, size, kind)
     }
 
-    /// Enclosure (P3D-014) in layout space `space`, its base's front left at `at`.
+    /// Enclosure (P3D-014) below `parent`, a layout space or an item, its base's front left
+    /// at `t` there.
     pub fn place_enclosure_at(
         &mut self,
-        space: ObjectId,
-        at: Vec3,
+        parent: ObjectId,
+        t: &Rigid,
         size: (f64, f64, f64),
         kind: EnclosureType,
     ) -> Result<ObjectId, String> {
         self.place_built("Enclosure", |doc, store| {
-            m3::enclosure(doc, space, &standing(at), size, kind, store).map(|(id, _, c)| (id, c))
+            m3::enclosure(doc, parent, t, size, kind, store).map(|(id, _, c)| (id, c))
         })
     }
 
@@ -101,18 +94,19 @@ impl AppState {
         space: ObjectId,
         size: (f64, f64, f64),
     ) -> Result<ObjectId, String> {
-        self.place_free_panel_at(space, Vec3::default(), size)
+        self.place_free_panel_at(space, &Rigid::IDENTITY, size)
     }
 
-    /// Free mounting panel (P3D-015) in layout space `space`, its lower left at `at`.
+    /// Free mounting panel (P3D-015) below `parent`, a layout space or an item, its lower
+    /// left at `t` there.
     pub fn place_free_panel_at(
         &mut self,
-        space: ObjectId,
-        at: Vec3,
+        parent: ObjectId,
+        t: &Rigid,
         size: (f64, f64, f64),
     ) -> Result<ObjectId, String> {
         self.place_built("Free mounting panel", |doc, store| {
-            m3::mounting_panel(doc, &[], space, &standing(at), size, store)
+            m3::mounting_panel(doc, &[], parent, t, size, store)
         })
     }
 

@@ -1,6 +1,6 @@
 # ADR-0206: Live context for agents
 
-**Status:** accepted (2026-12-02) · **Spec:** MCP-009 (T13.11) · **Builds on:** ADR-0194 (the server), ADR-0203
+**Status:** accepted (2026-12-02), amended by ADR-0298 · **Spec:** MCP-009 (T13.11) · **Builds on:** ADR-0194 (the server), ADR-0203
 (checkpoints)
 
 ## Context

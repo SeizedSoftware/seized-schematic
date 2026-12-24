@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use seized_core::object::ObjectId;
 use serde_json::{Value as J, json};
 
+use crate::mcp_offer::offered_to_agents;
 use crate::mcp_read::{OBJECT_URI, PAGE_URI, PROJECT_URI};
 use crate::state::AppState;
 
@@ -30,6 +31,12 @@ pub struct Subscriber {
     project: Option<PathBuf>,
     selection: J,
     view: J,
+    /// What lay on each subscribed page when it was last told about: a deleted object no longer
+    /// says which page it was on.
+    contents: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    /// The tools it could list when it was last told about them (MCP-003); none before it
+    /// initialised.
+    tools: Option<u64>,
     /// Notifications not yet delivered.
     pub outbox: Vec<J>,
 }
@@ -38,7 +45,39 @@ fn updated(uri: &str) -> J {
     json!({"jsonrpc": "2.0", "method": "notifications/resources/updated", "params": {"uri": uri}})
 }
 
+/// The page a page resource is of.
+fn page_of_uri(uri: &str) -> Option<ObjectId> {
+    ObjectId::parse(uri.strip_prefix(PAGE_URI)?)
+}
+
 impl AppState {
+    /// Session `session` has initialised: from now on it is told when the tools change.
+    pub fn mcp_session_begins(&mut self, session: &str) {
+        let tools = self.tools_stamp();
+        self.mcp_subscribers
+            .entry(session.to_string())
+            .or_default()
+            .tools = Some(tools);
+    }
+
+    /// What identifies the tools offered now.
+    fn tools_stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for d in self.actions.defs().filter(|d| offered_to_agents(d)) {
+            (d.id, d.label, d.description, d.params.len()).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// The objects on page `page`.
+    fn page_contents(&self, page: ObjectId) -> BTreeSet<ObjectId> {
+        self.session()
+            .filter(|s| s.doc.get(page).is_some())
+            .map(|s| s.doc.subtree(page).into_iter().collect())
+            .unwrap_or_default()
+    }
+
     /// What the user has selected (MCP-009): the page and the selected elements with their
     /// class and device tag.
     pub fn selection_resource(&self) -> J {
@@ -66,15 +105,46 @@ impl AppState {
         })
     }
 
-    /// What the user is looking at (MCP-009): the current page and the pages open in tabs.
+    /// What the user is looking at (MCP-009): the current page with its zoom and the part of it
+    /// in view, the pages open in tabs, and the layout space of the 3D view with its camera.
     pub fn view_resource(&self) -> J {
         let name = |id: ObjectId| {
             self.session()
                 .and_then(|s| s.doc.get(id))
                 .map(|p| seized_core::page::PageRef(p).name().to_string())
         };
+        // Whole tenths: scrolling by a hair is no news.
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let page = self.selected_page.map(|p| {
+            let mut j = json!({"id": p.0.to_string(), "name": name(p)});
+            let v = self.canvas.visible_mm();
+            if v.is_positive() {
+                j["visible_mm"] =
+                    json!([v.min.x, v.min.y, v.max.x, v.max.y].map(|c| tenth(f64::from(c))));
+                j["zoom"] =
+                    json!({"value": tenth(f64::from(self.canvas.zoom)), "unit": "points/mm"});
+            }
+            j
+        });
+        let space = self
+            .view3d
+            .layout_space
+            .filter(|_| self.view3d.size_px.0 > 0)
+            .map(|s| {
+                let c = &self.view3d.camera;
+                json!({
+                    "id": s.0.to_string(),
+                    "camera": {
+                        "target_mm": ([c.target.x, c.target.y, c.target.z].map(tenth)),
+                        "azimuth": tenth(c.view.azimuth),
+                        "elevation": tenth(c.view.elevation),
+                        "mm_per_pixel": c.scale,
+                    },
+                })
+            });
         json!({
-            "page": self.selected_page.map(|p| json!({"id": p.0.to_string(), "name": name(p)})),
+            "page": page,
+            "layout_space": space,
             "open_pages": self.open_pages().into_iter().map(|p| json!({"id": p.0.to_string(), "name": name(p)})).collect::<Vec<_>>(),
         })
     }
@@ -97,7 +167,9 @@ impl AppState {
             self.selection_resource(),
             self.view_resource(),
         );
+        let on_page = page_of_uri(uri).map(|p| (p, self.page_contents(p)));
         let sub = self.mcp_subscribers.entry(session.to_string()).or_default();
+        sub.contents.extend(on_page);
         if sub.uris.is_empty() {
             sub.seen = seen;
             sub.project = project;
@@ -111,12 +183,20 @@ impl AppState {
     pub fn unsubscribe(&mut self, session: &str, uri: &str) {
         if let Some(s) = self.mcp_subscribers.get_mut(session) {
             s.uris.remove(uri);
+            if let Some(p) = page_of_uri(uri) {
+                s.contents.remove(&p);
+            }
         }
     }
 
     /// The resources changes to objects `ids` may have changed: the objects', their pages',
-    /// the project summary, and the tree when pages came or went.
-    fn touched_uris(&self, ids: &[ObjectId]) -> BTreeSet<String> {
+    /// the project summary, and the tree when pages came or went. An object that is gone or has
+    /// moved also touches the pages it was on, as `before` remembers them.
+    fn touched_uris(
+        &self,
+        ids: &[ObjectId],
+        before: &BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    ) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         let Some(s) = self.session() else {
             return out;
@@ -128,6 +208,9 @@ impl AppState {
         let page_class = seized_core::props::class::PAGE;
         for id in ids {
             out.insert(format!("{OBJECT_URI}{}", id.0));
+            for (page, _) in before.iter().filter(|(_, on)| on.contains(id)) {
+                out.insert(format!("{PAGE_URI}{}", page.0));
+            }
             match s.doc.get(*id) {
                 Some(o) if o.class == page_class => {
                     out.insert(format!("{PAGE_URI}{}", id.0));
@@ -138,9 +221,8 @@ impl AppState {
                         out.insert(format!("{PAGE_URI}{}", p.0));
                     }
                 }
-                // Gone: whatever page it was on, and the tree if it was a page.
+                // Gone: the tree, as it may have been a page.
                 None => {
-                    out.insert(format!("{PAGE_URI}*"));
                     out.insert(TREE_URI.to_string());
                 }
             }
@@ -161,6 +243,7 @@ impl AppState {
             self.selection_resource(),
             self.view_resource(),
         );
+        let tools = self.tools_stamp();
         let sessions: Vec<String> = self.mcp_subscribers.keys().cloned().collect();
         for session in sessions {
             let sub = &self.mcp_subscribers[&session];
@@ -172,7 +255,7 @@ impl AppState {
             } else {
                 let changed = self.session().and_then(|s| s.feed.changed_since(sub.seen));
                 match changed {
-                    Some(ids) => self.touched_uris(&ids),
+                    Some(ids) => self.touched_uris(&ids, &sub.contents),
                     None => sub.uris.clone(),
                 }
             };
@@ -182,19 +265,29 @@ impl AppState {
             if sub.view != view {
                 uris.insert(VIEW_URI.to_string());
             }
-            let any_page = uris.contains(&format!("{PAGE_URI}*"));
             let told: Vec<J> = sub
                 .uris
                 .iter()
-                .filter(|u| uris.contains(*u) || (any_page && u.starts_with(PAGE_URI)))
+                .filter(|u| uris.contains(*u))
                 .map(|u| updated(u))
+                .collect();
+            let contents: Vec<(ObjectId, BTreeSet<ObjectId>)> = told
+                .iter()
+                .filter_map(|n| page_of_uri(n["params"]["uri"].as_str()?))
+                .map(|p| (p, self.page_contents(p)))
                 .collect();
             let sub = self.mcp_subscribers.get_mut(&session).expect("listed");
             sub.seen = now;
             sub.project = project.clone();
             sub.selection = selection.clone();
             sub.view = view.clone();
+            sub.contents.extend(contents);
             sub.outbox.extend(told);
+            if sub.tools.is_some_and(|t| t != tools) {
+                sub.tools = Some(tools);
+                sub.outbox
+                    .push(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+            }
             if sub.outbox.len() > OUTBOX_LIMIT {
                 let drop = sub.outbox.len() - OUTBOX_LIMIT;
                 sub.outbox.drain(..drop);

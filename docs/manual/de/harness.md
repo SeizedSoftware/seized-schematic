@@ -116,9 +116,22 @@ Das Fenster zeigt links die Kategorien, in der Mitte die Teile der gewählten Ka
 
 Ein neues Teil ist ein Entwurf, bis Sie es speichern. **Speichern** zeigt, welche Teile Fehler haben; ein Teil mit einem Fehler wird nicht gespeichert. Beim Schließen des Registers eines Entwurfs werden Sie dasselbe gefragt.
 
-**Bibliothek exportieren…** und **Bibliothek importieren…** bringen Teile in eine andere Bibliothek. Ist ein Teil dort schon vorhanden, wählen Sie, ob es überschrieben, zusätzlich angelegt oder übersprungen wird. **Stapelaktionen…** ändern alle Teile auf einmal, **Statistik** zählt sie, und die **AWG-Tabelle** nennt die Drahtgrößen in Millimetern.
+**Bibliothek exportieren…** und **Bibliothek importieren…** bringen Teile in eine andere Bibliothek. Ist ein Teil dort schon vorhanden, wählen Sie, ob es überschrieben, zusätzlich angelegt oder übersprungen wird. **Kategorien neu laden** ordnet Teile ohne Kategorie nach Art und Lieferant ein. **Stapelaktionen…** ändern alle Teile auf einmal, zum Beispiel **Aus Funktionsdefinitionen ergänzen**; das gibt Teilen die Kontakte und Adern, die ihre Funktionsdefinitionen nennen, **Statistik** zählt sie, und die **AWG-Tabelle** nennt die Drahtgrößen in Millimetern.
 
 Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorher entsteht eine Sicherung.
+
+<a id="harness-master-data"></a>
+### Eine Bibliothek auf dem Stand anderer Stammdaten halten
+
+Eine Kabelbaumbibliothek enthält ihre Teiledaten selbst. Führt Ihre Firma sie in einer anderen Artikeldatenbank, bringt ein Synchronisierer jede gespeicherte Änderung von der einen in die andere.
+
+1. Öffnen Sie die Bibliothek und wählen Sie im Menü Bibliothek **Stammdaten…**. Wählen Sie die Artikeldatenbank, eine Datei oder eine auf einem Server.
+2. Wählen Sie im selben Menü **Synchronisierer…** und klicken Sie auf **Synchronisierer starten**. Er läuft weiter, wenn Sie das Programm schließen.
+3. **Historie** zeigt, was zuletzt übertragen wurde, was nicht gelang und warum.
+
+Ein gespeichertes Teil, dessen Daten noch nicht in den Stammdaten stehen, ist in der Liste grau. Wurde dasselbe Teil auf beiden Seiten geändert, gilt die spätere Änderung. Ein Teil wird mit allem übertragen, was zu ihm gehört.
+
+Unter **Einstellungen** legen Sie fest, wie oft der Synchronisierer nach Änderungen sieht, ob er nach der Anmeldung startet und welche Bibliotheken er betreut. Ist die Einstellung **Eingebaute Synchronisierung mit den Stammdaten** an, übernimmt das Programm die Arbeit selbst, solange die Bibliothek offen ist; ein Punkt in der Statusleiste zeigt den Zustand. Auf einem Server kann ein Administrator den Synchronisierer als Dienst einrichten, siehe die Dokumentation des Servers.
 
 <a id="harness-window3d"></a>
 ### Ein Teil im 3D-Fenster bauen
@@ -127,7 +140,7 @@ Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorhe
 
 1. Wählen Sie einen Körper, zum Beispiel **Zylinder**, und klicken Sie seine Punkte in der Ansicht an. Beim Bewegen wird das Maß angezeigt. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste wiederholt den letzten Befehl, Esc verlässt ihn.
 2. Wählen Sie mit einem Klick oder einem Rahmen; Strg erweitert die Auswahl. **Verschieben** und **Drehen** bei den Griffpunkten zeigen Pfeile und Ringe zum Ziehen. Mit Strg dreht ein Ring in Schritten von 15°. Entf löscht die Auswahl.
-3. **Importieren …** liest eine oder mehrere STEP-, glTF-, STL- oder OBJ-Dateien. Eine STEP-Baugruppe behält ihre Teile als Baum.
+3. **Importieren …** liest eine oder mehrere STEP-, glTF-, STL- oder OBJ-Dateien. Eine STEP-Baugruppe behält ihre Teile als Baum. **3D-Makro importieren** übernimmt Körper, Griffpunkte und Befestigungspunkte des Makros aus den Montagedaten; beim ersten Mal geschieht das von selbst. **Anschlussbild aktualisieren** setzt die Kontakte dorthin, wo das Makro oder das Anschlussbild sie hat.
 4. Setzen Sie die Pins, die Griffpunkte und die Führungspfade. **Pinzuordnung** verbindet die Pins einer Baugruppe mit den Pins der Teile darin.
 
 Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.

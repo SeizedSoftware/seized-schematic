@@ -166,6 +166,62 @@ pub fn change_category(doc: &Document, ids: &[ObjectId], key: &str) -> Result<Ve
     Ok(out)
 }
 
+/// Files the parts without a category under their type and supplier (HLIB-023), the
+/// manufacturer where no supplier is given, else directly under their type; the categories
+/// missing for that are made. How many parts were filed and the changes. A name another
+/// type's category has is left alone, and so are its parts.
+pub fn file_parts(doc: &Document) -> (usize, Vec<Change>) {
+    use crate::harness_part::{NumberType, external_numbers};
+    let Some(root) = doc.of_class(parts::DATABASE_CLASS).next() else {
+        return (0, Vec::new());
+    };
+    let before = hl::categories(doc);
+    let mut cats = before.clone();
+    let mut out = Vec::new();
+    for o in parts::parts(doc).filter(|o| o.text(hl::CATEGORY_KEY).is_empty()) {
+        let Some(t) = hl::item_type(o) else { continue };
+        let company = |k: NumberType| {
+            external_numbers(doc, o.id)
+                .into_iter()
+                .find(|n| n.kind == k && !n.company.trim().is_empty())
+                .map(|n| n.company)
+        };
+        let company = company(NumberType::Supplier)
+            .or_else(|| company(NumberType::Manufacturer))
+            .unwrap_or_else(|| o.text("part.manufacturer").to_string())
+            // A slash separates the levels of a path.
+            .replace('/', "-");
+        let mut path = Vec::new();
+        for name in [t.label(), company.trim()] {
+            if name.is_empty() {
+                continue;
+            }
+            let mut below = path.clone();
+            below.push(name.to_string());
+            match cats.iter().find(|c| c.path == below) {
+                Some(c) if c.item_type != t => break,
+                Some(_) => {}
+                None => match hl::add_category(&cats, &path, name, t) {
+                    Ok(c) => cats = c,
+                    Err(_) => break,
+                },
+            }
+            path = below;
+        }
+        if !path.is_empty() {
+            let key = Value::Text(path.join("/"));
+            out.push(Change::set(o.id, hl::CATEGORY_KEY, key));
+        }
+    }
+    let n = out.len();
+    if cats != before {
+        // The categories first: a part is checked against the tree.
+        let text = Value::Text(hl::categories_text(&cats));
+        out.insert(0, Change::set(root.id, hl::CATEGORIES_KEY, text));
+    }
+    (n, out)
+}
+
 /// Delete category (HLIB-033): `key` and its sub-categories leave the tree. Refused while one
 /// of them holds parts, naming how many.
 pub fn delete_category(doc: &Document, key: &str) -> Result<Vec<Change>, String> {

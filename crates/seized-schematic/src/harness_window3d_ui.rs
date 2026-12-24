@@ -67,8 +67,9 @@ const EMPTY_SIZE: f64 = 30.0;
 impl AppState {
     /// Opens part `part`'s 3D window (HLIB-040) in the 3D view.
     pub fn open_part_window3d(&mut self, part: ObjectId) -> Result<(), String> {
+        self.library_doc()?.get(part).ok_or("No such part")?;
+        self.first_harness_macro(part);
         let doc = self.library_doc()?;
-        doc.get(part).ok_or("No such part")?;
         let contents = w3::contents(doc, part, COLOR);
         // The project's space the view goes back to: never another part's window.
         let before = match self.open_window3d_part() {

@@ -158,6 +158,11 @@ impl SeizedSchematicApp {
                 Err(e) => s.report_error(format!("Command line: /Library: {e}")),
             }
         }
+        if cmd.synchronizer_controller
+            && let Err(e) = s.open_synchronizer()
+        {
+            s.report_error(e);
+        }
         self.start_minimized = cmd.frame == crate::cmdline::Frame::Minimized;
         self.start_hidden = cmd.frame == crate::cmdline::Frame::Hidden;
         let s = &mut self.state;
@@ -611,6 +616,8 @@ impl SeizedSchematicApp {
                     .unwrap_or(&self.state.status),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // HLIB-024: how the open library stands with its master data.
+                crate::library_sync_ui::status_icon(&mut self.state, ui, &i);
                 // MCP-001: the agents' server, its address and the connected sessions.
                 if let Some(status) = self.state.mcp_status() {
                     if ui
@@ -620,9 +627,15 @@ impl SeizedSchematicApp {
                     {
                         self.state.stop_mcp_agents();
                     }
-                    ui.label(status).on_hover_text(i.tr(
-                        "The MCP server agents work on this project through (settings: AI agents)",
-                    ));
+                    if ui
+                        .link(status)
+                        .on_hover_text(i.tr(
+                            "The MCP server agents work on this project through; click for the connected agents",
+                        ))
+                        .clicked()
+                    {
+                        self.state.mcp_sessions_open = true;
+                    }
                     // MCP-011: review what agents did since their latest checkpoint.
                     if let Some((client, name)) = self.state.latest_checkpoint()
                         && ui
@@ -2687,6 +2700,7 @@ impl eframe::App for SeizedSchematicApp {
         }
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
+        crate::mcp_sessions::sessions_window(&mut self.state, &ctx);
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
@@ -2899,6 +2913,7 @@ impl eframe::App for SeizedSchematicApp {
             // HLIB-008: the harness library is shared too, or waited for.
             self.state.refresh_harness_library();
         }
+        self.state.poll_library_sync(&ctx);
         if self.state.project.is_some() {
             if refresh {
                 self.state.refresh_shared();
@@ -2969,6 +2984,7 @@ impl eframe::App for SeizedSchematicApp {
             crate::catalog_ui::window(&mut self.state, &ctx);
         }
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
+        crate::library_sync_ui::controller(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
         crate::harness_place_ui::window(&mut self.state, &ctx);
@@ -3085,6 +3101,7 @@ mod ui_tests {
         }
     }
 
+    mod agents;
     mod configurator;
     mod exchange_files;
     mod export3d;
