@@ -80,3 +80,9 @@ in the browser. Weighed against what exists, that is the wrong cost:
 * No WebAssembly build; the browser code is a few hundred lines with no dependencies.
 * The desktop can publish only the project it has open. A project published from data management without the desktop
   has its archive but no view until someone publishes it from the client.
+
+## Amendment (2026-12-24, T14.30)
+
+The viewer is signed in to with the account and shares its frame with the server's other pages
+([ADR-0303](0303-pages-in-the-browser.md)). Its scripts are files, so that nothing in a published drawing runs. Offline,
+it shows the projects kept in this browser; before, a missing connection was answered with the page itself.

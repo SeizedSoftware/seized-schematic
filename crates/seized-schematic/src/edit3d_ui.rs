@@ -396,6 +396,7 @@ pub fn with_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use crate::element_edit::Copying;
 
     #[test]
     fn copies_in_3d_are_numbered_as_the_insertion_mode_says() {
@@ -449,11 +450,12 @@ mod tests {
         s.make_copy(copy).unwrap();
         assert_eq!(signs(&s), ["MP1", "MP1", "MP2", "MP3", "MP4"]);
 
-        s.copy_layout_space(space).unwrap();
-        s.duplicate(crate::element_edit::Copying::LayoutSpace)
-            .unwrap();
+        s.copy_layout_spaces(&[space]).unwrap();
+        s.ask_paste_layout_spaces().unwrap();
+        let d = s.layout_copy_ui.pasting.take().unwrap();
+        s.duplicate(Copying::LayoutSpaces(d)).unwrap();
         assert!(matches!(&s.dialog, Some(Dialog::InsertionMode { copy, .. })
-            if *copy == crate::element_edit::Copying::LayoutSpace));
+            if matches!(copy, Copying::LayoutSpaces(_))));
     }
 
     #[test]

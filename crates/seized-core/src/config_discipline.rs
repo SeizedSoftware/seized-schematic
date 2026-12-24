@@ -185,16 +185,17 @@ pub struct Placed {
     pub values: Vec<(String, String)>,
 }
 
-/// A fragment on a socket: the plug parameter's name (its macro's `#<Plug:…>` text) and its
-/// order.
+/// A fragment on a socket: the plug parameter's name (its macro's `#<Plug:…>` text), its
+/// order and the sockets it offers to further fragments (ECC-013).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fragment {
     pub placed: Placed,
     pub plug: String,
     pub order: i64,
+    pub sockets: Vec<Socket>,
 }
 
-/// A socket of a page: its parameter's name (the page's `#<Socket:…>` text), its value and
+/// A socket of a page or fragment: its parameter's name (the macro's `#<Socket:…>` text), its value and
 /// the fragments plugged into it, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Socket {
@@ -207,6 +208,48 @@ pub struct Socket {
 pub struct Page {
     pub placed: Placed,
     pub sockets: Vec<Socket>,
+    /// The page number its parameter gives (ECM-042); none: the next free one, or its
+    /// chapter's next.
+    pub number: Option<String>,
+    /// The chapter it is sorted into (ECM-040).
+    pub chapter: Option<ObjectId>,
+}
+
+impl Page {
+    /// The fragments on the page, each before those plugged into it.
+    pub fn fragments(&self) -> Vec<&Fragment> {
+        let mut out = Vec::new();
+        let mut stack: Vec<&Fragment> = Vec::new();
+        stack.extend(self.sockets.iter().flat_map(|s| &s.fragments).rev());
+        while let Some(f) = stack.pop() {
+            out.push(f);
+            stack.extend(f.sockets.iter().flat_map(|s| &s.fragments).rev());
+        }
+        out
+    }
+}
+
+/// The parameter names and substitutes a schematic is planned with, as the model variables
+/// give them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rules {
+    /// The parameter ordering siblings (ECC-012).
+    pub sort: String,
+    /// What a null value generates (ECA-038).
+    pub null: String,
+    /// The parameter giving a page its number, and a chapter its first one (ECM-040,
+    /// ECM-042); empty: none.
+    pub page_number: String,
+}
+
+impl Default for Rules {
+    fn default() -> Rules {
+        Rules {
+            sort: SORT_ORDER.into(),
+            null: String::new(),
+            page_number: String::new(),
+        }
+    }
 }
 
 /// What generating the project's schematic does (ADR-0175).
@@ -216,9 +259,12 @@ pub struct Plan {
     /// The schematic component whose template is used (ADR-0192: its parameters drive the
     /// project's properties and identifier order).
     pub diagram: Option<ObjectId>,
-    /// The derived discipline structure: the schematic, its pages, their fragments.
+    /// The derived discipline structure: the schematic, its chapters, their pages, the
+    /// pages' fragments.
     pub structure: Structure,
     pub pages: Vec<Page>,
+    /// The first page number of each chapter that gives one (ECM-040).
+    pub chapters: HashMap<ObjectId, String>,
     /// Problems that do not stop the rest: a missing resource, a plug with no socket, a
     /// formula error.
     pub messages: Vec<String>,
@@ -234,19 +280,6 @@ fn typed<'d>(doc: &'d Document, id: ObjectId, ty: &str) -> Vec<&'d Object> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn placed(doc: &Document, id: ObjectId, messages: &mut Vec<String>) -> Option<Placed> {
-    let label = cm::absolute_name(doc, id);
-    let Some(resource) = resource(doc, id) else {
-        messages.push(format!("{label}: its class references no file"));
-        return None;
-    };
-    Some(Placed {
-        component: id,
-        resource,
-        values: Vec::new(),
-    })
 }
 
 /// The parameters of component `id` as text, evaluated in the discipline structure `s`
@@ -326,7 +359,7 @@ pub fn plugs_and_sockets(doc: &Document, root: ObjectId) -> Vec<String> {
 pub fn structures(doc: &Document, root: ObjectId) -> Vec<Structure> {
     use crate::config_text_discipline as td;
     let mut out = vec![
-        plan(doc, root, SORT_ORDER, "").structure,
+        plan(doc, root, &Rules::default()).structure,
         crate::config_layout3d::structure(doc, root),
     ];
     out.extend(
@@ -338,144 +371,306 @@ pub fn structures(doc: &Document, root: ObjectId) -> Vec<Structure> {
     out
 }
 
+/// A page or fragment while its schematic is planned: what offers sockets, and where a
+/// fragment is plugged in.
+struct Member {
+    id: ObjectId,
+    /// A fragment's plug: its parameter's name and its value.
+    plug: Option<(String, String)>,
+    order: i64,
+    /// The name and value of each socket.
+    sockets: Vec<(String, String)>,
+    /// The member and the socket of it this fragment is plugged into.
+    on: Option<(usize, usize)>,
+}
+
+/// Component `id`'s place among its siblings: its sort parameter (ECC-012), 0 without one.
+fn order_of(doc: &Document, id: ObjectId, sort_parameter: &str) -> i64 {
+    match cc::value(doc, id, sort_parameter) {
+        Ok(Datum::Int(i)) => i64::from(i),
+        _ => 0,
+    }
+}
+
+impl Member {
+    fn new(doc: &Document, id: ObjectId, sort_parameter: &str) -> Member {
+        let text = |n: &str| {
+            cc::value(doc, id, n)
+                .map(|d| text_of(doc, &d))
+                .unwrap_or_default()
+        };
+        Member {
+            id,
+            plug: None,
+            order: order_of(doc, id, sort_parameter),
+            sockets: typed(doc, id, "Socket")
+                .into_iter()
+                .map(|s| (cm::name(s).to_string(), text(cm::name(s))))
+                .collect(),
+            on: None,
+        }
+    }
+}
+
+/// The socket among `members` that fragment `f`'s plug names (ECC-012): one of the plug's
+/// value, else the first one of the component of that name; the nearest in the structure
+/// wins. A fragment never plugs into itself or into what is plugged into it.
+fn socket_for(doc: &Document, members: &[Member], f: usize) -> Option<(usize, usize)> {
+    let (_, value) = members[f].plug.as_ref()?;
+    let below_f = |k: usize| {
+        std::iter::successors(Some(k), |x| members[*x].on.map(|(m, _)| m)).any(|x| x == f)
+    };
+    let open: Vec<(usize, &Member)> = members
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| !below_f(*k))
+        .collect();
+    let by_value: Vec<(usize, usize)> = open
+        .iter()
+        .flat_map(|(k, m)| {
+            m.sockets
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, v))| !value.is_empty() && v == value)
+                .map(|(s, _)| (*k, s))
+        })
+        .collect();
+    let candidates = if by_value.is_empty() {
+        open.iter()
+            .filter(|(_, m)| !m.sockets.is_empty())
+            .filter(|(_, m)| doc.get(m.id).is_some_and(|o| cm::name(o) == value))
+            .map(|(k, _)| (*k, 0))
+            .collect()
+    } else {
+        by_value
+    };
+    candidates
+        .into_iter()
+        .max_by_key(|(k, _)| closeness(doc, members[f].id, members[*k].id))
+}
+
+/// Builds the plan's pages from its members, evaluating the values in the derived structure.
+struct Builder<'a> {
+    doc: &'a Document,
+    members: &'a [Member],
+    structure: &'a Structure,
+    null: &'a str,
+    /// Placeholders share most of what they are calculated from, and the document stays as it is.
+    cache: crate::config_formula::Cache,
+    messages: Vec<String>,
+}
+
+impl Builder<'_> {
+    fn placed(&mut self, id: ObjectId) -> Option<Placed> {
+        let Some(resource) = resource(self.doc, id) else {
+            self.messages.push(format!(
+                "{}: its class references no file",
+                cm::absolute_name(self.doc, id)
+            ));
+            return None;
+        };
+        Some(Placed {
+            component: id,
+            resource,
+            values: values_in(
+                self.doc,
+                self.structure,
+                &self.cache,
+                id,
+                self.null,
+                &mut self.messages,
+            ),
+        })
+    }
+
+    /// The sockets of member `k` with the fragments plugged into them, in order.
+    fn sockets(&mut self, k: usize) -> Vec<Socket> {
+        let members = self.members;
+        let mut out = Vec::new();
+        for (s, (name, value)) in members[k].sockets.iter().enumerate() {
+            let mut fragments = Vec::new();
+            for (f, m) in on_socket(self.doc, members, (k, s)) {
+                let Some(placed) = self.placed(m.id) else {
+                    continue;
+                };
+                fragments.push(Fragment {
+                    placed,
+                    plug: m.plug.as_ref().map(|p| p.0.clone()).unwrap_or_default(),
+                    order: m.order,
+                    sockets: self.sockets(f),
+                });
+            }
+            out.push(Socket {
+                name: name.clone(),
+                value: value.clone(),
+                fragments,
+            });
+        }
+        out
+    }
+}
+
+/// The fragments plugged into socket `at`, by their sort parameter, then their name.
+fn on_socket<'m>(
+    doc: &Document,
+    members: &'m [Member],
+    at: (usize, usize),
+) -> Vec<(usize, &'m Member)> {
+    let mut v: Vec<(usize, &Member)> = members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.on == Some(at))
+        .collect();
+    let name = |m: &Member| doc.get(m.id).map(|o| cm::name(o).to_string());
+    v.sort_by(|(_, a), (_, b)| a.order.cmp(&b.order).then_with(|| name(a).cmp(&name(b))));
+    v
+}
+
+/// The chapter component `id` belongs to (ECM-040): of `chapters`, the one installed in the
+/// nearest component above it; the first of several there.
+fn chapter_of(doc: &Document, chapters: &[(ObjectId, i64)], id: ObjectId) -> Option<ObjectId> {
+    chain(doc, id).into_iter().find_map(|above| {
+        chapters
+            .iter()
+            .map(|(c, _)| *c)
+            .find(|c| *c != id && doc.get(*c).and_then(|o| o.parent) == Some(above))
+    })
+}
+
 /// The schematic discipline structure below configuration root `root` (ADR-0175).
-pub fn plan(doc: &Document, root: ObjectId, sort_parameter: &str, null: &str) -> Plan {
+pub fn plan(doc: &Document, root: ObjectId, rules: &Rules) -> Plan {
     let mut out = Plan::default();
-    let structure = cc::structure(doc, root);
-    let mut pages: Vec<Page> = Vec::new();
-    let mut fragments: Vec<ObjectId> = Vec::new();
-    for id in &structure {
-        match kind_of(doc, *id) {
+    let mut members: Vec<Member> = Vec::new();
+    let mut chapters: Vec<(ObjectId, i64)> = Vec::new();
+    for id in cc::structure(doc, root) {
+        let label = || cm::absolute_name(doc, id);
+        match kind_of(doc, id) {
             Some(Kind::Diagram) => {
                 if out.template.is_none() {
-                    out.template = resource(doc, *id);
-                    out.diagram = Some(*id);
+                    out.template = resource(doc, id);
+                    out.diagram = Some(id);
                 }
             }
-            Some(Kind::Chapter) => {}
+            Some(Kind::Chapter) => chapters.push((id, order_of(doc, id, &rules.sort))),
             Some(Kind::Page) => {
-                if let Some(p) = placed(doc, *id, &mut out.messages) {
-                    let sockets = typed(doc, *id, "Socket")
-                        .into_iter()
-                        .map(|s| Socket {
-                            name: cm::name(s).to_string(),
-                            value: cc::value(doc, *id, cm::name(s))
-                                .map(|d| text_of(doc, &d))
-                                .unwrap_or_default(),
-                            fragments: Vec::new(),
-                        })
-                        .collect();
-                    pages.push(Page { placed: p, sockets });
+                // ECM-044: a page is not placed on anything.
+                if !typed(doc, id, "Plug").is_empty() {
+                    out.messages
+                        .push(format!("{}: a page has no plug", label()));
                 }
+                members.push(Member::new(doc, id, &rules.sort));
             }
-            Some(Kind::Fragment) => fragments.push(*id),
+            Some(Kind::Fragment) => {
+                let plugs = typed(doc, id, "Plug");
+                let [plug] = plugs.as_slice() else {
+                    out.messages
+                        .push(format!("{}: a fragment has exactly one plug", label()));
+                    continue;
+                };
+                let value = cc::value(doc, id, cm::name(plug))
+                    .map(|d| text_of(doc, &d))
+                    .unwrap_or_default();
+                members.push(Member {
+                    plug: Some((cm::name(plug).to_string(), value)),
+                    ..Member::new(doc, id, &rules.sort)
+                });
+            }
             None => {}
         }
     }
-    for f in fragments {
-        let label = cm::absolute_name(doc, f);
-        let plugs = typed(doc, f, "Plug");
-        let [plug] = plugs.as_slice() else {
-            out.messages
-                .push(format!("{label}: a fragment has exactly one plug"));
+    for f in 0..members.len() {
+        let Some((_, value)) = members[f].plug.clone() else {
             continue;
         };
-        let value = cc::value(doc, f, cm::name(plug))
-            .map(|d| text_of(doc, &d))
-            .unwrap_or_default();
-        // ECC-012: socket values first, then names; the nearest page wins.
-        let by_value: Vec<(usize, usize)> = pages
-            .iter()
-            .enumerate()
-            .flat_map(|(pi, p)| {
-                p.sockets
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| !value.is_empty() && s.value == value)
-                    .map(move |(si, _)| (pi, si))
-            })
-            .collect();
-        let candidates = if by_value.is_empty() {
-            pages
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| {
-                    doc.get(p.placed.component)
-                        .is_some_and(|o| cm::name(o) == value)
-                })
-                .filter(|(_, p)| !p.sockets.is_empty())
-                .map(|(pi, _)| (pi, 0))
-                .collect()
-        } else {
-            by_value
-        };
-        let Some(&(pi, si)) = candidates
-            .iter()
-            .max_by_key(|(pi, _)| closeness(doc, f, pages[*pi].placed.component))
-        else {
-            out.messages
-                .push(format!("{label}: no page has the socket {value}"));
+        members[f].on = socket_for(doc, &members, f);
+        if members[f].on.is_none() {
+            out.messages.push(format!(
+                "{}: no page or fragment has the socket {value}",
+                cm::absolute_name(doc, members[f].id)
+            ));
+        }
+    }
+    let s = arrange(doc, out.diagram, &chapters, &members);
+    let number = |id: ObjectId| {
+        param(doc, &s, id, &rules.page_number)
+            .and_then(Result::ok)
+            .map(|d| text_of(doc, &d).trim().to_string())
+            .filter(|n| !n.is_empty())
+    };
+    for (c, _) in &chapters {
+        out.chapters.extend(number(*c).map(|n| (*c, n)));
+    }
+    let mut b = Builder {
+        doc,
+        members: &members,
+        structure: &s,
+        null: &rules.null,
+        cache: crate::config_formula::Cache::default(),
+        messages: Vec::new(),
+    };
+    // The pages in the structure's order.
+    for id in s.all() {
+        let Some(k) = members.iter().position(|m| m.id == id && m.plug.is_none()) else {
             continue;
         };
-        let order = match cc::value(doc, f, sort_parameter) {
-            Ok(Datum::Int(i)) => i64::from(i),
-            _ => 0,
-        };
-        if let Some(p) = placed(doc, f, &mut out.messages) {
-            pages[pi].sockets[si].fragments.push(Fragment {
-                placed: p,
-                plug: cm::name(plug).to_string(),
-                order,
+        if let Some(placed) = b.placed(id) {
+            let sockets = b.sockets(k);
+            out.pages.push(Page {
+                placed,
+                sockets,
+                number: number(id),
+                chapter: s
+                    .parent(id)
+                    .filter(|p| chapters.iter().any(|(c, _)| c == p)),
             });
         }
     }
-    for p in &mut pages {
-        for s in &mut p.sockets {
-            s.fragments.sort_by(|a, b| {
-                a.order.cmp(&b.order).then_with(|| {
-                    let n = |x: &Fragment| {
-                        doc.get(x.placed.component)
-                            .map(|o| cm::name(o).to_string())
-                            .unwrap_or_default()
-                    };
-                    n(a).cmp(&n(b))
-                })
-            });
-        }
-    }
-    // ADR-0192: the derived structure, then the values evaluated in it.
-    let mut s = Structure::default();
-    if let Some(d) = out.diagram {
-        s.roots.push(d);
-    }
-    for p in &pages {
-        let page = p.placed.component;
-        match out.diagram {
-            Some(d) => s.attach(page, d),
-            None => s.roots.push(page),
-        }
-        for socket in &p.sockets {
-            for f in &socket.fragments {
-                s.attach(f.placed.component, page);
-            }
-        }
-    }
-    let mut messages = Vec::new();
-    // Placeholders share most of what they are calculated from, and the document stays as it is.
-    let cache = crate::config_formula::Cache::default();
-    for p in &mut pages {
-        p.placed.values = values_in(doc, &s, &cache, p.placed.component, null, &mut messages);
-        for socket in &mut p.sockets {
-            for f in &mut socket.fragments {
-                f.placed.values =
-                    values_in(doc, &s, &cache, f.placed.component, null, &mut messages);
-            }
-        }
-    }
-    out.messages.extend(messages);
-    out.pages = pages;
+    out.messages.extend(b.messages);
     out.structure = s;
     out
+}
+
+/// The derived structure (ADR-0192): the schematic, its chapters and pages, the pages'
+/// fragments; siblings by their sort parameter, equal ones as the model has them.
+fn arrange(
+    doc: &Document,
+    diagram: Option<ObjectId>,
+    chapters: &[(ObjectId, i64)],
+    members: &[Member],
+) -> Structure {
+    let mut s = Structure::default();
+    s.roots.extend(diagram);
+    let mut siblings: Vec<(ObjectId, i64)> = chapters.to_vec();
+    siblings.extend(
+        members
+            .iter()
+            .filter(|m| m.plug.is_none())
+            .map(|m| (m.id, m.order)),
+    );
+    siblings.sort_by_key(|(_, order)| *order);
+    for (id, _) in siblings {
+        // Two chapters side by side do not hold each other.
+        let chapter = chapter_of(doc, chapters, id).filter(|c| {
+            !chapters.iter().any(|(x, _)| *x == id)
+                || doc.get(*c).map(|o| o.parent) != doc.get(id).map(|o| o.parent)
+        });
+        match chapter.or(diagram) {
+            Some(p) => s.attach(id, p),
+            None => s.roots.push(id),
+        }
+    }
+    let mut open: Vec<usize> = (0..members.len())
+        .filter(|k| members[*k].plug.is_none())
+        .collect();
+    while let Some(k) = open.pop() {
+        for socket in 0..members[k].sockets.len() {
+            for (f, m) in on_socket(doc, members, (k, socket)) {
+                s.attach(m.id, members[k].id);
+                open.push(f);
+            }
+        }
+    }
+    s
 }
 
 /// The parameter names a schematic reads (ADR-0192, ECA-039, ECA-046, ECA-037, ECM-041), as
@@ -511,83 +706,117 @@ fn param(doc: &Document, s: &Structure, id: ObjectId, name: &str) -> Option<Resu
     }
 }
 
-/// The project properties schematic component `diagram` sets (ECM-041, ADR-0192): each
-/// parameter named the prefix and a property key gives the property's slots, a String slot
-/// 0, a List slots 1, 2, …, a Map from Integer index those slots; the supplementary-fields
-/// Map wins for `supplementary_field`. As (key, slot, text), with messages for values that
-/// cannot be used.
-pub fn project_properties(
+/// The properties component `id` sets (ECM-041, ADR-0192): the project's by the schematic,
+/// a page's by its page component.
+///
+/// Each parameter named the prefix and a property key gives the property's slots: a String
+/// slot 0, a List slots 1, 2, …, a Map from Integer index those slots. A parameter of type
+/// `PropertyMap` gives any properties by their keys. The supplementary-fields Map wins for
+/// `supplementary_field`; its keys are field numbers, or names of user-defined properties.
+/// The result is (key, slot, text), with messages for values that cannot be used.
+pub fn properties(
     doc: &Document,
     s: &Structure,
-    diagram: ObjectId,
+    id: ObjectId,
     names: &Names,
 ) -> (Vec<(String, u16, String)>, Vec<String>) {
+    let label = cm::absolute_name(doc, id);
     let mut out: Vec<(String, u16, String)> = Vec::new();
     let mut messages = Vec::new();
-    let label = cm::absolute_name(doc, diagram);
-    // A value's slots: a String slot 0, a list slots 1, 2, …, a map its Integer indexes.
-    let slots = |key: &str,
-                 d: &Datum,
-                 out: &mut Vec<(String, u16, String)>,
-                 messages: &mut Vec<String>| {
-        let indexed: Vec<(Result<i64, String>, &Datum)> = match d {
-            Datum::List(l) | Datum::Bag(l) | Datum::Set(l) => l
-                .iter()
-                .enumerate()
-                .map(|(k, v)| (Ok(k as i64 + 1), v))
-                .collect(),
-            Datum::Map(_, m) => m
-                .iter()
-                .map(|(k, v)| {
-                    let i = match k {
-                        Datum::Int(i) => Ok(i64::from(*i)),
-                        Datum::Str(t) => t.trim().parse::<i64>().map_err(|_| t.clone()),
-                        other => Err(text_of(doc, other)),
-                    };
-                    (i, v)
-                })
-                .collect(),
-            other => vec![(Ok(0), other)],
-        };
-        for (i, v) in indexed {
-            match i.map(u16::try_from) {
-                Ok(Ok(slot)) => out.push((key.to_string(), slot, text_of(doc, v))),
-                Ok(Err(_)) => messages.push(format!("{label}: {key} has no such index")),
-                Err(k) => messages.push(format!("{label}: {key} takes Integer indexes, not {k}")),
-            }
-        }
-    };
     let Some(c) = doc
-        .get(diagram)
+        .get(id)
         .and_then(|o| cc::class_named(doc, o.text(cc::OF_KEY)))
     else {
         return (out, messages);
     };
+    let supplementary = param(doc, s, id, &names.supplementary);
     let prefix = names.property_prefix.trim();
-    if !prefix.is_empty() {
-        for p in cc::parameters(doc, c) {
-            let n = cm::name(p);
-            let Some(key) = n.strip_prefix(prefix).filter(|k| !k.is_empty()) else {
-                continue;
-            };
-            if key == "supplementary_field"
-                && param(doc, s, diagram, &names.supplementary).is_some()
-            {
-                continue;
+    let mut given: Vec<(String, Datum)> = Vec::new();
+    for p in cc::parameters(doc, c) {
+        let n = cm::name(p);
+        let key = n
+            .strip_prefix(prefix)
+            .filter(|k| !prefix.is_empty() && !k.is_empty());
+        let map = cc::param_type(doc, p) == "PropertyMap";
+        if key.is_none() && !map {
+            continue;
+        }
+        match param(doc, s, id, n) {
+            Some(Ok(Datum::Map(_, m))) if map => {
+                given.extend(m.into_iter().map(|(k, v)| (text_of(doc, &k), v)));
             }
-            match param(doc, s, diagram, n) {
-                Some(Ok(d)) => slots(key, &d, &mut out, &mut messages),
-                Some(Err(e)) => messages.push(format!("{label}.{n}: {e}")),
-                None => {}
-            }
+            Some(Ok(d)) => given.extend(key.map(|k| (k.to_string(), d))),
+            Some(Err(e)) => messages.push(format!("{label}.{n}: {e}")),
+            None => {}
         }
     }
-    match param(doc, s, diagram, &names.supplementary) {
-        Some(Ok(d)) => slots("supplementary_field", &d, &mut out, &mut messages),
+    if supplementary.is_some() {
+        given.retain(|(k, _)| k != SUPPLEMENTARY_FIELD);
+    }
+    match supplementary {
+        Some(Ok(Datum::Map(v, m))) => {
+            let (numbered, named): (Vec<_>, Vec<_>) =
+                m.into_iter().partition(|(k, _)| index_of(k).is_some());
+            given.push((SUPPLEMENTARY_FIELD.into(), Datum::Map(v, numbered)));
+            given.extend(named.into_iter().map(|(k, v)| (text_of(doc, &k), v)));
+        }
+        Some(Ok(d)) => given.push((SUPPLEMENTARY_FIELD.into(), d)),
         Some(Err(e)) => messages.push(format!("{label}.{}: {e}", names.supplementary)),
         None => {}
     }
+    for g in given {
+        match slots(doc, vec![g]) {
+            Ok(s) => out.extend(s),
+            Err(e) => messages.push(format!("{label}: {e}")),
+        }
+    }
     (out, messages)
+}
+
+/// Property values `given`, by key, as (key, slot, text): a text fills slot 0, a list the
+/// slots from 1, a map those its Integer keys name.
+pub fn slots(
+    doc: &Document,
+    given: Vec<(String, Datum)>,
+) -> Result<Vec<(String, u16, String)>, String> {
+    let mut out = Vec::new();
+    for (key, d) in given {
+        for (slot, v) in indexed(doc, &d) {
+            let k = slot.map_err(|k| format!("{key} takes Integer indexes, not {k}"))?;
+            let slot = u16::try_from(k).map_err(|_| format!("{key} has no such index"))?;
+            out.push((key.clone(), slot, text_of(doc, v)));
+        }
+    }
+    Ok(out)
+}
+
+const SUPPLEMENTARY_FIELD: &str = "supplementary_field";
+
+/// The property index map key `k` gives.
+fn index_of(k: &Datum) -> Option<i64> {
+    match k {
+        Datum::Int(i) => Some(i64::from(*i)),
+        Datum::Whole(i) => i64::try_from(*i).ok(),
+        Datum::Str(t) => t.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// The slots value `d` fills: a list's from 1, a map's by its keys (the key itself when it
+/// is no index), any other slot 0.
+fn indexed<'d>(doc: &Document, d: &'d Datum) -> Vec<(Result<i64, String>, &'d Datum)> {
+    match d {
+        Datum::List(l) | Datum::Bag(l) | Datum::Set(l) => l
+            .iter()
+            .enumerate()
+            .map(|(k, v)| (Ok(k as i64 + 1), v))
+            .collect(),
+        Datum::Map(_, m) => m
+            .iter()
+            .map(|(k, v)| (index_of(k).ok_or_else(|| text_of(doc, k)), v))
+            .collect(),
+        other => vec![(Ok(0), other)],
+    }
 }
 
 /// The identifier blocks component `id` sets (ECA-039): each block whose parameter it has
@@ -760,7 +989,7 @@ mod tests {
             cc::value(&cleared, kid(&cleared, "F2"), SORT_ORDER),
             Ok(Datum::Int(0))
         );
-        let plan = plan(&doc, root, SORT_ORDER, "");
+        let plan = plan(&doc, root, &Rules::default());
         assert_eq!(plan.template.as_deref(), Some("basic.zw9"));
         assert_eq!(plan.pages.len(), 1);
         let s = &plan.pages[0].sockets[0];
@@ -777,14 +1006,14 @@ mod tests {
         // A plug no socket takes is a message, not a failure.
         let c = cc::set_value(&doc, kid(&doc, "F2"), "EP", &Datum::Str("Q".into())).unwrap();
         apply_raw(&mut doc, vec![c]);
-        let plan2 = super::plan(&doc, root, SORT_ORDER, "");
+        let plan2 = super::plan(&doc, root, &Rules::default());
         assert_eq!(plan2.pages[0].sockets[0].fragments.len(), 2);
         assert_eq!(plan2.messages.len(), 1);
         // By name: a plug naming the page itself.
         let c = cc::set_value(&doc, kid(&doc, "F2"), "EP", &Datum::Str("Page".into())).unwrap();
         apply_raw(&mut doc, vec![c]);
         assert_eq!(
-            super::plan(&doc, root, SORT_ORDER, "").pages[0].sockets[0]
+            super::plan(&doc, root, &Rules::default()).pages[0].sockets[0]
                 .fragments
                 .len(),
             3
@@ -945,7 +1174,7 @@ mod tests {
         // parameter on the schematic the page formula branches to location numbering.
         for (location, numbering) in [(false, "by number"), (true, "by location")] {
             let (doc, root) = schematic(location);
-            let plan = plan(&doc, root, SORT_ORDER, "");
+            let plan = plan(&doc, root, &Rules::default());
             assert!(plan.messages.is_empty(), "{:?}", plan.messages);
             assert_eq!(plan.pages.len(), 2);
             let d = plan.diagram.unwrap();
@@ -972,9 +1201,9 @@ mod tests {
         // ECM-041 AC: the Map fills supplementary fields 1 and 2 (and wins over the prefixed
         // property); ECA-039 AC: code K gives identifier K; ECA-046 AC: the list orders.
         let (doc, root) = schematic(false);
-        let plan = plan(&doc, root, SORT_ORDER, "");
+        let plan = plan(&doc, root, &Rules::default());
         let d = plan.diagram.unwrap();
-        let (props, messages) = project_properties(&doc, &plan.structure, d, &names());
+        let (props, messages) = properties(&doc, &plan.structure, d, &names());
         assert!(messages.is_empty(), "{messages:?}");
         assert!(props.contains(&("supplementary_field".into(), 1, "110 VAC".into())));
         assert!(props.contains(&("supplementary_field".into(), 2, "230 VAC".into())));
@@ -1025,11 +1254,18 @@ mod tests {
         let page = cc::class_named(&doc, "L.AbstractPage").unwrap().id;
         let (_, c) = cc::add_parameter(&doc, page, "Missing", "String", "", "=null").unwrap();
         apply_raw(&mut doc, vec![c]);
-        let plan = plan(&doc, root, SORT_ORDER, "n/a");
+        let plan = plan(
+            &doc,
+            root,
+            &Rules {
+                null: "n/a".into(),
+                ..Rules::default()
+            },
+        );
         let v: std::collections::HashMap<_, _> =
             plan.pages[0].placed.values.iter().cloned().collect();
         assert_eq!(v["Missing"], "n/a");
-        let plan = super::plan(&doc, root, SORT_ORDER, "");
+        let plan = super::plan(&doc, root, &Rules::default());
         let v: std::collections::HashMap<_, _> =
             plan.pages[0].placed.values.iter().cloned().collect();
         assert_eq!(v["Missing"], "");

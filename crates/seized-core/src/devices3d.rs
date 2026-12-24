@@ -52,7 +52,12 @@ fn number(o: &Object, key: &str) -> Option<f64> {
 /// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
 /// asks for them.
 pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    let [w, h, d] = known_dimensions(doc, f);
+    all_dimensions(p3::part_of(doc, doc.get(f)?)?)
+}
+
+/// The width, height and depth of part `part`; none when one is missing.
+pub fn all_dimensions(part: &Object) -> Option<(f64, f64, f64)> {
+    let [w, h, d] = dimensions(part);
     Some((w?, h?, d?))
 }
 
@@ -168,7 +173,7 @@ pub struct Body {
 
 /// The changes placing `body` below `parent` with its lower left corner at `at` there, and the
 /// item that is the device: the macro's first one, which carries any others.
-fn place_body(
+pub(crate) fn place_body(
     doc: &Document,
     parent: ObjectId,
     body: &Body,
@@ -707,14 +712,14 @@ pub fn busbar_system(
     supports: u32,
     store: &mut Store<'_>,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    busbar_system_with(surface, start, b, &even_supports(b, supports), store)
+    busbar_system_with(surface, (start, 0.0), b, &even_supports(b, supports), store)
 }
 
 /// [`busbar_system`] with its supports starting at `supports` along the bars (ECM-062: holders
-/// at offsets from the ends, the rest evenly between).
+/// at offsets from the ends, the rest evenly between), turned by `angle` about its start.
 pub fn busbar_system_with(
     surface: &Object,
-    start: (f64, f64),
+    (start, angle): ((f64, f64), f64),
     b: &Busbars,
     supports: &[f64],
     store: &mut Store<'_>,
@@ -732,7 +737,7 @@ pub fn busbar_system_with(
         .ok_or("The mounting surface is not on an item")?;
     let frame = p3::placement(surface).then_inner(&Rigid {
         translation: v3(start.0, start.1, 0.0),
-        rotation: Quat::IDENTITY,
+        rotation: Quat::axis_angle(v3(0.0, 0.0, 1.0), angle),
     });
     let mut system = p3::new_item(
         parent,

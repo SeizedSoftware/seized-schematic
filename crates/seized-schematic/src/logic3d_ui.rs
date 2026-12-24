@@ -87,13 +87,14 @@ pub fn aid_meshes(doc: &seized_core::object::Document, space: ObjectId) -> Vec<M
                         ));
                     }
                 }
-                // Slabs just off the face, so the part does not hide them.
+                // Slabs just off the face, so the part does not hide them; it shows through.
                 Kind::MountingSurface | Kind::PlacementArea => {
+                    let [r, g, b, _] = color;
                     out.push(boxed(
                         &f,
                         v3(0.0, 0.0, 0.2),
                         v3(num(lg::WIDTH_KEY), num(lg::HEIGHT_KEY), 0.2 + AID_THICKNESS),
-                        color,
+                        [r, g, b, 0.5],
                     ));
                 }
             }
@@ -556,7 +557,9 @@ mod tests {
             .map(|m| m.color)
             .collect();
         assert!(colours.contains(&Kind::BasePoint.color()));
-        assert!(colours.contains(&Kind::PlacementArea.color()));
+        // The face an area lies on shows through it.
+        let [r, g, b, _] = Kind::PlacementArea.color();
+        assert!(colours.contains(&[r, g, b, 0.5]));
         assert_eq!(colours.len(), 3, "an area and two base points");
         s.delete_logic_element(area).unwrap();
         s.sync_view3d();

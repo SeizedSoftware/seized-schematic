@@ -215,6 +215,11 @@ impl AppState {
         if !self.exit_requested {
             return false;
         }
+        if let Err(e) = self.finish_macro_edits() {
+            self.exit_requested = false;
+            self.report_error(e);
+            return false;
+        }
         if self.exit_confirmed
             || !(self.settings.bool(cp::EXIT_CONFIRMATION_SETTING) || self.config_unsaved())
         {

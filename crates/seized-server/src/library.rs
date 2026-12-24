@@ -134,7 +134,11 @@ fn seen_as(drafts: bool, s: &Stored) -> Option<LibraryElement> {
         variant: s.variant.clone(),
         state,
         content,
-        problems: s.problems.clone(),
+        // What is wrong with a draft is told to whoever sees the draft.
+        problems: match state {
+            ElementState::Draft => s.problems.clone(),
+            ElementState::Released => Vec::new(),
+        },
         created: s.created,
         modified: s.modified,
         author: s.author.clone(),
@@ -297,7 +301,12 @@ pub(crate) async fn create(
             return Err(bad("A part needs a part number"));
         }
         let (key, variant) = key_and_variant(n.kind, &n.key, &n.variant)?;
-        let id = insert(c, &who, n.kind, &key, &variant, &n.content)?;
+        // A file is uploaded, never named: the name of another one would open it.
+        let content = ElementContent {
+            document: None,
+            ..n.content
+        };
+        let id = insert(c, &who, n.kind, &key, &variant, &content)?;
         Ok((StatusCode::CREATED, view(c, &who, &id)?))
     })
     .await
@@ -313,11 +322,11 @@ pub(crate) async fn edit(
     with(s, h, move |c, who| {
         must_design(&who, "edit library elements")?;
         let e = element(c, &who, &id)?;
-        let mut content = content;
-        // A document's file is set by uploading it, never by editing.
-        if e.kind == ElementKind::Document {
-            content.document = current(&e).and_then(|c| c.document.clone());
-        }
+        // As in [`create`].
+        let content = ElementContent {
+            document: current(&e).and_then(|c| c.document.clone()),
+            ..content
+        };
         write_draft(c, &who, &e, &content)?;
         view(c, &who, &id)
     })
@@ -362,6 +371,7 @@ pub(crate) async fn release(
     UrlPath(id): UrlPath<String>,
     axum::Json(r): axum::Json<Release>,
 ) -> Result<axum::Json<LibraryElement>, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         must_design(&who, "release library elements")?;
         let e = element(c, &who, &id)?;
@@ -388,6 +398,8 @@ pub(crate) async fn release(
         }
         release_one(&tx, &who, &e)?;
         tx.commit().map_err(internal)?;
+        // The file of the release before: only documents have one, and nothing refers to them.
+        collect_document(c, &dir, e.released.as_ref())?;
         view(c, &who, &id)
     })
     .await
@@ -399,6 +411,7 @@ pub(crate) async fn discard(
     h: HeaderMap,
     UrlPath(id): UrlPath<String>,
 ) -> Result<axum::Json<LibraryElement>, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         must_design(&who, "discard drafts")?;
         let e = element(c, &who, &id)?;
@@ -413,9 +426,22 @@ pub(crate) async fn discard(
             params![id, now()],
         )
         .map_err(internal)?;
+        collect_document(c, &dir, e.draft.as_ref())?;
         view(c, &who, &id)
     })
     .await
+}
+
+/// Removes the file of `content`, which its element no longer has, unless another one has it.
+fn collect_document(
+    c: &Connection,
+    dir: &std::path::Path,
+    content: Option<&ElementContent>,
+) -> Result<(), ApiError> {
+    match content.and_then(|c| c.document.as_ref()) {
+        Some(sha) => collect(c, dir, sha),
+        None => Ok(()),
+    }
 }
 
 fn collections_holding(c: &Connection, org: &str, part: &str) -> Result<Vec<String>, ApiError> {
@@ -491,13 +517,8 @@ pub(crate) async fn delete(
         }
         c.execute("DELETE FROM library_elements WHERE id = ?1", params![id])
             .map_err(internal)?;
-        for doc in [&e.draft, &e.released]
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c.document.clone())
-        {
-            collect(c, &dir, &doc)?;
-        }
+        collect_document(c, &dir, e.draft.as_ref())?;
+        collect_document(c, &dir, e.released.as_ref())?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -533,13 +554,10 @@ pub(crate) async fn upload_document(
             .map_err(internal)?;
         let id = match existing {
             Some(e) => {
-                let old = e.draft.as_ref().and_then(|d| d.document.clone());
                 let mut content = current(&e).cloned().unwrap_or_default();
                 content.document = Some(sha.clone());
                 write_draft(c, &who, &e, &content)?;
-                if let Some(old) = old {
-                    collect(c, &dir, &old)?;
-                }
+                collect_document(c, &dir, e.draft.as_ref())?;
                 e.id
             }
             None => insert(

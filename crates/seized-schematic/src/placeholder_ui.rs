@@ -68,13 +68,31 @@ pub struct AssignSetDialog {
 }
 
 impl AppState {
-    /// `values` (by variable name) written through the placeholders not in `before`, as
-    /// one step `what` (PLC-051, ADR-0175). MAC-022: a placeholder switched off for
-    /// generation is left as it is; one to be removed after generation goes once its values
-    /// are in.
-    pub(crate) fn fill_new_placeholders(
-        &mut self,
+    /// The placeholder objects of the open project that are not in `before`: those a macro
+    /// placed since then brought.
+    pub(crate) fn new_placeholders(
+        &self,
         before: &std::collections::HashSet<ObjectId>,
+    ) -> Vec<ObjectId> {
+        self.session()
+            .map(|s| {
+                s.doc
+                    .of_class(ph::CLASS)
+                    .filter(|p| !before.contains(&p.id))
+                    .map(|p| p.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `values` (by variable name) written through the placeholders among `objects`, as one
+    /// step `what` (PLC-051, ADR-0175). MAC-022: a placeholder switched off for generation is
+    /// left as it is; one to be removed after generation goes once its values are in. One
+    /// named `#<Name>` takes the value set that value Name chooses, and loses the marks of
+    /// its name (ECM-043).
+    pub(crate) fn fill_placeholders(
+        &mut self,
+        objects: &[ObjectId],
         values: &std::collections::HashMap<String, String>,
         what: &str,
     ) -> Result<(), String> {
@@ -82,11 +100,28 @@ impl AppState {
         let changes = {
             let doc = &self.session().ok_or("no project is open")?.doc;
             let mut out = Vec::new();
-            for p in doc
-                .of_class(ph::CLASS)
-                .filter(|p| !before.contains(&p.id) && ph::used_in_generation(p))
+            for p in objects
+                .iter()
+                .filter_map(|id| doc.get(*id))
+                .filter(|p| ph::is(p) && ph::used_in_generation(p))
             {
-                if !values.is_empty() {
+                let set = seized_core::config_macro::value_set_parameter(p)
+                    .and_then(|n| values.get(n).map(|v| (n, v)));
+                if let Some((name, set)) = set {
+                    out.extend(ph::assign(
+                        doc,
+                        p,
+                        set,
+                        seized_core::props::PropertyRegistry::shared(),
+                        &lang,
+                        &[],
+                    )?);
+                    out.push(seized_core::command::Change::set(
+                        p.id,
+                        ph::NAME_KEY,
+                        seized_core::value::Value::Text(name.to_string()),
+                    ));
+                } else if !values.is_empty() {
                     out.extend(ph::assign_values(
                         doc,
                         p,

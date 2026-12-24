@@ -50,12 +50,15 @@ impl AppState {
     }
 
     /// Deletes layout space `id` and its content (P3D-001, ADR-0119).
-    pub fn delete_layout_space(&mut self, id: ObjectId) -> Result<(), String> {
+    pub fn delete_layout_spaces(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        doc.get(id)
-            .filter(|o| o.class == layout_space::CLASS)
-            .ok_or("the layout space no longer exists")?;
-        let changes = layout_space::delete(doc, id);
+        let mut changes = Vec::new();
+        for id in ids {
+            doc.get(*id)
+                .filter(|o| o.class == layout_space::CLASS)
+                .ok_or("the layout space no longer exists")?;
+            changes.extend(layout_space::delete(doc, *id));
+        }
         let label = self.i18n.tr("Delete layout space").to_string();
         self.project
             .as_mut()
@@ -63,7 +66,7 @@ impl AppState {
             .session
             .commit(&label, changes)
             .map_err(|e| e.to_string())?;
-        if self.view3d.layout_space == Some(id) {
+        if self.view3d.layout_space.is_some_and(|o| ids.contains(&o)) {
             self.view3d.close();
         }
         Ok(())
@@ -160,10 +163,9 @@ enum Ask {
     ExchangeParts(Vec<ObjectId>),
     EditLegend,
     /// T8.13.
-    Copy(ObjectId),
-    Cut(ObjectId),
+    Copy(Vec<ObjectId>),
+    Cut(Vec<ObjectId>),
     Paste,
-    View(crate::harness_library_ui::Ask),
     /// T8.14.
     SaveMacro,
     /// Only this mounting surface shown (P3D-012).
@@ -285,7 +287,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         ui.label(i.tr("No project is open."));
         return;
     }
-    state.sync_view_previews();
     crate::filter_ui::nav_selector(state, ui, NavList::LayoutSpaces);
     ui.horizontal(|ui| {
         state.layout_copy_ui.mode.bar(ui, &i);
@@ -294,12 +295,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     // Edited inside the tree while the session is borrowed; put back afterwards.
     let mut lui = std::mem::take(&mut state.logic_ui);
     let mut state_supports = state.place_ui.supports;
-    let mut cui = std::mem::take(&mut state.layout_copy_ui);
     let mut mui = std::mem::take(&mut state.macro3d_ui);
-    let clipboard = state
-        .layout_clipboard
-        .as_ref()
-        .map(|c| c.copy.name().to_string());
+    let copied = state.layout_clipboard.is_some();
+    let listed = &state.layout_copy_ui.mode;
     let Some(s) = state.session() else {
         return;
     };
@@ -314,25 +312,13 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     {
         ask = Some(Ask::New);
     }
-    // P3D-007: paste the copied layout space, named automatically or as typed.
-    if let Some(source) = &clipboard {
-        ui.horizontal(|ui| {
-            ui.label(format!("{}: {source}", i.tr("Source")));
-            ui.checkbox(&mut cui.automatic, i.tr("Automatic layout space name"));
-            ui.add_enabled(
-                !cui.automatic,
-                egui::TextEdit::singleline(&mut cui.target).desired_width(80.0),
-            );
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut cui.overwrite, i.tr("Overwrite"));
-            if ui
-                .add_enabled(edit, egui::Button::new(i.tr("Paste")))
-                .clicked()
-            {
-                ask = Some(Ask::Paste);
-            }
-        });
+    // P3D-007.
+    if copied
+        && ui
+            .add_enabled(edit, egui::Button::new(i.tr("Paste layout spaces…")))
+            .clicked()
+    {
+        ask = Some(Ask::Paste);
     }
     // P3D-044: the selection (or every item) of the open layout space as a 3D macro.
     if open.is_some() {
@@ -397,14 +383,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             }
         });
     }
-    // P3D-010: the open layout space's ten view tiles.
-    let mut views = Vec::new();
-    if let Some(space) = open {
-        crate::saved_views_ui::section(state, ui, &i, space, &mut views);
-    }
-    if let Some(a) = views.pop() {
-        ask = Some(Ask::View(a));
-    }
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
         let spaces = layout_space::layout_spaces(&s.doc);
@@ -413,6 +391,11 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         for o in spaces {
             let chosen = state.layout_space_selection.contains(&o.id);
+            // The layout spaces chosen when this is one of them, else this one.
+            let these = || match chosen {
+                true => state.layout_space_selection.clone(),
+                false => vec![o.id],
+            };
             let r = ui
                 .horizontal(|ui| {
                     icons::badge(ui, icons::ui::LAYOUT_SPACE, i.tr("Layout space"));
@@ -460,26 +443,22 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 }
                 // P3D-007.
                 if ui.button(i.tr("Copy")).clicked() {
-                    ask = Some(Ask::Copy(o.id));
+                    ask = Some(Ask::Copy(these()));
                     ui.close();
                 }
                 if ui
                     .add_enabled(edit, egui::Button::new(i.tr("Cut")))
                     .clicked()
                 {
-                    ask = Some(Ask::Cut(o.id));
+                    ask = Some(Ask::Cut(these()));
                     ui.close();
                 }
-                // P3D-041: of the layout spaces chosen, else this one.
+                // P3D-041.
                 if ui
                     .add_enabled(edit, egui::Button::new(i.tr("Update main elements")))
                     .clicked()
                 {
-                    let these = match chosen {
-                        true => state.layout_space_selection.clone(),
-                        false => vec![o.id],
-                    };
-                    ask = Some(Ask::MainElements(these));
+                    ask = Some(Ask::MainElements(these()));
                     ui.close();
                 }
                 // RTE-019: of the layout spaces chosen, each its own network.
@@ -527,23 +506,23 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 {
                     kept.insert(item.id);
                     // The tree keeps what the item is mounted on, down from the layout space.
-                    let mut at = item.parent.filter(|_| !cui.mode.list);
+                    let mut at = item.parent.filter(|_| !listed.list);
                     while let Some(p) = at.filter(|p| *p != o.id && kept.insert(*p)) {
                         at = s.doc.get(p).and_then(|x| x.parent);
                     }
                 }
                 items.retain(|x| kept.contains(&x.id));
             }
-            if cui.mode.list {
-                items.retain(|x| cui.mode.shows(x.id));
+            if listed.list {
+                items.retain(|x| listed.shows(x.id));
                 items.sort_by_cached_key(|x| state.item_name_3d(x.id));
             }
-            if !cui.mode.list && open == Some(o.id) {
+            if !listed.list && open == Some(o.id) {
                 copper_bundles(state, ui, &i, o.id, &mut ask);
             }
             for item in items {
                 let mut depth = 0;
-                let mut at = item.parent.filter(|_| !cui.mode.list);
+                let mut at = item.parent.filter(|_| !listed.list);
                 while let Some(p) = at.filter(|p| *p != o.id) {
                     depth += 1;
                     at = s.doc.get(p).and_then(|x| x.parent);
@@ -590,7 +569,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         }
                     }
                     let rows = nav_commands::Rows::Items3d;
-                    if let Some(c) = nav_commands::menu(ui, &i, &these, rows, Some(&cui.mode)) {
+                    if let Some(c) = nav_commands::menu(ui, &i, &these, rows, Some(listed)) {
                         ask = Some(Ask::Common(c));
                     }
                     ui.separator();
@@ -740,7 +719,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         }
                     });
                 }
-                if cui.mode.list {
+                if listed.list {
                     continue;
                 }
                 // Its device logic (P3D-033).
@@ -850,7 +829,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     });
     state.logic_ui = lui;
     state.place_ui.supports = state_supports;
-    state.layout_copy_ui = cui;
     state.macro3d_ui = mui;
     let r = match ask {
         // P3D-004: New asks for the properties of the layout space.
@@ -886,7 +864,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             );
             Ok(())
         }
-        Some(Ask::Delete(id)) => state.delete_layout_space(id),
+        Some(Ask::Delete(id)) => state.delete_layout_spaces(&[id]),
         Some(Ask::Select(id, add)) => {
             state.logic_ui.warning = None;
             if !add {
@@ -960,10 +938,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::Interpret) => state.interpret_selection().map(|_| ()),
         Some(Ask::Aid(a)) => state.run_aid(a),
         Some(Ask::ApplyInterpretation(t)) => state.apply_interpretation(t).map(|_| ()),
-        Some(Ask::Copy(id)) => state.copy_layout_space(id),
-        Some(Ask::Cut(id)) => state.cut_layout_space(id),
-        Some(Ask::Paste) => state.duplicate(crate::element_edit::Copying::LayoutSpace),
-        Some(Ask::View(a)) => a(state),
+        Some(Ask::Copy(ids)) => state.copy_layout_spaces(&ids),
+        Some(Ask::Cut(ids)) => state.cut_layout_spaces(&ids),
+        Some(Ask::Paste) => state.ask_paste_layout_spaces(),
         Some(Ask::ToggleClearances) => {
             state.view3d.clearances = !state.view3d.clearances;
             Ok(())
@@ -1066,7 +1043,7 @@ mod tests {
             2
         );
         // Deleting the open one closes the view's scene.
-        s.delete_layout_space(b).unwrap();
+        s.delete_layout_spaces(&[b]).unwrap();
         assert_eq!(s.view3d.layout_space, None);
         assert!(s.view3d.scene.meshes.is_empty());
     }

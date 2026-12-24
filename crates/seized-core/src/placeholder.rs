@@ -609,6 +609,20 @@ fn write(
             continue;
         }
         let text = evaluate(&pieces, values);
+        // ECM-041: slot 0 stands for the designations of all connection points.
+        if a.key == crate::symbol::POINT_DESIGNATION && a.slot == 0 {
+            out.extend(
+                text.split(';')
+                    .zip(1u16..)
+                    .map(|(t, slot)| Change::SetProp {
+                        id: a.object,
+                        key: a.key.clone(),
+                        slot,
+                        value: Some(Value::Text(t.trim().to_string())),
+                    }),
+            );
+            continue;
+        }
         let value = crate::props::parse_value(def, &text, o.props.get(&a.key, a.slot), lang)
             .map_err(|e| format!("{}: {e}", def.name))?;
         out.push(Change::SetProp {

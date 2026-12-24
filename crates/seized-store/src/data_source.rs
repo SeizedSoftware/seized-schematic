@@ -19,6 +19,45 @@ enum Conn {
     Java(Box<JavaConnection>),
 }
 
+/// The server of data source `s`.
+fn sql_server(s: &Source) -> crate::sql_server::Server {
+    crate::sql_server::Server {
+        connection_string: s.url.clone(),
+        login: crate::sql_server::Login::Server,
+        user: s.user.clone(),
+        password: s.password.clone(),
+        ..Default::default()
+    }
+}
+
+/// The statements replacing table `table` on an SQL Server. An INSERT takes at most 1000 rows.
+fn sql_server_table(table: &str, columns: &[String], rows: &[Vec<String>]) -> Vec<String> {
+    let name = |n: &str| format!("[{}]", n.replace(']', "]]"));
+    let text = |t: &str| format!("N'{}'", t.replace('\'', "''"));
+    let list = |v: Vec<String>| v.join(", ");
+    let columns_as = |ty: &str| list(columns.iter().map(|c| name(c) + ty).collect());
+    let mut out = vec![
+        format!("DROP TABLE IF EXISTS {}", name(table)),
+        format!(
+            "CREATE TABLE {} ({})",
+            name(table),
+            columns_as(" NVARCHAR(MAX)")
+        ),
+    ];
+    for part in rows.chunks(1000) {
+        let values = part
+            .iter()
+            .map(|r| format!("({})", list(r.iter().map(|v| text(v)).collect())));
+        out.push(format!(
+            "INSERT INTO {} ({}) VALUES {}",
+            name(table),
+            columns_as(""),
+            list(values.collect())
+        ));
+    }
+    out
+}
+
 impl Conn {
     fn query(&mut self, sql: &str) -> Result<Table, String> {
         match self {
@@ -115,7 +154,7 @@ impl Sources {
 
     /// Table `table` of data source `s` replaced by `columns` and `rows` (ECU-049: parts data
     /// mirrored into an SQL data source), in one transaction: dropped, created with text
-    /// columns, filled. SQLite and PostgreSQL; the other kinds are read only.
+    /// columns, filled. SQLite, PostgreSQL and SQL Server; the other kinds are read only.
     pub fn replace_table(
         &self,
         base: &Path,
@@ -192,8 +231,10 @@ impl Sources {
                 }
                 tx.commit().map_err(|e| e.to_string())
             }
-            Kind::Csv | Kind::Office | Kind::SqlServer | Kind::Java => Err(format!(
-                "A {} data source is not written to; use SQLite or PostgreSQL",
+            Kind::SqlServer => crate::sql_server::OpenConnection::open(&sql_server(s))?
+                .run_all(&sql_server_table(table, columns, rows)),
+            Kind::Csv | Kind::Office | Kind::Java => Err(format!(
+                "A {} data source is not written to; use SQLite, PostgreSQL or SQL Server",
                 s.kind.key()
             )),
         }
@@ -215,13 +256,7 @@ impl Sources {
         let pool = match s.kind {
             Kind::Csv => unreachable!("answered above"),
             Kind::SqlServer => {
-                let server = crate::sql_server::Server {
-                    connection_string: s.url.clone(),
-                    login: crate::sql_server::Login::Server,
-                    user: s.user.clone(),
-                    password: s.password.clone(),
-                    ..Default::default()
-                };
+                let server = sql_server(s);
                 self.pool(format!("sqlserver:{}:{}", s.url, s.user), move || {
                     crate::sql_server::OpenConnection::open(&server)
                         .map(|c| Conn::SqlServer(Box::new(c)))
@@ -351,6 +386,23 @@ mod tests {
             table: String::new(),
             convert: false,
         }
+    }
+
+    #[test]
+    fn a_table_for_an_sql_server_quotes_names_and_texts() {
+        // ECU-049.
+        let rows: Vec<Vec<String>> = (0..1001).map(|k| vec![format!("O'{k}")]).collect();
+        let s = sql_server_table("my]parts", &["part number".into()], &rows);
+        assert_eq!(s[0], "DROP TABLE IF EXISTS [my]]parts]");
+        assert_eq!(
+            s[1],
+            "CREATE TABLE [my]]parts] ([part number] NVARCHAR(MAX))"
+        );
+        assert!(
+            s[2].starts_with("INSERT INTO [my]]parts] ([part number]) VALUES (N'O''0'), (N'O''1')")
+        );
+        assert_eq!(s.len(), 4);
+        assert!(s[3].ends_with("VALUES (N'O''1000')"));
     }
 
     #[test]

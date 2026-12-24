@@ -65,8 +65,6 @@ object relative to an object placed before it through named mounting points ("ma
   and keeps any other.
 * What is placed where is decided by the shared readers and the one mate formula, so devices, rails and
   enclosures (T11.40, T11.41) differ only in their handle sets and defaults.
-* A multilingual export description (`lang@text;`) is read into the macro's description in the first language
-  given; the free export variables are not written into the macro yet (KNOWN-GAPS).
 
 ## Amendment (T11.40): enclosures, parts, panels, planes, areas and cut-outs
 
@@ -115,3 +113,29 @@ object relative to an object placed before it through named mounting points ("ma
   a holder going on flush after it. A device in a locked area is refused.
 * **Device names** are their `DeviceTag`, else the component's name.
 
+## Amendment 2026-12-24: parts, 3D macros and placement by other objects (T14.26)
+
+This replaces what is said above about sizes, refusals and the export.
+
+* **Parts come from the parts database.** `PartNumber` and `ArticleVariant` name a part; the parts a generation uses are
+  copied into the project first, once, and assigned to the item unless its device has parts already. A part that does
+  not exist is a message, and the object is placed by its own parameters.
+* **An object's size** is its 3D macro's, else what the component says, else its part's. A part by the meter has its
+  size across as height and its size off the surface as depth.
+* **3D macros** are named by the component or by its part, for enclosures and free panels as for devices. The macro
+  is placed by the lower left corner of the box around it. A stored enclosure that already has its mounting panel
+  and devices keeps them; the model's panel component is then that panel.
+* **`DrillingPatternVariant`** picks one of the part's drilling patterns by its variant or name. A cut-out of type 8 is
+  a whole pattern by name, taken from the parts database when the project does not have it.
+* **A door has two mounting surfaces**, *Outside* and *Inside*, for planes to name.
+* **Areas and cut-outs** can be placed by a handle of any placed object, projected onto their surface. Areas turn by
+  quarter turns only, since a locked area lies along its surface. A box's handles are now M1 (top), M2 (right), M3
+  (bottom), M4 (left) and C.
+* **Something placed relative to a component further on waits for it**, with everything it carries. Before, the order
+  of the model's branches decided whether a marker was found.
+* **Busbar systems** have 2 to 12 bars, a spacing and an angle. With `holders` 0 they have no holders of their own:
+  devices with a `+` before their `BusBarId` are the holders, and the others line up between them. An offset moves one
+  part; the ones after it stay in line.
+* **Properties**: what a component gives by prefix or `PropertyMap` is set on what it was placed as.
+* **Export**: `ExportMacroVariables` are properties the macro's topmost items get. The description is written in the
+  project's source language.

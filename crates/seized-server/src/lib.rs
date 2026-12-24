@@ -14,6 +14,7 @@ mod mailer;
 mod markups;
 mod models;
 mod orders;
+mod pages;
 mod parts;
 mod production;
 mod revisions;
@@ -112,7 +113,11 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
             .and_then(|f| f.set_permissions(std::fs::Permissions::from_mode(0o600)))
             .map_err(|e| format!("{}: {e}", file.display()))?;
     }
-    let c = Connection::open(&file).map_err(|e| e.to_string())?;
+    let mut c = Connection::open(&file).map_err(|e| e.to_string())?;
+    // The mail relay and the operator's commands use the file beside the server. A transaction
+    // that reads first and then finds another one writing is refused at once, without waiting,
+    // because both would wait for each other. One that asks to write at its start waits its turn.
+    c.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     c.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| e.to_string())?;
     c.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
@@ -935,7 +940,6 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/jobs/workers/{{id}}/stops"),
             get(jobs::stops),
         )
-        .route("/jobs/admin", get(jobs::admin_page))
         .route(
             &format!("{API}/jobs/workers/{{id}}/progress/{{job}}"),
             post(jobs::progress),
@@ -1254,7 +1258,6 @@ fn routes(shared: AppState) -> Router {
         .route(&format!("{API}/viewer/cube"), get(viewer::cube))
         .route(&format!("{API}/viewer/tier"), get(viewer::get_tier))
         .route(&format!("{API}/viewer/shortcuts"), get(viewer::shortcuts))
-        .route("/downloads", get(downloads::page))
         .route(
             &format!("{API}/downloads/releases.json"),
             get(downloads::list),
@@ -1263,12 +1266,6 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/downloads/files/{{name}}"),
             get(downloads::file),
         )
-        .route("/viewer", get(viewer::app_redirect))
-        .route("/viewer/", get(viewer::app))
-        .route("/viewer/sw.js", get(viewer::service_worker))
-        .route("/viewer/manifest.json", get(viewer::manifest))
-        .route("/viewer/model3d.js", get(viewer::model3d_script))
-        .route("/viewer/markup.js", get(viewer::markup_script))
         .route(&format!("{API}/catalog/access"), get(catalog::get_access))
         .route(
             &format!("{API}/accounts/{{id}}/portal"),
@@ -1310,11 +1307,13 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/schemes/by-name/{{name}}/files/{{*path}}"),
             put(schemes::upload),
         )
+        .merge(pages::routes(false))
         .layer(axum::middleware::from_fn_with_state(
             shared.exposed,
             exposed_only,
         ))
         .merge(account_routes())
+        .merge(pages::routes(true))
         .layer(axum::middleware::from_fn(served_versions_only))
         .layer(axum::middleware::from_fn_with_state(
             shared.clone(),
@@ -1933,5 +1932,33 @@ mod tests {
             .unwrap();
         assert!(policy.starts_with("sandbox "), "{policy}");
         assert!(!policy.contains("allow-same-origin"), "{policy}");
+    }
+
+    #[test]
+    fn two_that_read_and_then_write_wait_for_each_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        init(tmp.path(), "Acme", "a@example.com", "Ada").unwrap();
+        let rename = |c: Connection| {
+            for _ in 0..20 {
+                let tx = c.unchecked_transaction().unwrap();
+                let name: String = tx
+                    .query_row("SELECT name FROM organizations", [], |r| r.get(0))
+                    .unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                tx.execute("UPDATE organizations SET name = ?1", [name + "+"])
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+        };
+        let both = [open(tmp.path()).unwrap(), open(tmp.path()).unwrap()];
+        std::thread::scope(|s| {
+            both.map(|c| s.spawn(|| rename(c)))
+                .map(|t| t.join().unwrap())
+        });
+        let name: String = open(tmp.path())
+            .unwrap()
+            .query_row("SELECT name FROM organizations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, format!("Acme{}", "+".repeat(40)));
     }
 }

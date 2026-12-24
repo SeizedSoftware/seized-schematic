@@ -20,9 +20,10 @@ use seized_core::cloud::{
     API, CALLBACK_KEYS, Download, JobDefinitionInfo, JobFinished, JobInfo, JobOrder, JobProgress,
     JobState, NewJob, WorkerInfo, WorkerRegistration,
 };
+use seized_core::cloud_access::Role;
 use seized_core::config_job::{self as cj, Priority, Queued, Running};
 
-use crate::{ApiError, AppState, Origin, internal, now, with};
+use crate::{ApiError, AppState, Caller, Origin, forbidden, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS job_workers (
@@ -130,6 +131,15 @@ fn not_found(what: String) -> ApiError {
 
 fn bad(what: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, what.into())
+}
+
+/// Guests look at the jobs; starting and stopping them is work.
+fn may_work(who: &Caller) -> Result<(), ApiError> {
+    if who.role >= Role::User {
+        Ok(())
+    } else {
+        Err(forbidden("start or change jobs"))
+    }
 }
 
 /// Runs `f` on the database without a caller: for the web requests a definition opens to
@@ -492,6 +502,7 @@ pub(crate) async fn submit(
     axum::Json(j): axum::Json<NewJob>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let (org, info) = find_definition(c, Some(&who.organization), &j.definition)?;
         queue(
             c,
@@ -568,6 +579,7 @@ pub(crate) async fn api_request(
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     let callbacks = s.callbacks.clone();
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let (org, info) = find_definition(c, Some(&who.organization), &definition)?;
         let input = rest_input(&body, &info, &callbacks)?;
         queue(c, &org, &info, input).map(axum::Json)
@@ -778,6 +790,7 @@ pub(crate) async fn prioritise(
     Query(q): Query<BTreeMap<String, String>>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let (priority, seq) = match q.get("to").map(String::as_str) {
             Some(TO_HEAD) => (Priority::Highest, "(SELECT MIN(seq) - 1 FROM jobs)"),
             // After every job queued so far, so below the highest ones already there.
@@ -813,6 +826,7 @@ pub(crate) async fn remove(
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let j = job(c, Some(&who.organization), &id)?;
         if j.state == JobState::Running {
             return Err(ApiError(
@@ -1178,6 +1192,7 @@ pub(crate) async fn stop(
     UrlPath(id): UrlPath<String>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let j = job(c, Some(&who.organization), &id)?;
         if j.state != JobState::Running {
             return Err(ApiError(
@@ -1315,11 +1330,4 @@ pub(crate) async fn settings(
         }))
     })
     .await
-}
-
-/// The administration page (ECC-041 to ECC-045, ECT-037): workers with their status and
-/// definitions, the jobs with their actions, and the log. Static: it asks for a token and
-/// reads the API with it, so the token never appears in a URL.
-pub(crate) async fn admin_page() -> Html<&'static str> {
-    Html(include_str!("job_admin.html"))
 }

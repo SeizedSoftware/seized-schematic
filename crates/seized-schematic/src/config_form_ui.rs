@@ -3146,13 +3146,10 @@ pub(crate) mod tests {
         s.open_config_editor(motor).unwrap();
         {
             let d = s.config_draft(motor).unwrap();
-            d.parameters.push((
-                None,
-                "Place".into(),
-                "String".into(),
-                String::new(),
-                String::new(),
-            ));
+            d.parameters
+                .push(crate::config_workbench_ui::ParameterDraft::new(
+                    "Place", "String", "",
+                ));
             d.form_ui = FORM.into();
         }
         s.save_config_editor(motor).unwrap();

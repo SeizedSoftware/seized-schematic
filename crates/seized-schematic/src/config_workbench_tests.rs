@@ -551,7 +551,7 @@ fn a_component_editor_sets_levels_interfaces_and_removes_what_it_defines() {
     h.run();
     let d = h.state_mut().config_draft(feeder).unwrap();
     assert_eq!(d.parameters.len(), before);
-    assert_eq!(d.parameters.last().unwrap().2, "TIME_OF_DAY");
+    assert_eq!(d.parameters.last().unwrap().ty, "TIME_OF_DAY");
     h.state_mut().save_config_editor(feeder).unwrap();
     let doc = h.state().config_doc().unwrap();
     let c = doc.get(feeder).unwrap();

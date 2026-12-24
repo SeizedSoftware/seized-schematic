@@ -153,6 +153,11 @@ impl Product {
         }
     }
 
+    /// Whether only company organizations have it (CLD-002, CLD-014, ADR-0311).
+    pub fn company_only(self) -> bool {
+        matches!(self, Product::Downloads | Product::Worker)
+    }
+
     /// The strongest role of the product that is no stronger than `r`, none when all are.
     fn at_most(self, r: ProductRole) -> Option<ProductRole> {
         self.roles().iter().copied().filter(|x| *x <= r).max()
@@ -933,8 +938,7 @@ pub fn tiles(roles: &Roles, kind: OrganizationKind) -> Vec<Tile> {
     roles
         .iter()
         .filter(|(p, _)| **p != Product::Worker)
-        // CLD-002, CLD-014: the downloads are for company organizations.
-        .filter(|(p, _)| kind == OrganizationKind::Company || **p != Product::Downloads)
+        .filter(|(p, _)| kind == OrganizationKind::Company || !p.company_only())
         .map(|(p, r)| Tile {
             product: *p,
             role: *r,

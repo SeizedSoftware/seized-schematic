@@ -168,6 +168,18 @@ pub fn copy_without(path: &Path, dir: &Path, representation: i64) -> Result<bool
     Ok(true)
 }
 
+/// Removes the variants `letters` from the macro file at `path`.
+pub fn remove_variants(path: &Path, letters: &[char]) -> Result<(), String> {
+    if letters.is_empty() {
+        return Ok(());
+    }
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let mut db = ProjectDb::open(path, false).map_err(|e| failed(e.to_string()))?;
+    let doc = db.load().map_err(|e| failed(e.to_string()))?;
+    db.write(&macros::without_letters(&doc, letters))
+        .map_err(|e| failed(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

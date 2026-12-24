@@ -1335,6 +1335,16 @@ Channels: menus, command line, scripts.
 | `File` | The project-change file holding one project | no |  |  |
 | `Name` | The new project's name | no |  |  |
 
+## `config.edit_resource`
+
+Edit resource: Open a component's resource in the editor of its file type (ECM-010, ECM-046)
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Component` | The component whose resource is edited, by absolute name | no |  |  |
+
 ## `config.export_model`
 
 Export model data: Export libraries and projects to a model exchange file (ECU-066)
@@ -1465,7 +1475,7 @@ Channels: menus, command line, scripts.
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
 | `Project` | The project, or one of its components | no |  |  |
-| `Target` | The folder, relative to the model or absolute | yes | archives |  |
+| `Target` | The folder, below the project's output folder or absolute | yes | archives |  |
 
 ## `config.generate_pages`
 
@@ -1486,7 +1496,7 @@ Channels: menus, command line, scripts.
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
 | `Project` | The project, or one of its components | no |  |  |
-| `Target` | The folder, relative to the model or absolute | yes | archives |  |
+| `Target` | The folder, below the project's output folder or absolute | yes | archives |  |
 | `PartXml` | The part description file (the schematic's parameter when empty) | yes |  |  |
 | `Picture` | The part image (the schematic's parameter when empty) | yes |  |  |
 | `CompanyCode` | The company code (the schematic's parameter when empty) | yes |  |  |
@@ -1703,6 +1713,12 @@ Channels: menus, command line, scripts.
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
 | `Name` | The object, by absolute name or relative to the selection; #Page:<id> appended opens that form page | no |  |  |
+
+## `config.open_component`
+
+Open component in configurator: Open the component the selected generated object or its page came from (ECM-046)
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `config.open_popup`
 
@@ -6310,6 +6326,12 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: U.
 ## `view.layers`
 
 Layer management: Show or hide the layer management panel
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.layout_space_views`
+
+Layout space views: Show or hide the ten saved views of the open layout space
 
 Channels: menus, command line, scripts, ribbon customization.
 

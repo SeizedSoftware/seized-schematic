@@ -80,8 +80,8 @@ pub enum Copying {
     Transformed { page: ObjectId, by: Transform },
     /// Items of a layout space (P3D-022).
     Items(crate::edit3d_ui::Items3d),
-    /// The layout space on the clipboard (P3D-007).
-    LayoutSpace,
+    /// The layout spaces on the clipboard (P3D-007).
+    LayoutSpaces(crate::layout_copy_ui::PasteLayouts),
 }
 
 impl Copying {
@@ -91,7 +91,7 @@ impl Copying {
             Copying::Paste { page, .. }
             | Copying::Duplicate { page, .. }
             | Copying::Transformed { page, .. } => Some(*page),
-            Copying::Items(_) | Copying::LayoutSpace => None,
+            Copying::Items(_) | Copying::LayoutSpaces(_) => None,
         }
     }
 }
@@ -1804,10 +1804,10 @@ impl AppState {
                     .flat_map(|id| s.doc.copy_subtree(*id, None));
                 all.any(|o| is_numbered(&o))
             }),
-            Copying::LayoutSpace => self
+            Copying::LayoutSpaces(_) => self
                 .layout_clipboard
                 .as_ref()
-                .is_some_and(|c| c.copy.objects.iter().any(is_numbered)),
+                .is_some_and(|c| c.copies.iter().any(|c| c.objects.iter().any(is_numbered))),
         }
     }
 
@@ -1833,7 +1833,7 @@ impl AppState {
             } => self.duplicate_elements(page, offset, total),
             Copying::Transformed { page, by } => self.transform_elements(page, &by, true),
             Copying::Items(items) => self.copy_items_3d(&items),
-            Copying::LayoutSpace => self.paste_layout_space().map(|_| ()),
+            Copying::LayoutSpaces(d) => self.paste_layout_spaces(&d).map(|_| ()),
         };
         self.paste_mode = None;
         done

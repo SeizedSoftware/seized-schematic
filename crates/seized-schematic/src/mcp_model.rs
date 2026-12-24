@@ -471,7 +471,10 @@ pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
     }
     let (made, log) = logged(s, |s| -> Result<J, String> {
         Ok(match (discipline, structure_only) {
-            (SCHEMATIC, true) => json!({"structure": s.generate_schematic_structure(id)?}),
+            (SCHEMATIC, true) => {
+                s.generate_schematic_structure(id)?;
+                json!({"structure": shown_structure(s, "")?})
+            }
             (SCHEMATIC, false) => {
                 return Err(
                     "config.generate_schematic generates it as a new project and opens it".into(),
@@ -482,7 +485,10 @@ pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
                 s.generate_layout_spaces(id)?;
                 json!({"layout_spaces": layout_spaces(s)?})
             }
-            (_, true) => json!({"structure": s.generate_text_structure(name, discipline)?.lines}),
+            (_, true) => {
+                s.generate_text_structure(name, discipline)?;
+                json!({"structure": shown_structure(s, discipline)?})
+            }
             (_, false) => {
                 let files = s.generate_text_code(name, discipline)?;
                 json!({
@@ -497,6 +503,14 @@ pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
     out["discipline"] = json!(discipline);
     out["log"] = json!(log);
     Ok(out)
+}
+
+/// The generated structure of `discipline` (empty: the schematic), one line per component.
+fn shown_structure(s: &AppState, discipline: &str) -> Result<Vec<String>, String> {
+    let doc = model(s)?;
+    let w = s.config_workbench.as_ref();
+    Ok(w.map(|w| w.structures.lines(doc, discipline))
+        .unwrap_or_default())
 }
 
 /// The components of `project`'s 3D structure, by absolute name with their kind.
