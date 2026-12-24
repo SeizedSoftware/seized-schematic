@@ -71,3 +71,8 @@
 "Show the open project as published last, with its red-linings, and set their status" = "Das geöffnete Projekt zeigen, wie es zuletzt veröffentlicht wurde, mit seinen Red-Linings, und deren Status setzen"
 "The project is not in the web viewer" = "Das Projekt ist nicht im Web-Viewer"
 "The project has no version" = "Das Projekt hat keine Version"
+"There is no machine documentation. Add one in the browser first." = "Es gibt keine Maschinendokumentation. Fügen Sie zuerst eine im Browser hinzu."
+"Machine documentation…" = "Maschinendokumentation…"
+"Put a copy into the documentation of a machine" = "Eine Kopie in die Dokumentation einer Maschine aufnehmen"
+"Your role in the machine documentation adds nothing to it" = "Ihre Rolle in der Maschinendokumentation fügt nichts hinzu"
+"is in the machine documentation" = "ist in der Maschinendokumentation"

@@ -3,11 +3,11 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use seized_core::cloud::ItemKind;
 use seized_store::project_file::ProjectError;
 
-use super::{Incoming, Received, bad, check_name, hash_file, put_item};
+use super::{Incoming, Received, bad, check_name, folder, hash_file, put_item};
 use crate::{ApiError, Caller, internal};
 
 /// A file taken out of a project, with the folders it goes to below the project's.
@@ -72,28 +72,6 @@ pub(crate) fn read(dir: &Path, archive: &Path) -> Result<Vec<Unpacked>, ApiError
     Ok(out)
 }
 
-/// The folder `name` in `parent`, made when it is missing.
-fn folder(c: &Connection, who: &Caller, parent: &str, name: &str) -> Result<String, ApiError> {
-    let there: Option<String> = c
-        .query_row(
-            "SELECT id FROM folders WHERE organization = ?1 AND parent = ?2 AND name = ?3",
-            params![who.organization, parent, name],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    if let Some(id) = there {
-        return Ok(id);
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    c.execute(
-        "INSERT INTO folders (id, organization, parent, name, owner) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, who.organization, parent, name, who.account.id],
-    )
-    .map_err(internal)?;
-    Ok(id)
-}
-
 /// Puts `files` below the folder of project `name` in `parent`, replacing those of the same
 /// name.
 pub(crate) fn store(
@@ -109,11 +87,11 @@ pub(crate) fn store(
         return Ok(());
     }
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let project = folder(c, who, parent, stem)?;
+    let project = folder(c, who, Some(parent), stem)?;
     for f in files {
         let mut at = project.clone();
         for name in &f.folders {
-            at = folder(c, who, &at, name)?;
+            at = folder(c, who, Some(&at), name)?;
         }
         put_item(
             c,

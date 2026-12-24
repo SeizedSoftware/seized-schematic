@@ -99,6 +99,10 @@ class Server {
     return ask;
   }
 
+  give(admin, email, role, products) {
+    return give(admin, email, role, products);
+  }
+
   /** Runs the command line program with a home of its own. */
   cli(...args) {
     const home = { ...process.env, HOME: this.dir, USERPROFILE: this.dir, APPDATA: this.dir };

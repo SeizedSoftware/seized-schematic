@@ -9,6 +9,7 @@ use crate::i18n::I18n;
 use eframe::egui;
 use seized_core::cloud::{ExternalGrant, Grant, InvitedMember, Item, ItemKind, Shares, Subject};
 use seized_core::cloud_access::{External, Op, Permission, permission_allows};
+use seized_core::documentation::Documentation;
 use seized_store::backup::{self, BACKUP_EXT, BackupOptions};
 use seized_store::project_file::PROJECT_EXT;
 
@@ -176,6 +177,9 @@ pub enum Request {
     Publish(Item),
     /// Show it in the web viewer (CLD-070).
     ShowInViewer(Item),
+    /// Asks which machine documentation takes it (CLD-059).
+    Document(Item),
+    AddToDocumentation,
     Older(Item, i64),
     Delete(Item),
     Share(Item),
@@ -216,6 +220,39 @@ pub enum Confirm {
         project: PathBuf,
         asked: u8,
     },
+}
+
+/// The dialog that puts a project into a machine documentation (CLD-059).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentDialog {
+    pub item: Item,
+    pub documentations: Vec<Documentation>,
+    pub chosen: Option<String>,
+}
+
+/// Where a documentation is and what it is called.
+fn documentation_name(d: &Documentation) -> String {
+    let mut names = d.place.clone();
+    names.push(d.name.clone());
+    names.join(" / ")
+}
+
+/// The contents of the dialog: whether to upload now.
+pub fn document_ui(ui: &mut egui::Ui, i: &I18n, d: &mut DocumentDialog) -> bool {
+    ui.heading(&d.item.name);
+    if d.documentations.is_empty() {
+        ui.label(i.tr("There is no machine documentation. Add one in the browser first."));
+    }
+    egui::ScrollArea::vertical()
+        .max_height(300.0)
+        .show(ui, |ui| {
+            for doc in &d.documentations {
+                let name = documentation_name(doc);
+                ui.selectable_value(&mut d.chosen, Some(doc.id.clone()), name);
+            }
+        });
+    ui.add_enabled(d.chosen.is_some(), egui::Button::new(i.tr("Upload")))
+        .clicked()
 }
 
 /// The share dialog of one item (CLD-037).
@@ -395,6 +432,15 @@ pub fn items_ui(
                     && ui.small_button(i.tr("Show in web viewer")).clicked()
                 {
                     requests.push(Request::ShowInViewer(it.clone()));
+                }
+                if current
+                    && may(o, it, Op::Download)
+                    && ui
+                        .small_button(i.tr("Machine documentation…"))
+                        .on_hover_text(i.tr("Put a copy into the documentation of a machine"))
+                        .clicked()
+                {
+                    requests.push(Request::Document(it.clone()));
                 }
                 if current && !formats.is_empty() && may(o, it, Op::GenerateOlderVersion) {
                     if !formats.contains(older) {
@@ -641,6 +687,25 @@ mod tests {
         // CLD-036: a file is fetched to be viewed with the system's viewer.
         let viewed = s.cloud_fetch_for_viewing(&conn, manual).unwrap();
         assert_eq!(std::fs::read(&viewed).unwrap(), b"%PDF");
+        // CLD-059: into the documentation of a machine, from the window.
+        let new = serde_json::json!({"name": "Press", "enclosure": {"serial": "1"}});
+        let body = Some(serde_json::to_vec(&new).unwrap());
+        let (status, _) = server
+            .send("POST", "/documentations", &conn.token, body)
+            .unwrap();
+        assert_eq!(status, 201);
+        let mut d = crate::cloud_ui::CloudDialog {
+            overview: Some(s.cloud_connect(&conn).unwrap()),
+            ..Default::default()
+        };
+        let ask = Request::Document(item.clone());
+        crate::cloud_ui::run_request(&mut s, &conn, &mut d, ask).unwrap();
+        let shown = d.document.as_mut().unwrap();
+        shown.chosen = Some(shown.documentations[0].id.clone());
+        crate::cloud_ui::run_request(&mut s, &conn, &mut d, Request::AddToDocumentation).unwrap();
+        assert!(d.document.is_none() && d.notice.is_some());
+        let copies = s.cloud_connect(&conn).unwrap().items;
+        assert_eq!(copies.iter().filter(|i| i.name == item.name).count(), 2);
         // The project exists here: asked twice before it is replaced.
         let first = s.cloud_open_project(&conn, &item, 0).unwrap();
         assert!(matches!(first, Opened::Confirm { asked: 1, .. }));

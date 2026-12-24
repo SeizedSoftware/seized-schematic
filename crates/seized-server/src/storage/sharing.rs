@@ -37,17 +37,7 @@ pub(super) fn mail_link(
     link: &str,
     until: Option<i64>,
 ) -> Result<(), ApiError> {
-    let most = match organizations::kind(c, &who.organization)? {
-        OrganizationKind::Company => FROM_COMPANY,
-        OrganizationKind::Free => FROM_FREE,
-    };
-    accounts::limit(
-        c,
-        &format!("links:{}", who.organization),
-        most,
-        accounts::DAY,
-    )?;
-    accounts::limit(c, &format!("linked:{email}"), TO_ONE, accounts::DAY)?;
+    count_mail_out(c, who, email)?;
     mail::send(
         c,
         email,
@@ -60,6 +50,21 @@ pub(super) fn mail_link(
         },
     )
     .map(drop)
+}
+
+/// Counts a mail to `email`, who is no member; refused when there were too many.
+pub(crate) fn count_mail_out(c: &Connection, who: &Caller, email: &str) -> Result<(), ApiError> {
+    let most = match organizations::kind(c, &who.organization)? {
+        OrganizationKind::Company => FROM_COMPANY,
+        OrganizationKind::Free => FROM_FREE,
+    };
+    accounts::limit(
+        c,
+        &format!("links:{}", who.organization),
+        most,
+        accounts::DAY,
+    )?;
+    accounts::limit(c, &format!("linked:{email}"), TO_ONE, accounts::DAY)
 }
 
 /// Mails everybody `item` is shared with, and its owner, that version `number` of `project` is

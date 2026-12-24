@@ -119,6 +119,7 @@ pub mod devices3d;
 pub mod dictionary;
 pub mod dimension;
 pub mod distributed;
+pub mod documentation;
 pub mod draft;
 pub mod drilling;
 pub mod drilling_frame;

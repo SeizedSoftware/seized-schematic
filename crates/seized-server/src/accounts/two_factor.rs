@@ -128,24 +128,8 @@ pub(crate) fn start(c: &Connection, id: &str, email: &str) -> Result<Enrollment,
         })
         .collect();
     let uri = format!("otpauth://totp/{issuer}:{label}?secret={secret}&issuer={issuer}");
-    let svg = qr(&uri)?;
+    let svg = crate::documentation::codes::svg(&uri)?;
     Ok(Enrollment { secret, uri, svg })
-}
-
-/// `text` as a QR code in SVG.
-fn qr(text: &str) -> Result<String, ApiError> {
-    use std::fmt::Write;
-    let q = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(internal)?;
-    let mut path = String::new();
-    for y in 0..q.size() {
-        for x in (0..q.size()).filter(|x| q.get_module(*x, y)) {
-            let _ = write!(path, "M{},{}h1v1h-1z", x + 4, y + 4);
-        }
-    }
-    let size = q.size() + 8;
-    Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><path fill=\"#fff\" d=\"M0 0h{size}v{size}H0z\"/><path d=\"{path}\"/></svg>"
-    ))
 }
 
 /// Switches two factors on when `code` fits the secret [`start`] gave: the recovery codes.

@@ -17,13 +17,18 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 45] = [
+const FILES: [(&str, &str, &str); 49] = [
     ("/account/", HTML, include_str!("../web/account.html")),
     ("/assistant/", HTML, include_str!("../web/assistant.html")),
     ("/data/", HTML, include_str!("../web/data.html")),
     ("/data/parts/", HTML, include_str!("../web/parts.html")),
     ("/data/schemes/", HTML, include_str!("../web/schemes.html")),
     ("/library/", HTML, include_str!("../web/library.html")),
+    (
+        "/documentation/",
+        HTML,
+        include_str!("../web/documentation.html"),
+    ),
     ("/catalog/", HTML, include_str!("../web/catalog.html")),
     ("/shared/", HTML, include_str!("../web/shared.html")),
     ("/downloads", HTML, include_str!("../web/downloads.html")),
@@ -42,6 +47,12 @@ const FILES: [(&str, &str, &str); 45] = [
         include_str!("../web/data-pages.js"),
     ),
     ("/web/fields.js", JS, include_str!("../web/fields.js")),
+    (
+        "/web/documentation.js",
+        JS,
+        include_str!("../web/documentation.js"),
+    ),
+    ("/web/sticker.js", JS, include_str!("../web/sticker.js")),
     ("/web/library.js", JS, include_str!("../web/library.js")),
     ("/web/catalog.js", JS, include_str!("../web/catalog.js")),
     ("/web/parts.js", JS, include_str!("../web/parts.js")),
@@ -77,6 +88,7 @@ const FILES: [(&str, &str, &str); 45] = [
     ("/data/parts", "/data/parts/", ""),
     ("/data/schemes", "/data/schemes/", ""),
     ("/library", "/library/", ""),
+    ("/documentation", "/documentation/", ""),
     ("/catalog", "/catalog/", ""),
     ("/shared", "/shared/", ""),
     ("/viewer", "/viewer/", ""),
@@ -291,6 +303,12 @@ mod tests {
             include_str!("assistant.rs"),
             include_str!("catalog.rs"),
             include_str!("catalog/more.rs"),
+            include_str!("documentation.rs"),
+            include_str!("documentation/codes.rs"),
+            include_str!("documentation/copies.rs"),
+            include_str!("documentation/files.rs"),
+            include_str!("documentation/projects.rs"),
+            include_str!("documentation/sending.rs"),
             include_str!("library.rs"),
             include_str!("library/editing.rs"),
             include_str!("library/import.rs"),

@@ -1239,6 +1239,18 @@ impl Client {
         Self::answer(self.transport.upload("PUT", &url, &self.token, file)?)
     }
 
+    /// The machine documentations the caller sees (CLD-051).
+    pub fn documentations(&self) -> Result<seized_core::documentation::Documentations, String> {
+        self.get("/documentations")
+    }
+
+    /// Adds stored project `item` to machine documentation `id` (CLD-059).
+    pub fn add_to_documentation(&self, id: &str, item: &str) -> Result<(), String> {
+        let url = format!("/documentations/{}/projects", segment(id));
+        self.post::<_, serde_json::Value>(&url, &serde_json::json!({ "item": item }))
+            .map(drop)
+    }
+
     /// The viewer projects the caller sees (CLD-071).
     pub fn viewer_projects(&self) -> Result<Vec<seized_core::viewer::ViewerProject>, String> {
         self.get("/viewer/projects")
