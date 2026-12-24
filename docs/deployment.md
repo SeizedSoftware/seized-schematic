@@ -152,8 +152,9 @@ sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 
 
 The reverse proxy must offer HTTPS, pass requests on unchanged and add the client's address to `X-Forwarded-For`. The
 server limits wrong passwords, codes and mails for each client, and believes this header only from a proxy on the same
-computer or one named with `--proxy`. Without it, everybody behind the proxy counts as one client, and one of them can
-make the others wait.
+computer or one named with `--proxy`. Behind a proxy on another computer that is not named, everybody counts as one
+client, and one of them can make the others wait. Behind one on the same computer that does not add the header, there
+are no limits for each client.
 
 `server.db` holds the client secrets of sign-in providers and, for up to an hour, the directory permission of an
 administrator who connects one. The server makes it readable for its own user only. Treat copies of it as secrets too.
