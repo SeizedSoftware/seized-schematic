@@ -1,14 +1,70 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
+use seized_core::catalogue3d as cat;
 use seized_core::command::Change;
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::outline::Outline;
+use seized_core::part_reference::Row;
 use seized_core::profile3d::Profile;
 use seized_geom::model3d::Rigid;
 
+use crate::i18n::I18n;
+use crate::macro3d_ui::DeviceBody;
 use crate::state::AppState;
+
+/// What can be built from a part of the parts database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FromPart {
+    Enclosure,
+    Panel,
+    Length(LengthKind),
+}
+
+/// The corner of an enclosure's base or of a mounting panel that is put under the mouse, in
+/// the order they are gone through (P3D-014, P3D-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Corner {
+    #[default]
+    NearLeft,
+    FarLeft,
+    FarRight,
+    NearRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [
+        Corner::NearLeft,
+        Corner::FarLeft,
+        Corner::FarRight,
+        Corner::NearRight,
+    ];
+
+    pub fn next(self) -> Corner {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    /// Its name on an enclosure's base, and on a mounting panel.
+    pub fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Corner::NearLeft => ("Front left", "Lower left"),
+            Corner::FarLeft => ("Rear left", "Upper left"),
+            Corner::FarRight => ("Rear right", "Upper right"),
+            Corner::NearRight => ("Front right", "Lower right"),
+        }
+    }
+
+    /// Where it lies on a rectangle `w` × `h`.
+    pub fn of(self, (w, h): (f64, f64)) -> (f64, f64) {
+        match self {
+            Corner::NearLeft => (0.0, 0.0),
+            Corner::FarLeft => (0.0, h),
+            Corner::FarRight => (w, h),
+            Corner::NearRight => (w, 0.0),
+        }
+    }
+}
 
 /// The options for placing mechanical items.
 #[derive(Debug, Clone)]
@@ -25,9 +81,24 @@ pub struct MechanicsUi {
     outlines: [Option<(String, Outline)>; LengthKind::ALL.len()],
     /// Where a length-variable item hangs on its start and end point.
     pub length_handle: LengthHandle,
+    /// The corner an enclosure or a mounting panel hangs on.
+    pub corner: Corner,
+    /// The parts, by number and variant, chosen for what is placed next.
+    parts: Vec<(FromPart, (String, String))>,
 }
 
 impl MechanicsUi {
+    /// The part chosen for `what`.
+    pub fn part_of(&self, what: FromPart) -> Option<&(String, String)> {
+        let chosen = self.parts.iter().find(|(w, _)| *w == what);
+        chosen.map(|(_, part)| part)
+    }
+
+    /// Builds `what` from typed sizes again.
+    pub fn forget_part(&mut self, what: FromPart) {
+        self.parts.retain(|(w, _)| *w != what);
+    }
+
     pub fn enclosure_type(&self) -> EnclosureType {
         if self.component_type {
             EnclosureType::Component
@@ -98,7 +169,54 @@ impl Default for MechanicsUi {
             }),
             outlines: Default::default(),
             length_handle: LengthHandle::Center,
+            corner: Corner::default(),
+            parts: Vec::new(),
         }
+    }
+}
+
+/// The button choosing the catalogue part of `what` among the options of its command, and the
+/// one that takes it away again. Whether there is one.
+pub(crate) fn part_option(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    what: FromPart,
+) -> bool {
+    let part = state.logic_ui.mechanics.part_of(what).cloned();
+    let label = match &part {
+        Some((number, variant)) if variant.is_empty() => number.clone(),
+        Some((number, variant)) => format!("{number} / {variant}"),
+        None => i.tr("Part…").to_string(),
+    };
+    let hint = i.tr("Choose the part of the parts database that is placed");
+    if ui.button(label).on_hover_text(hint).clicked() {
+        match state.part_chooser() {
+            Ok(chooser) => state.tools3d.part_chooser = Some((what, chooser)),
+            Err(e) => state.status = e,
+        }
+    }
+    if part.is_some() && ui.button(i.tr("No part")).clicked() {
+        state.logic_ui.mechanics.forget_part(what);
+        return false;
+    }
+    part.is_some()
+}
+
+/// The part selection opened by [`part_option`].
+pub(crate) fn part_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some((what, chooser)) = state.tools3d.part_chooser.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut slot = Some(chooser);
+    let title = i.tr("Part selection");
+    let chosen = crate::parts_editor::chooser_window(state, ctx, &i, title, "part3d", &mut slot);
+    state.tools3d.part_chooser = slot.map(|c| (what, c));
+    if let Some(id) = chosen.and_then(|ids| ids.first().copied())
+        && let Err(e) = state.take_part_3d(what, id)
+    {
+        state.status = e;
     }
 }
 
@@ -128,6 +246,79 @@ impl AppState {
         })
     }
 
+    /// Builds `what` from part `id` of the parts database from now on, in the size the part
+    /// says (P3D-014…016).
+    pub fn take_part_3d(&mut self, what: FromPart, id: ObjectId) -> Result<(), String> {
+        let body = match what {
+            FromPart::Enclosure => self.enclosure_body(id, None)?,
+            _ => None,
+        };
+        let db = &self.parts.as_ref().ok_or("no parts database is open")?;
+        let part = db.session.doc.get(id).ok_or("the part no longer exists")?;
+        let m = &mut self.logic_ui.mechanics;
+        match what {
+            FromPart::Enclosure => {
+                m.enclosure = cat::enclosure_size(part, body.as_ref().map(DeviceBody::drawing))?;
+                m.component_type = cat::enclosure_type(part) == EnclosureType::Component;
+            }
+            FromPart::Panel => {
+                m.panel = seized_core::devices3d::all_dimensions(part)
+                    .ok_or("The part has no width, height and depth")?;
+            }
+            // An outline draws the profile, whatever the part says.
+            FromPart::Length(kind) if m.outline_of(kind).is_some() => {}
+            FromPart::Length(kind) => {
+                let [_, h, d] = seized_core::devices3d::dimensions(part);
+                let profile = h.zip(d).ok_or("The part has no height and depth")?;
+                m.set_profile(kind, profile);
+            }
+        }
+        let p = seized_core::parts::Part(part);
+        let part = (p.number().to_string(), p.variant().to_string());
+        m.forget_part(what);
+        m.parts.push((what, part));
+        Ok(())
+    }
+
+    /// The part chosen for `what`, with a copy of the parts database it is in.
+    fn chosen_part_3d(&self, what: FromPart) -> Result<Option<(Document, ObjectId, Row)>, String> {
+        let Some((number, variant)) = self.logic_ui.mechanics.part_of(what) else {
+            return Ok(None);
+        };
+        let db = self.parts.as_ref().ok_or("no parts database is open")?;
+        let doc = db.session.doc.clone();
+        let part = seized_core::parts::find(&doc, number, variant)
+            .ok_or("the part no longer exists")?
+            .id;
+        Ok(Some((doc, part, Row::new(number, variant))))
+    }
+
+    /// Places the enclosure the options describe below `parent`, its base's front left at `t`
+    /// there: with the equipment of its part where one is chosen (P3D-014).
+    pub fn place_chosen_enclosure(
+        &mut self,
+        parent: ObjectId,
+        t: &Rigid,
+    ) -> Result<ObjectId, String> {
+        let Some((db, part, _)) = self.chosen_part_3d(FromPart::Enclosure)? else {
+            let m = &self.logic_ui.mechanics;
+            return self.place_enclosure_at(parent, t, m.enclosure, m.enclosure_type());
+        };
+        let body = self.enclosure_body(part, None)?;
+        let from = cat::Source {
+            db: &db,
+            part,
+            drawing: body.as_ref().map(DeviceBody::drawing),
+            accessories: self
+                .settings
+                .bool(crate::device_insert_ui::ACCESSORIES_SETTING),
+        };
+        self.place_built("Enclosure", |doc, store| {
+            let placed = cat::enclosure(doc, (parent, t), from, store)?;
+            Ok((placed.enclosure, placed.changes()?))
+        })
+    }
+
     /// Free mounting panel (P3D-015) in layout space `space` at its origin.
     #[cfg(test)]
     pub fn place_free_panel(
@@ -146,8 +337,13 @@ impl AppState {
         t: &Rigid,
         size: (f64, f64, f64),
     ) -> Result<ObjectId, String> {
+        let part = self.chosen_part_3d(FromPart::Panel)?;
         self.place_built("Free mounting panel", |doc, store| {
-            m3::mounting_panel(doc, &[], parent, t, size, store)
+            let (id, mut changes) = m3::mounting_panel(doc, &[], parent, t, size, store)?;
+            if let Some((db, _, row)) = &part {
+                cat::give_part(doc, db, (id, row), &mut changes)?;
+            }
+            Ok((id, changes))
         })
     }
 
@@ -167,14 +363,19 @@ impl AppState {
             .mechanics
             .outline_of(kind)
             .map(|(_, o)| o.clone());
+        let part = self.chosen_part_3d(FromPart::Length(kind))?;
         self.place_combs(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            match &outline {
+            let (id, mut changes) = match &outline {
                 Some(o) => m3::outlined_item(s, kind, o, points, handle, store),
                 None => m3::length_item(s, kind, profile, points, handle, store),
+            }?;
+            if let Some((db, _, row)) = &part {
+                cat::give_part(doc, db, (id, row), &mut changes)?;
             }
+            Ok((id, changes))
         })
     }
 
@@ -190,6 +391,15 @@ impl AppState {
         self.place_combs("Adopt length", |doc, store| {
             let o = doc.get(item).ok_or("the item no longer exists")?;
             m3::adopt_length(doc, o, offset, store)
+        })
+    }
+
+    /// Place centred (P3D-016): a copy of length-variable item `first` half way to `second`.
+    pub fn place_centred(&mut self, first: ObjectId, second: ObjectId) -> Result<ObjectId, String> {
+        self.place_combs("Place centred", |doc, store| {
+            let gone = "the item no longer exists";
+            let (a, b) = (doc.get(first).ok_or(gone)?, doc.get(second).ok_or(gone)?);
+            m3::adopt_length(doc, a, m3::half_way(doc, a, b)?, store)
         })
     }
 

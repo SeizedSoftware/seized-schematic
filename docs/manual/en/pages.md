@@ -141,9 +141,12 @@ Select the pages and choose {cmd:page.delete}. The program asks first. Undo brin
 | **Archiving format PDF/A-1b** | for long-term archives |
 | **Read-only** | can be read and printed, not changed; not together with PDF/A |
 | **Optimise for quick web display** | a browser shows the first page while the rest still loads |
-| **One file per page, named after the page** | separate files instead of one |
+| **Generate file names** | one file, or files named after the pages or after properties; what gets the same name goes into one file |
+| **Generate subdirectories** | with several files: folders from the page tree or from properties, where a **Directory separator** in the format starts another folder |
 | **Bookmarks** | by [structure identifier](glossary.md#structure-identifier) or by page type |
 | **Copy externally linked documents to the output directory** | links still work at the receiver's |
+
+**Output 3D models** adds the [layout spaces](glossary.md#layout-space) that model views on the pages show, each on a page of its own at the end. Every PDF reader shows a picture there. In a reader with 3D support, such as Adobe Acrobat, a click on it starts the model, and you can turn it. {cmd:file.export_3d_pdf} starts from the layout spaces instead: the ones chosen in the navigator, or the open one. **Output pages with model views** puts the pages that show them first.
 
 **Device tree and device pages** adds a tree of the devices and a page for each device with its data. A [scheme](glossary.md#scheme) stores all options under a name.
 

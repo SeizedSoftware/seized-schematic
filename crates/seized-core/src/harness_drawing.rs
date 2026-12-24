@@ -895,6 +895,7 @@ impl<'a> Draw<'a> {
                     radius: r,
                 };
                 self.shape(circle, p.wire, "pin");
+                self.terminal(&p, own);
                 let text = self.note(&p, &kind);
                 if self.set.flag("pin.notes") && !text.is_empty() {
                     let small = size.min(FAN_PITCH * 0.7);
@@ -917,9 +918,7 @@ impl<'a> Draw<'a> {
                 circles.push(p.node);
                 self.shape(Shape::Circle { center: at, radius }, self.board.id, "pin");
             }
-            if !self.cable && self.set.flag("pin.show_terminal") {
-                self.terminal(&p, at);
-            }
+            self.terminal(&p, at);
             // A fan point has its own notes.
             if !self.set.flag("pin.notes") || fans.contains(&p.node) {
                 continue;
@@ -938,9 +937,18 @@ impl<'a> Draw<'a> {
         }
     }
 
-    /// The 2D symbol of the wire terminal at wire end `p` (HDOC-013).
+    /// The 2D symbol of the wire terminal at wire end `p`: on a nailboard as its settings
+    /// say (HDOC-013), in a cable drawing where the terminal belongs to a cable unit and the
+    /// object it goes in does not (HWS-018).
     fn terminal(&mut self, p: &Pin, at: Point) {
         use crate::harness_attached as ha;
+        if !self.cable && !self.set.flag("pin.show_terminal") {
+            return;
+        }
+        let shown = |d: ObjectId, o: &Object| {
+            let unit = |id| crate::harness_cable_units::unit_of(self.doc, d, id);
+            !self.cable || unit(o.id).is_some_and(|u| p.placement.and_then(unit) != Some(u))
+        };
         let side = match p.side {
             hpa::EndSide::A => "a",
             hpa::EndSide::B => "b",
@@ -953,6 +961,7 @@ impl<'a> Draw<'a> {
                     ha::Kind::of(o) == Some(ha::Kind::Terminal)
                         && o.text(ha::WIRE_KEY) == key
                         && o.text(ha::SIDE_KEY) == side
+                        && shown(*d, o)
                 })
                 .and_then(|o| {
                     crate::part_reference::stored(
@@ -2220,6 +2229,64 @@ mod tests {
         apply_raw(&mut s.doc, vec![show]);
         s.update(cd, &settings());
         assert_eq!(in_view(&s.doc, now), 1);
+    }
+
+    #[test]
+    fn a_cable_drawing_shows_a_terminal_whose_object_is_outside_the_unit() {
+        // HWS-018.
+        use crate::command::apply_raw;
+        use crate::harness_attached as ha;
+        use crate::harness_cable_units as hcu;
+        let mut s = sample::build(Document::new());
+        let far = s.connectors[3];
+        let six = part_of(&s.doc, s.doc.get(far).unwrap()).unwrap().id;
+        let store = s.doc.get(six).unwrap().parent.unwrap();
+        let number = (crate::parts::NUMBER_KEY, Value::Text("T-1".into()));
+        let part = put(&mut s.doc, store, crate::parts::CLASS, &[number]);
+        let (w, c) = hw::add_window(&s.doc, part);
+        apply_raw(&mut s.doc, vec![c]);
+        let (_, c) = crate::graphics::new_element(w, Shape::rect(pt(-1.0, -1.0), pt(1.0, 1.0)));
+        apply_raw(&mut s.doc, vec![c]);
+        // A wire of the cable, at its far end.
+        let (wire, side) = [hpa::EndSide::A, hpa::EndSide::B]
+            .into_iter()
+            .flat_map(|e| s.doc.of_class(hd::PATH_CLASS).map(move |o| (o, e)))
+            .find(|(o, e)| {
+                let of = crate::harness_cable_place::cable_of(o);
+                of == Some(s.cable)
+                    && matches!(hpa::end(o, *e), hpa::End::Pin { placement, .. } if placement == far)
+            })
+            .map(|(o, e)| (o.id, e))
+            .unwrap();
+        let t = put(
+            &mut s.doc,
+            s.workspace,
+            ha::CLASS,
+            &[
+                (ha::KIND_KEY, Value::Text(ha::Kind::Terminal.key().into())),
+                (ha::WIRE_KEY, Value::Text(wire.to_string())),
+                (ha::SIDE_KEY, Value::Text(ha::side_text(side).into())),
+                (ha::PART_KEY, Value::Text("T-1".into())),
+            ],
+        );
+        let (cd, page) = s.drawing(DocKind::CableDrawing, None, &settings());
+        let shown = |doc: &Document| {
+            of_role(doc, page, "pin")
+                .into_iter()
+                .filter_map(crate::graphics::shape_of)
+                .filter(|x| !matches!(x, Shape::Circle { .. }))
+                .count()
+        };
+        // Not while the terminal is outside the unit, nor while the object it goes in is inside.
+        assert_eq!(shown(&s.doc), 0);
+        let c = hcu::add(&s.doc, s.workspace, s.unit, &[t]).unwrap();
+        apply_raw(&mut s.doc, vec![c]);
+        s.update(cd, &settings());
+        assert_eq!(shown(&s.doc), 0);
+        let c = hcu::remove(&s.doc, s.unit, &[far]).unwrap();
+        apply_raw(&mut s.doc, vec![c]);
+        s.update(cd, &settings());
+        assert_eq!(shown(&s.doc), 1);
     }
 
     #[test]

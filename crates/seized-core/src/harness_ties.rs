@@ -20,11 +20,34 @@ use crate::value::Value;
 pub const ON_PATH_KEY: &str = "harness_placement.on_path";
 pub const AT_LENGTH_KEY: &str = "harness_placement.at_length";
 
-/// The point `length` mm along path `o` (its evaluated shape).
+/// The surface protection a tie was put on (HPRJ-083): Repeat spreads the ties over what it
+/// covers.
+pub const ON_PROTECTION_KEY: &str = "harness_placement.on_protection";
+/// A tie nearer to a control point than this, mm, sits on it.
+const ON_POINT: f64 = 0.5;
+
+/// The line of path `o`: a wire or cable through its organizers.
+fn line(doc: &Document, o: &Object) -> Vec<Vec3> {
+    if crate::harness_routing::routed(o).is_empty() {
+        hpa::evaluate(doc, o).polyline
+    } else {
+        crate::harness_course::course(doc, o)
+    }
+}
+
+/// How long path `o` is where ties and labels sit on it.
+pub fn length(doc: &Document, o: &Object) -> f64 {
+    line(doc, o)
+        .windows(2)
+        .map(|w| (w[1] - w[0]).length())
+        .sum()
+}
+
+/// The point `length` mm along path `o`.
 pub fn point_at(doc: &Document, o: &Object, length: f64) -> Option<[f64; 3]> {
-    let e = hpa::evaluate(doc, o);
+    let line = line(doc, o);
     let mut left = length;
-    for w in e.polyline.windows(2) {
+    for w in line.windows(2) {
         let d = (w[1] - w[0]).length();
         if left <= d && d > 0.0 {
             let p = w[0] + (w[1] - w[0]) * (left / d);
@@ -105,10 +128,9 @@ pub fn label_values(doc: &Document, label: &Object) -> Vec<(&'static str, String
 
 /// How far along path `o` its point nearest `at` lies, mm.
 pub fn length_at(doc: &Document, o: &Object, at: Vec3) -> f64 {
-    let e = hpa::evaluate(doc, o);
     let mut best = (f64::MAX, 0.0);
     let mut walked = 0.0;
-    for w in e.polyline.windows(2) {
+    for w in line(doc, o).windows(2) {
         let ab = w[1] - w[0];
         let d = ab.length();
         let t = if d > 0.0 {
@@ -233,14 +255,119 @@ pub fn resolve(r: Repeat, length: f64) -> Result<(usize, f64), String> {
     Ok((count, length / (count + 1) as f64))
 }
 
+/// A piece of a bundle: from one length along it to another, run backwards when the second
+/// is the smaller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stretch {
+    path: ObjectId,
+    from: f64,
+    to: f64,
+}
+
+impl Stretch {
+    fn length(&self) -> f64 {
+        (self.to - self.from).abs()
+    }
+}
+
+/// What protection `p` covers, one piece after the other.
+fn covered(doc: &Document, p: &Object) -> Vec<Stretch> {
+    let pieces: Vec<(Stretch, Vec3, Vec3)> = crate::harness_protection::covers(p)
+        .into_iter()
+        .filter_map(|s| {
+            let o = doc.get(s.organizer)?;
+            let long = |k| {
+                crate::harness_course::segment(doc, o, k)
+                    .map(|l| l.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f64>())
+            };
+            let from: f64 = (0..s.index).filter_map(long).sum();
+            let run = crate::harness_course::segment(doc, o, s.index)?;
+            let to = from + long(s.index)?;
+            let path = o.id;
+            Some((Stretch { path, from, to }, *run.first()?, *run.last()?))
+        })
+        .collect();
+    let gap = |a: Vec3, b: Vec3| (a - b).length();
+    let mut out = Vec::new();
+    let mut end = None;
+    for (k, (s, a, b)) in pieces.iter().enumerate() {
+        let back = match (end, pieces.get(k + 1)) {
+            (Some(e), _) => gap(e, *b) < gap(e, *a),
+            // The first ends where the second begins.
+            (None, Some((_, c, d))) => gap(*a, *c).min(gap(*a, *d)) < gap(*b, *c).min(gap(*b, *d)),
+            _ => false,
+        };
+        end = Some(if back { *a } else { *b });
+        out.push(if back {
+            Stretch {
+                from: s.to,
+                to: s.from,
+                ..*s
+            }
+        } else {
+            *s
+        });
+    }
+    out
+}
+
+/// The path and the length along it `length` mm along `stretches`.
+fn on_stretch(stretches: &[Stretch], length: f64) -> Option<(ObjectId, f64)> {
+    let mut left = length;
+    for s in stretches {
+        let long = s.length();
+        if left <= long + 1e-9 {
+            let at = s.from + (s.to - s.from).signum() * left.min(long);
+            return Some((s.path, at));
+        }
+        left -= long;
+    }
+    None
+}
+
+/// Place a cable tie or label where `at` is nearest to on `on`, a path or a surface
+/// protection (HPRJ-083, HPRJ-089).
+pub fn place_at(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    on: ObjectId,
+    at: Vec3,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let o = doc.get(on).ok_or("No such path")?;
+    if o.class != crate::harness_protection::CLASS {
+        return place(doc, document, part, on, length_at(doc, o, at));
+    }
+    let (path, length) = covered(doc, o)
+        .into_iter()
+        .filter_map(|s| {
+            let b = doc.get(s.path)?;
+            let l = length_at(doc, b, at).clamp(s.from.min(s.to), s.from.max(s.to));
+            let [x, y, z] = point_at(doc, b, l)?;
+            let off = (Vec3 { x, y, z } - at).length();
+            Some((s.path, l, off))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(p, l, _)| (p, l))
+        .ok_or("The surface protection covers nothing")?;
+    let (id, mut cs) = place(doc, document, part, path, length)?;
+    cs.push(Change::set(
+        id,
+        ON_PROTECTION_KEY,
+        Value::Text(on.0.to_string()),
+    ));
+    Ok((id, cs))
+}
+
 /// Repeat cable tie (HPRJ-083): tie `tie` and as many copies as `r` asks spread evenly
-/// along its path; the tie itself takes the first place.
+/// along its path, or along what the surface protection it was put on covers; the tie itself
+/// takes the first place. With the changes, which of them come to sit on a control point.
 pub fn repeat(
     doc: &Document,
     document: ObjectId,
     tie: ObjectId,
     r: Repeat,
-) -> Result<Vec<Change>, String> {
+) -> Result<(Vec<Change>, Vec<usize>), String> {
     let t = doc.get(tie).ok_or("No such tie")?;
     let path = ObjectId::parse(t.text(ON_PATH_KEY))
         .and_then(|p| doc.get(p))
@@ -248,30 +375,61 @@ pub fn repeat(
     if hd::item_type(t) != Some(ItemType::CableTie) {
         return Err("Repeat takes a cable tie".into());
     }
-    let total = hpa::evaluate(doc, path).length();
+    let protection = ObjectId::parse(t.text(ON_PROTECTION_KEY)).and_then(|p| doc.get(p));
+    let stretches = match protection {
+        Some(p) => covered(doc, p),
+        None => vec![Stretch {
+            path: path.id,
+            from: 0.0,
+            to: length(doc, path),
+        }],
+    };
+    let total = stretches.iter().map(Stretch::length).sum();
     let (count, spacing) = resolve(r, total)?;
     let part = crate::part_reference::stored(doc, t.text(hd::PART_KEY), t.text(hd::VARIANT_KEY))
         .ok_or("The tie's part is not in the project")?;
     let mut work = doc.clone();
     let mut out = Vec::new();
+    let mut on_points = Vec::new();
     for k in 1..=count {
-        let length = spacing * k as f64;
+        let (path, length) = on_stretch(&stretches, spacing * k as f64).ok_or("Beyond the path")?;
+        let on = doc.get(path).ok_or("No such path")?;
+        let at = point_at(doc, on, length).ok_or("Beyond the path")?;
+        let near = |p: &&Object| {
+            let q = crate::harness_manipulate::origin(doc, p);
+            (0..3).map(|i| (q[i] - at[i]).powi(2)).sum::<f64>() < ON_POINT * ON_POINT
+        };
+        if hpa::control_points(doc, path).iter().any(near) {
+            on_points.push(k);
+        }
         let cs = if k == 1 {
-            let at = point_at(doc, path, length).ok_or("Beyond the path")?;
             let mut cs: Vec<Change> = hd::TRANSFORM_KEYS[..3]
                 .iter()
                 .zip(at)
                 .map(|(key, v)| Change::set(tie, key, Value::Dec(v)))
                 .collect();
+            cs.push(Change::set(
+                tie,
+                ON_PATH_KEY,
+                Value::Text(path.0.to_string()),
+            ));
             cs.push(Change::set(tie, AT_LENGTH_KEY, Value::Dec(length)));
             cs
         } else {
-            place(&work, document, part, path.id, length)?.1
+            let (id, mut cs) = place(&work, document, part, path, length)?;
+            if let Some(p) = protection {
+                cs.push(Change::set(
+                    id,
+                    ON_PROTECTION_KEY,
+                    Value::Text(p.id.0.to_string()),
+                ));
+            }
+            cs
         };
         crate::command::apply_raw(&mut work, cs.clone());
         out.extend(cs);
     }
-    Ok(out)
+    Ok((out, on_points))
 }
 
 #[cfg(test)]
@@ -338,7 +496,8 @@ mod tests {
         assert_eq!(doc.get(tie).unwrap().text(hg::MEMBER_KEY), "WH");
         // HWS-012 AC: count 4 on 300 mm: spacing 60, ties at 60 … 240.
         assert_eq!(resolve(Repeat::Count(4), 300.0).unwrap(), (4, 60.0));
-        let cs = repeat(&doc, document, tie, Repeat::Count(4)).unwrap();
+        let (cs, on_points) = repeat(&doc, document, tie, Repeat::Count(4)).unwrap();
+        assert!(on_points.is_empty());
         apply_raw(&mut doc, cs);
         assert_eq!(ties_at(&doc, document), vec![60.0, 120.0, 180.0, 240.0]);
         assert_eq!(hd::position(doc.get(tie).unwrap()), [60.0, 0.0, 0.0]);
@@ -353,9 +512,36 @@ mod tests {
         let (tie, cs) = place(&doc, document, part(&doc, "T"), b, 10.0).unwrap();
         apply_raw(&mut doc, cs);
         // HPRJ-083 AC: evenly spaced at 50.
-        let cs = repeat(&doc, document, tie, Repeat::Spacing(50.0)).unwrap();
+        let (cs, on_points) = repeat(&doc, document, tie, Repeat::Spacing(50.0)).unwrap();
+        // The second meets the bundle's control point.
+        assert_eq!(on_points, vec![2]);
         apply_raw(&mut doc, cs);
         assert_eq!(ties_at(&doc, document), vec![50.0, 100.0, 150.0]);
+    }
+
+    #[test]
+    fn ties_on_a_surface_protection_spread_over_what_it_covers() {
+        let (mut doc, document, b) = fixture(200.0);
+        let mut p = Object::new(crate::harness_protection::CLASS);
+        p.parent = Some(document);
+        let protection = p.id;
+        doc.insert(p);
+        // It covers the bundle's second half.
+        let half = crate::harness_routing::Segment {
+            organizer: b,
+            index: 1,
+        };
+        apply_raw(
+            &mut doc,
+            vec![crate::harness_protection::set_covers(protection, &[half])],
+        );
+        let at = seized_geom::view3d::v3(20.0, 5.0, 0.0);
+        let (tie, cs) = place_at(&doc, document, part(&doc, "T"), protection, at).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(ties_at(&doc, document), vec![100.0]);
+        let (cs, _) = repeat(&doc, document, tie, Repeat::Count(3)).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(ties_at(&doc, document), vec![125.0, 150.0, 175.0]);
     }
 
     #[test]

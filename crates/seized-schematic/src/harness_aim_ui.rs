@@ -13,6 +13,7 @@ use seized_core::harness_navigator as hn;
 use seized_core::harness_part_logic as lg;
 use seized_core::harness_paths::{self as hpa, End, PathKind};
 use seized_core::harness_pins as pn;
+use seized_core::harness_project::Flavour;
 use seized_core::harness_workdesk as wd;
 use seized_core::object::{Document, ObjectId};
 use seized_core::parts;
@@ -308,6 +309,16 @@ impl AppState {
         } else {
             &[]
         }
+    }
+
+    /// Whether action `id` keeps its key in the open project: of HPRJ-005's keys a
+    /// cable-assembly project lacks the single wire's (HPRJ-088); the workdesk's have no
+    /// workdesk to work on there.
+    pub(crate) fn harness_key_applies(&self, id: &str) -> bool {
+        id != "harness.draw_wire"
+            || self
+                .project_doc()
+                .map_or(true, |d| Flavour::of(d) != Flavour::CableAssembly)
     }
 
     /// Whether a command of the open document waits for points in the view.

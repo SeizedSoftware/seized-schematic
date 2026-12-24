@@ -162,6 +162,11 @@ impl PathKind {
             PathKind::Bundle | PathKind::Twist | PathKind::Tray | PathKind::Duct
         )
     }
+
+    /// Whether paths of this kind end on pins (HWS-002, HWS-003).
+    pub fn ends_on_pins(self) -> bool {
+        matches!(self, PathKind::Wire | PathKind::Cable)
+    }
 }
 
 /// A twist's twist factor (HWS-025): the wire length a unit of twist holds; 1, no effect.

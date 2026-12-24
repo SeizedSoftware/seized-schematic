@@ -84,6 +84,14 @@ pub fn add(
     Ok((o.id, Change::Insert(o)))
 }
 
+/// The change setting how much loop `o` stores by itself, whatever its turns come to.
+pub fn set_length(o: &Object, length: f64) -> Result<Change, String> {
+    if length <= 0.0 {
+        return Err("A loop stores some length".into());
+    }
+    Ok(Change::set(o.id, LENGTH_KEY, Value::Dec(length)))
+}
+
 /// The changes setting loop `o`'s diameter and turns, its length following them.
 pub fn set_turns(o: &Object, diameter: f64, turns: i64) -> Result<Vec<Change>, String> {
     if diameter <= 0.0 || turns < 1 {

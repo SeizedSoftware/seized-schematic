@@ -15,7 +15,7 @@ use crate::harness_place_ui::Source;
 use crate::viewport3d::Mark3d;
 
 /// An open workspace with the library beside it that has connector C-1.
-fn workspace(dir: &std::path::Path) -> (Checked, ObjectId) {
+pub(super) fn workspace(dir: &std::path::Path) -> (Checked, ObjectId) {
     // Wide, so that the document panel and the windows lie beside the middle of the view.
     let mut h = harness_sized(dir, 3000.0);
     let s = &mut h.state_mut().state;
@@ -37,7 +37,7 @@ fn workspace(dir: &std::path::Path) -> (Checked, ObjectId) {
     (h, ws)
 }
 
-fn connector(h: &mut Checked, ws: ObjectId, x: f64) -> ObjectId {
+pub(super) fn connector(h: &mut Checked, ws: ObjectId, x: f64) -> ObjectId {
     let at = At::Free([x, 0.0, 0.0]);
     let s = &mut h.state_mut().state;
     s.place_harness_part(ws, Source::Library, "C-1", "", at)
@@ -46,7 +46,7 @@ fn connector(h: &mut Checked, ws: ObjectId, x: f64) -> ObjectId {
 
 /// `width` mm of the scene each way around the origin, so that a click lands where the test
 /// means whatever the document holds.
-fn look(h: &mut Checked, from: Viewpoint) {
+pub(super) fn look(h: &mut Checked, from: Viewpoint) {
     let s = &mut h.state_mut().state;
     s.selection3d.clear();
     s.view3d.go_to(from.view(), false);
@@ -55,12 +55,12 @@ fn look(h: &mut Checked, from: Viewpoint) {
     h.run_steps(3);
 }
 
-fn key(h: &mut Checked, modifiers: egui::Modifiers, k: egui::Key) {
+pub(super) fn key(h: &mut Checked, modifiers: egui::Modifiers, k: egui::Key) {
     h.key_press_modifiers(modifiers, k);
     h.run_steps(2);
 }
 
-fn right_click(h: &mut Checked, p: Vec3) {
+pub(super) fn right_click(h: &mut Checked, p: Vec3) {
     let pos = point(h, p);
     for pressed in [true, false] {
         h.input_mut().events.push(egui::Event::PointerButton {
@@ -83,11 +83,11 @@ fn near(a: Vec3, b: Vec3) -> bool {
     (a - b).length() < 1.5
 }
 
-fn on(h: &Checked, p: Vec3) -> egui::Pos2 {
+pub(super) fn on(h: &Checked, p: Vec3) -> egui::Pos2 {
     h.state().state.view3d.on_screen(p)
 }
 
-fn message(h: &Checked) -> Option<String> {
+pub(super) fn message(h: &Checked) -> Option<String> {
     let p = h.state().state.harness_panel.as_ref()?;
     p.message.clone()
 }
@@ -262,4 +262,64 @@ fn a_part_in_hand_is_seen_turned_and_put_on_a_face() {
     click(&mut h, v3(-8.0, -8.0, 30.0));
     click_with(&mut h, v3(12.0, 12.0, 40.0), egui::Modifiers::COMMAND);
     assert_eq!(h.state().state.selection3d, [a, id]);
+}
+
+#[test]
+fn the_levels_of_a_cable_go_to_their_pins_one_after_the_other() {
+    use crate::harness_connections_ui::tests::library_cable;
+    use seized_core::{harness_cable_place as cp, harness_library::ItemType};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let ends = [connector(&mut h, ws, 60.0), connector(&mut h, ws, 100.0)];
+    let s = &mut h.state_mut().state;
+    library_cable(s, ItemType::Cable, "CAB", Some("Pair"), &["a", "b"]);
+    look(&mut h, Viewpoint::Top);
+    let s = &mut h.state_mut().state;
+    s.start_harness_path(PathKind::Cable).unwrap();
+    s.harness_drawing.as_mut().unwrap().part.0 = "CAB".into();
+    h.run_steps(2);
+    let aside = v3(-90.0, -90.0, 0.0);
+    for x in [-100.0, -20.0] {
+        click(&mut h, v3(x, 60.0, 0.0));
+    }
+    right_click(&mut h, aside);
+    let now = |h: &Checked| {
+        let s = &h.state().state;
+        let l = s.harness_drawing.as_ref()?.levels.as_ref()?;
+        let o = doc(h).get(l.now.path).unwrap();
+        Some((o.text(hd::NAME_KEY).to_string(), l.now.side, l.cable))
+    };
+    let (_, _, cable) = now(&h).expect("the first level waits");
+    // Every level stays where the cable starts; at its other end each goes on.
+    for name in ["Pair", "a", "b"] {
+        let (n, side, _) = now(&h).unwrap();
+        assert_eq!((n.as_str(), side), (name, EndSide::A));
+        right_click(&mut h, aside);
+    }
+    assert_eq!(now(&h).unwrap().0, "Pair");
+    // HWS-003: an insulator goes to no single pin; the pair ends in the open, a bend on.
+    for y in [20.0, 0.0] {
+        click(&mut h, v3(10.0, y, 0.0));
+    }
+    right_click(&mut h, aside);
+    for (name, x) in [("a", 60.0), ("b", 100.0)] {
+        let (n, side, _) = now(&h).unwrap();
+        let m = &h.state().state.harness_drawing.as_ref().unwrap().message;
+        assert_eq!((n.as_str(), side), (name, EndSide::B), "{m:?}");
+        click(&mut h, v3(x, 0.0, 0.0));
+    }
+    let s = &h.state().state;
+    assert!(s.harness_drawing.is_none());
+    let content = cp::content(doc(&h), ws, cable);
+    for (name, to) in [("a", ends[0]), ("b", ends[1])] {
+        let o = content.iter().find(|o| o.text(hd::NAME_KEY) == name);
+        let end = hpa::end(o.unwrap(), EndSide::B);
+        assert!(matches!(end, End::Pin { placement, .. } if placement == to));
+    }
+    // Assign wires to pins, for one connector after the other.
+    let editor = s.harness_connections_editor.as_ref().unwrap();
+    assert_eq!(
+        (editor.host, editor.after.as_slice()),
+        (Some(ends[0]), &ends[1..])
+    );
 }

@@ -528,7 +528,9 @@ impl SeizedSchematicApp {
         let keys = if self.state.mcp_running.is_some() {
             Vec::new()
         } else {
-            self.state.keymap.active(self.state.key_scopes())
+            let mut keys = self.state.keymap.active(self.state.key_scopes());
+            keys.retain(|(id, _)| self.state.harness_key_applies(id));
+            keys
         };
         self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
@@ -2409,7 +2411,8 @@ pub(crate) fn structure_editor(
         for (block, value) in structure.iter_mut() {
             let sign = syntax.sign(*block);
             let l = ui.label(format!("{} ({sign})", i.tr(block.label())));
-            ui.text_edit_singleline(value).labelled_by(l.id);
+            ui.add(egui::TextEdit::singleline(value).desired_width(200.0))
+                .labelled_by(l.id);
             if ui
                 .small_button("…")
                 .on_hover_text(i.tr("Select an identifier of this project"))
@@ -3128,6 +3131,8 @@ impl SeizedSchematicApp {
         crate::harness_connections_ui::window(&mut self.state, &ctx);
         crate::harness_accessories_ui::window(&mut self.state, &ctx);
         crate::harness_attached_ui::window(&mut self.state, &ctx);
+        crate::harness_attach_ui::window(&mut self.state, &ctx);
+        crate::harness_points_ui::window(&mut self.state, &ctx);
         crate::harness_hub_ui::window(&mut self.state, &ctx);
         crate::harness_group_ui::keys(&mut self.state, &ctx);
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
@@ -3241,10 +3246,12 @@ mod ui_tests {
     mod exchange_files;
     mod export3d;
     mod generator;
+    mod harness_attach;
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_library;
     mod harness_mouse;
+    mod harness_tree;
     mod harness_window2d;
     mod harness_window3d;
     mod import3d;
@@ -8112,8 +8119,8 @@ mod ui_tests {
         let mut d = s.pdf_dialog();
         d.file = tmp.path().join("pages/x.pdf").display().to_string();
         d.entire_project = true;
-        d.values.per_page = true;
-        d.values.tree_folders = true;
+        d.values.file_names = crate::pdf_files_ui::FileNames::Pages;
+        d.values.folders = crate::pdf_files_ui::Folders::PageTree;
         s.export_pdf(&d).unwrap();
         let folder = tmp.path().join("pages/=A1");
         let mut files: Vec<String> = std::fs::read_dir(&folder)

@@ -771,13 +771,13 @@ pub(crate) async fn put_picture(
     h: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    if body.len() > PICTURE || (!body.is_empty() && picture_type(&body).is_none()) {
-        return Err(bad(
-            "The picture must be a PNG or JPEG file of at most 512 KB",
-        ));
-    }
     db(&s, move |c| {
         let s = session(c, &h)?;
+        if body.len() > PICTURE || (!body.is_empty() && picture_type(&body).is_none()) {
+            return Err(bad(
+                "The picture must be a PNG or JPEG file of at most 512 KB",
+            ));
+        }
         let picture = (!body.is_empty()).then_some(body.as_ref());
         c.execute(
             "UPDATE identities SET picture = ?2 WHERE id = ?1",

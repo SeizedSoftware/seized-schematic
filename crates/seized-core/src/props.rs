@@ -439,6 +439,19 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
+            PropertyDef::new(m3::DOOR_SIZE_KEY, "Door size", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::catalogue3d::EQUIPMENT_KEY,
+                "Part of the enclosure's equipment",
+                ValueType::Bool,
+            )
+            .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
             PropertyDef::new(
                 crate::exchange3d::MISPLACED_KEY,
                 "Incorrectly placed",
@@ -744,6 +757,7 @@ impl PropertyRegistry {
                 ),
                 (mv::FROZEN_KEY, "Frozen", ValueType::Bool),
                 (mv::OFFSET_KEY, "Content offset", ValueType::Text),
+                (mv::DRAWN_SCALE_KEY, "Drawn at scale 1:", ValueType::Dec),
                 (mv::SIGNATURE_KEY, "Generated from", ValueType::Text),
                 (mv::LABELING_KEY, "Item labeling", ValueType::Text),
                 (mv::SELECTION_KEY, "Selection scheme", ValueType::Text),
@@ -760,6 +774,11 @@ impl PropertyRegistry {
                 ),
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),
+                (
+                    crate::view_template::TEMPLATE_KEY,
+                    "Template for model views",
+                    ValueType::Text,
+                ),
                 (
                     mv::SUPPRESS_LEGEND_KEY,
                     "Suppress generation of enclosure legend",
@@ -779,6 +798,7 @@ impl PropertyRegistry {
                     key,
                     mv::SIGNATURE_KEY
                         | mv::OFFSET_KEY
+                        | mv::DRAWN_SCALE_KEY
                         | mv::SPACE_KEY
                         | mv::ITEMS_KEY
                         | mv::HIDDEN_KEY
@@ -1309,7 +1329,7 @@ impl PropertyRegistry {
         // Each pin setting on the part and, overriding it, on the pin (HPRT-012, HPRT-013).
         // The lengths are quantities, so imports and fields take any length unit (HLIB-013).
         for (part_key, pin_key, name) in pn::SETTINGS {
-            let t = if part_key.ends_with("sealed") {
+            let t = if part_key.ends_with("sealed") || part_key == pn::MULTIPLE_TERMINAL_KEY {
                 ValueType::Bool
             } else if part_key.ends_with("coating") {
                 ValueType::Text
@@ -2964,6 +2984,15 @@ impl PropertyRegistry {
             );
             self.define(
                 hd::PATH_CLASS,
+                PropertyDef::new(
+                    crate::harness_ducts::SHOW_SLOTS_KEY,
+                    "Show slots",
+                    ValueType::Bool,
+                )
+                .internal(),
+            );
+            self.define(
+                hd::PATH_CLASS,
                 PropertyDef::new(ct::DIRECTION_KEY, "Routing direction", ValueType::Text)
                     .category("Harness"),
             );
@@ -3032,6 +3061,7 @@ impl PropertyRegistry {
                 at::WIRE_KEY,
                 at::SIDE_KEY,
                 at::SHOWN_KEY,
+                at::SHARED_KEY,
             ] {
                 self.define(
                     at::CLASS,
@@ -3059,6 +3089,15 @@ impl PropertyRegistry {
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(ti::ON_PATH_KEY, "On path", ValueType::Text).internal(),
             );
+            self.define(
+                hd::PLACEMENT_CLASS,
+                PropertyDef::new(
+                    ti::ON_PROTECTION_KEY,
+                    "On surface protection",
+                    ValueType::Text,
+                )
+                .internal(),
+            );
             for c in [crate::harness_attached::CLASS, hd::PLACEMENT_CLASS] {
                 self.define(
                     c,
@@ -3077,6 +3116,10 @@ impl PropertyRegistry {
                 self.define(
                     c,
                     PropertyDef::new(ac::HOST_KEY, "Accessory of", ValueType::Text).internal(),
+                );
+                self.define(
+                    c,
+                    PropertyDef::new(ac::PIN_KEY, "Accessory of pin", ValueType::Text).internal(),
                 );
             }
             for (k, n) in [
@@ -3102,6 +3145,15 @@ impl PropertyRegistry {
             self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(pp::ON_POINT_KEY, "On control point", ValueType::Text).internal(),
+            );
+            self.define(
+                hd::PLACEMENT_CLASS,
+                PropertyDef::new(
+                    crate::harness_merge::JOINS_KEY,
+                    "Bundle ends at the component",
+                    ValueType::Text,
+                )
+                .internal(),
             );
             for (k, n) in [
                 (pp::BREAK_UP_KEY, "Break up in bill of materials"),
@@ -3135,14 +3187,16 @@ impl PropertyRegistry {
         // T10.42: fixed lengths (HPRJ-074).
         {
             use crate::harness_fixed_length as fl;
-            for (k, n) in [(fl::FIXED_KEY, "Fixed length"), (fl::SNAP_KEY, "Snap")] {
-                self.define(hd::PATH_CLASS, PropertyDef::new(k, n, ValueType::Bool));
-            }
-            for (k, n) in [
-                (fl::REQUIRED_KEY, "Required length"),
-                (fl::TOLERANCE_KEY, "Customized tolerance"),
-            ] {
-                self.define(hd::PATH_CLASS, PropertyDef::new(k, n, ValueType::Dec));
+            for class in [hd::PATH_CLASS, crate::harness_protection::CLASS] {
+                for (k, n) in [(fl::FIXED_KEY, "Fixed length"), (fl::SNAP_KEY, "Snap")] {
+                    self.define(class, PropertyDef::new(k, n, ValueType::Bool));
+                }
+                for (k, n) in [
+                    (fl::REQUIRED_KEY, "Required length"),
+                    (fl::TOLERANCE_KEY, "Customized tolerance"),
+                ] {
+                    self.define(class, PropertyDef::new(k, n, ValueType::Dec));
+                }
             }
             for (k, n) in [
                 (fl::RELATIVE_KEY, "Relative length tolerance"),
@@ -3279,6 +3333,11 @@ impl PropertyRegistry {
         self.define(
             hd::PATH_CLASS,
             PropertyDef::new(hr::ROUTED_KEY, "Routed through", ValueType::Text).internal(),
+        );
+        let lead = crate::harness_course::LEAD_KEY;
+        self.define(
+            hd::PATH_CLASS,
+            PropertyDef::new(lead, "Points before its organizers", ValueType::Int).internal(),
         );
         // T10.40: electrical-class-based routing (HPRJ-058).
         use crate::harness_route_class as rc;

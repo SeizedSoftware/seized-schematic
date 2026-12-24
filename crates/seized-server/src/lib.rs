@@ -896,9 +896,7 @@ async fn add_folder(
         if !role_allows(who.role, Op::ManageFolders) {
             return Err(forbidden("create folders"));
         }
-        if n.name.trim().is_empty() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "A name is needed".into()));
-        }
+        let name = storage::check_name(&n.name)?;
         if let Some(parent) = &n.parent
             && !storage::folder_exists(c, &who.organization, parent)?
         {
@@ -908,20 +906,20 @@ async fn add_folder(
         let taken: i64 = c
             .query_row(
                 "SELECT COUNT(*) FROM folders WHERE organization = ?1 AND parent IS ?2 AND name = ?3",
-                params![who.organization, n.parent, n.name.trim()],
+                params![who.organization, n.parent, name],
                 |r| r.get(0),
             )
             .map_err(internal)?;
         if taken > 0 {
             return Err(ApiError(
                 StatusCode::CONFLICT,
-                format!("A folder {} exists here", n.name.trim()),
+                format!("A folder {} exists here", name),
             ));
         }
         let id = uuid::Uuid::new_v4().to_string();
         c.execute(
             "INSERT INTO folders (id, organization, parent, name, owner) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, who.organization, n.parent, n.name.trim(), who.account.id],
+            params![id, who.organization, n.parent, name, who.account.id],
         )
         .map_err(internal)?;
         Ok((
@@ -929,7 +927,7 @@ async fn add_folder(
             axum::Json(Folder {
                 id,
                 parent: n.parent,
-                name: n.name.trim().to_string(),
+                name: name.to_string(),
                 owner: who.account.id,
             }),
         ))
@@ -2045,6 +2043,87 @@ mod tests {
         }));
         assert!(broken.is_err());
         assert_eq!(server.send("GET", "/me", &token, None).unwrap().0, 200);
+    }
+
+    /// A file being sent: when the server reads it, its sender loses every role.
+    struct Demoting {
+        state: AppState,
+        content: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl tokio::io::AsyncRead for Demoting {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.state
+                .db()
+                .execute("UPDATE account_roles SET role = 'User'", [])
+                .unwrap();
+            std::pin::Pin::new(&mut self.content).poll_read(cx, buf)
+        }
+    }
+
+    #[test]
+    fn a_right_lost_during_an_upload_is_lost_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, state, token) = server(tmp.path());
+        let send = |method: &str, path: &str, body: axum::body::Body| {
+            let request =
+                InProcess::request(method, path, &token, "application/json", body).unwrap();
+            let answer = server
+                .rt
+                .block_on(async { whole(server.call(request).await?).await });
+            let (status, body) = answer.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned(), body)
+        };
+        let created = |path: &str| {
+            let new = r#"{"name": "x", "description": ""}"#;
+            let (status, said, body) = send("POST", path, new.into());
+            assert_eq!(status, 201, "{said}");
+            let file: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let at = format!("{path}/{}/content", file["id"].as_str().unwrap());
+            let (status, _, content) = send("GET", &at, axum::body::Body::empty());
+            assert_eq!(status, 200);
+            (format!("{at}?base=1"), content)
+        };
+        let (parts, database) = created("/parts-databases");
+        let (models, model) = created("/config-models");
+        let roles = || {
+            let c = state.db();
+            let mut q = c
+                .prepare("SELECT account, product, role FROM account_roles")
+                .unwrap();
+            q.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
+                .unwrap()
+                .collect::<Result<Vec<[String; 3]>, _>>()
+                .unwrap()
+        };
+        let before = roles();
+        for (path, content) in [
+            ("/schemes/by-name/x/files/a.txt", b"a".to_vec()),
+            ("/library/documents/a.pdf", b"a".to_vec()),
+            (&parts, database),
+            (&models, model),
+        ] {
+            let file = Demoting {
+                state: state.clone(),
+                content: std::io::Cursor::new(content),
+            };
+            let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
+            let (status, said, _) = send("PUT", path, body);
+            assert_eq!(status, 403, "{path}: {said}");
+            for role in &before {
+                state
+                    .db()
+                    .execute(
+                        "UPDATE account_roles SET role = ?3 WHERE account = ?1 AND product = ?2",
+                        rusqlite::params_from_iter(role),
+                    )
+                    .unwrap();
+            }
+        }
     }
 
     /// The administration page keeps the administrator's token for the session on the origin

@@ -35,6 +35,8 @@ impl Default for AutoPlace {
                 required_only: false,
                 replace: false,
                 one_terminal: false,
+                graphical: false,
+                cable_units: false,
             },
             log: Vec::new(),
         }
@@ -59,6 +61,22 @@ impl AppState {
             self.harness_project_commit("Auto place attached parts", all)?;
         }
         Ok(log)
+    }
+
+    /// Save log file (HPRJ-059): what the result list says, errors marked.
+    fn save_harness_attached_log(&self, log: &[Logged]) -> Result<(), String> {
+        let kind = crate::picker::FileKind::Log;
+        let Some(to) = self
+            .picker
+            .save_file(&self.projects_dir, "attached-parts.log", kind)
+        else {
+            return Ok(());
+        };
+        let text: String = log
+            .iter()
+            .map(|l| format!("{}{}\n", if l.error { "ERROR " } else { "" }, l.text))
+            .collect();
+        std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))
     }
 
     /// A seal, plug or terminal (the navigator's part) on pin `pin` of `placement`
@@ -123,7 +141,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     let i = state.i18n.clone();
     let mut open = true;
-    let mut start = false;
+    let (mut start, mut save, mut finish) = (false, false, false);
     egui::Window::new(i.tr("Auto place attached parts"))
         .id(egui::Id::unique("harness_auto_place"))
         .open(&mut open)
@@ -151,8 +169,15 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     &mut o.one_terminal,
                     i.tr("Enforce one wire terminal for multiple wires"),
                 );
+                ui.checkbox(&mut o.graphical, i.tr("Place wire terminals graphically"));
+                ui.checkbox(&mut o.cable_units, i.tr("Propagate cable unit assignment"));
             });
-            start = ui.button(i.tr("Start")).clicked();
+            ui.horizontal(|ui| {
+                start = ui.button(i.tr("Start")).clicked();
+                let log = egui::Button::new(i.tr("Save log file"));
+                save = ui.add_enabled(!w.log.is_empty(), log).clicked();
+                finish = ui.button(i.tr("Finish")).clicked();
+            });
             for l in &w.log {
                 if l.error {
                     ui.colored_label(ui.visuals().error_fg_color, &l.text);
@@ -170,7 +195,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             }],
         };
     }
-    if open {
+    if save && let Err(e) = state.save_harness_attached_log(&w.log) {
+        w.log.push(Logged {
+            error: true,
+            text: e,
+        });
+    }
+    if open && !finish {
         state.harness_auto_place = Some(w);
     }
 }
@@ -214,13 +245,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         .show(ui, |ui| {
             if ui.button(i.tr("Auto place attached parts")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
-                    use seized_core::harness_doc_prefs as prefs;
-                    let one = s
-                        .project_doc()?
-                        .get(document)
-                        .is_some_and(|d| prefs::on(d, prefs::ONE_TERMINAL_KEY));
-                    let w = s.harness_auto_place.get_or_insert_with(AutoPlace::default);
-                    w.options.one_terminal = one;
+                    s.harness_auto_place.get_or_insert_with(AutoPlace::default);
                     Ok(())
                 }));
             }

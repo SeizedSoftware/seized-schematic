@@ -152,6 +152,38 @@ pub fn constrain(mode: Mode, up: [f64; 3], placed: &[[f64; 3]], p: [f64; 3]) -> 
     }
 }
 
+/// Point `p` held to go on level after a vertical one (HWS-026): straight ahead of the last
+/// two points, at the last one's height, so that the curve levels out before it turns.
+pub fn level(up: [f64; 3], placed: &[[f64; 3]], p: [f64; 3]) -> [f64; 3] {
+    constrain(
+        Mode::Horizontal,
+        up,
+        placed,
+        constrain(Mode::Vertical, up, placed, p),
+    )
+}
+
+/// Point `p` held to the line leaving the last of `placed` at `angle` degrees from the way it
+/// was reached (from the X axis for the second point), about `up` (HWS-026).
+pub fn at_angle(up: [f64; 3], placed: &[[f64; 3]], angle: f64, p: [f64; 3]) -> [f64; 3] {
+    let Some(last) = placed.last().map(|p| v(*p)) else {
+        return p;
+    };
+    let up = v(up).normalized();
+    let flat = |d: Vec3| d - up * d.dot(up);
+    let mut ahead = match placed {
+        [.., b, c] => flat(v(*c) - v(*b)),
+        _ => flat(v3(1.0, 0.0, 0.0)),
+    };
+    if ahead.length() < 1e-9 {
+        ahead = flat(v3(0.0, 1.0, 0.0));
+    }
+    let ahead = ahead.normalized();
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let d = ahead * cos + up.cross(ahead) * sin;
+    a(last + d * (v(p) - last).dot(d).max(0.0))
+}
+
 /// Whether path `o` is a cable tray.
 pub fn is_tray(o: &Object) -> bool {
     o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == PathKind::Tray.key()
@@ -191,12 +223,14 @@ fn set_dimensions(id: ObjectId, t: Tray) -> Vec<Change> {
         Change::set(id, WIDTH_KEY, Value::Dec(t.width)),
         Change::set(id, HEIGHT_KEY, Value::Dec(t.height)),
         Change::set(id, hpa::RADIUS_KEY, Value::Dec(t.radius)),
-        Change::set(
-            id,
-            UP_KEY,
-            Value::Text(format!("{} {} {}", t.up[0], t.up[1], t.up[2])),
-        ),
+        set_up(id, t.up),
     ]
+}
+
+/// Tray or duct `id` with its open side to `up`.
+pub(crate) fn set_up(id: ObjectId, up: [f64; 3]) -> Change {
+    let [x, y, z] = up;
+    Change::set(id, UP_KEY, Value::Text(format!("{x} {y} {z}")))
 }
 
 /// Where point `p` lies on a tray of `document` within the connection threshold: the tray,
@@ -265,6 +299,49 @@ pub fn junction_size(doc: &Document, j: &Object) -> (f64, f64) {
         })
 }
 
+/// What has to move with junctions whose trays moved, or that moved themselves, from `before`
+/// to `after`: the junction and the ends of all its trays stay together (HWS-026).
+pub(crate) fn follow(before: &Document, after: &Document) -> Vec<Change> {
+    let mut out = Vec::new();
+    for j in after.of_class(JUNCTION_CLASS) {
+        let Some(old) = before.get(j.id).map(junction_at) else {
+            continue;
+        };
+        let tol = j.parent.map_or(0.0, |d| hr::threshold(before, d)).max(1e-6);
+        // The ends that met there, and where they are now.
+        let ends: Vec<(ObjectId, hpa::EndSide, [f64; 3])> = junction_trays(j)
+            .into_iter()
+            .flat_map(|t| [(t, hpa::EndSide::A), (t, hpa::EndSide::B)])
+            .filter_map(|(t, side)| {
+                let End::Free(was) = hpa::end(before.get(t)?, side) else {
+                    return None;
+                };
+                let End::Free(is) = hpa::end(after.get(t)?, side) else {
+                    return None;
+                };
+                ((v(was) - v(old)).length() <= tol).then_some((t, side, is))
+            })
+            .collect();
+        let far = |p: [f64; 3]| (v(p) - v(old)).length() > tol;
+        let now = junction_at(j);
+        let to = if far(now) {
+            now
+        } else {
+            match ends.iter().find(|e| far(e.2)) {
+                Some(e) => e.2,
+                None => continue,
+            }
+        };
+        for (k, x) in JUNCTION_AT_KEYS.iter().zip(to) {
+            out.push(Change::set(j.id, k, Value::Dec(x)));
+        }
+        for (t, side, _) in ends {
+            out.extend(hpa::end_changes(t, side, End::Free(to)));
+        }
+    }
+    out
+}
+
 /// Split cable tray (HWS-026): tray `id` split at its inner control point `cp` into two
 /// trays joined by a junction there.
 pub fn split(
@@ -313,6 +390,76 @@ fn split_at(
     let (new, rest) = crate::harness_organizers::split(&work, document, id, cp)?;
     out.extend(rest);
     Ok((new, out))
+}
+
+/// Whether the last two of `points` keep to what a tray does (HWS-026): level, or within the
+/// upright plane it came in.
+fn runs_on(up: Vec3, points: &[Vec3]) -> bool {
+    let level = |d: Vec3| d.dot(up).abs() <= 1e-6 * d.length().max(1.0);
+    match points {
+        [.., a, b, c] => {
+            let (before, last) = (*b - *a, *c - *b);
+            let side = (before - up * before.dot(up)).cross(up);
+            level(last) || last.dot(side).abs() <= 1e-6 * last.length() * side.length()
+        }
+        _ => true,
+    }
+}
+
+/// Merge control points of two trays (HPRJ-077): the end of tray `moved` nearest to its
+/// place goes to the point of tray `kept`, where the two meet in a junction; `kept` is split
+/// where the point is no end of it.
+pub(crate) fn join(
+    doc: &Document,
+    document: ObjectId,
+    (kept, at): (ObjectId, Vec3),
+    (moved, from): (ObjectId, Vec3),
+) -> Result<Vec<Change>, String> {
+    let near = |p: Vec3, q: Vec3| (p - q).length() <= hr::threshold(doc, document);
+    let o = tray(doc, moved)?;
+    let mut points: Vec<Vec3> = hpa::points(doc, o).iter().map(|p| p.at).collect();
+    let start = points.first().is_some_and(|p| near(*p, from));
+    if start {
+        points.reverse();
+    }
+    let last = points.last_mut().ok_or("The cable tray has no points")?;
+    if !near(*last, from) {
+        return Err("Choose an end of the cable tray that is moved".into());
+    }
+    *last = at;
+    let up = v(dimensions(o).up).normalized();
+    if !runs_on(up, &points) {
+        return Err("The cable tray would neither run level nor climb straight on".into());
+    }
+    let side = if start {
+        hpa::EndSide::A
+    } else {
+        hpa::EndSide::B
+    };
+    let mut out = hpa::end_changes(moved, side, End::Free(a(at)));
+    // Into the junction that is there already.
+    let there = doc
+        .children(document)
+        .find(|j| j.class == JUNCTION_CLASS && near(v(junction_at(j)), at));
+    if let Some(j) = there {
+        let mut trays: Vec<String> = junction_trays(j).iter().map(ObjectId::to_string).collect();
+        trays.push(moved.to_string());
+        let trays = Value::Text(trays.join("\n"));
+        out.push(Change::set(j.id, JUNCTION_TRAYS_KEY, trays));
+        return Ok(out);
+    }
+    let inner = hpa::control_points(doc, kept).into_iter().find(|c| {
+        let p = hpa::CP_POSITION_KEYS.map(|k| dec(c, k, 0.0));
+        near(v(p), at)
+    });
+    let mut trays = vec![kept, moved];
+    if let Some(c) = inner {
+        let (new, cs) = crate::harness_organizers::split(doc, document, kept, c.id)?;
+        out.extend(cs);
+        trays.push(new);
+    }
+    out.push(junction(document, &trays, a(at)).1);
+    Ok(out)
 }
 
 /// Place a cable tray (HWS-026) of dimensions `t` through `points` (at least two). An end
@@ -592,6 +739,47 @@ mod tests {
         // A tray is never resized by what it holds.
         assert_eq!(dimensions(doc.get(t).unwrap()), Tray::default());
         assert!(doc.get(t).unwrap().get(hpa::DIAMETER_KEY).is_none());
+    }
+
+    #[test]
+    fn after_a_vertical_point_the_curve_levels_out_and_an_angle_holds_the_way() {
+        let up = [0.0, 0.0, 1.0];
+        let placed = [[0.0; 3], [100.0, 0.0, 0.0], [150.0, 0.0, 80.0]];
+        assert_eq!(level(up, &placed, [220.0, 40.0, 10.0]), [220.0, 0.0, 80.0]);
+        let near = |a: [f64; 3], b: [f64; 3]| (v(a) - v(b)).length() < 1e-9;
+        let p = at_angle(up, &placed[..2], 90.0, [130.0, 60.0, 5.0]);
+        assert!(near(p, [100.0, 60.0, 0.0]), "{p:?}");
+        let p = at_angle(up, &placed[..1], 45.0, [10.0, 0.0, 0.0]);
+        assert!(near(p, [5.0, 5.0, 0.0]), "{p:?}");
+    }
+
+    #[test]
+    fn a_junction_and_its_trays_move_together() {
+        let (mut doc, document) = fixture();
+        for pts in [
+            [[0.0; 3], [400.0, 0.0, 0.0]],
+            [[200.0, 0.0, 0.0], [200.0, 300.0, 0.0]],
+        ] {
+            let (_, cs) = place(&doc, document, Tray::default(), &pts).unwrap();
+            apply_raw(&mut doc, cs);
+        }
+        let j = doc.of_class(JUNCTION_CLASS).next().unwrap().id;
+        let to = [220.0, 30.0, 0.0];
+        let t = trays(&doc, document)
+            .into_iter()
+            .find(|t| hpa::end(t, hpa::EndSide::B) == End::Free([200.0, 0.0, 0.0]))
+            .unwrap()
+            .id;
+        let cs = hpa::end_changes(t, hpa::EndSide::B, End::Free(to));
+        let cs = crate::harness_follow::settled(&doc, cs);
+        apply_raw(&mut doc, cs);
+        assert_eq!(junction_at(doc.get(j).unwrap()), to);
+        let meet = trays(&doc, document)
+            .iter()
+            .flat_map(|t| [hpa::EndSide::A, hpa::EndSide::B].map(|s| hpa::end(t, s)))
+            .filter(|e| *e == End::Free(to))
+            .count();
+        assert_eq!(meet, 3);
     }
 
     #[test]

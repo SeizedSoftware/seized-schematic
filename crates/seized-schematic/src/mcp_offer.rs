@@ -39,21 +39,24 @@ data.sync_function_texts data.sync_representations data.terminal_strips data.top
 data.user_properties draw.arc draw.arc3 draw.circle draw.circle3 draw.complete draw.dim_aligned
 draw.dim_angular draw.dim_baseline draw.dim_continued draw.dim_incremental draw.dim_linear
 draw.dim_radius draw.dxf draw.ellipse draw.ellipse3 draw.hyperlink draw.image draw.line
-draw.path_function_text draw.point draw.polygon draw.polyline draw.qr draw.rectangle draw.rectangle_center
-draw.sector draw.special_text draw.spline draw.text edit.block_properties edit.cable edit.chamfer
-edit.change_length edit.cut_off edit.direct_editing edit.dock_text edit.duplicate
-edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find edit.global_editing
-edit.go_to_all_representations edit.go_to_cross_referenced edit.go_to_part_assemblies edit.grid
-edit.grouping edit.history edit.legend_items edit.linked_segment edit.mirror edit.move
-edit.multi_level_terminals edit.number_pins edit.number_terminals edit.open_hyperlink
-edit.optimize_distributed edit.paste edit.piping_route edit.placeholder_assign_set edit.plug
-edit.properties edit.properties_global edit.protection edit.rotate edit.save_macro edit.scale
-edit.select_area edit.show_results edit.stretch edit.terminal_strip file.export_3d
-file.export_design_space file.export_production_planning harness.cable_drawing_create
+draw.path_function_text draw.point draw.polygon draw.polyline draw.qr draw.rectangle
+draw.rectangle_center draw.sector draw.special_text draw.spline draw.text edit.block_properties
+edit.cable edit.chamfer edit.change_length edit.cut_off edit.direct_editing edit.dock_text
+edit.duplicate edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find
+edit.global_editing edit.go_to_all_representations edit.go_to_cross_referenced
+edit.go_to_part_assemblies edit.grid edit.grouping edit.history edit.legend_items
+edit.linked_segment edit.mirror edit.move edit.multi_level_terminals edit.number_pins
+edit.number_terminals edit.open_hyperlink edit.optimize_distributed edit.paste edit.piping_route
+edit.placeholder_assign_set edit.plug edit.properties edit.properties_global edit.protection
+edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results edit.stretch
+edit.terminal_strip file.export_3d file.export_3d_pdf file.export_design_space
+file.export_production_planning harness.attach harness.attach_accessory harness.attach_graphical
+harness.cable_drawing_create
 harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
-harness.hub harness.library_window harness.nailboard_create harness.part_navigator
-harness.place_cable harness.place_cable_duct harness.place_cable_tray harness.project_structure
-harness.project_wizard harness.report_create harness.translation_editor help.about
+harness.hub harness.library_window harness.merge_bundles harness.merge_points
+harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
+harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
+harness.project_wizard harness.report_create harness.split harness.translation_editor help.about
 help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
 insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
 insert.connection_definition_point insert.container insert.container_box
@@ -124,7 +127,7 @@ view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.lef
 view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
 view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors view3d.only_mounting_panels
-view3d.panel view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear
+view3d.panel view3d.parallel_line view3d.place_centred view3d.place_devices view3d.placement_area view3d.rear
 view3d.restricted_area view3d.right view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
 view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8

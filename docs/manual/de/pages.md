@@ -133,9 +133,12 @@ Wählen Sie die Seiten und dann {cmd:page.delete}. Das Programm fragt vorher. R�
 | **Archivierungsformat PDF/A-1b** | für die Langzeitarchivierung |
 | **Schreibgeschützt** | lässt sich lesen und drucken, nicht ändern; nicht zusammen mit PDF/A |
 | **Für schnelle Webanzeige optimieren** | ein Browser zeigt die erste Seite, während der Rest noch lädt |
-| **Eine Datei je Seite, nach der Seite benannt** | einzelne Dateien statt einer |
+| **Dateinamen erzeugen** | eine Datei oder Dateien, benannt nach den Seiten oder nach Eigenschaften; was denselben Namen bekommt, kommt in eine Datei |
+| **Unterverzeichnisse erzeugen** | bei mehreren Dateien: Ordner aus dem Seitenbaum oder aus Eigenschaften, wobei ein **Verzeichnistrenner** im Format einen weiteren Ordner beginnt |
 | **Lesezeichen** | nach [Strukturkennzeichen](glossary.md#structure-identifier) oder nach Seitenart |
 | **Extern verknüpfte Dokumente ins Ausgabeverzeichnis kopieren** | Verweise funktionieren auch beim Empfänger |
+
+**3D-Modelle ausgeben** hängt die [Bauräume](glossary.md#layout-space) an, die Modellansichten auf den Seiten zeigen, jeden auf einer eigenen Seite am Ende. Jeder PDF-Betrachter zeigt dort ein Bild. In einem Betrachter mit 3D-Unterstützung, etwa Adobe Acrobat, startet ein Klick darauf das Modell, und Sie können es drehen. {cmd:file.export_3d_pdf} geht stattdessen von den Bauräumen aus: von den im Navigator gewählten oder dem offenen. **Seiten mit Modellansichten ausgeben** stellt die Seiten voran, die sie zeigen.
 
 **Betriebsmittelbaum und Betriebsmittelseiten** fügt einen Baum der Betriebsmittel und eine Seite je Betriebsmittel mit seinen Daten hinzu. Ein [Schema](glossary.md#scheme) speichert alle Optionen unter einem Namen.
 

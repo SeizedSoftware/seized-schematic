@@ -107,6 +107,7 @@ pub trait Resources {
 }
 
 /// One page to export.
+#[derive(Clone)]
 pub struct Page<'a> {
     pub content: &'a PageContent,
     pub frame: FrameView,

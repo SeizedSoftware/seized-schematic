@@ -128,6 +128,12 @@ pub enum Category {
     SurfaceProtections,
     Parts,
     Accessories,
+    /// Points, lines, planes, coordinate systems, annotations and auxiliary pins (HWS-020).
+    Auxiliary,
+    /// HPRJ-060.
+    Constraints,
+    /// The imported panel layout's spaces (HWS-051).
+    LayoutSpaces,
     Other,
 }
 
@@ -144,6 +150,9 @@ impl Category {
             Category::SurfaceProtections => "Surface protections",
             Category::Parts => "Parts",
             Category::Accessories => "Accessories",
+            Category::Auxiliary => "Auxiliary objects",
+            Category::Constraints => "Constraints",
+            Category::LayoutSpaces => "Layout spaces",
             Category::Other => "Other",
         }
     }
@@ -155,8 +164,12 @@ pub fn category(o: &Object) -> Category {
     if o.class == crate::harness_complex::CLASS {
         return Category::ComplexEntities;
     }
-    // HWS-031: boxes and their members are listed under Connectable objects.
-    if o.class == crate::harness_boxes::CLASS || crate::harness_boxes::box_of(o).is_some() {
+    // HWS-031, HWS-035: boxes with their members and terminal strips are listed under
+    // Connectable objects.
+    if o.class == crate::harness_boxes::CLASS
+        || crate::harness_boxes::box_of(o).is_some()
+        || o.class == crate::harness_terminal_strips::CLASS
+    {
         return Category::ConnectableObjects;
     }
     // HWS-033: wire harnesses and cable units share the node.
@@ -174,6 +187,21 @@ pub fn category(o: &Object) -> Category {
             "tray" | "duct" => Category::Parts,
             _ => Category::Other,
         };
+    }
+    if o.class == crate::harness_auxiliary::CLASS || o.class == crate::harness_paths::AUX_PIN_CLASS
+    {
+        return Category::Auxiliary;
+    }
+    if o.class == crate::harness_manipulate::CONSTRAINT_CLASS {
+        return Category::Constraints;
+    }
+    if o.class == crate::harness_panel_layout::SPACE_CLASS
+        || o.class == crate::harness_panel_layout::ITEM_CLASS
+    {
+        return Category::LayoutSpaces;
+    }
+    if o.class == crate::harness_accessories::CLASS || o.class == crate::harness_attached::CLASS {
+        return Category::Accessories;
     }
     // ADR-0161: imported models are listed under Parts.
     if o.text(TYPE_KEY) == crate::harness_doc_exchange::IMPORTED_TYPE {
@@ -204,7 +232,8 @@ pub struct TreeGroup {
     pub rows: Vec<ObjectId>,
 }
 
-/// The objects of document `document` (placements and paths), by category and name.
+/// The objects of document `document` that have a name of their own, by category and name:
+/// what searches and checks go through. The tree view nests them (`harness_tree`).
 pub fn tree(doc: &Document, document: ObjectId) -> Vec<TreeGroup> {
     let mut objs: Vec<&Object> = doc
         .children(document)
@@ -215,6 +244,9 @@ pub fn tree(doc: &Document, document: ObjectId) -> Vec<TreeGroup> {
                 || o.class == crate::harness_cable_units::CLASS
                 || o.class == crate::harness_boxes::CLASS
                 || o.class == crate::harness_complex::CLASS
+                || o.class == crate::harness_terminal_strips::CLASS
+                || o.class == crate::harness_auxiliary::CLASS
+                || o.class == crate::harness_paths::AUX_PIN_CLASS
         })
         // HPRJ-023: the chosen electrical configuration filters the tree too.
         .filter(|o| !crate::harness_options::filtered_out(doc, document, o))

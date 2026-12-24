@@ -30,6 +30,8 @@ pub const STYLE_KEY: &str = "model_view_style";
 pub const SCALE_MODE_KEY: &str = "model_view_scale_mode";
 /// The n of 1:n.
 pub const SCALE_KEY: &str = "model_view_scale";
+/// The n of 1:n it was last drawn at, whatever the scale mode chose.
+pub const DRAWN_SCALE_KEY: &str = "model_view_drawn_scale";
 /// Quarter turns counter-clockwise, 0…3.
 pub const ROTATION_KEY: &str = "model_view_rotation";
 /// Texts are not rotated with the view (P3D-050).
@@ -436,12 +438,7 @@ impl Settings {
 pub fn new(doc: &Document, page: ObjectId, frame: Rect, settings: &Settings) -> (ObjectId, Change) {
     let mut s = settings.clone();
     if s.name.trim().is_empty() {
-        let highest = views(doc)
-            .iter()
-            .filter_map(|v| v.text(NAME_KEY).trim().parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
-        s.name = (highest + 1).to_string();
+        s.name = next_name(doc);
     }
     let mut o = Object::new(CLASS);
     o.parent = Some(page);
@@ -452,6 +449,14 @@ pub fn new(doc: &Document, page: ObjectId, frame: Rect, settings: &Settings) -> 
     );
     s.write(&mut o);
     (o.id, Change::Insert(o))
+}
+
+/// The name a new view gets by itself: the next number (P3D-050).
+pub fn next_name(doc: &Document) -> String {
+    let numbers = doc
+        .of_class(CLASS)
+        .filter_map(|v| v.text(NAME_KEY).trim().parse::<u64>().ok());
+    (numbers.max().unwrap_or(0) + 1).to_string()
 }
 
 /// The changes storing `settings` on view `id`.
@@ -985,6 +990,29 @@ pub fn scale_for(s: &Settings, size: (f64, f64), frame: (f64, f64)) -> f64 {
     }
 }
 
+/// The note on view `id` that it is drawn at 1:`n`.
+pub(crate) fn drawn_at(id: ObjectId, n: f64) -> Change {
+    Change::set(id, DRAWN_SCALE_KEY, Value::Dec(n))
+}
+
+/// The scale (n of 1:n) of the view on `page` that holds all of `points`, so that what is
+/// measured there shows true lengths (GED-065); of views inside each other the smallest.
+pub fn scale_at(doc: &Document, page: ObjectId, points: &[Point]) -> Option<f64> {
+    let area = |r: &Rect| (r.max.x - r.min.x) * (r.max.y - r.min.y);
+    let inside = |r: &Rect| {
+        points
+            .iter()
+            .all(|p| r.min.x <= p.x && p.x <= r.max.x && r.min.y <= p.y && p.y <= r.max.y)
+    };
+    let (view, _) = views(doc)
+        .into_iter()
+        .filter(|v| v.parent == Some(page))
+        .filter_map(|v| Some((v, frame(v)?)))
+        .filter(|(_, r)| inside(r))
+        .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))?;
+    view.get(DRAWN_SCALE_KEY).and_then(Value::as_dec)
+}
+
 /// Update (P3D-052): the changes replacing view `id`'s generated elements with new ones from
 /// its layout space as it is now. Refused for frozen views.
 pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Change>, String> {
@@ -1071,6 +1099,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
     let fw = frame.max.x - frame.min.x;
     let fh = frame.max.y - frame.min.y;
     let n = scale_for(&s, (hi.0 - lo.0, hi.1 - lo.1), (fw, fh));
+    changes.push(drawn_at(id, n));
     let projected = pj::project(&refs, &basis, PAPER_CELL * n);
     let centre = ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
     let (ox, oy) = offset(o);
@@ -1317,9 +1346,6 @@ fn texts(
 /// The height of label texts without a size of their own (mm).
 const LABEL_SIZE: f64 = 2.5;
 
-/// The view page templates (P3D-054): a project setting of named templates.
-pub const TEMPLATES_SETTING: &str = "project.model_view.templates";
-
 /// What a view page template generates (P3D-054, AUTO-038).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1357,112 +1383,6 @@ impl Kind {
             Kind::CopperUnfold
         } else {
             Kind::ModelView
-        }
-    }
-}
-
-/// A template generating view pages (P3D-054): one page per basic item matching its filter,
-/// or one per layout space without a filter, each with a view of these settings.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Template {
-    #[serde(default)]
-    pub kind: Kind,
-    /// The number of the first page generated.
-    pub start_page: u32,
-    /// Basic items are the items whose function definition contains this text; empty: one
-    /// view per layout space.
-    #[serde(default)]
-    pub filter: String,
-    /// The viewpoint's code (top, front, …).
-    pub viewpoint: String,
-    /// The style code (AUTO-045).
-    pub style: i64,
-    /// The view's frame on the page: lower left corner and size, mm.
-    pub frame: (f64, f64, f64, f64),
-    #[serde(default)]
-    pub labeling: String,
-    /// The page description.
-    #[serde(default)]
-    pub description: String,
-}
-
-impl Default for Template {
-    fn default() -> Self {
-        Template {
-            kind: Kind::ModelView,
-            start_page: 1,
-            filter: String::new(),
-            viewpoint: "front".into(),
-            style: Style::HiddenLines.code(),
-            frame: (20.0, 20.0, 380.0, 250.0),
-            labeling: String::new(),
-            description: String::new(),
-        }
-    }
-}
-
-impl Template {
-    /// What the template generates (P3D-054): per page its layout space and basic item, in
-    /// layout space and item order.
-    pub fn matches(&self, doc: &Document) -> Vec<(ObjectId, Option<ObjectId>)> {
-        let mut out = Vec::new();
-        for space in crate::layout_space::layout_spaces(doc) {
-            if self.filter.trim().is_empty() {
-                out.push((space.id, None));
-                continue;
-            }
-            for item in p3::items_in(doc, space.id) {
-                if item
-                    .text(crate::function::DEFINITION_KEY)
-                    .contains(self.filter.trim())
-                {
-                    out.push((space.id, Some(item.id)));
-                }
-            }
-        }
-        out
-    }
-
-    /// The view settings for one generated page.
-    pub fn settings(&self, space: ObjectId, item: Option<ObjectId>) -> Settings {
-        let mut s = Settings::new(space);
-        s.items = item.into_iter().collect();
-        s.viewpoint = Viewpoint::from_code(&self.viewpoint).unwrap_or(Viewpoint::Front);
-        s.style = Style::from_code(self.style).unwrap_or(Style::HiddenLines);
-        s.labeling = self.labeling.clone();
-        s.set_kind(self.kind);
-        s
-    }
-
-    /// The views the project already has of what [`Self::settings`] shows for `space` and
-    /// `item`: the same kind, viewpoint, layout space and basic item (AUTO-038:
-    /// REPLACEEXISTING). A frozen view is left out: it must not change.
-    pub fn existing<'a>(
-        &self,
-        doc: &'a Document,
-        space: ObjectId,
-        item: Option<ObjectId>,
-    ) -> Vec<&'a Object> {
-        let wanted = self.settings(space, item);
-        views(doc)
-            .into_iter()
-            .filter(|o| !frozen(o))
-            .filter(|o| {
-                Settings::of(o).is_some_and(|s| {
-                    Kind::of(&s) == self.kind
-                        && s.viewpoint == wanted.viewpoint
-                        && s.space == space
-                        && s.items == wanted.items
-                })
-            })
-            .collect()
-    }
-
-    pub fn frame(&self) -> Rect {
-        let (x, y, dx, dy) = self.frame;
-        Rect {
-            min: pt(x, y),
-            max: pt(x + dx.max(1.0), y + dy.max(1.0)),
         }
     }
 }
@@ -2088,49 +2008,6 @@ mod tests {
         regen(&mut s);
         assert!(s.doc.get(manual).is_some());
         assert_eq!(dims(&s).len(), 3);
-    }
-
-    #[test]
-    fn a_template_filtering_panels_matches_each_panel() {
-        // P3D-054 AC (the core part): three panels, three pages.
-        let (mut s, _, space, _) = project();
-        let mut store = |_m: &Model| Ok("0".repeat(64));
-        for x in [1000.0, 2000.0] {
-            let (_, c) = m3::mounting_panel(
-                &s.doc,
-                &[],
-                space,
-                &Rigid {
-                    translation: v3(x, 0.0, 0.0),
-                    rotation: Quat::IDENTITY,
-                },
-                (600.0, 800.0, 3.0),
-                &mut store,
-            )
-            .unwrap();
-            s.commit("panel", c).unwrap();
-        }
-        let t = Template {
-            filter: "mounting_panel".into(),
-            ..Template::default()
-        };
-        let m = t.matches(&s.doc);
-        assert_eq!(m.len(), 3);
-        assert!(m.iter().all(|(sp, item)| *sp == space && item.is_some()));
-        assert_eq!(Template::default().matches(&s.doc), [(space, None)]);
-        assert_eq!(t.settings(space, m[0].1).items, [m[0].1.unwrap()]);
-        // Templates round-trip through the schemes' TOML.
-        let mut all: crate::numbering::Schemes<Template> = Default::default();
-        all.insert(
-            "Panels".into(),
-            crate::numbering::Scheme {
-                description: String::new(),
-                value: t.clone(),
-            },
-        );
-        let back: crate::numbering::Schemes<Template> =
-            crate::numbering::read_schemes(&crate::numbering::write_schemes(&all));
-        assert_eq!(back["Panels"].value, t);
     }
 
     #[test]
