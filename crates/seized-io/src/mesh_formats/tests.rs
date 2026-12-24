@@ -54,10 +54,14 @@ fn stl_obj_and_gltf_round_trip_and_stl_has_no_tree() {
     assert_eq!(n.parts().len(), 1);
     assert_eq!(bounds(&n).1, v3(10.0, 20.0, 30.0));
     let mut j: serde_json::Value = serde_json::from_str(&text).unwrap();
-    j["nodes"][0]["translation"] = serde_json::json!([100.0, 0.0, 0.0]);
+    // A node of another program: metres, y upwards.
+    let node = j["nodes"][0].as_object_mut().unwrap();
+    node.remove("matrix");
+    j["nodes"][0]["translation"] = serde_json::json!([0.0, 2.0, 0.0]);
     j["nodes"][0]["extras"] = serde_json::json!({"Supplier": "ACME"});
     let n = read_gltf("Box", j.to_string().as_bytes()).unwrap();
-    assert_eq!(bounds(&n).0, v3(100.0, 0.0, 0.0));
+    assert_eq!(bounds(&n).0, v3(0.0, -30000.0, 2000.0));
+    assert_eq!(bounds(&n).1, v3(10000.0, 0.0, 22000.0));
     assert_eq!(
         n.children[0].props,
         vec![("Supplier".to_string(), "ACME".to_string())]
@@ -82,11 +86,7 @@ fn files_are_written_by_extension_and_read_back() {
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(n.parts().len(), 2, "{ext}");
         assert!((volume(&n) - 12_000.0).abs() < 0.1, "{ext}: {}", volume(&n));
-        assert_eq!(
-            bounds(&n),
-            (v3(0.0, 0.0, 0.0), v3(10.0, 20.0, 30.0)),
-            "{ext}"
-        );
+        close(bounds(&n), [0.0; 3], [10.0, 20.0, 30.0]);
     }
     // STL has no structure: one part.
     let p = tmp.path().join("box.stl");
@@ -316,8 +316,8 @@ fn vrml_scenes_of_both_versions_are_read() {
     let (n, missing) = file("wrl", two.as_bytes()).unwrap();
     assert_eq!(n.parts().len(), 2);
     assert_eq!(missing, ["Extrusion"]);
-    close(bounds(&n), [9.0, -1.0, -2.0], [11.0, 1.0, 12.0]);
-    assert!((volume(&n) - 32.0).abs() < 1e-6, "{}", volume(&n));
+    close(bounds(&n), [9e3, -12e3, -1e3], [11e3, 2e3, 1e3]);
+    assert!((volume(&n) / 1e9 - 32.0).abs() < 1e-6, "{}", volume(&n));
     // 1.0 keeps a state: the translation moves what follows it in the separator.
     let one = "#VRML V1.0 ascii\n\
         Separator { Translation { translation 5 0 0 } Cube { width 2 height 2 depth 2 } }\n\

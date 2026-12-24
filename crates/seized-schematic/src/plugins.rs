@@ -29,8 +29,8 @@ const LOG_COMPONENT: &str = "Plugins";
 /// refused; older ones load while the ABI stays compatible.
 ///
 /// Version 2 added the manifest's checks, interactions, ribbon commands and XML processors
-/// (ADR-0220).
-pub const PLUGIN_API_VERSION: i32 = 2;
+/// (ADR-0220). Version 3 added large, split and drop-down buttons to the ribbon groups.
+pub const PLUGIN_API_VERSION: i32 = 3;
 
 /// The indexed user setting listing the plugin files loaded at every start.
 pub const LOADED_SETTING: &str = "user.plugins.loaded";
@@ -1815,8 +1815,10 @@ pub(crate) mod tests {
         let mut s = test_state(tmp.path());
         let file = sample_plugin(tmp.path(), PLUGIN_API_VERSION + 1, 0);
         let err = s.load_plugin(&file).unwrap_err();
-        assert!(err.contains("needs API version 3"), "{err}");
-        assert!(err.contains("offers 2"), "{err}");
+        let needs = format!("needs API version {}", PLUGIN_API_VERSION + 1);
+        assert!(err.contains(&needs), "{err}");
+        let offers = format!("offers {PLUGIN_API_VERSION}");
+        assert!(err.contains(&offers), "{err}");
         assert!(s.plugins.is_empty());
         assert_eq!(setting(&s, "user.identity.phone"), "", "none of it ran");
     }

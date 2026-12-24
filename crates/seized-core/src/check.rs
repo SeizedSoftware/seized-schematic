@@ -220,6 +220,24 @@ pub mod numbers {
     pub const DUPLICATE_PCT_LOOP_FUNCTION: u32 = 23007;
     /// NEWS-013: pumps on one piping pointing against each other.
     pub const PIPING_DIRECTION: u32 = 23008;
+    /// PRE-041: a segment without a definition, or below one that may not hold it.
+    pub const INVALID_SEGMENT: u32 = 23009;
+    /// PRE-041: a segment definition without a name of its own.
+    pub const INVALID_SEGMENT_DEFINITION: u32 = 23010;
+    /// PRE-030, PRE-041: a segment lacks one its template has below it.
+    pub const NESTED_SEGMENT_MISSING: u32 = 23011;
+    /// PRE-030, PRE-041: a nested segment whose template the one above does not list.
+    pub const NESTED_SEGMENT_SUPERFLUOUS: u32 = 23012;
+    /// PRE-041: a segment's macro data are not its template's.
+    pub const TEMPLATE_MACRO_DATA: u32 = 23013;
+    /// PRE-041: a segment not everything planned for is placed.
+    pub const DETAILED_PLANNING_INCOMPLETE: u32 = 23014;
+    /// PRE-041, PRE-047: a piping starts or ends elsewhere than its planning object.
+    pub const PIPING_ENDS: u32 = 23015;
+    /// PRE-041, PRE-048: a connection of a piping with another pipe class.
+    pub const PIPING_OTHER_CLASS: u32 = 23016;
+    /// PRE-049: a definition point turns a connection round against its piping's flow.
+    pub const EXCHANGED_AGAINST_FLOW: u32 = 23017;
     /// P3D-037, ADR-0123: two 3D items overlap in a layout space.
     pub const PLACEMENT_COLLISION: u32 = 24001;
     /// RTE-007, ADR-0133: a tie's or protection's bundle outside its diameter limits.
@@ -1445,6 +1463,69 @@ static REPORTED: &[Reported] = &[
         depth_issues,
     ),
     reported(
+        numbers::INVALID_SEGMENT,
+        "Segment {1}: {2}",
+        "Every segment is of a segment definition of the project and lies where that definition may lie (PRE-002, PRE-006). Import the definition, or move the segment.",
+        Category::Error,
+        crate::segment_checks::validity,
+    ),
+    reported(
+        numbers::INVALID_SEGMENT_DEFINITION,
+        "Segment definition {1}: {2}",
+        "Segments name their segment definition, so each has a name of its own (PRE-006). Rename or delete the definition.",
+        Category::Error,
+        crate::segment_checks::validity,
+    ),
+    reported(
+        numbers::NESTED_SEGMENT_MISSING,
+        "Segment {1}: the nested segment of template {2} is missing, which template {3} has below it",
+        "The segment was generated from a segment template with subordinate templates (PRE-030). Update the segments of the template to generate what is missing.",
+        Category::Warning,
+        crate::segment_checks::templates,
+    ),
+    reported(
+        numbers::NESTED_SEGMENT_SUPERFLUOUS,
+        "Nested segment {1}: template {2} no longer has its template below it",
+        "The segment was generated with the segment above it, whose template has changed since (PRE-030). Delete the segment, or add its template to the subordinate templates again.",
+        Category::Warning,
+        crate::segment_checks::templates,
+    ),
+    reported(
+        numbers::TEMPLATE_MACRO_DATA,
+        "Segment {1}: its macro data differ from those of template {2}",
+        "The macro, its variant or its placeholder values were changed at the segment or at its segment template (PRE-030). Reset them to the template's, or update the segments of the template.",
+        Category::Note,
+        crate::segment_checks::templates,
+    ),
+    reported(
+        numbers::DETAILED_PLANNING_INCOMPLETE,
+        "Segment {1}: not yet placed: {2}",
+        "Not everything planned for the segment is in the detailed planning (PRE-020). Place it, or assign it to existing functions. The delivered check run leaves this check out; switch it on in a check scheme of your own.",
+        Category::Note,
+        crate::segment_checks::completeness,
+    ),
+    reported(
+        numbers::PIPING_ENDS,
+        "Piping {1}: its {2} is {3}, its planning object says {4}",
+        "The piping's flow starts or ends at a device planned as another segment than the source or target of the piping planning object assigned to it (PRE-009, PRE-047). Exchange the ends of one of them, or correct the course of the piping.",
+        Category::Warning,
+        crate::segment_checks::pipings,
+    ),
+    reported(
+        numbers::PIPING_OTHER_CLASS,
+        "Piping {1}: a connection has pipe class {2} instead of {3}",
+        "A connection definition point gives connections of the piping another pipe class than its piping definition point (PRE-048). Remove it there, or start a new piping.",
+        Category::Warning,
+        crate::segment_checks::pipings,
+    ),
+    reported(
+        numbers::EXCHANGED_AGAINST_FLOW,
+        "{1}: a connection definition point exchanges source and target against the flow of the piping",
+        "With the piping-oriented logic the connections of a piping follow its flow direction (PRE-049). Switch \"Exchange source and target\" off at the connection definition point, or exchange it at the piping definition point.",
+        Category::Warning,
+        exchanged_flow_issues,
+    ),
+    reported(
         numbers::PLACEMENT_COLLISION,
         "3D graphic of the placement {1} collides with {2}",
         "Two 3D items overlap in their layout space (P3D-037). Items mounted on one another and members of one group are not collisions; touching is not one either. Move one of them.",
@@ -1586,6 +1667,25 @@ fn piping_direction_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         .into_iter()
         .filter(|(a, _)| ctx.doc.get(*a).is_some_and(|o| ctx.in_scope(o)))
         .map(|(a, b)| Issue::new(a, numbers::PIPING_DIRECTION, [name(a), name(b)]))
+        .collect()
+}
+
+fn exchanged_flow_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
+    let options = crate::connection::Options::from_settings(ctx.settings);
+    if !options.piping_logic {
+        return Vec::new();
+    }
+    crate::piping::exchanged_against_flow(ctx.doc, &options)
+        .into_iter()
+        .filter_map(|id| ctx.doc.get(id))
+        .filter(|o| ctx.in_scope(o))
+        .map(|o| {
+            Issue::new(
+                o.id,
+                numbers::EXCHANGED_AGAINST_FLOW,
+                [o.text(crate::piping::NAME_KEY).to_string()],
+            )
+        })
         .collect()
 }
 
@@ -2086,8 +2186,18 @@ pub fn trade_of(doc: &Document, id: Option<ObjectId>) -> Trade {
         })
 }
 
+/// When the delivered scheme runs the check `number`: offline. What is planned and not yet
+/// placed (PRE-041) is reported once a scheme asks for it, as every project that is still
+/// being planned has some.
+fn default_type(number: u32) -> CheckType {
+    match number {
+        numbers::DETAILED_PLANNING_INCOMPLETE => CheckType::No,
+        _ => CheckType::Offline,
+    }
+}
+
 /// A scheme's settings of each message (ADR-0070): `number` keys with `category,type` codes;
-/// a message it does not name takes its rule's defaults, offline.
+/// a message it does not name takes its rule's defaults.
 pub fn settings_of(values: &BTreeMap<String, Value>, r: &dyn Rule) -> Setting {
     let parsed = values
         .get(&format!("{:06}", r.number()))
@@ -2107,7 +2217,7 @@ pub fn settings_of(values: &BTreeMap<String, Value>, r: &dyn Rule) -> Setting {
         });
     let s = parsed.unwrap_or(Setting {
         category: r.category(),
-        check_type: CheckType::Offline,
+        check_type: default_type(r.number()),
         trades: 0,
     });
     // A type the rule does not allow is no check (RPT-004).
@@ -2135,7 +2245,8 @@ pub fn scheme_value(s: Setting) -> Value {
     }
 }
 
-/// The scheme set with the delivered Default: every rule offline with its category.
+/// The scheme set with the delivered Default: every rule with its category, run as
+/// [`default_type`] says.
 pub fn default_schemes() -> crate::scheme::SchemeSet {
     let values = rules()
         .iter()
@@ -2144,7 +2255,7 @@ pub fn default_schemes() -> crate::scheme::SchemeSet {
                 format!("{:06}", r.number()),
                 scheme_value(Setting {
                     category: r.category(),
-                    check_type: CheckType::Offline,
+                    check_type: default_type(r.number()),
                     trades: 0,
                 }),
             )
@@ -2212,6 +2323,23 @@ pub fn run(ctx: &CheckContext<'_>, r: &Run<'_>) -> Result<Ran, String> {
             .collect()
     });
     run_rules(ctx, r, project)
+}
+
+/// What the check `number` finds in all of `doc` with the default settings.
+#[cfg(test)]
+pub(crate) fn found(doc: &Document, number: u32) -> Vec<Finding> {
+    let ctx = CheckContext {
+        doc,
+        completion: &Completion::default(),
+        settings: &crate::settings::Settings::new(crate::settings::SettingsRegistry::standard()),
+        pages: None,
+        objects: None,
+    };
+    rules()
+        .iter()
+        .filter(|r| r.number() == number)
+        .flat_map(|r| r.check(&ctx))
+        .collect()
 }
 
 /// [`run`] with `rules` (PART-019: the part master data checks over a parts database, whose

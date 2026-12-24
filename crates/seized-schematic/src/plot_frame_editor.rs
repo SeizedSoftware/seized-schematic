@@ -319,7 +319,7 @@ impl AppState {
 
     /// Applies the field dialog: the field changed, or the placing started.
     pub fn apply_field(&mut self, d: &FieldDialog) -> Result<(), String> {
-        if matches!(&d.source, Source::Page(k) | Source::Project(k) if k.is_empty()) {
+        if property_of(&d.source).is_some_and(|(_, k)| k.is_empty()) {
             return Err("Choose the property".into());
         }
         if d.height <= 0.0 {
@@ -580,6 +580,16 @@ pub fn properties_dialog_ui(
     }
 }
 
+/// The class and key of the property source `s` shows, if it shows one.
+fn property_of(s: &Source) -> Option<(&'static str, &str)> {
+    match s {
+        Source::Page(k) => Some((class::PAGE, k)),
+        Source::Project(k) => Some((class::PROJECT, k)),
+        Source::Segment(k) => Some((seized_core::segments::CLASS, k)),
+        Source::Caption(_) | Source::FullName | Source::Sheet => None,
+    }
+}
+
 /// The title block field dialog; true when it closes.
 pub fn field_dialog_ui(
     state: &mut AppState,
@@ -587,9 +597,10 @@ pub fn field_dialog_ui(
     i: &I18n,
     d: &mut FieldDialog,
 ) -> bool {
-    let kinds: [(&str, Source); 4] = [
+    let kinds: [(&str, Source); 5] = [
         ("Page property", Source::Page(String::new())),
         ("Project property", Source::Project(String::new())),
+        ("Segment property", Source::Segment(String::new())),
         ("Full page name", Source::FullName),
         ("Sheet", Source::Sheet),
     ];
@@ -601,12 +612,7 @@ pub fn field_dialog_ui(
             }
         }
     });
-    let class_of = match &d.source {
-        Source::Page(_) => Some(class::PAGE),
-        Source::Project(_) => Some(class::PROJECT),
-        _ => None,
-    };
-    if let Some(c) = class_of {
+    if let Some((c, key)) = property_of(&d.source).map(|(c, k)| (c, k.to_string())) {
         ui.horizontal(|ui| {
             let l = ui.label(i.tr("Find"));
             ui.text_edit_singleline(&mut d.find).labelled_by(l.id);
@@ -619,13 +625,11 @@ pub fn field_dialog_ui(
                     if !find.is_empty() && !p.name.to_lowercase().contains(&find) {
                         continue;
                     }
-                    let current =
-                        matches!(&d.source, Source::Page(k) | Source::Project(k) if *k == p.key);
-                    if ui.selectable_label(current, i.tr(&p.name)).clicked() {
-                        d.source = if c == class::PAGE {
-                            Source::Page(p.key.clone())
-                        } else {
-                            Source::Project(p.key.clone())
+                    if ui.selectable_label(key == p.key, i.tr(&p.name)).clicked() {
+                        d.source = match &d.source {
+                            Source::Page(_) => Source::Page(p.key.clone()),
+                            Source::Segment(_) => Source::Segment(p.key.clone()),
+                            _ => Source::Project(p.key.clone()),
                         };
                     }
                 }

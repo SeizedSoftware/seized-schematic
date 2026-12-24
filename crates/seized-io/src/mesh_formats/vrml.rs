@@ -550,7 +550,7 @@ impl Scene {
     }
 }
 
-/// The file's bodies, and the kinds of geometry left out.
+/// The file's bodies in millimetres with z upwards, and the kinds of geometry left out.
 pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
     let old = text.starts_with("#VRML V1.0");
     if !old && !text.starts_with("#VRML V2.0") {
@@ -574,14 +574,14 @@ pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> 
     };
     let mut file = super::file_node(name, Vec::new());
     let mut state = State {
-        at: build::IDENTITY,
+        at: super::FROM_METRES,
         corners: Rc::default(),
     };
     for n in &roots {
         if old {
             scene.old(n, &mut state, &mut file, 0)?;
         } else {
-            let node = scene.node(n, &build::IDENTITY, 0)?;
+            let node = scene.node(n, &super::FROM_METRES, 0)?;
             file.children.extend(node);
         }
     }

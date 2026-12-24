@@ -110,6 +110,7 @@ pub fn library() -> SymbolLibrary {
             default_arrangements: Default::default(),
             block_formats: Vec::new(),
             connection: None,
+            pct_type: None,
             topology: None,
             variants: [
                 (A, all.clone()),
@@ -837,6 +838,7 @@ mod tests {
             settings: Default::default(),
             identical: "=".into(),
             group_offset: 0,
+            part_graphics: &Default::default(),
             record_settings: Default::default(),
             replace_connections: Default::default(),
             variable_values: Default::default(),

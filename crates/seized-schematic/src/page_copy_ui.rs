@@ -357,6 +357,12 @@ impl AppState {
             },
         )
         .map_err(|e| e.to_string())?;
+        changes = seized_core::segment_carry::paste(
+            &p.session.doc,
+            &copies,
+            changes,
+            &seized_core::pct::Numbering::from_settings(&self.settings),
+        )?;
         // MAC-025: revision data and draft marks come along only when the user keeps them.
         if !self
             .settings

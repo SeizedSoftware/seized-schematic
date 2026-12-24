@@ -1262,6 +1262,7 @@ fn graphic_source_ui(ui: &mut egui::Ui, i: &I18n, g: &mut Option<form::GraphicSo
                 .to_string(),
             Some(G::Property(_)) => i.tr("Assignment: property/value to graphic").to_string(),
             Some(G::Symbol) => i.tr("Symbol graphic").to_string(),
+            Some(G::PartMacro) => i.tr("Macro of the part").to_string(),
         };
         egui::ComboBox::from_id_salt("placeholder_graphic")
             .selected_text(shown)
@@ -1291,6 +1292,7 @@ fn graphic_source_ui(ui: &mut egui::Ui, i: &I18n, g: &mut Option<form::GraphicSo
                     *g = Some(G::Property(1));
                 }
                 ui.selectable_value(g, Some(G::Symbol), i.tr("Symbol graphic"));
+                ui.selectable_value(g, Some(G::PartMacro), i.tr("Macro of the part"));
             })
             .response
             .labelled_by(l.id);

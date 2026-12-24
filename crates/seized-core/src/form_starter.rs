@@ -314,6 +314,227 @@ fn functional(name: &str, described: &[(&str, f64, Shows)], count: u32, height: 
     form
 }
 
+/// The function list of building automation (PRE-036): a row per planning object, a narrow
+/// column per function, numbered by section as the standard does, what the numbers mean below
+/// the table. `below` counts the PLC addresses of the segments below an object with it.
+fn function_list(name: &str, below: bool) -> Form {
+    use crate::block_format::{Element, Hide};
+    use crate::building_automation::{SECTIONS, key};
+    const NARROW: f64 = 6.0;
+    const SECTION_HEIGHT: f64 = 6.0;
+    const LEGEND_SIZE: f64 = 1.8;
+    let column = |title: &str, width: f64, property: String| Column {
+        title: title.into(),
+        width,
+        element: "planning_object".into(),
+        index: 0,
+        shows: Shows::Property(property),
+        added_up: false,
+    };
+    let mut columns = vec![
+        column("Planning object", 40.0, "designation".into()),
+        column("Description", 52.0, "description_segment".into()),
+    ];
+    let described = columns.len();
+    for (s, section) in SECTIONS.iter().enumerate() {
+        for c in 0..section.columns.len() {
+            let property = if below && s == 0 {
+                crate::planning::Io::ALL[c].keys().1.to_string()
+            } else {
+                key(s, c)
+            };
+            columns.push(column(&(c + 1).to_string(), NARROW, property));
+        }
+    }
+    let rows = Rows {
+        left: LEFT,
+        top: TOP - TITLE_HEIGHT - SECTION_HEIGHT,
+        count: 24,
+        height: ROW_HEIGHT,
+    };
+    let form_type = crate::report_preplanning::PLANNING_OVERVIEW;
+    let mut form = sheet(name, form_type, &columns, &rows);
+    // The name moves above the row of section titles.
+    form.graphics.labels[0].at.y += SECTION_HEIGHT;
+    let top = rows.top + TITLE_HEIGHT;
+    let sums = rows.top - f64::from(rows.count) * rows.height;
+    let bottom = sums - ROW_HEIGHT;
+    // An object without a function leaves its field blank.
+    for p in &mut form.placeholders[described..] {
+        for e in &mut p.format.elements {
+            if let Element::Property(e) = e {
+                e.options.hide = Hide::HasValue;
+                e.options.hide_value = "0".into();
+            }
+        }
+    }
+    let totals: Vec<PlaceholderText> = form.placeholders[described..]
+        .iter()
+        .map(|p| PlaceholderText {
+            at: pt(p.at.x, sums - ROW_HEIGHT / 2.0),
+            summation: Summation::SubtotalCarry.code(),
+            ..p.clone()
+        })
+        .collect();
+    form.placeholders.extend(totals);
+    let shapes = &mut form.graphics.shapes;
+    let labels = &mut form.graphics.labels;
+    let mut label = |text: String, at: Point, size: f64| {
+        labels.push(Label {
+            text,
+            at,
+            size,
+            align: Alignment::MiddleLeft.code(),
+        });
+    };
+    label(
+        "Total".into(),
+        pt(LEFT + PADDING, sums - ROW_HEIGHT / 2.0),
+        TEXT_SIZE,
+    );
+    let start = LEFT + columns[..described].iter().map(|c| c.width).sum::<f64>();
+    let mut x = start;
+    // The legend's columns share the sheet's width.
+    let share = form.column_width / SECTIONS.len() as f64;
+    for (s, section) in SECTIONS.iter().enumerate() {
+        shapes.push(line(pt(x, top + SECTION_HEIGHT), pt(x, bottom)));
+        label(
+            format!("{} {}", s + 1, section.title),
+            pt(x + PADDING, top + SECTION_HEIGHT / 2.0),
+            TEXT_SIZE.min(section.columns.len() as f64 * NARROW / 9.0),
+        );
+        x += section.columns.len() as f64 * NARROW;
+        let left = LEFT + s as f64 * share;
+        label(
+            format!("{} {}", s + 1, section.title),
+            pt(left, bottom - 6.0),
+            LEGEND_SIZE + 0.4,
+        );
+        for (c, text) in section.columns.iter().enumerate() {
+            label(
+                format!("{}.{} {text}", s + 1, c + 1),
+                pt(left, bottom - 10.0 - c as f64 * 3.2),
+                LEGEND_SIZE,
+            );
+        }
+    }
+    shapes.push(line(pt(x, top + SECTION_HEIGHT), pt(x, bottom)));
+    shapes.push(line(pt(LEFT, sums), pt(LEFT, bottom)));
+    shapes.push(line(pt(LEFT, bottom), pt(x, bottom)));
+    shapes.push(line(
+        pt(start, top + SECTION_HEIGHT),
+        pt(x, top + SECTION_HEIGHT),
+    ));
+    form
+}
+
+/// The hook-up form (PRE-035): a page per assembly with its drawing, the schematic macro of
+/// the part, above the table of its parts.
+fn hook_up() -> Form {
+    use crate::form::{Area, AreaKind, GraphicSource};
+    use crate::part_structure as ps;
+    const DRAWING: f64 = 130.0;
+    const HEAD: f64 = 12.0;
+    const PART_ROWS: u32 = 15;
+    let column = |title: &str, width: f64, element: &str, property: &str| Column {
+        title: title.into(),
+        width,
+        element: element.into(),
+        index: 0,
+        shows: Shows::Property(property.into()),
+        added_up: false,
+    };
+    let columns = [
+        column("Item", 25.0, "record", ps::POS_POSITION_KEY),
+        column("Quantity", 25.0, "record", ps::POS_QUANTITY_KEY),
+        column("Part number", 90.0, "part", crate::parts::NUMBER_KEY),
+        column("Description", 150.0, "part", "part.description"),
+        column("Manufacturer", 90.0, "part", "part.manufacturer"),
+    ];
+    let top = TOP + TITLE_HEIGHT;
+    let rows = Rows {
+        left: LEFT,
+        top: top - HEAD - DRAWING - TITLE_HEIGHT,
+        count: PART_ROWS,
+        height: ROW_HEIGHT,
+    };
+    let mut form = sheet(
+        "Hook-up",
+        crate::report::ASSEMBLY_MODULE_OVERVIEW,
+        &columns,
+        &rows,
+    );
+    form.handling = Handling::Dynamic.code();
+    let area = |kind: AreaKind, top: f64, height: f64| Area {
+        kind: kind.code(),
+        top,
+        height,
+        reuse_for_new_column: false,
+        no_line_feed: false,
+        sort_headers: 0,
+        new_column_per_device: false,
+        left: LEFT,
+        width: form.column_width,
+        distribution: 0,
+        condition: Default::default(),
+    };
+    let areas = vec![
+        area(AreaKind::Header, top, top - rows.top),
+        area(AreaKind::Data, rows.top, ROW_HEIGHT),
+    ];
+    let width = form.column_width;
+    form.areas = areas;
+    let graphics = &mut form.graphics;
+    graphics.labels[0].at.y = top + 1.0;
+    graphics.shapes.push(Shape::Rectangle {
+        corner: pt(LEFT, rows.top + TITLE_HEIGHT),
+        width,
+        height: DRAWING + HEAD,
+        angle: 0.0,
+    });
+    graphics
+        .shapes
+        .push(line(pt(LEFT, top - HEAD), pt(LEFT + width, top - HEAD)));
+    let shown = |property: &str| Shows::Property(property.into()).format();
+    let base = PlaceholderText {
+        element: "part_header_object".into(),
+        ..form.placeholders[0].clone()
+    };
+    for (x, w, property) in [
+        (0.0, 110.0, crate::parts::NUMBER_KEY),
+        (110.0, width - 110.0, "part.description"),
+    ] {
+        form.placeholders.push(PlaceholderText {
+            at: pt(LEFT + x + PADDING, top - HEAD / 2.0),
+            format: shown(property),
+            size: 3.5,
+            alignment_box: Some(AlignmentBox {
+                width: w - 2.0 * PADDING,
+                height: HEAD - 2.0 * PADDING,
+                remove_breaks: true,
+                draw: false,
+                wrap: false,
+            }),
+            ..base.clone()
+        });
+    }
+    form.placeholders.push(PlaceholderText {
+        at: pt(LEFT + width / 2.0, top - HEAD - DRAWING / 2.0),
+        format: BlockFormat::default(),
+        align: Alignment::MiddleCentre.code(),
+        graphic: Some(GraphicSource::PartMacro),
+        alignment_box: Some(AlignmentBox {
+            width: width - 10.0,
+            height: DRAWING - 10.0,
+            remove_breaks: true,
+            draw: false,
+            wrap: false,
+        }),
+        ..base
+    });
+    form
+}
+
 /// The delivered forms: the first of a form type is the one a report of that type uses
 /// while its project names none.
 pub fn delivered() -> &'static [Form] {
@@ -333,6 +554,10 @@ pub fn delivered() -> &'static [Form] {
                 form
             })
             .collect();
+        use crate::building_automation as ba;
+        forms.push(function_list(ba::FUNCTION_LIST, false));
+        forms.push(function_list(ba::FUNCTION_LIST_SUMS, true));
+        forms.push(hook_up());
         // The columns are where functional placing puts the texts (`sequence::library`).
         let (dt, text) = (
             crate::derived::DT_FULL_KEY,
@@ -395,8 +620,11 @@ mod tests {
         // properties.
         use crate::segment_template as st;
         let pipe_class = [st::NOMINAL_PRESSURE_KEY, st::MATERIAL_KEY, st::STANDARD_KEY];
+        let user = crate::building_automation::properties();
         let known = |key: &str| {
-            pipe_class.contains(&key) || registry.classes().any(|c| registry.get(c, key).is_some())
+            pipe_class.contains(&key)
+                || user.iter().any(|p| p.name == key)
+                || registry.classes().any(|c| registry.get(c, key).is_some())
         };
         for f in delivered() {
             for p in &f.placeholders {

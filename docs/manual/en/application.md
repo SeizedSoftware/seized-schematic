@@ -86,7 +86,8 @@ Underlined terms are explained in the [glossary](glossary.md). Click one to see 
 
 1. Choose {cmd:settings.keys}.
 2. Find the command and click **Record shortcut**, then press the keys.
-3. If the keys belong to another command, **Assign anyway** takes them away from it and **Keep both** leaves them with both, which is useful when the two commands never apply at the same time.
+3. For a shortcut of two keys, one after the other, click **Add a second key** and press it. The first key then waits for the second; Esc or a click ends the wait.
+4. If the keys belong to another command, **Assign anyway** takes them away from it and **Keep both** leaves them with both, which is useful when the two commands never apply at the same time.
 
 The current assignment is listed under {table:shortcuts}.
 

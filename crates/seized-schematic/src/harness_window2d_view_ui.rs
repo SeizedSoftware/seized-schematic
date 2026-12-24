@@ -457,7 +457,7 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
     let scene = crate::canvas::Scene {
         content: &content,
         overlay: &marks,
-        tracked: (&chosen, solid),
+        tracked: &[(chosen, solid)],
         selected: &resolved,
         marked: &from_tree,
         unit_of: &|id| groups::unit_of(doc, id, true),

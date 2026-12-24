@@ -130,7 +130,7 @@ the harness, then build for WebAssembly.
   * `/unregister:<name>` unloads one by manifest name or file title;
   * `/unregisterInternal:<name>` unloads it even when its unregister callback fails.
 
-## The ABI, version 2
+## The ABI, version 3
 
 Data crosses as UTF-8 JSON in the plugin's linear memory. Where a function returns a pointer and a length, they are
 packed into an `i64` as `ptr << 32 | len`.
@@ -182,7 +182,8 @@ Project settings are refused by `set_setting`, as for scripts. Use the `SetProje
   "verifications": [{ "label": "Acme rules", "action": "AcmeCheck" }],
   "interactions": [{ "id": "AcmeLine", "label": "Acme line", "description": "…",
                      "points": ["Pick the first end", "Pick the other end"], "action": "AcmePlaceLine" }],
-  "ribbon": [{ "group": "Acme", "label": "Line", "action": "AcmeLine" }],
+  "ribbon": [{ "group": "Acme", "label": "Line", "action": "AcmeLine", "large": true,
+               "items": [{ "label": "Say hello", "action": "TemplateHello" }] }],
   "xml_processors": [{ "file": "parts.export", "action": "AcmeParts" }],
   "methods": [{ "type": "Acme.Tools.Greet", "name": "execute", "arguments": ["String"], "static": false, "action": "TemplateHello" }]
 }
@@ -227,6 +228,10 @@ own; a manifest that names another is refused.
 left out). The plugin's menu items and those of loaded scripts are shown there too. The tab is generated from what
 is loaded and is not part of *Customize ribbon*. The actions themselves can be placed anywhere in the ribbon.
 
+* `large: true` makes the button as high as the group.
+* `items` gives the button a list, each entry with `label` and `action`. With an `action` of its own it is a split
+  button: the button runs its action, the arrow opens the list. Without one the whole button opens the list.
+
 **Menu items** (`menu`) are also in the plug-in manager and in the **Extensions** submenu of a page's popup menu in
 the pages navigator.
 
@@ -270,6 +275,7 @@ keep loading. A release that changes the ABI raises the version and lists the ch
 |---|---|---|
 | 1 | Phase 6 | First version |
 | 2 | Phase 14 | The manifest keys `verifications`, `interactions`, `ribbon` and `xml_processors`; events besides `startup` and `shutdown`. The functions are those of version 1 |
+| 3 | Phase 14 | `large` and `items` of a ribbon command |
 
 ## Add-ons (API-005, UI-054)
 

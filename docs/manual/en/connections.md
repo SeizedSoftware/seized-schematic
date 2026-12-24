@@ -91,6 +91,7 @@ The project settings under **Smart connect** have a page for each trade, chosen 
 {cmd:data.connections_navigator} lists every connection with source, target and data.
 
 * **New…** creates a connection between two connection points without drawing it, for example for wires inside a cabinet. **Place** puts it on a page later.
+* {cmd:insert.connected_functions} places everything the selected function is connected to on its page, with the wires between them.
 * {cmd:data.interconnect_devices} creates many [unplaced](glossary.md#unplaced) connections between two devices, with or without a cable.
 * {cmd:edit.exchange_source_target} turns connections round. Reports and wiring machines read the direction.
 

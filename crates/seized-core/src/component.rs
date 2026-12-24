@@ -113,6 +113,9 @@ pub fn arrangements(doc: &Document, o: &Object) -> Option<Arrangements> {
     if crate::placeholder::is(o) {
         return Some(crate::placeholder::arrangements(doc, o));
     }
+    if crate::segment_graphics::is(o) {
+        return Some(crate::segment_graphics::arrangements(doc, o));
+    }
     if let Some(subject) = crate::panel_layout::arrangement_subject(o) {
         let default = crate::panel_layout::default_arrangement(o);
         return Some(resolve(doc, o, subject, default, Vec::new()));

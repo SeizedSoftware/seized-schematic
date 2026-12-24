@@ -55,6 +55,8 @@ pub const REDUCED: std::ops::Range<u8> = 0..32;
 pub const INVERSE: u8 = 254;
 /// The background colour.
 pub const BACKGROUND: u8 = 255;
+/// The light grey of watermarks.
+pub const WATERMARK: u8 = 244;
 
 /// The palette colour (on white) nearest to `to`; the inverse and background colours are
 /// not drawing colours.

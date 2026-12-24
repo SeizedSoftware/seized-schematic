@@ -93,3 +93,9 @@ left it to Phase 9.
 * One mesh source feeds every format. A better tessellation improves them all.
 * Real files from the receiving systems were not available. The writers follow the formats' public schemas, but
   KNOWN-GAPS records that they are not verified against those systems.
+
+## Amended 2026-12-23: metres and y upwards in glTF and VRML (T14.34)
+
+Both standards prescribe metres with y upwards; the writers gave millimetres with z upwards, so other programs showed a
+cabinet a thousand times too large and lying on its back. glTF nodes now have a matrix and VRML a `Transform` that turn the
+meshes, whose numbers stay as they were: our own viewers and the markups on them read those.

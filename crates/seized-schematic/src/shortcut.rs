@@ -21,6 +21,22 @@ pub fn parse(text: &str) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(mods, key?))
 }
 
+/// Whether `key` only modifies others: the window reports Shift, Ctrl, Alt and the system
+/// key as key presses of their own, before the key they are held for.
+pub fn is_modifier(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
+
 /// Canonical text of a shortcut: modifiers in the order Ctrl, Shift, Alt, then the key name.
 pub fn canonical(sc: &KeyboardShortcut) -> String {
     let mut parts = Vec::new();
@@ -37,16 +53,46 @@ pub fn canonical(sc: &KeyboardShortcut) -> String {
     parts.join("+")
 }
 
-/// Normalizes user-typed shortcut text (`ctrl+shift+n` → `Ctrl+Shift+N`).
+/// The most keys pressed one after the other in a shortcut.
+const MAX_STEPS: usize = 2;
+
+/// The keys of a shortcut in the order they are pressed: one, or two for a sequence written
+/// with a space, `Alt+E Alt+M` (ECU-088). `None` when one is unknown or there are more.
+fn steps(text: &str) -> Option<Vec<KeyboardShortcut>> {
+    // `Ctrl + N` is one key: spaces around a plus separate nothing.
+    let joined = text.split('+').map(str::trim).collect::<Vec<_>>().join("+");
+    let steps: Option<Vec<_>> = joined.split_whitespace().map(parse).collect();
+    steps.filter(|s| (1..=MAX_STEPS).contains(&s.len()))
+}
+
+/// Normalizes user-typed shortcut text (`ctrl+shift+n` → `Ctrl+Shift+N`), of one key or of a
+/// sequence.
 pub fn normalize(text: &str) -> Option<String> {
-    parse(text).map(|sc| canonical(&sc))
+    let steps = steps(text)?;
+    Some(steps.iter().map(canonical).collect::<Vec<_>>().join(" "))
+}
+
+/// Whether two canonical shortcuts cannot both work: they are the same, or one is the first
+/// key of the other.
+fn clash(a: &str, b: &str) -> bool {
+    let begins = |a: &str, b: &str| b.strip_prefix(a).is_some_and(|rest| rest.starts_with(' '));
+    a == b || begins(a, b) || begins(b, a)
+}
+
+/// The shortcut that `key` completes after `first` was pressed.
+pub fn sequence(first: &str, key: &str) -> String {
+    format!("{first} {key}")
 }
 
 /// Why a key combination cannot be assigned (GED-006), or `None` when it can: digits, plus
 /// and minus belong to the input box; F1, F4 and F6 with Ctrl, Shift or Alt are kept for the
-/// system and the application, as are Ctrl+F6 and Shift with an arrow.
+/// system and the application, as are Ctrl+F6 and Shift with an arrow. In a sequence this
+/// holds for each key.
 pub fn reserved(key: &str) -> Option<&'static str> {
-    let sc = parse(key)?;
+    steps(key)?.iter().find_map(reserved_key)
+}
+
+fn reserved_key(sc: &KeyboardShortcut) -> Option<&'static str> {
     let m = sc.modifiers;
     let any = m.command || m.ctrl || m.shift || m.alt;
     use Key::*;
@@ -110,17 +156,21 @@ impl Keymap {
         self.scopes.get(id).copied().unwrap_or_default()
     }
 
-    /// The action of `scope` bound to a canonical shortcut, if any.
-    pub fn action_for(&self, key: &str, scope: KeyScope) -> Option<&str> {
+    /// The actions of `scope` holding a shortcut that cannot work beside canonical `key`: the
+    /// same one, or one that begins with the other.
+    pub fn holders(&self, key: &str, scope: KeyScope) -> Vec<&str> {
         self.bindings
             .iter()
             .filter(|(id, _)| self.scope_of(id) == scope)
-            .find(|(_, keys)| keys.iter().any(|k| k == key))
+            .filter(|(_, keys)| keys.iter().any(|k| clash(k, key)))
             .map(|(id, _)| id.as_str())
+            .collect()
     }
 
     /// The keys several actions of one scope hold (ECA-023, ECU-088), with those actions, in
-    /// key order. Such a key runs none of them until the conflict is resolved.
+    /// key order. Such a key runs none of them until the conflict is resolved. A key that
+    /// begins sequences of other actions is listed with those: it runs its own action, and the
+    /// sequences wait.
     pub fn conflicts(&self) -> Vec<(String, Vec<String>)> {
         let mut held: BTreeMap<(KeyScope, &str), Vec<String>> = BTreeMap::new();
         for (id, keys) in &self.bindings {
@@ -130,9 +180,21 @@ impl Keymap {
                     .push(id.clone());
             }
         }
-        held.into_iter()
+        held.iter()
+            .map(|((scope, k), ids)| {
+                let mut ids = ids.clone();
+                for id in self.holders(k, *scope) {
+                    let begins = self
+                        .keys(id)
+                        .iter()
+                        .any(|x| x.len() > k.len() && clash(k, x));
+                    if begins && !ids.iter().any(|x| x == id) {
+                        ids.push(id.to_string());
+                    }
+                }
+                (k.to_string(), ids)
+            })
             .filter(|(_, ids)| ids.len() > 1)
-            .map(|((_, k), ids)| (k.to_string(), ids))
             .collect()
     }
 
@@ -153,23 +215,29 @@ impl Keymap {
 
     /// The bindings that count now (ADR-0169), as (action, key): over the 3D view its own
     /// and the global ones it does not shadow, elsewhere the global ones. A key in conflict
-    /// within its scope counts for none (ECA-023).
+    /// within its scope counts for none (ECA-023), and neither does a sequence whose first key
+    /// is a shortcut itself.
     pub fn active(&self, in_view3d: bool) -> Vec<(String, String)> {
-        let conflicts = self.conflicts();
+        // Each key's actions, whether it is theirs whole or begins theirs.
+        let doubled = |id: &str, k: &str, scope| {
+            self.bindings.iter().any(|(other, keys)| {
+                self.scope_of(other) == scope
+                    && keys
+                        .iter()
+                        .any(|x| (other != id && x == k) || (x.len() < k.len() && clash(x, k)))
+            })
+        };
         let mut out = Vec::new();
         for (id, keys) in &self.bindings {
             let scope = self.scope_of(id);
             for k in keys {
-                if conflicts
-                    .iter()
-                    .any(|(ck, ids)| ck == k && ids.contains(id))
-                {
+                if doubled(id, k, scope) {
                     continue;
                 }
                 let counts = match scope {
                     KeyScope::View3d => in_view3d,
                     KeyScope::Global => {
-                        !(in_view3d && self.action_for(k, KeyScope::View3d).is_some())
+                        !(in_view3d && !self.holders(k, KeyScope::View3d).is_empty())
                     }
                 };
                 if counts {
@@ -189,14 +257,15 @@ impl Keymap {
                 self.bindings
                     .iter()
                     .filter(move |(other, keys)| {
-                        self.scope_of(other) != scope && keys.iter().any(|x| x == k)
+                        self.scope_of(other) != scope && keys.iter().any(|x| clash(x, k))
                     })
                     .map(|(other, _)| other.clone())
             })
             .collect()
     }
 
-    /// Assigns `key` to `id`. If another action of its scope holds the key, nothing changes
+    /// Assigns `key` to `id`. If another action of its scope holds the key, or one of the two
+    /// begins with the other, nothing changes
     /// and that action's id is returned so the UI can name it (UI-030 acceptance); call with
     /// `force = true` to move the key. Reserved combinations are refused (GED-006). A key an
     /// action of the other scope holds is taken; [`Keymap::shadowing`] names it.
@@ -206,18 +275,22 @@ impl Keymap {
         if let Some(why) = reserved(&key) {
             return Err(AssignError::Reserved(why));
         }
-        let scope = self.scope_of(id);
-        if let Some(other) = self.action_for(&key, scope).map(str::to_string) {
-            if other == id {
-                return Ok(());
-            }
-            if !force {
-                return Err(AssignError::Taken(other));
-            }
+        let holders: Vec<String> = self
+            .holders(&key, self.scope_of(id))
+            .into_iter()
+            .map(String::from)
+            .collect();
+        if let Some(other) = holders.iter().find(|o| *o != id)
+            && !force
+        {
+            return Err(AssignError::Taken(other.clone()));
+        }
+        // The action's own shortcut goes too where the new one could not work beside it.
+        for h in holders {
             self.bindings
-                .entry(other)
+                .entry(h)
                 .or_default()
-                .retain(|k| *k != key);
+                .retain(|k| !clash(k, &key));
         }
         self.bindings.entry(id.to_string()).or_default().push(key);
         Ok(())
@@ -315,7 +388,7 @@ mod tests {
         );
         assert!(k.keys("page.new").is_empty());
         k.assign("page.new", "ctrl+n", true).unwrap();
-        assert_eq!(k.action_for("Ctrl+N", KeyScope::Global), Some("page.new"));
+        assert_eq!(k.holders("Ctrl+N", KeyScope::Global), ["page.new"]);
         assert!(k.keys("project.new").is_empty());
     }
 
@@ -388,6 +461,50 @@ mod tests {
         fresh.reset_all();
         assert_eq!(fresh, keymap());
         assert!(k.assign("page.new", "Ctrl+Nope", false).is_err());
+    }
+
+    #[test]
+    fn a_sequence_and_its_first_key_do_not_work_side_by_side() {
+        // ECU-088: Alt+E then Alt+M.
+        assert_eq!(normalize("alt+e  alt+m").as_deref(), Some("Alt+E Alt+M"));
+        assert_eq!(normalize("ctrl + n").as_deref(), Some("Ctrl+N"));
+        assert!(normalize("Alt+E Alt+M Alt+P").is_none() && normalize("").is_none());
+        assert!(reserved("Alt+E Alt+F4").is_some() && reserved("Alt+E M").is_none());
+        let defs = [
+            def("new.component", Some("Alt+E Alt+M")),
+            def("new.unit", Some("Alt+E Alt+U")),
+            def("page.new", None),
+        ];
+        let mut k = Keymap::from_defs(defs.iter());
+        assert!(k.conflicts().is_empty());
+        assert_eq!(k.active(false).len(), 2);
+        assert_eq!(
+            k.assign("page.new", "Alt+E", false),
+            Err(AssignError::Taken("new.component".into()))
+        );
+        // Kept by all: the single key works, the sequences behind it wait, and it is listed.
+        k.bind_also("page.new", "Alt+E").unwrap();
+        assert_eq!(
+            k.conflicts(),
+            [(
+                "Alt+E".to_string(),
+                ["page.new", "new.component", "new.unit"]
+                    .map(String::from)
+                    .to_vec()
+            )]
+        );
+        assert_eq!(
+            k.active(false),
+            [("page.new".to_string(), "Alt+E".to_string())]
+        );
+        // The stored form keeps a sequence, and moving the key frees it from all.
+        k.assign("page.new", "Alt+E", true).unwrap();
+        assert_eq!(k.overrides(), "new.component=;new.unit=;page.new=Alt+E");
+        k.assign("page.new", "Alt+E P", true).unwrap();
+        assert_eq!(k.keys("page.new"), ["Alt+E P"]);
+        let mut again = Keymap::from_defs(defs.iter());
+        again.apply_overrides(&k.overrides());
+        assert_eq!(again, k);
     }
 
     #[test]

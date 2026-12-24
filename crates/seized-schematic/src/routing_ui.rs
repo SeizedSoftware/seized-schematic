@@ -400,16 +400,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| {
             let file = c.get("FILENAME").unwrap_or("").to_string();
-            let ids: Vec<ObjectId> = s
-                .session()
-                .map(|p| {
-                    seized_core::segments::definitions(&p.doc)
-                        .into_iter()
-                        .map(|o| o.id)
-                        .collect()
-                })
-                .unwrap_or_default();
-            s.export_segment_definitions(&ids, &file)
+            s.export_segment_definitions_file(std::path::Path::new(&file))
                 .map_err(ActionError::Failed)
         },
     );
@@ -423,7 +414,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| {
             let file = c.get("FILENAME").unwrap_or("").to_string();
-            s.import_segment_definitions(&file)
+            s.import_segment_definitions_file(std::path::Path::new(&file))
                 .map_err(ActionError::Failed)
         },
     );

@@ -2429,7 +2429,7 @@ pub fn dialog_ui(
                     egui::ComboBox::from_id_salt("representation")
                         .selected_text(i.tr(d.representation.label()))
                         .show_ui(ui, |ui| {
-                            for r in Representation::ALL {
+                            for r in Representation::of_functions() {
                                 ui.selectable_value(&mut d.representation, r, i.tr(r.label()));
                             }
                         })

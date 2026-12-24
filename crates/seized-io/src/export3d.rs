@@ -385,10 +385,19 @@ pub fn step(name: &str, solids: &[Solid], curves: &[Curve], version: StepVersion
     )
 }
 
+/// Metres in a millimetre, for the formats that prescribe metres and y upwards (VRML 97,
+/// glTF 2.0) where the project has millimetres and z upwards.
+const METRES: f64 = 0.001;
+
 /// The VRML 97 file of `solids` and its side file (P3D-047): items with a part number or a
 /// device tag numbered `ID000001…`, the same ids naming their nodes.
 pub fn vrml(solids: &[Solid]) -> (String, String) {
     let mut wrl = String::from("#VRML V2.0 utf8\n# Seized Schematic 3D export\n");
+    let _ = writeln!(
+        wrl,
+        "Transform {{\nrotation 1 0 0 {}\nscale {METRES} {METRES} {METRES}\nchildren [",
+        -std::f64::consts::FRAC_PI_2
+    );
     let mut wri = String::from("ID;Device tag;Part number;Name\n");
     let mut k = 0;
     for s in solids {
@@ -417,11 +426,21 @@ pub fn vrml(solids: &[Solid]) -> (String, String) {
             index.join(", ")
         );
     }
+    wrl.push_str("]\n}\n");
     (wrl, wri)
 }
 
-/// The glTF 2.0 file of `solids` (P3D-047): one mesh per solid, the buffer embedded.
+/// The glTF 2.0 file of `solids` (P3D-047): one mesh per solid, the buffer embedded. The
+/// meshes stay in the project's coordinates, which our own viewers read; each node's matrix
+/// turns them into those of glTF.
 pub fn gltf(name: &str, solids: &[Solid]) -> String {
+    let matrix = [
+        [METRES, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -METRES, 0.0],
+        [0.0, METRES, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .concat();
     let mut buffer: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
@@ -450,7 +469,7 @@ pub fn gltf(name: &str, solids: &[Solid]) -> String {
         accessors.push(serde_json::json!({"bufferView": 2 * k, "componentType": 5126, "count": s.positions.len(), "type": "VEC3", "min": lo, "max": hi}));
         accessors.push(serde_json::json!({"bufferView": 2 * k + 1, "componentType": 5125, "count": s.triangles.len() * 3, "type": "SCALAR"}));
         meshes.push(serde_json::json!({"name": s.name, "primitives": [{"attributes": {"POSITION": 2 * k}, "indices": 2 * k + 1}]}));
-        nodes.push(serde_json::json!({"name": s.name, "mesh": k}));
+        nodes.push(serde_json::json!({"name": s.name, "mesh": k, "matrix": matrix}));
     }
     let doc = serde_json::json!({
         "asset": {"version": "2.0", "generator": "Seized Schematic"},
@@ -632,6 +651,7 @@ mod tests {
         let solids = [solid("S1", 0.0, true), solid("K1", 200.0, false)];
         let (wrl, wri) = vrml(&solids);
         assert!(wrl.contains("DEF ID000001 Shape"));
+        assert!(wrl.contains("scale 0.001 0.001 0.001"), "in metres");
         assert_eq!(
             wri.lines().count(),
             2,

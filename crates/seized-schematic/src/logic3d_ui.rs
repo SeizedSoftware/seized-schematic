@@ -2,6 +2,7 @@
 //! surfaces, defining and editing placement areas, adding base points with the duplicate
 //! warning, and showing the mounting aids in their colours.
 
+use eframe::egui;
 use seized_core::action::ActionRegistry;
 use seized_core::command::Change;
 use seized_core::edit3d as e3;
@@ -25,6 +26,8 @@ pub struct LogicUi {
     pub move_by: f64,
     pub rotate_by: f64,
     pub base_point_name: String,
+    /// The mounting point to add to a handle's list that the project does not have yet.
+    pub new_point: String,
     /// The duplicate warning of a base point waiting for "Place anyway" (P3D-032): its item,
     /// name and frame, and the warning.
     pub warning: Option<(ObjectId, String, Rigid, String)>,
@@ -367,6 +370,104 @@ impl AppState {
             .ok_or("Select a mounting aid")?;
         let changes = seized_core::command::remove_subtree(doc, id);
         self.commit_3d("Delete", changes)
+    }
+}
+
+/// The Logic tab of handle `id` (P3D-028, NEWS-017): the mounting points it may go to, with
+/// their descriptions.
+pub fn handle_logic_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    id: ObjectId,
+) {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    let Some(handle) = doc.get(id) else { return };
+    let assigned = lg::permitted_points(handle);
+    let known = lg::project_points(doc);
+    // The list to store: none within for all points.
+    let mut set: Option<Option<Vec<String>>> = None;
+    let editable = state.can_edit();
+    ui.add_enabled_ui(editable, |ui| {
+        let mut all = assigned.is_none();
+        if ui
+            .checkbox(&mut all, i.tr("All mounting points permitted"))
+            .changed()
+        {
+            set = Some((!all).then(Vec::new));
+        }
+        // Rows of a list; the name whose button was clicked.
+        let list = |ui: &mut egui::Ui, title: &str, names: &[&String], button: Option<&str>| {
+            let mut clicked = None;
+            ui.vertical(|ui| {
+                ui.set_min_width(220.0);
+                ui.strong(i.tr(title));
+                egui::ScrollArea::vertical()
+                    .id_salt(title)
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new(title).striped(true).show(ui, |ui| {
+                            ui.label(i.tr("Name"));
+                            ui.label(i.tr("Description"));
+                            ui.end_row();
+                            for name in names {
+                                ui.label(*name);
+                                ui.label(known.get(*name).map_or("", String::as_str));
+                                if let Some(b) = button
+                                    && ui.button(i.tr(b)).clicked()
+                                {
+                                    clicked = Some(name.to_string());
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+            });
+            clicked
+        };
+        let Some(assigned) = assigned else {
+            let names: Vec<&String> = known.keys().collect();
+            list(ui, "Mounting points of the project", &names, None);
+            return;
+        };
+        ui.horizontal_top(|ui| {
+            let free: Vec<&String> = known.keys().filter(|n| !assigned.contains(n)).collect();
+            if let Some(name) = list(ui, "Mounting points of the project", &free, Some("Assign")) {
+                set = Some(Some([&assigned[..], &[name]].concat()));
+            }
+            // No separator: it is as tall as the window, which would grow by it every frame.
+            ui.add_space(12.0);
+            let names: Vec<&String> = assigned.iter().collect();
+            if let Some(name) = list(ui, "Assigned mounting points", &names, Some("Remove")) {
+                let left = assigned.iter().filter(|n| **n != name);
+                set = Some(Some(left.cloned().collect()));
+            }
+        });
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr("New mounting point"));
+            let field = &mut state.logic_ui.new_point;
+            ui.add(egui::TextEdit::singleline(field).desired_width(140.0))
+                .labelled_by(l.id);
+            if ui.button(i.tr("New")).clicked() {
+                let name = field.trim().to_string();
+                if name.is_empty() || name.contains(';') {
+                    state.status = i
+                        .tr("A mounting point needs a name without a semicolon")
+                        .to_string();
+                } else if !assigned.contains(&name) {
+                    field.clear();
+                    set = Some(Some([&assigned[..], &[name]].concat()));
+                }
+            }
+        });
+    });
+    if let Some(names) = set {
+        let c = lg::set_permitted_points(id, names.as_deref());
+        if let Err(e) = state.commit_3d("Handle logic", c) {
+            state.status = e;
+        }
     }
 }
 

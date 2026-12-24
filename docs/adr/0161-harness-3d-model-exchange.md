@@ -79,3 +79,9 @@ could take on without a large native dependency.
 * An AP242 export of a 3D window reads back through our own import with the same bodies.
 * Proprietary and unspecified formats stay out of scope until a pure-Rust reader exists. The refusal message keeps
   this visible.
+
+## Amended 2026-12-23: the unit of glTF (T14.34)
+
+The glTF reader took the numbers of a file as millimetres. It now reads metres with y upwards, as the standard says, and
+turns them into millimetres with z upwards. glTF files written by a build before this date come in a thousand times too
+large; export them again.

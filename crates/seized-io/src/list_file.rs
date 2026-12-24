@@ -396,20 +396,28 @@ fn shared_strings(xml: Option<String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Every sheet of XLSX workbook `bytes` in the workbook's order, with its name and its cells
-/// as [`read_xlsx`] reads them (T11.30: a schema file names its worksheet).
-pub fn read_xlsx_sheets(bytes: &[u8]) -> Result<Vec<(String, Rows)>, String> {
+/// The value of attribute `name` in `tag`, still escaped.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let k = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = tag[k..].find('"')?;
+    Some(tag[k..k + end].to_string())
+}
+
+/// A workbook taken apart: its sheets' names and worksheet parts in order, its shared
+/// strings, and its `xl/workbook.xml`.
+struct Workbook {
+    sheets: Vec<(String, String)>,
+    shared: Vec<String>,
+    xml: String,
+}
+
+fn workbook(bytes: &[u8]) -> Result<Workbook, String> {
     let files = unzip(bytes)?;
     let get = |n: &str| {
         files
             .iter()
             .find(|(x, _)| x == n)
             .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
-    };
-    let attr = |tag: &str, name: &str| -> Option<String> {
-        let k = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-        let end = tag[k..].find('"')?;
-        Some(tag[k..k + end].to_string())
     };
     let shared = shared_strings(get("xl/sharedStrings.xml"));
     // The sheets' names and parts: workbook.xml names them, its relationships locate them.
@@ -424,50 +432,155 @@ pub fn read_xlsx_sheets(bytes: &[u8]) -> Result<Vec<(String, Rows)>, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut parts: Vec<(String, String)> = get("xl/workbook.xml")
-        .map(|x| {
-            x.split("<sheet ")
-                .skip(1)
-                .filter_map(|s| {
-                    let tag = format!(" {}", &s[..s.find('>').unwrap_or(s.len())]);
-                    let name = xml_unescape(&attr(&tag, "name")?);
-                    let id = attr(&tag, "r:id")?;
-                    let target = rels.iter().find(|(i, _)| *i == id)?.1.clone();
-                    let part = match target.strip_prefix('/') {
-                        Some(abs) => abs.to_string(),
-                        None => format!("xl/{target}"),
-                    };
-                    Some((name, part))
-                })
-                .collect()
+    let xml = get("xl/workbook.xml").unwrap_or_default();
+    let mut parts: Vec<(String, String)> = xml
+        .split("<sheet ")
+        .skip(1)
+        .filter_map(|s| {
+            let tag = format!(" {}", &s[..s.find('>').unwrap_or(s.len())]);
+            let name = xml_unescape(&attr(&tag, "name")?);
+            let id = attr(&tag, "r:id")?;
+            let target = rels.iter().find(|(i, _)| *i == id)?.1.clone();
+            let part = match target.strip_prefix('/') {
+                Some(abs) => abs.to_string(),
+                None => format!("xl/{target}"),
+            };
+            Some((name, part))
         })
-        .unwrap_or_default();
+        .collect();
     if parts.is_empty() {
         parts.push(("Sheet1".into(), "xl/worksheets/sheet1.xml".into()));
     }
-    let mut out = Vec::new();
+    let mut sheets = Vec::new();
     for (name, part) in parts {
         let sheet = get(&part).ok_or_else(|| format!("the workbook has no part {part}"))?;
-        out.push((name, sheet_rows(&sheet, &shared)));
+        sheets.push((name, sheet));
+    }
+    Ok(Workbook {
+        sheets,
+        shared,
+        xml,
+    })
+}
+
+/// Every sheet of XLSX workbook `bytes` in the workbook's order, with its name and its cells
+/// as [`read_xlsx`] reads them (T11.30: a schema file names its worksheet).
+pub fn read_xlsx_sheets(bytes: &[u8]) -> Result<Vec<(String, Rows)>, String> {
+    let w = workbook(bytes)?;
+    let read = |(name, sheet): &(String, String)| (name.clone(), sheet_rows(sheet, &w.shared));
+    Ok(w.sheets.iter().map(read).collect())
+}
+
+/// What a table of a workbook is (PRE-037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableKind {
+    Sheet,
+    /// A named range.
+    Range,
+    /// The rows a sheet's filter shows.
+    Filter,
+}
+
+/// Every table XLSX workbook `bytes` offers (PRE-037): its sheets, its named ranges, and per
+/// filtered sheet the rows its filter shows, named after the sheet.
+pub fn read_xlsx_tables(bytes: &[u8]) -> Result<Vec<(TableKind, String, Rows)>, String> {
+    let w = workbook(bytes)?;
+    let mut out: Vec<_> = w
+        .sheets
+        .iter()
+        .map(|(n, xml)| (TableKind::Sheet, n.clone(), sheet_rows(xml, &w.shared)))
+        .collect();
+    for d in w.xml.split("<definedName ").skip(1) {
+        let Some((tag, rest)) = d.split_once('>') else {
+            continue;
+        };
+        let tag = format!(" {tag}");
+        let name = attr(&tag, "name").map(|n| xml_unescape(&n));
+        let area = rest.split("</definedName>").next().unwrap_or("");
+        let (Some(name), Some((sheet, from, to))) = (name, area_of(&xml_unescape(area))) else {
+            continue;
+        };
+        let filter = name == "_xlnm._FilterDatabase";
+        // Print areas and titles are no data.
+        if name.starts_with("_xlnm.") && !filter {
+            continue;
+        }
+        let Some((_, xml)) = w.sheets.iter().find(|(n, _)| *n == sheet) else {
+            continue;
+        };
+        let hidden = if filter {
+            hidden_rows(xml)
+        } else {
+            Default::default()
+        };
+        let rows = sheet_rows(xml, &w.shared)
+            .into_iter()
+            .enumerate()
+            .skip(from.1)
+            .take(to.1 - from.1 + 1)
+            .filter(|(k, _)| !hidden.contains(k))
+            .map(|(_, r)| {
+                (from.0..=to.0)
+                    .map(|c| r.get(c).cloned().unwrap_or_default())
+                    .collect()
+            })
+            .collect();
+        out.push(if filter {
+            (TableKind::Filter, sheet, rows)
+        } else {
+            (TableKind::Range, name, rows)
+        });
     }
     Ok(out)
 }
 
+/// A cell's column and row from 0.
+type Cell = (usize, usize);
+
+/// The sheet and corner cells of `'My sheet'!$A$1:$C$9`, a reference to one area.
+fn area_of(text: &str) -> Option<(String, Cell, Cell)> {
+    let (sheet, area) = text.trim().rsplit_once('!')?;
+    let sheet = match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        Some(quoted) => quoted.replace("''", "'"),
+        None => sheet.to_string(),
+    };
+    let cell = |s: &str| {
+        let s = s.replace('$', "");
+        let row: usize = s
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .parse()
+            .ok()?;
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            .then(|| (column_of(&s), row.saturating_sub(1)))
+    };
+    let (a, b) = area.split_once(':').unwrap_or((area, area));
+    let (a, b) = (cell(a)?, cell(b)?);
+    (a.0 <= b.0 && a.1 <= b.1).then_some((sheet, a, b))
+}
+
+/// The column, from 0, of cell reference `r` (`C4`).
+fn column_of(r: &str) -> usize {
+    r.chars()
+        .take_while(char::is_ascii_alphabetic)
+        .fold(0, |n, ch| {
+            n * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
+        })
+        .saturating_sub(1)
+}
+
+/// The hidden rows of worksheet part `sheet`, from 0.
+fn hidden_rows(sheet: &str) -> std::collections::BTreeSet<usize> {
+    sheet
+        .split("<row")
+        .skip(1)
+        .map(|row| &row[..row.find('>').unwrap_or(row.len())])
+        .filter(|tag| matches!(attr(tag, "hidden").as_deref(), Some("1" | "true")))
+        .filter_map(|tag| attr(tag, "r")?.parse::<usize>().ok()?.checked_sub(1))
+        .collect()
+}
+
 /// The rows of worksheet part `sheet`.
 fn sheet_rows(sheet: &str, shared: &[String]) -> Rows {
-    let col_of = |r: &str| -> usize {
-        r.chars()
-            .take_while(char::is_ascii_alphabetic)
-            .fold(0, |n, ch| {
-                n * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
-            })
-            .saturating_sub(1)
-    };
-    let attr = |tag: &str, name: &str| -> Option<String> {
-        let k = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-        let end = tag[k..].find('"')?;
-        Some(tag[k..k + end].to_string())
-    };
     let mut rows: Rows = Vec::new();
     for row in sheet.split("<row").skip(1) {
         // Rows keep their numbers as cells keep their columns: a workbook leaves empty rows
@@ -488,7 +601,7 @@ fn sheet_rows(sheet: &str, shared: &[String]) -> Rows {
             } else {
                 cell[tag_end..].split("</c>").next().unwrap_or("")
             };
-            let col = attr(tag, "r").map_or(cells.len(), |r| col_of(&r));
+            let col = attr(tag, "r").map_or(cells.len(), |r| column_of(&r));
             let value = match attr(tag, "t").as_deref() {
                 Some("inlineStr") => texts_in(body),
                 Some("s") => {
@@ -539,6 +652,45 @@ mod tests {
         bomb[central + 10] = 8;
         assert_eq!(unzip_within(&bomb, 1 << 20).unwrap()[0].1.len(), 1 << 20);
         assert!(unzip_within(&bomb, (1 << 20) - 1).is_err());
+    }
+
+    #[test]
+    fn named_ranges_and_filtered_rows_are_tables_of_their_own() {
+        // PRE-037: all sheets and named ranges; a filter's entry holds what it shows.
+        let sheet = "<worksheet><sheetData>\
+            <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>x</t></is></c></row>\
+            <row r=\"2\"><c r=\"B2\"><v>1</v></c><c r=\"C2\"><v>2</v></c></row>\
+            <row r=\"3\" hidden=\"1\"><c r=\"B3\"><v>3</v></c></row>\
+            <row r=\"4\"><c r=\"B4\"><v>5</v></c><c r=\"C4\"><v>6</v></c></row>\
+            </sheetData></worksheet>";
+        let book = "<workbook><sheets><sheet name=\"My data\" r:id=\"r1\"/></sheets>\
+            <definedNames><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" \
+            hidden=\"1\">'My data'!$B$2:$C$4</definedName>\
+            <definedName name=\"Loops\">'My data'!$B$2:$C$3</definedName>\
+            <definedName name=\"_xlnm.Print_Area\">'My data'!$A$1:$C$3</definedName>\
+            <definedName name=\"Broken\">#REF!</definedName></definedNames></workbook>";
+        let rels =
+            "<Relationships><Relationship Id=\"r1\" Target=\"worksheets/s.xml\"/></Relationships>";
+        let bytes = zip(&[
+            ("xl/workbook.xml", book.into()),
+            ("xl/_rels/workbook.xml.rels", rels.into()),
+            ("xl/worksheets/s.xml", sheet.into()),
+        ]);
+        let t = read_xlsx_tables(&bytes).unwrap();
+        let named: Vec<_> = t
+            .iter()
+            .map(|(k, n, r)| (*k, n.as_str(), r.len()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (TableKind::Sheet, "My data", 4),
+                (TableKind::Filter, "My data", 2),
+                (TableKind::Range, "Loops", 2),
+            ]
+        );
+        assert_eq!(t[1].2, [["1", "2"], ["5", "6"]]);
+        assert_eq!(t[2].2, [["1", "2"], ["3", ""]]);
     }
 
     #[test]

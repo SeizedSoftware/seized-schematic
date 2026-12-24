@@ -72,10 +72,14 @@ pub enum FileKind {
     SystemLog,
     /// A table: a workbook or CSV (P3D-047: IFC property sets).
     Table,
+    /// A table as delimited text (PRE-037).
+    TextTable,
     /// A CSV file.
     Csv,
     /// A window, symbol or page macro (MAC-001, ADR-0086).
     Macro,
+    /// A pre-planning macro (PRE-019).
+    PreplanningMacro,
     /// A dictionary (TRN-001, ADR-0091).
     Dictionary,
     /// A dictionary exchange file or missing-word list (TRN-014).
@@ -154,12 +158,17 @@ impl FileKind {
             FileKind::Workbook => ("Workbook", &["xlsx", "xlsm"]),
             FileKind::SystemLog => ("System message log", &["db"]),
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
+            FileKind::TextTable => ("Text file", &["txt", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
             FileKind::Imx => ("IMX", &["imx"]),
             FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),
             FileKind::ImportScheme => ("Stylesheet or schema", &["xsl", "xslt", "xml"]),
             FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
+            FileKind::PreplanningMacro => (
+                "Seized Schematic pre-planning macro",
+                &[seized_store::preplanning_macro::EXTENSION],
+            ),
             FileKind::PlotFrame => (
                 "Seized Schematic plot frame",
                 &[seized_core::plot_frame::EXTENSION],

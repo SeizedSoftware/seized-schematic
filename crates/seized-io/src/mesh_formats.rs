@@ -240,6 +240,12 @@ pub fn read_obj(name: &str, text: &str) -> Result<ModelNode, String> {
 /// A glTF mesh's triangles in file coordinates: positions and index triples.
 type Triangles = (Vec<Vec3>, Vec<[u32; 3]>);
 
+/// From the metres, y upwards, that glTF and VRML prescribe to the project's millimetres, z
+/// upwards.
+const FROM_METRES: Mat = [
+    1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0, 0.0, 0.0, -1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
 fn node_matrix(n: &serde_json::Value) -> Mat {
     if let Some(m) = n["matrix"].as_array().filter(|m| m.len() == 16) {
         let mut out = [0.0; 16];
@@ -290,8 +296,8 @@ fn node_matrix(n: &serde_json::Value) -> Mat {
 }
 
 /// glTF 2.0 (HLIB-055, HPRJ-042), as `.gltf` JSON with embedded buffers or binary `.glb`:
-/// its node tree, meshes in file coordinates (glTF metres are taken as given: our own writer
-/// stores mm), node `extras` as custom properties.
+/// its node tree, meshes turned from the format's metres with y upwards into millimetres with
+/// z upwards, node `extras` as custom properties.
 pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
     let (json, bin): (serde_json::Value, Option<&[u8]>) = if bytes.starts_with(b"glTF") {
         if bytes.len() < 20 {
@@ -474,7 +480,7 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
         .unwrap_or_default();
     let children = roots
         .into_iter()
-        .map(|k| walk(&json, k, &build::IDENTITY, 0, &mesh))
+        .map(|k| walk(&json, k, &FROM_METRES, 0, &mesh))
         .collect::<Result<Vec<_>, _>>()?;
     let file = file_node(name, children);
     if file.parts().is_empty() {

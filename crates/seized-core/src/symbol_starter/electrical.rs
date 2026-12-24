@@ -726,19 +726,22 @@ fn fuse(def: &Definition, std: Standard) -> Drawing {
         }
         return d;
     }
-    devices(n, |x| {
-        let mut v = vec![rect(x - 1.0, -6.5, 2.0, 5.0)];
-        if std == Standard::Nfpa {
-            v.extend(pole(x, -1.5, -6.5));
-        } else {
-            v.push(l(x, 0.0, x, -8.0));
-        }
-        v
-    })
+    devices(n, |x| fuse_pole(std, x))
+}
+
+/// A fuse's pole at `x`.
+pub(super) fn fuse_pole(std: Standard, x: f64) -> Vec<Shape> {
+    let mut v = vec![rect(x - 1.0, -6.5, 2.0, 5.0)];
+    if std == Standard::Nfpa {
+        v.extend(pole(x, -1.5, -6.5));
+    } else {
+        v.push(l(x, 0.0, x, -8.0));
+    }
+    v
 }
 
 /// A circuit breaker's pole at `x`.
-fn breaker_pole(std: Standard, x: f64) -> Vec<Shape> {
+pub(super) fn breaker_pole(std: Standard, x: f64) -> Vec<Shape> {
     if std == Standard::Nfpa {
         let mut v = pole(x, -2.0, -6.0);
         v.push(arc(x, -4.0, 2.0, -90.0, -180.0));

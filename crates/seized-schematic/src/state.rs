@@ -211,9 +211,13 @@ pub enum Dialog {
     /// Change route (CAB-056).
     Reroute(crate::routing_ui::RerouteDialog),
     /// A segment's tab (PRE-002, PRE-003).
-    Segment(crate::preplanning_ui::SegmentDialog),
+    Segment(Box<crate::segment_dialog_ui::SegmentDialog>),
+    /// PRE-020, PRE-025: which variants of planning objects' macros are placed.
+    MacroPlacement(Box<crate::planning_place_ui::MacroPlacement>),
+    /// PRE-024: Update detailed planning.
+    UpdateDetailed(crate::planning_place_ui::DetailedUpdate),
     /// Configure segment definitions (PRE-006).
-    SegmentDefinitions(crate::preplanning_ui::DefinitionsDialog),
+    SegmentDefinitions(crate::segment_definitions_ui::DefinitionsDialog),
     /// Synchronize parts (FUN-045).
     PartsSync(crate::parts_sync_ui::SyncDialog),
     /// Delete stored part properties (FUN-047).
@@ -245,6 +249,7 @@ pub enum Dialog {
     PlaceDevice(crate::device_nav::PlaceDeviceDialog),
     /// The properties of a potential definition or connection point (CON-049).
     PotentialPoint(Box<crate::potential_ui::PointDialog>),
+    PipingPoint(Box<crate::piping_point_ui::PointDialog>),
     /// Carry a connection designation over to the other connections of a potential (CON-009).
     CarryDesignation {
         designation: String,
@@ -268,6 +273,12 @@ pub enum Dialog {
     ConfirmDeleteConnections {
         ids: Vec<ObjectId>,
     },
+    /// Delete piping definition points, asked for in the pipings navigator (PRE-058).
+    ConfirmDeletePiping {
+        ids: Vec<ObjectId>,
+    },
+    /// The piping-oriented connection logic was switched: regenerate now? (PRE-042)
+    RegenerateConnections,
     /// Which property the symbol editor places (MD-021).
     PlaceSymbolProperty(crate::symbol_editor::PlacePropertyDialog),
     /// Numbering the connection points of a variant (MD-020).
@@ -435,6 +446,7 @@ impl Dialog {
             Dialog::Component(d) => vec![d.id],
             Dialog::DefinitionPoint(d) => vec![d.id],
             Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::PipingPoint(d) => vec![d.id],
             Dialog::BundlePoint(d) => d.ids.clone(),
             Dialog::InterruptionPoint(d) => std::iter::once(d.id)
                 .chain(d.others.iter().copied())
@@ -605,7 +617,7 @@ pub struct AppState {
     pub hose: Option<crate::hose_ui::HoseConfig>,
     /// The hose line configurator settings (FLU-048, FLU-049).
     pub hose_settings: Option<crate::hose_settings_ui::HoseSettings>,
-    pub preplanning_nav: crate::preplanning_ui::PreplanningNav,
+    pub preplanning_nav: crate::segment_nav_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,
     /// The Edit revision marker window of the navigators (CON-051).
@@ -743,7 +755,11 @@ pub struct AppState {
     /// The machining export dialog (MFG-001).
     pub nc_export_dialog: Option<crate::machining_ui::NcExportDialog>,
     /// Update detailed planning asked for these segments (PRE-024).
-    pub planning_update: Option<(Vec<ObjectId>, seized_core::planning_update::Options)>,
+    /// The segments, templates and PLC addresses still to assign (PRE-021).
+    pub assigning: Vec<seized_core::planning_place::Item>,
+    /// Functions being placed in a representation type of their own, whatever the page's
+    /// (PRE-020).
+    pub placed_as: Option<(Vec<ObjectId>, seized_core::function::Representation)>,
     pub options_nav: crate::options_nav::OptionsNav,
     /// The search results (EDT-036).
     pub results: crate::find_ui::Results,
@@ -777,6 +793,9 @@ pub struct AppState {
     pub highlight: Option<crate::potential_ui::Highlight>,
     /// The potentials navigator (CON-051).
     pub potential_nav: crate::potential_ui::PotentialNav,
+    pub pipings_nav: crate::piping_ui::PipingsNav,
+    /// What the tools for pipings keep between frames (ADR-0114).
+    pub piping_working: crate::piping_tools_ui::Working,
     /// The protection dialog (DEV-067), while open.
     pub protection: Option<crate::protection_ui::ProtectionDialog>,
     /// The configuration of user-defined properties (EDT-057), while open.
@@ -796,6 +815,8 @@ pub struct AppState {
     pub keys_ui: KeysUi,
     /// Shortcut bindings; defaults come from the action registry (see `SeizedSchematicApp`).
     pub keymap: Keymap,
+    /// The first key of a two-key shortcut, pressed and waiting for the second (ECU-088).
+    pub key_pending: Option<String>,
     /// Every action (ADR-0093): shared, so code holding the state runs actions through
     /// [`AppState::run_action`] while the registry is borrowed.
     pub actions: Rc<seized_core::action::ActionRegistry<AppState>>,
@@ -1012,6 +1033,16 @@ pub struct AppState {
     /// (NUM-027: further clicks reuse it) or set by a command placing copies whose DTs it
     /// has decided (macro update, PLC generation).
     pub paste_mode: Option<seized_core::numbering::CopyMode>,
+    /// Where the segments of the paste or macro being placed go (PRE-054), once chosen.
+    pub sorting: Option<crate::element_edit::Sorting>,
+    /// A segment just drawn whose definition is asked for, and the one chosen (PRE-022).
+    pub drawn_segment: Option<(crate::preplanning_ui::Drawn, String)>,
+    /// The symbol the loop on the cursor is placed with; none: the one of its PCT type.
+    pub loop_symbol: Option<crate::loop_symbol_ui::LoopSymbol>,
+    /// Segments whose last placement was deleted: whether they go too is asked (PRE-022).
+    pub unplaced_segments: Option<Vec<ObjectId>>,
+    /// The Select structure window (PRE-054).
+    pub structure_sort: Option<crate::structure_sort_ui::StructureSort>,
     /// The undocked editor designated main working window (UI-016).
     pub main_window: Option<egui_stack::SurfaceIndex>,
     /// The view and filter of each additional navigator (UI-046), and while one draws, the
@@ -1412,7 +1443,8 @@ impl AppState {
             export3d_dialog: None,
             import3d_dialog: None,
             nc_export_dialog: None,
-            planning_update: None,
+            assigning: Vec::new(),
+            placed_as: None,
             options_nav: Default::default(),
             insert_center: Default::default(),
             results: Default::default(),
@@ -1429,6 +1461,8 @@ impl AppState {
             highlight: None,
             pending_carry: None,
             potential_nav: Default::default(),
+            pipings_nav: Default::default(),
+            piping_working: Default::default(),
             multi_connect: None,
             editor_pointer: None,
             direct_edit: None,
@@ -1436,6 +1470,7 @@ impl AppState {
             settings_ui: SettingsUi::default(),
             keys_ui: KeysUi::default(),
             keymap: Keymap::from_defs(std::iter::empty()),
+            key_pending: None,
             actions: Rc::new(crate::actions::build_registry()),
             dock: dock::default_layout(),
             focused_tab: None,
@@ -1526,6 +1561,11 @@ impl AppState {
             list_has_keys: false,
             inserting: None,
             paste_mode: None,
+            sorting: None,
+            structure_sort: None,
+            drawn_segment: None,
+            loop_symbol: None,
+            unplaced_segments: None,
             views: Default::default(),
             main_window: None,
             extra_navs: Default::default(),
@@ -2700,8 +2740,17 @@ impl AppState {
         };
         let p = self.project.as_mut().ok_or("no project is open")?;
         let changes = page::delete_pages(&p.session.doc, ids).map_err(|e| e.to_string())?;
+        let gone: Vec<ObjectId> = changes
+            .iter()
+            .filter(|c| matches!(c, seized_core::command::Change::Remove(_)))
+            .map(seized_core::command::Change::target)
+            .collect();
+        let edit = seized_core::command::Edit {
+            system: seized_core::segment_graphics::promote(&p.session.doc, &gone),
+            user: changes,
+        };
         p.session
-            .commit(&format!("Delete {} page(s)", ids.len()), changes)
+            .commit_edit(&format!("Delete {} page(s)", ids.len()), edit)
             .map_err(|e| e.to_string())?;
         self.extra_selection.clear();
         self.selected_page = next;
