@@ -2991,6 +2991,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::panel_layout_nav::windows(&mut self.state, &ctx);
         crate::collision3d_ui::window(&mut self.state, &ctx);
         crate::devices3d_ui::window(&mut self.state, &ctx);
+        crate::layout_copy_ui::window(&mut self.state, &ctx);
         crate::exchange3d_ui::window(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);

@@ -98,11 +98,21 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 <a id="views-3d"></a>
 ### Eine Ansicht eines Schranks speichern
 
-1. Öffnen Sie {cmd:data.layout_spaces_navigator} und klappen Sie **Bauraumansichten** auf.
+1. Öffnen Sie {cmd:view.layout_space_views}. Das Fenster zeigt die Ansichten des geöffneten Bauraums und kann wie jedes andere am Rand des Programmfensters ausklappen.
 2. Drehen Sie die 3D-Ansicht wie gewünscht, blenden Sie aus, was im Weg ist, klicken Sie auf eine der zehn Kacheln und dann auf **Aktuelle Ansicht hinzufügen**. Ein Doppelklick auf eine leere Kachel tut dasselbe.
 3. Geben Sie ihr einen Namen.
 
 Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelklick auf die Kachel holt sie zurück. **Blickwinkel** und **Sichtbarkeit** legen fest, ob sie die Blickrichtung, das Ausgeblendete oder beides ändert. Jede Kachel kann in den Einstellungen der Tastenkürzel eine eigene Taste bekommen.
+
+<a id="copy-layout-space"></a>
+### Bauräume kopieren
+
+1. Klicken Sie in {cmd:data.layout_spaces_navigator} mit der rechten Maustaste auf einen Bauraum und wählen Sie **Kopieren** oder **Ausschneiden**. Für mehrere klicken Sie diese zuerst mit Strg an.
+2. Klicken Sie im Navigator dieses oder eines anderen Projekts auf **Bauräume einfügen…**.
+3. Prüfen Sie die Tabelle. Jede Zeile hat eine Quelle und das, was daraus wird. **Automatischer Bauraumname** nummeriert die Kopien ab der höchsten Nummer weiter; ohne ihn geben Sie die Namen ein. Ohne **Überschreiben** wird ein vorhandener Name abgelehnt.
+4. Ändern Sie die Strukturkennzeichen, wenn die Kopie zu einem anderen Teil der Anlage gehört. Betriebsmittel, die das Kennzeichen ihres Bauraums hatten, bekommen das neue. **Zurücksetzen** holt die Kennzeichen der Quelle zurück.
+
+Gespeicherte Ansichten werden nicht mitkopiert.
 
 <a id="edit-3d"></a>
 ### Einen 3D-Aufbau ändern

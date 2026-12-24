@@ -134,14 +134,42 @@ pub fn copy(doc: &Document, id: ObjectId) -> Option<LayoutSpaceCopy> {
     Some(LayoutSpaceCopy { objects })
 }
 
-/// How a copy is pasted (P3D-007): its target name, whether a namesake is replaced and
-/// how device tags and grouping signs are numbered.
+/// A layout space to paste (P3D-007): what it is called where it comes from, and its name and
+/// structure identifiers as pasted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Paste {
-    /// None: automatic, the number after the highest.
-    pub name: Option<String>,
-    pub overwrite: bool,
-    pub mode: CopyMode,
+pub struct PasteRow {
+    pub source: String,
+    pub target: String,
+    pub structure: Vec<(Block, String)>,
+}
+
+/// The rows proposed for `copies`: their own names and structure identifiers, those of
+/// `blocks` and any other they use.
+pub fn paste_rows(copies: &[LayoutSpaceCopy], blocks: &[Block]) -> Vec<PasteRow> {
+    let used = |b: &Block| {
+        let key = b.key();
+        blocks.contains(b) || copies.iter().any(|c| !c.objects[0].text(key).is_empty())
+    };
+    let shown: Vec<Block> = structure_blocks().filter(used).collect();
+    copies
+        .iter()
+        .map(|c| PasteRow {
+            source: c.name().to_string(),
+            target: c.name().to_string(),
+            structure: shown
+                .iter()
+                .map(|b| (*b, c.objects[0].text(b.key()).to_string()))
+                .collect(),
+        })
+        .collect()
+}
+
+/// Automatic layout space name (P3D-007): the rows numbered on from the highest number.
+pub fn automatic_names(doc: &Document, rows: &mut [PasteRow]) {
+    let first: u64 = next_name(doc).parse().unwrap_or(1);
+    for (row, n) in rows.iter_mut().zip(first..) {
+        row.target = n.to_string();
+    }
 }
 
 /// The number at the end of `tag` and the text before it.
@@ -271,37 +299,78 @@ pub fn is_numbered(o: &Object) -> bool {
     !o.text(Block::Device.key()).is_empty() || !o.text(crate::mechanics3d::GROUPING_KEY).is_empty()
 }
 
-/// Pastes `copy` under project `root` as `how` says (P3D-007, ADR-0129): fresh ids, the
-/// references inside it remapped, a namesake replaced only with `overwrite`.
+/// The layout spaces of `doc` that pasting `rows` replaces: refused without `overwrite`, and
+/// so are a row without a name and two with the same.
+pub fn check_names(
+    doc: &Document,
+    rows: &[PasteRow],
+    overwrite: bool,
+) -> Result<Vec<ObjectId>, String> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut replaced = Vec::new();
+    for row in rows {
+        let name = row.target.trim();
+        if name.is_empty() {
+            return Err("A layout space needs a name".into());
+        }
+        if names.contains(&name) {
+            return Err(format!("Two layout spaces would be called {name}"));
+        }
+        names.push(name);
+        match doc.of_class(CLASS).find(|o| o.text(NAME_KEY) == name) {
+            Some(_) if !overwrite => return Err(format!("A layout space {name} exists")),
+            Some(o) => replaced.push(o.id),
+            None => {}
+        }
+    }
+    Ok(replaced)
+}
+
+/// Pastes `copies` under project `root` as `rows` say (P3D-007, ADR-0129): fresh ids, the
+/// references inside each remapped, a namesake replaced only with `overwrite`, tags and
+/// grouping signs numbered as `mode` says. An item with a structure identifier of its layout
+/// space gets the new one with it.
 pub fn paste(
     doc: &Document,
     root: ObjectId,
-    copy: &LayoutSpaceCopy,
-    how: &Paste,
-) -> Result<(ObjectId, Vec<Change>), String> {
-    let name = match &how.name {
-        Some(n) if !n.trim().is_empty() => n.trim().to_string(),
-        _ => next_name(doc),
-    };
+    copies: &[LayoutSpaceCopy],
+    rows: &[PasteRow],
+    overwrite: bool,
+    mode: CopyMode,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
     let mut changes = Vec::new();
-    if let Some(old) = doc
-        .of_class(CLASS)
-        .find(|o| o.text(NAME_KEY) == name)
-        .map(|o| o.id)
-    {
-        if !how.overwrite {
-            return Err(format!("A layout space {name} exists"));
-        }
+    for old in check_names(doc, rows, overwrite)? {
         changes.extend(delete(doc, old));
     }
-    let mut out = clone_objects(doc, &copy.objects, root);
-    renumber(doc, &[], &mut out, how.mode);
-    out[0]
-        .props
-        .insert_raw(NAME_KEY, 0, Value::Text(name.clone()));
-    let id = out[0].id;
-    changes.extend(out.into_iter().map(Change::Insert));
-    Ok((id, changes))
+    let mut ids = Vec::new();
+    for (copy, row) in copies.iter().zip(rows) {
+        let mut out = clone_objects(doc, &copy.objects, root);
+        renumber(doc, &changes, &mut out, mode);
+        for (block, value) in &row.structure {
+            let was = copy.objects[0].text(block.key());
+            let now = value.trim();
+            if now == was {
+                continue;
+            }
+            let (space, items) = out.split_first_mut().expect("the layout space itself");
+            let follow = items
+                .iter_mut()
+                .filter(|o| !was.is_empty() && o.text(block.key()) == was);
+            for o in std::iter::once(space).chain(follow) {
+                if now.is_empty() {
+                    o.props.remove(block.key(), 0);
+                } else {
+                    let now = Value::Text(now.to_string());
+                    o.props.insert_raw(block.key(), 0, now);
+                }
+            }
+        }
+        let name = Value::Text(row.target.trim().to_string());
+        out[0].props.insert_raw(NAME_KEY, 0, name);
+        ids.push(out[0].id);
+        changes.extend(out.into_iter().map(Change::Insert));
+    }
+    Ok((ids, changes))
 }
 
 #[cfg(test)]
@@ -448,12 +517,11 @@ mod tests {
         s.commit_system("v", c).unwrap();
         let copy = copy(&s.doc, spaces[0]).unwrap();
         assert!(copy.objects.iter().all(|o| o.id != v), "views stay behind");
-        let how = Paste {
-            name: None,
-            overwrite: false,
-            mode: CopyMode::Number,
-        };
-        let (new, c) = paste(&s.doc, root, &copy, &how).unwrap();
+        let copies = [copy];
+        let mut rows = paste_rows(&copies, &[]);
+        automatic_names(&s.doc, &mut rows);
+        let (new, c) = paste(&s.doc, root, &copies, &rows, false, CopyMode::Number).unwrap();
+        let new = new[0];
         s.commit("paste", c).unwrap();
         let o = s.doc.get(new).unwrap();
         assert_eq!(o.text(NAME_KEY), "4");
@@ -468,22 +536,12 @@ mod tests {
         assert!(s.doc.get(k1).is_some(), "the source stays");
         assert!(crate::saved_views3d::views(&s.doc, new).is_empty());
         // A typed name that exists is refused unless overwritten.
-        let named = Paste {
-            name: Some("2".into()),
-            overwrite: false,
-            mode: CopyMode::Keep,
-        };
-        assert!(paste(&s.doc, root, &copy, &named).is_err());
-        let (over, c) = paste(
-            &s.doc,
-            root,
-            &copy,
-            &Paste {
-                overwrite: true,
-                ..named
-            },
-        )
-        .unwrap();
+        rows[0].target = "2".into();
+        let paste =
+            |overwrite| super::paste(&s.doc, root, &copies, &rows, overwrite, CopyMode::Keep);
+        assert!(paste(false).is_err());
+        let (over, c) = paste(true).unwrap();
+        let over = over[0];
         s.commit("paste", c).unwrap();
         assert!(s.doc.get(spaces[1]).is_none());
         let tags: Vec<&str> = crate::placement3d::items_in(&s.doc, over)
@@ -491,5 +549,60 @@ mod tests {
             .map(|i| i.text(Block::Device.key()))
             .collect();
         assert_eq!(tags, ["", "K1", "K1"], "without numbering the tags stay");
+    }
+
+    #[test]
+    fn several_spaces_are_pasted_with_structure_identifiers_of_their_own() {
+        // P3D-007: the table with several sources.
+        let (mut s, root, _) = project();
+        let plant = Block::FunctionDesignation.key();
+        let mut copies = Vec::new();
+        for n in ["1", "2"] {
+            let (space, c) = create(&s.doc, root, n, "").unwrap();
+            s.commit(
+                "ls",
+                vec![c, Change::set(space, plant, Value::Text("A".into()))],
+            )
+            .unwrap();
+            for (dt, own) in [("K1", "A"), ("K2", "B")] {
+                let id = item(&mut s, space, dt, "");
+                s.commit("s", vec![Change::set(id, plant, Value::Text(own.into()))])
+                    .unwrap();
+            }
+            copies.push(copy(&s.doc, space).unwrap());
+        }
+        let mut rows = paste_rows(&copies, &[]);
+        assert_eq!(
+            rows[1].structure,
+            [(Block::FunctionDesignation, "A".to_string())]
+        );
+        let refused = paste(&s.doc, root, &copies, &rows, false, CopyMode::Keep);
+        assert!(refused.unwrap_err().contains("exists"));
+        automatic_names(&s.doc, &mut rows);
+        rows[1].structure[0].1 = "C".into();
+        let (new, c) = paste(&s.doc, root, &copies, &rows, false, CopyMode::Number).unwrap();
+        s.commit("paste", c).unwrap();
+        let seen = |id: ObjectId| -> Vec<(String, String)> {
+            let items = crate::placement3d::items_in(&s.doc, id);
+            let space = s.doc.get(id).unwrap();
+            std::iter::once((space.text(NAME_KEY).into(), space.text(plant).into()))
+                .chain(
+                    items
+                        .iter()
+                        .map(|o| (o.text(Block::Device.key()).into(), o.text(plant).into())),
+                )
+                .collect()
+        };
+        let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        assert_eq!(seen(new[0]), pairs(&[("3", "A"), ("K3", "A"), ("K4", "B")]));
+        assert_eq!(seen(new[1]), pairs(&[("4", "C"), ("K5", "C"), ("K6", "B")]));
+        rows[0].target = "7".into();
+        rows[1].target = "7 ".into();
+        let twice = paste(&s.doc, root, &copies, &rows, false, CopyMode::Keep);
+        assert!(twice.unwrap_err().contains("7"));
     }
 }

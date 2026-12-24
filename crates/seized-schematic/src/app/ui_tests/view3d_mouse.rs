@@ -535,6 +535,62 @@ fn only_the_doors_or_the_panels_are_shown_until_all_are() {
 }
 
 #[test]
+fn layout_spaces_are_pasted_as_the_table_says() {
+    // P3D-007.
+    use seized_core::command::Change;
+    use seized_core::layout_space as ls;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _) = with_panel(tmp.path());
+    let site = seized_core::identifier::Block::LocationDesignation.key();
+    let s = &mut h.state_mut().state;
+    let one = s.view3d.layout_space.unwrap();
+    let two = s.new_layout_space().unwrap();
+    let session = &mut s.project.as_mut().unwrap().session;
+    let at = |id, v: &str| Change::set(id, site, Value::Text(v.into()));
+    session
+        .commit("site", vec![at(one, "A1"), at(two, "A2")])
+        .unwrap();
+    s.copy_layout_spaces(&[two, one]).unwrap();
+    s.ask_paste_layout_spaces().unwrap();
+    h.run_steps(4);
+    // The names count on; the first copy's place is typed, then the sources' brought back.
+    let place = |h: &mut Checked, was: &str, new: &str| {
+        h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some(was))
+            .click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.input_mut().events.push(egui::Event::Text(new.into()));
+        h.run_steps(2);
+    };
+    place(&mut h, "A1", "B1");
+    h.get_by_label("Reset").click();
+    h.run_steps(2);
+    place(&mut h, "A2", "B2");
+    h.get_by_label("Automatic layout space name").click();
+    h.run_steps(2);
+    place(&mut h, "3", "2");
+    let ok = |h: &mut Checked| {
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+    };
+    ok(&mut h);
+    assert!(
+        h.query_by_label_contains("A layout space 2 exists")
+            .is_some()
+    );
+    place(&mut h, "2", "Door");
+    ok(&mut h);
+    let spaces: Vec<(&str, &str)> = ls::layout_spaces(doc(&h))
+        .iter()
+        .map(|o| (o.text(ls::NAME_KEY), o.text(site)))
+        .collect();
+    let want = [("1", "A1"), ("2", "A2"), ("4", "B2"), ("Door", "A1")];
+    assert_eq!(spaces, want);
+    assert!(h.state().state.layout_copy_ui.pasting.is_none());
+}
+
+#[test]
 fn a_saved_view_is_renamed_and_replaced_or_deleted_only_after_asking() {
     // P3D-010.
     use seized_core::saved_views3d as sv;
@@ -543,10 +599,8 @@ fn a_saved_view_is_renamed_and_replaced_or_deleted_only_after_asking() {
     let space = h.state().state.view3d.layout_space.unwrap();
     h.state_mut().state.save_layout_view(1).unwrap();
     h.state_mut()
-        .run("data.layout_spaces_navigator", &mut ActionContext::new());
+        .run("view.layout_space_views", &mut ActionContext::new());
     h.run_steps(6);
-    h.get_by_label("Layout space views").click();
-    h.run_steps(20);
     let name =
         |h: &Checked| sv::on_tile(doc(h), space, 1).map(|v| v.text(sv::NAME_KEY).to_string());
     h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("View 1"))
@@ -1758,7 +1812,7 @@ fn a_layout_space_has_a_window_of_its_own_and_commands_go_to_the_one_clicked() {
     s.open_layout_space(one).unwrap();
     s.open_layout_space(two).unwrap();
     assert_eq!(s.active_view3d, Some(two));
-    s.delete_layout_space(two).unwrap();
+    s.delete_layout_spaces(&[two]).unwrap();
     h.run_steps(3);
     let s = &h.state().state;
     assert!(s.dock.find_tab(&Tab::LayoutSpace(two)).is_none());

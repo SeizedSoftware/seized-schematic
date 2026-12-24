@@ -108,6 +108,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     egui::Window::new(i.tr("Device dimensions"))
         .collapsible(false)
         .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             ui.label(i.tr("The parts of these devices have no complete dimensions."));
             egui::ScrollArea::vertical()
