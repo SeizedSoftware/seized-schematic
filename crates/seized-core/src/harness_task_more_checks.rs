@@ -341,9 +341,7 @@ pub(crate) fn terminal_strips(ctx: &Context) -> Vec<Found> {
                     "the terminal at device position {1} has no designation",
                     [at],
                 ));
-            } else if !terminals[..k].iter().any(&same)
-                && terminals[k + 1..].iter().any(same)
-            {
+            } else if !terminals[..k].iter().any(&same) && terminals[k + 1..].iter().any(same) {
                 say(Said::new(
                     "terminal designation {1} is given twice",
                     [name.to_string()],
