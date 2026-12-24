@@ -16,7 +16,9 @@ const ANYONE: &str = "
     POST ../jobs/request/{definition}
     GET ../jobs/status/{id}
     GET ../jobs/{id}/downloads/{n}
-    GET /links/{secret}
+    GET /link
+    GET /link/view
+    GET /link/content
     GET /viewer/cube
     GET /viewer/shortcuts
     GET /identity/entrance
@@ -104,6 +106,10 @@ const GUESTS: &str = "
     GET /items/{id}/content
     POST /items/{id}/publish
     POST /items/{id}/older
+    GET /items/{id}/publish
+    GET /items/{id}/view
+    POST /items/{id}/move
+    POST /items/{id}/invite
     GET /items/{id}/shares
     PUT /items/{id}/shares
     GET /config-models
@@ -111,6 +117,9 @@ const GUESTS: &str = "
     GET /parts-databases
     GET /parts-databases/{id}/content
     GET /parts-databases/{id}/parts
+    GET /parts-databases/{id}/sheet
+    GET /parts-databases/{id}/placements
+    GET /function-definitions
     GET /viewer/projects
     PUT /viewer/items/{item}/versions
     DELETE /viewer/projects/{id}
@@ -219,6 +228,10 @@ const DESIGNERS: &str = "
     PUT /parts-databases/{id}/parts
     DELETE /parts-databases/{id}/parts
     PUT /parts-databases/{id}/accessories
+    PUT /parts-databases/{id}/sheet
+    POST /parts-databases/{id}/placements
+    PUT /parts-databases/{id}/placements
+    DELETE /parts-databases/{id}/placements
     POST /library/elements
     PUT /library/elements/{id}
     DELETE /library/elements/{id}
@@ -287,7 +300,7 @@ const MAIN: &str = "
 /// outside the API start with `..`.
 fn registered() -> Vec<(String, String)> {
     let constants = [
-        ("{LINKS}", seized_core::cloud::LINKS),
+        ("{LINK}", seized_core::cloud::LINK),
         ("seized_core::assistant::PATH", seized_core::assistant::PATH),
         ("seized_core::usage::PATH", seized_core::usage::PATH),
         ("seized_core::cloud::HEALTH", seized_core::cloud::HEALTH),
@@ -485,6 +498,8 @@ const QUERIES: &[(&str, &str)] = &[
     ("PUT /config-models/{id}/content", "base=1"),
     ("PUT /parts-databases/{id}/content", "base=1"),
     ("DELETE /parts-databases/{id}/parts", "number=x"),
+    ("GET /parts-databases/{id}/sheet", "number=x"),
+    ("DELETE /parts-databases/{id}/placements", "name=x"),
     ("GET /viewer/projects/{id}/search", "q=x"),
     ("GET /organization/directory/users", "q=x"),
     ("GET /organization/directory/groups", "q=x"),

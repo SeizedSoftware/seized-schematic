@@ -1732,9 +1732,10 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                 .clicked()
             {
                 ed.message = match state.synchronize_cloud_parts() {
-                    Ok(()) => {
-                        Some(state.status.clone()).filter(|_| state.cloud_parts_prompt.is_none())
-                    }
+                    Ok(()) => state
+                        .cloud_parts_prompt
+                        .is_none()
+                        .then(|| state.status.clone()),
                     Err(e) => Some(e),
                 };
                 ui.close();
