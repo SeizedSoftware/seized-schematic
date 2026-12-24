@@ -540,6 +540,7 @@ pub(crate) async fn upload_document(
     let (incoming, sha, _) = receive(&s, &h, body).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
+        must_design(&who, "add documents")?;
         incoming.store(&dir, &sha)?;
         let existing: Option<Stored> = c
             .query_row(

@@ -510,7 +510,27 @@ impl Data {
     }
 }
 
-/// Whether `o` is a placeholder object.
+/// The placeholder objects among `copies` of `sources`, one for one, bind the copies of what
+/// theirs bound (ADR-0088). `moved` is an object outside of the copies and what takes its
+/// place; bindings of `keep` stay, others to objects outside go.
+pub fn follow(
+    sources: &[Object],
+    copies: &mut [Object],
+    moved: Option<(ObjectId, ObjectId)>,
+    keep: Option<ObjectId>,
+) {
+    let mut map: HashMap<ObjectId, ObjectId> = sources
+        .iter()
+        .zip(copies.iter())
+        .map(|(from, to)| (from.id, to.id))
+        .collect();
+    map.extend(moved);
+    for o in copies.iter_mut().filter(|o| is(o)) {
+        let data = Data::of(o).remapped(&map, |id| Some(id) == keep);
+        o.props.insert_raw(DATA_KEY, 0, Value::Text(data.to_text()));
+    }
+}
+
 /// The (object, property key) pairs bound to a placeholder object with several value sets
 /// (RPT-021: what "replace variable values with text" replaces).
 pub fn varied(doc: &Document) -> std::collections::HashSet<(ObjectId, String)> {
@@ -521,6 +541,7 @@ pub fn varied(doc: &Document) -> std::collections::HashSet<(ObjectId, String)> {
         .collect()
 }
 
+/// Whether `o` is a placeholder object.
 pub fn is(o: &Object) -> bool {
     o.class == CLASS
 }

@@ -2763,25 +2763,56 @@ pub enum Tile {
         reference: String,
         path: std::path::PathBuf,
     },
-    /// Its schematic macro, by name (the macro's graphics come with macros, Phase 6).
-    Macro { part: String, name: String },
-    /// Its graphical (3D) macro, by name (P3D-044).
-    Macro3d { part: String, name: String },
+    /// A variant of its schematic macro.
+    Macro {
+        part: String,
+        name: String,
+        /// Its letter and representation type; none when the file cannot be read.
+        variant: Option<(char, Option<i64>)>,
+    },
+    /// A variant of its graphical (3D) macro (P3D-044).
+    Macro3d {
+        part: String,
+        name: String,
+        variant: Option<(char, Option<i64>)>,
+    },
 }
 
 impl AppState {
-    /// The tiles of parts `ids` (PART-017): for each part its image, its schematic macro,
-    /// then its graphical (3D) macro; parts without any have none.
-    pub fn part_tiles(&self, ids: &[ObjectId]) -> Vec<Tile> {
+    /// The variants of macro file `name` of a part, read once; one entry without a variant
+    /// when it cannot be read.
+    fn tile_variants(&mut self, name: &str) -> Vec<Option<(char, Option<i64>)>> {
+        // A path in full stays one when joined.
+        let file = self.macros_dir.join(name);
+        let read = |file: &std::path::PathBuf| {
+            let v = seized_store::macro_file::variants(file).unwrap_or_default();
+            v.iter().map(|v| (v.letter, v.representation)).collect()
+        };
+        let known = self
+            .macro_variants
+            .entry(file.clone())
+            .or_insert_with(|| read(&file));
+        match known.is_empty() {
+            true => vec![None],
+            false => known.iter().copied().map(Some).collect(),
+        }
+    }
+
+    /// The tiles of parts `ids` (PART-017): for each part its image, the variants of its
+    /// schematic macro while a project is open, then those of its graphical (3D) macro;
+    /// parts without any have none.
+    pub fn part_tiles(&mut self, ids: &[ObjectId]) -> Vec<Tile> {
         let Some(db) = &self.parts else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for o in ids
+        let shown: Vec<Object> = ids
             .iter()
             .filter_map(|id| db.session.doc.get(*id))
             .filter(|o| o.class == parts::CLASS)
-        {
+            .cloned()
+            .collect();
+        for o in &shown {
             let part = Part(o).label();
             let reference = o.text(parts_tree::IMAGE_KEY);
             if let Some(path) = self.part_image_path(reference) {
@@ -2792,18 +2823,22 @@ impl AppState {
                 });
             }
             let name = o.text(parts_tree::MACRO_KEY);
-            if !name.is_empty() {
-                out.push(Tile::Macro {
+            if !name.is_empty() && self.has_project() {
+                let variants = self.tile_variants(name).into_iter();
+                out.extend(variants.map(|variant| Tile::Macro {
                     part: part.clone(),
                     name: name.to_string(),
-                });
+                    variant,
+                }));
             }
             let name = o.text(parts_tree::GRAPHIC_MACRO_KEY);
             if !name.is_empty() {
-                out.push(Tile::Macro3d {
-                    part,
+                let variants = self.tile_variants(name).into_iter();
+                out.extend(variants.map(|variant| Tile::Macro3d {
+                    part: part.clone(),
                     name: name.to_string(),
-                });
+                    variant,
+                }));
             }
         }
         out
@@ -2849,13 +2884,31 @@ pub fn part_tiles(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ids: &[Obje
                                 }
                                 ui.small(format!("{part} - {}", i.tr("Image")));
                             }
-                            Tile::Macro { part, name } | Tile::Macro3d { part, name } => {
-                                // A path in full stays one when joined.
+                            Tile::Macro {
+                                part,
+                                name,
+                                variant,
+                            }
+                            | Tile::Macro3d {
+                                part,
+                                name,
+                                variant,
+                            } => {
                                 let file = state.macros_dir.join(name);
-                                let picture = state.macro_preview(ui.ctx(), &file, 'A');
+                                let picture = variant
+                                    .and_then(|(c, _)| state.macro_preview(ui.ctx(), &file, c));
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_min_size(size - egui::vec2(12.0, 12.0));
                                     ui.label(name);
+                                    if let Some((letter, r)) = variant {
+                                        let r = r
+                                            .and_then(
+                                                seized_core::function::Representation::from_code,
+                                            )
+                                            .map_or("", |r| r.label());
+                                        let v = i.tr("Variant");
+                                        ui.weak(format!("{v} {letter} {}", i.tr(r)));
+                                    }
                                     if let Some(t) = picture {
                                         let w = tile - 12.0;
                                         let size = egui::vec2(w, w * 297.0 / 420.0);
@@ -4473,6 +4526,7 @@ mod tests {
         // parts selected in the editor. Relative images lie beside the database.
         let tmp = tempfile::tempdir().unwrap();
         let mut s = with_db(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
         let mut ed = editor(&mut s);
         ed.sel = Some(Sel::Main(0));
         s.parts_new(&mut ed).unwrap();
@@ -4510,18 +4564,27 @@ mod tests {
                 },
                 Tile::Macro {
                     part: "New(1)".into(),
-                    name: "SIE/3RT.ema".into()
+                    name: "SIE/3RT.ema".into(),
+                    variant: None,
                 },
                 Tile::Macro3d {
                     part: "New(1)".into(),
-                    name: "SIE/3RT.sschlm".into()
+                    name: "SIE/3RT.sschlm".into(),
+                    variant: None,
                 },
                 Tile::Macro {
                     part: "New(2)".into(),
-                    name: "B.ema".into()
+                    name: "B.ema".into(),
+                    variant: None,
                 },
             ]
         );
+        // Without a project the schematic macros are left out.
+        let project = s.project.take();
+        let tiles = s.part_tiles(&[a, b]);
+        assert_eq!(tiles.len(), 2);
+        assert!(matches!(tiles[1], Tile::Macro3d { .. }));
+        s.project = project;
         let absolute = tmp.path().join("abs/x.png");
         assert_eq!(
             s.part_image_path(&absolute.display().to_string()),

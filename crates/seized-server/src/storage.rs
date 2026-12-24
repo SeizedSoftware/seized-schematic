@@ -369,26 +369,29 @@ fn hex(bytes: &[u8]) -> String {
 /// The largest upload the caller may make now: a free organization has what is left of its
 /// storage, since anybody can make one on an open server.
 async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
-    let (most, whole, dir) = (s.max_upload, s.free_storage, s.dir.clone());
+    let state = s.clone();
     with(s.clone(), headers.clone(), move |c, who| {
-        if crate::accounts::organizations::kind(c, &who.organization)? == OrganizationKind::Company
-        {
-            return Ok(most);
-        }
-        let used = stored_bytes(c, &dir, &who.organization)?;
-        let left = whole.saturating_sub(used);
-        if left == 0 {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "The organization's storage is full".into(),
-            ));
-        }
-        Ok(most.min(left))
+        Ok(state.max_upload.min(room(c, &state, &who.organization, 1)?))
     })
     .await
 }
 
-/// The bytes of all files organization `org` keeps here.
+/// What organization `org` may still store, at least `needed` bytes; without end for a company.
+pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Result<u64, ApiError> {
+    if crate::accounts::organizations::kind(c, org)? == OrganizationKind::Company {
+        return Ok(u64::MAX);
+    }
+    let left = s.free_storage.saturating_sub(stored_bytes(c, &s.dir, org)?);
+    if left < needed {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The organization's storage is full".into(),
+        ));
+    }
+    Ok(left)
+}
+
+/// The bytes of all files and orders organization `org` keeps here.
 fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
     let files: Vec<Option<String>> = c
         .prepare(
@@ -410,21 +413,40 @@ fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> 
                 .collect::<Result<_, _>>()
         })
         .map_err(internal)?;
-    Ok(files
+    let orders: i64 = c
+        .query_row(
+            "SELECT coalesce(SUM(length(CAST(body AS BLOB))), 0) FROM orders WHERE organization = ?1",
+            params![org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let files: u64 = files
         .iter()
         .flatten()
         .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
         .map(|m| m.len())
-        .sum())
+        .sum();
+    Ok(files + orders.unsigned_abs())
 }
 
-/// Streams `body` into a new temporary file, hashing it; refused with 413 past `limit`.
+/// Streams `body` into a new temporary file, hashing it; refused with 413 past what the caller
+/// may upload.
 pub(crate) async fn receive(
     s: &AppState,
     headers: &HeaderMap,
-    mut body: Body,
+    body: Body,
 ) -> Result<(Incoming, String, u64), ApiError> {
-    let limit = allowance(s, headers).await?;
+    receive_up_to(s, headers, body, u64::MAX).await
+}
+
+/// [`receive`] for a file of at most `most` bytes.
+pub(crate) async fn receive_up_to(
+    s: &AppState,
+    headers: &HeaderMap,
+    mut body: Body,
+    most: u64,
+) -> Result<(Incoming, String, u64), ApiError> {
+    let limit = allowance(s, headers).await?.min(most);
     let too_large = || {
         ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -676,11 +698,23 @@ pub(crate) async fn delete_item(
     .await
 }
 
-/// Removes `item`; its grants and links go with it.
+/// Removes `item`; its grants, its links and what the web viewer shows of it go with it.
 fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> {
+    let files = files_of(c, item)?;
     c.execute("DELETE FROM items WHERE id = ?1", params![item.id])
         .map_err(internal)?;
-    collect(c, dir, &item.sha256)
+    files.iter().try_for_each(|sha| collect(c, dir, sha))
+}
+
+/// The hashes of the files that belong to `item`: its content and its published versions.
+fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
+    c.prepare(
+        "SELECT sha256 FROM items WHERE id = ?1
+         UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.item = ?1",
+    )
+    .and_then(|mut q| q.query_map(params![item.id], |r| r.get(0))?.collect())
+    .map_err(internal)
 }
 
 /// `POST /items/{id}/publish` (CLD-033): records the published state; the viewer form is
@@ -749,21 +783,28 @@ pub(crate) async fn older(
     with(s, h, move |c, who| {
         // The source may have gone meanwhile.
         let (source, _) = checked(c, &who, &source.id, Op::GenerateOlderVersion)?;
-        incoming.store(&dir, &sha)?;
         let name = older_name(&source.name, o.format);
-        let old: Option<(String, String)> = c
+        let old: Option<(String, bool)> = c
             .query_row(
-                "SELECT id, sha256 FROM items WHERE folder = ?1 AND kind = 'project' AND name = ?2",
+                "SELECT id, format IS NOT NULL FROM items
+                 WHERE folder = ?1 AND kind = 'project' AND name = ?2",
                 params![source.folder, name],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        if let Some((old, old_sha)) = old {
-            c.execute("DELETE FROM items WHERE id = ?1", params![old])
-                .map_err(internal)?;
-            collect(c, &dir, &old_sha)?;
+        if let Some((old, copy)) = old {
+            // Whoever may make a copy may make it again; a project somebody gave that name
+            // goes only by who may delete it.
+            let op = if copy {
+                Op::GenerateOlderVersion
+            } else {
+                Op::Delete
+            };
+            let (old, _) = checked(c, &who, &old, op)?;
+            remove_item(c, &dir, &old)?;
         }
+        incoming.store(&dir, &sha)?;
         let id = uuid::Uuid::new_v4().to_string();
         c.execute(
             "INSERT INTO items (id, organization, folder, name, kind, size, sha256, author, owner,
@@ -1189,6 +1230,10 @@ pub(crate) async fn delete_folder(
         folder_of(c, &who, &id)?;
         let below = subtree(c, &id)?;
         let items = items_below(c, &who, &below, Op::Delete)?;
+        let mut files = Vec::new();
+        for item in &items {
+            files.append(&mut files_of(c, item)?);
+        }
         let tx = c.unchecked_transaction().map_err(internal)?;
         for item in &items {
             tx.execute("DELETE FROM items WHERE id = ?1", params![item.id])
@@ -1202,8 +1247,8 @@ pub(crate) async fn delete_folder(
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        for item in &items {
-            collect(c, &dir, &item.sha256)?;
+        for sha in &files {
+            collect(c, &dir, sha)?;
         }
         let projects = items.iter().filter(|i| i.kind == ItemKind::Project).count() as u64;
         Ok(axum::Json(Removed {

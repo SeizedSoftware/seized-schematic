@@ -188,6 +188,24 @@ impl AppState {
         Ok(id)
     }
 
+    /// A new placeholder object for items `ids` of layout space `space` and for the layout
+    /// space itself, whose properties can be variable too (P3D-044); its tab opens.
+    pub fn create_placeholder_3d(
+        &mut self,
+        space: ObjectId,
+        ids: &[ObjectId],
+    ) -> Result<ObjectId, String> {
+        let data = Data {
+            objects: std::iter::once(space).chain(ids.iter().copied()).collect(),
+            ..Default::default()
+        };
+        let at = seized_geom::Point::new(0.0, 0.0);
+        let (id, c) = ph::new(space, at, self.i18n.tr("Placeholder"), &data);
+        self.commit_3d("Placeholder object", vec![c])?;
+        self.open_placeholder(id);
+        Ok(id)
+    }
+
     /// Opens the Placeholder object tab of `id`.
     pub fn open_placeholder(&mut self, id: ObjectId) {
         let lang = self.source_lang();

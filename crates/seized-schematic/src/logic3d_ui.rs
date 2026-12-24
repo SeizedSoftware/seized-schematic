@@ -368,6 +368,7 @@ impl AppState {
                     || o.class == seized_core::collision3d::LOCKED_CLASS
                     || o.class == seized_core::drilling::CUTOUT_CLASS
                     || o.class == seized_core::routing_aids3d::CUTOUT_CLASS
+                    || seized_core::placeholder::is(o)
             })
             .ok_or("Select a mounting aid")?;
         let changes = seized_core::command::remove_subtree(doc, id);

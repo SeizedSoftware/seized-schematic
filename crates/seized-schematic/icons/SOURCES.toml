@@ -513,6 +513,8 @@
 "ui/in-layout-space" = { kind = "own", from = "cube" }
 "ui/only-in-layout-space" = { kind = "own", from = "dashed cube + exclamation mark" }
 "ui/layout-space" = { kind = "own", from = "open room corner" }
+"ui/assembly" = { kind = "own", from = "two parts in a frame" }
+"ui/placeholder" = { kind = "tabler", from = "anchor" }
 "ui/enclosure" = { kind = "own", from = "cabinet on feet" }
 "ui/frame-profile" = { kind = "own", from = "profile section" }
 "ui/wall-panel" = { kind = "own", from = "standing plate" }
@@ -653,6 +655,7 @@
 "edit.macro_box_save" = { kind = "own", from = "structure-box + device-floppy" }
 "edit.update_all_macros" = { kind = "own", from = "macro + badge sync + plus" }
 "settings.macro_update" = { kind = "own", from = "macro + settings" }
+"macros.from_step" = { kind = "tabler-derived", from = "box + own dashed window badge" }
 "macros.from_dxf" = { kind = "tabler-derived", from = "file-vector + own dashed window badge" }
 "macros.generate" = { kind = "own", from = "structure-box + arrow" }
 "macros.prepare" = { kind = "own", from = "structure-box + handle" }

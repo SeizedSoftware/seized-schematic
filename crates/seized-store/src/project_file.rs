@@ -710,6 +710,7 @@ pub(crate) fn hold_closed(path: &Path) -> Result<Option<FileLock>> {
 /// Makes room for a new project `name` in `dir`: one that is there is moved to the trash
 /// with `overwrite`, never while anyone has it open, and refused otherwise.
 pub fn make_room(dir: &Path, name: &str, overwrite: bool, env: &dyn Environment) -> Result<()> {
+    validate_name(name)?;
     let path = dir.join(format!("{name}.{PROJECT_EXT}"));
     let data = data_dir_of(&path);
     if !path.exists() && !data.exists() {
