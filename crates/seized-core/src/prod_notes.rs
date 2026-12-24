@@ -401,6 +401,7 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
+            groups: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),

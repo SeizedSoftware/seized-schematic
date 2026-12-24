@@ -36,15 +36,22 @@ pub fn is_hash(hash: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn file_of(project_path: &Path, hash: &str) -> PathBuf {
-    models_dir(project_path).join(format!("{hash}.{EXTENSION}"))
+/// The file model `hash` has in models folder `dir`; none for what is no hash.
+pub fn file_in(dir: &Path, hash: &str) -> Option<PathBuf> {
+    is_hash(hash).then(|| dir.join(format!("{hash}.{EXTENSION}")))
+}
+
+/// The file model `hash` of the project at `project_path` has.
+pub fn file_of(project_path: &Path, hash: &str) -> Result<PathBuf, String> {
+    file_in(&models_dir(project_path), hash)
+        .ok_or_else(|| format!("{hash} is not a part model reference"))
 }
 
 /// Stores `model`, returning its hash; a model already stored is not written again.
 pub fn store(project_path: &Path, model: &Model) -> Result<String, String> {
     let bytes = model.encode();
     let hash = hash_of(&bytes);
-    let file = file_of(project_path, &hash);
+    let file = file_of(project_path, &hash)?;
     if file.exists() {
         return Ok(hash);
     }
@@ -59,10 +66,12 @@ pub fn store(project_path: &Path, model: &Model) -> Result<String, String> {
 
 /// The model stored under `hash`.
 pub fn load(project_path: &Path, hash: &str) -> Result<Model, String> {
-    if !is_hash(hash) {
-        return Err(format!("{hash} is not a part model reference"));
-    }
-    let file = file_of(project_path, hash);
+    load_in(&models_dir(project_path), hash)
+}
+
+/// The model stored under `hash` in models folder `dir`.
+pub fn load_in(dir: &Path, hash: &str) -> Result<Model, String> {
+    let file = file_in(dir, hash).ok_or_else(|| format!("{hash} is not a part model reference"))?;
     let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     if hash_of(&bytes) != hash {
         return Err(format!("{} is damaged", file.display()));
@@ -89,9 +98,9 @@ mod tests {
         assert_eq!(fs::read_dir(models_dir(&project)).unwrap().count(), 1);
         assert_eq!(load(&project, &h).unwrap(), m);
         assert!(load(&project, "../../etc/passwd").is_err());
-        let mut bytes = fs::read(file_of(&project, &h)).unwrap();
+        let mut bytes = fs::read(file_of(&project, &h).unwrap()).unwrap();
         bytes[12] ^= 1;
-        fs::write(file_of(&project, &h), bytes).unwrap();
+        fs::write(file_of(&project, &h).unwrap(), bytes).unwrap();
         assert!(load(&project, &h).unwrap_err().contains("damaged"));
     }
 }

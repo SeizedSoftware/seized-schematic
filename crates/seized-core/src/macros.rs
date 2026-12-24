@@ -342,6 +342,17 @@ pub fn store_variant(
     Ok(changes)
 }
 
+/// The changes removing variant `letter`; the last one stays, as a macro file holds at least
+/// one.
+pub fn delete_variant(doc: &Document, letter: char) -> Result<Vec<Change>, String> {
+    let v =
+        variant_object(doc, letter).ok_or_else(|| format!("The macro has no variant {letter}"))?;
+    if variants(doc).len() < 2 {
+        return Err("The macro has only this variant: delete its file instead".into());
+    }
+    Ok(remove_tree(doc, v.id))
+}
+
 /// The changes removing the variants of representation type `representation` (a code), and
 /// whether any variant stays (AUTO-044).
 pub fn without_representation(doc: &Document, representation: i64) -> (Vec<Change>, bool) {

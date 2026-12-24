@@ -1,6 +1,6 @@
 # ADR-0210: The project generator's library
 
-**Status:** accepted (2026-12-02) · **Spec:** BLD-002…005 (T12.1); BLD-006…022 extend the content · **Builds on:**
+**Status:** accepted (2026-12-02) · **Spec:** BLD-002…005 (T12.1); BLD-006…022 extend the content · **Amended by:** ADR-0297 (libraries written in the window) · **Builds on:**
 ADR-0117 (rights), ADR-0088 (placeholder objects and value sets)
 
 ## Context

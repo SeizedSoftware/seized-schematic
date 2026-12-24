@@ -7,7 +7,7 @@ use seized_core::machining::{Field, TemplateScheme, Vertex, contour};
 use seized_geom::{Point, pt};
 
 use crate::output::Resources;
-use crate::pdf::{Mark, sheet};
+use crate::pdf::{Mark, sheets};
 
 /// Line width of the template's marks (mm).
 const LINE: f64 = 0.18;
@@ -87,6 +87,7 @@ pub fn marks(
             at: at(x, top + EM),
             em: EM,
             text: s.label(c),
+            font: None,
         });
     }
     (size, out, unresolved)
@@ -100,7 +101,7 @@ pub fn pdf<R: Resources>(
     res: &mut R,
 ) -> Result<(Vec<u8>, Vec<String>), String> {
     let (size, marks, unresolved) = marks(field, s, outline);
-    Ok((sheet(size, &marks, res)?, unresolved))
+    Ok((sheets(size, &[marks], res)?, unresolved))
 }
 
 #[cfg(test)]

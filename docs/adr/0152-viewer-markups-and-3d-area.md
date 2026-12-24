@@ -1,6 +1,6 @@
 # ADR-0152: Viewer markups, their notifications and the 3D area
 
-* Status: accepted
+* Status: accepted (sending comments of production orders: ADR-0296)
 * Date: 2026-11-23
 * Task: T9.15 (spec CLD-078 … CLD-082)
 * Builds on: ADR-0143 (glTF), ADR-0146 (server, accounts, teams), ADR-0147 (web viewer)
@@ -77,4 +77,5 @@ team limit, and the navigation cube's view directions. The server calls them; it
   attachments in base64) with `seized_core::mail`, refuses it before anything happens when an attachment is
   missing or a folder, and hands it to the command of the setting `user.mail.relay_command`. A user name and
   password given to the command reach the relay as `SEIZED_MAIL_USER` and `SEIZED_MAIL_PASSWORD`, never on its
-  command line. Nothing in the program speaks SMTP, for the reasons above.
+  command line. The desktop program does not speak SMTP, for the reasons above; the server does for the comments
+  of production orders (ADR-0296).

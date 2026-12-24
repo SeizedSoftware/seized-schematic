@@ -976,7 +976,17 @@ fn an_order_from_the_pilot_cabinet_lists_its_rails_ducts_components_and_connecti
     build_layout(&mut h);
     mount_and_wire(&mut h);
     let s = &mut h.state_mut().state;
-    let data = s.production_order_data().unwrap();
+    let data = {
+        let p = s.project.as_ref().unwrap();
+        seized_core::prod_project::from_project(&p.session.doc, &s.completion(), &p.name())
+    };
+    // BLD-037: the routed connections bring their way through the cabinet.
+    assert!(
+        data.connections
+            .iter()
+            .any(|w| w.route.as_ref().is_some_and(|r| r.points.len() > 2)),
+        "no connection has a route"
+    );
     assert_eq!(data.project, "Pilot");
     let read = super::property_model::assert_values_fit_their_types(s);
     assert!(read > 1000, "{read} computed values");
@@ -1068,5 +1078,10 @@ fn an_order_from_the_pilot_cabinet_lists_its_rails_ducts_components_and_connecti
     let listed = client.orders().unwrap();
     assert_eq!(listed[0].name, "Pilot 1");
     assert_eq!(listed[0].workplaces, ["Bench 1"]);
-    assert_eq!(client.order(&listed[0].id).unwrap().data, data);
+    // The pages got their pictures and full names on the way (BLD-036).
+    let mut sent = client.order(&listed[0].id).unwrap().data;
+    assert!(sent.pages.iter().all(|p| p.picture.len() == 64));
+    assert_eq!(sent.pages[0].name, "=M1+CAB/1");
+    sent.pages.clone_from(&data.pages);
+    assert_eq!(sent, data);
 }

@@ -492,6 +492,15 @@ impl ProjectDb {
         )?)
     }
 
+    /// Removes embedded file `path`, if there is one.
+    pub fn remove_basic_file(&mut self, path: &str) -> Result<()> {
+        if self.has_basic_files()? {
+            self.conn
+                .execute("DELETE FROM basic_files WHERE path = ?1", params![path])?;
+        }
+        Ok(())
+    }
+
     /// Adds a file to a basic project (see [`ProjectDb::basic_files`]).
     pub fn add_basic_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.conn.execute_batch(

@@ -28,15 +28,20 @@ pub(super) fn dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Res
                     .map(|c| (c.to_string(), crate::help::language_name(c).to_string())),
             )
             .collect();
+    let fonts = if state
+        .production_client
+        .as_ref()
+        .is_some_and(|p| p.user_open)
+    {
+        state.fonts.families().to_vec()
+    } else {
+        Vec::new()
+    };
     let Some(p) = state.production_client.as_mut().filter(|p| p.user_open) else {
         return;
     };
     // The labels are of no use without a printer (BLD-039).
-    let printer = p
-        .workplace
-        .as_ref()
-        .is_some_and(|w| w.devices.iter().any(|d| d.interface == Interface::Printer))
-        || !p.workflow.workplaces;
+    let printer = p.has_device(Interface::Printer);
     let before = p.user.clone();
     let mut open = true;
     egui::Window::new(i.tr("My settings"))
@@ -120,7 +125,7 @@ pub(super) fn dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Res
             if printer {
                 ui.separator();
                 ui.strong(i.tr("Labels"));
-                labels(ui, &i, &mut u.labels);
+                labels(ui, &i, &mut u.labels, &fonts);
             }
         });
     p.user_open &= open;
@@ -148,6 +153,7 @@ fn labels(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
     l: &mut seized_core::prod_devices::LabelSettings,
+    fonts: &[String],
 ) {
     ui.horizontal_wrapped(|ui| {
         for (f, label) in [
@@ -186,6 +192,38 @@ fn labels(
             && let Some(c) = own.chars().last()
         {
             l.separator = Separator::Custom(c);
+        }
+    });
+    ui.label(i.tr("Labels drawn here, for a printer of the system"));
+    ui.horizontal_wrapped(|ui| {
+        let name = ui.label(i.tr("Font"));
+        egui::ComboBox::from_id_salt("production_label_font")
+            .selected_text(if l.font.is_empty() {
+                i.tr("Built-in")
+            } else {
+                &l.font
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut l.font, String::new(), i.tr("Built-in"));
+                for f in fonts {
+                    ui.selectable_value(&mut l.font, f.clone(), f);
+                }
+            })
+            .response
+            .labelled_by(name.id);
+        for (label, value, range) in [
+            ("Letter height", &mut l.letters, 1.0..=20.0),
+            ("Label width", &mut l.label.0, 5.0..=300.0),
+            ("Label height", &mut l.label.1, 3.0..=300.0),
+        ] {
+            let name = ui.label(i.tr(label));
+            ui.add(
+                egui::DragValue::new(value)
+                    .range(range)
+                    .speed(0.1)
+                    .suffix(" mm"),
+            )
+            .labelled_by(name.id);
         }
     });
 }

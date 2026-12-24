@@ -8,14 +8,18 @@
 use std::path::PathBuf;
 
 use eframe::egui;
-use seized_core::bld::{Content, Pick, Role, TypicalKind};
-use seized_core::bld_plan::Configuration;
+use seized_core::bld::{Content, Library, Pick, Role, Settings, Typical, TypicalKind};
+use seized_core::bld_plan::{Configuration, FormInstance, Spot};
 use seized_store::bld_store::{Export, LibraryStore};
 
+use crate::bld_edit_ui::{Ask, Doomed, EditUi};
 use crate::state::AppState;
 
 /// The file ending of library files shared in data management (BLD-006).
 pub const LIBRARY_FILE_EXT: &str = "sbldx";
+
+/// The configuration file exported or imported last (BLD-026).
+const LAST_ANSWERS: &str = "user.generator.configuration_file";
 
 /// Which area is open (BLD-001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +89,7 @@ impl Step {
 pub const TOUR: [&str; 5] = [
     "The navigation switches between libraries and the Macro Typicals, Layout Space Typicals, Script Typicals, Typical Groups and configurators of the chosen library.",
     "The selection area lists the objects of what is chosen; create, duplicate, rename and delete work on the selected one.",
-    "The working section shows the selected object: its variables, macros or elements.",
+    "The working section shows the selected object: its variables, macros or elements, and the rules of the one chosen; changes are stored at once.",
     "Publishing makes the editing state a numbered version that Users generate from.",
     "Share puts the library into the organization's data management; Import shared takes one from there.",
 ];
@@ -114,6 +118,11 @@ pub struct GeneratorUi {
     pub mandatory_only: bool,
     /// What the last operation reported.
     pub messages: Vec<String>,
+    /// The name and template of a project to create for the generation (BLD-023).
+    pub project_name: String,
+    pub template: String,
+    /// The working section of the authoring area.
+    pub(crate) edit: EditUi,
 }
 
 impl GeneratorUi {
@@ -134,6 +143,9 @@ impl GeneratorUi {
             cfg: None,
             mandatory_only: false,
             messages: Vec::new(),
+            project_name: String::new(),
+            template: String::new(),
+            edit: EditUi::default(),
         }
     }
 }
@@ -194,11 +206,7 @@ impl AppState {
         let role = self
             .generator_role()
             .ok_or("You hold no role for the project generator")?;
-        let st = LibraryStore::open(&self.generator_store()?).map_err(|e| e.to_string())?;
-        let lib = st
-            .load(library)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("There is no library {library}"))?;
+        let lib = self.stored_library(library)?;
         Ok(lib.visible(role))
     }
 
@@ -242,11 +250,7 @@ impl AppState {
         let role = self
             .generator_role()
             .ok_or("You hold no role for the project generator")?;
-        let st = LibraryStore::open(&self.generator_store()?).map_err(|e| e.to_string())?;
-        let lib = st
-            .load(&library)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("There is no library {library}"))?;
+        let lib = self.stored_library(&library)?;
         Ok(lib.open(pick, role)?.1.clone())
     }
 
@@ -285,9 +289,113 @@ impl AppState {
             .as_ref()
             .ok_or("Open the project generator")?;
         let cfg = g.cfg.as_ref().ok_or("Choose the configurator first")?;
-        let lang = self.source_lang().to_string().to_lowercase();
-        let lang = lang.split(['_', '-']).next().unwrap_or("en").to_string();
+        let lang = self.generator_lang();
         seized_core::bld_plan::form(&self.generator_content()?, cfg, &lang, g.mandatory_only)
+    }
+
+    /// The language display names are shown in.
+    pub(crate) fn generator_lang(&self) -> String {
+        let lang = self.source_lang().to_string().to_lowercase();
+        lang.split(['_', '-']).next().unwrap_or("en").to_string()
+    }
+
+    /// Creates project `name` for the generation in the projects folder, from basic project
+    /// `template` unless that is empty, and goes on with it (BLD-023).
+    pub fn generator_create_project(&mut self, name: &str, template: &str) -> Result<(), String> {
+        if name.trim().is_empty() {
+            return Err("Name the project".into());
+        }
+        let dir = self.projects_dir.clone();
+        match template.trim() {
+            "" => self.create_project(&dir, name.trim())?,
+            t => self.create_project_from_basic(
+                &dir,
+                name.trim(),
+                std::path::Path::new(t),
+                &Default::default(),
+            )?,
+        }
+        self.generator_use_open_project()
+    }
+
+    /// Writes the answers to configuration file `file`, XML or XLSX by its ending (BLD-026,
+    /// BLD-027), and remembers it for the next time.
+    pub fn generator_export_answers(&mut self, file: &std::path::Path) -> Result<(), String> {
+        let content = self.generator_content()?;
+        let lang = self.generator_lang();
+        let g = self.generator_ui()?;
+        let cfg = g.cfg.as_ref().ok_or("Choose the configurator first")?;
+        let x = seized_core::bld_exchange::export(&content, cfg, &lang)?;
+        let xml = file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("xml"));
+        let bytes = if xml {
+            seized_io::bld_files::write_xml(&x).into_bytes()
+        } else {
+            let rows = seized_io::bld_files::to_rows(&x);
+            seized_io::list_file::write_xlsx(&[("Configuration", rows)])
+        };
+        std::fs::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        self.remember_answers(file)
+    }
+
+    /// Reads configuration file `file` into the answers (BLD-026, BLD-027): what does not
+    /// match is reported, the rest imported, answers not in the file stay.
+    pub fn generator_import_answers(&mut self, file: &std::path::Path) -> Result<(), String> {
+        let content = self.generator_content()?;
+        let g = self.generator_ui()?;
+        let cfg = g.cfg.as_mut().ok_or("Choose the configurator first")?;
+        let x = crate::bld_ui::read_configuration(&content, Some(&cfg.configurator), file)?;
+        g.messages = seized_core::bld_exchange::import(&content, cfg, &x)?;
+        self.remember_answers(file)
+    }
+
+    fn remember_answers(&mut self, file: &std::path::Path) -> Result<(), String> {
+        let path = seized_core::value::Value::Text(file.display().to_string());
+        self.set_setting(LAST_ANSWERS, path)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The folder and name of the configuration file used last, else `name` among the
+    /// projects.
+    fn answers_file(&self, name: &str) -> (PathBuf, String) {
+        let last = PathBuf::from(self.settings.text(LAST_ANSWERS));
+        match (last.parent(), last.file_name()) {
+            (Some(d), Some(n)) if d.is_dir() => (d.to_path_buf(), n.to_string_lossy().into()),
+            _ => (self.projects_dir.clone(), format!("{name}.xlsx")),
+        }
+    }
+
+    /// The structure identifiers the chosen version offers per macro (BLD-004, BLD-023).
+    fn generator_settings(&self) -> Result<Settings, String> {
+        let g = self
+            .generator
+            .as_ref()
+            .ok_or("Open the project generator")?;
+        let (library, pick) = g
+            .library
+            .clone()
+            .zip(g.pick)
+            .ok_or("Choose the library first")?;
+        let role = self
+            .generator_role()
+            .ok_or("You hold no role for the project generator")?;
+        Ok(self.stored_library(&library)?.open(pick, role)?.0.clone())
+    }
+
+    /// Library `library` of the store.
+    pub(crate) fn stored_library(&self, library: &str) -> Result<Library, String> {
+        LibraryStore::open(&self.generator_store()?)
+            .and_then(|s| s.load(library))
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("There is no library {library}"))
+    }
+
+    /// Shows `message` at the foot of the window.
+    pub(crate) fn generator_message(&mut self, message: String) {
+        if let Some(g) = self.generator.as_mut() {
+            g.messages = vec![message];
+        }
     }
 
     /// Edits the questionnaire's answers with `edit`.
@@ -316,6 +424,7 @@ impl AppState {
         let store = self.generator_store()?;
         let messages = self.generate_from_library(&store, &library, pick, &cfg)?;
         self.generator_ui()?.messages = messages.clone();
+        self.status = "The project is generated".into();
         Ok(messages)
     }
 
@@ -339,11 +448,7 @@ impl AppState {
             Nav::Libraries => self.generator_libraries(),
             Nav::Kind(kind) => {
                 let library = self.chosen_library()?;
-                let st = LibraryStore::open(&self.generator_store()?).map_err(|e| e.to_string())?;
-                let lib = st
-                    .load(&library)
-                    .map_err(|e| e.to_string())?
-                    .ok_or_else(|| format!("There is no library {library}"))?;
+                let lib = self.stored_library(&library)?;
                 Ok(lib
                     .editing
                     .typicals
@@ -355,8 +460,11 @@ impl AppState {
         }
     }
 
-    /// Edits the chosen library's editing state.
-    fn author(&self, edit: impl FnOnce(&mut Content) -> Result<(), String>) -> Result<(), String> {
+    /// Edits the chosen library.
+    pub fn authoring_edit<T>(
+        &self,
+        edit: impl FnOnce(&mut Library) -> Result<T, String>,
+    ) -> Result<T, String> {
         let library = self.chosen_library()?;
         let store = self.generator_store()?;
         self.edit_generator_library(&store, &library, edit)
@@ -371,16 +479,25 @@ impl AppState {
                     .and_then(|s| s.create(name))
                     .map_err(|e| e.to_string())?;
                 self.generator_ui()?.library = Some(name.trim().to_string());
-                Ok(())
             }
-            Nav::Kind(kind) => self.author(|c| seized_core::bld_typicals::create(c, kind, name)),
+            Nav::Kind(kind) => self.authoring_edit(|l| {
+                seized_core::bld_typicals::create(&mut l.editing, kind, name)
+            })?,
         }
+        // What was created is what one goes on with.
+        let g = self.generator_ui()?;
+        g.selected = Some(name.trim().to_string());
+        g.edit = EditUi::default();
+        g.name.clear();
+        Ok(())
     }
 
     /// Duplicates typical `name` of the chosen library (BLD-008).
     pub fn authoring_duplicate(&mut self, name: &str) -> Result<(), String> {
         self.require_authoring()?;
-        self.author(|c| seized_core::bld_typicals::duplicate(c, name).map(drop))
+        self.authoring_edit(|l| {
+            seized_core::bld_typicals::duplicate(&mut l.editing, name).map(drop)
+        })
     }
 
     /// Renames `old` to `new` in the selection area of `nav` (BLD-003, BLD-008).
@@ -399,7 +516,9 @@ impl AppState {
                 self.generator_ui()?.library = Some(lib.name);
                 Ok(())
             }
-            Nav::Kind(_) => self.author(|c| seized_core::bld_typicals::rename(c, old, new)),
+            Nav::Kind(_) => {
+                self.authoring_edit(|l| seized_core::bld_typicals::rename(&mut l.editing, old, new))
+            }
         }
     }
 
@@ -418,23 +537,295 @@ impl AppState {
                 }
                 Ok(())
             }
-            Nav::Kind(_) => self
-                .author(|c| seized_core::bld_typicals::delete(c, name, !confirm.trim().is_empty())),
+            Nav::Kind(_) => self.authoring_edit(|l| {
+                let confirmed = !confirm.trim().is_empty();
+                seized_core::bld_typicals::delete(&mut l.editing, name, confirmed)
+            }),
         }
     }
 
     /// Publishes the chosen library's editing state as its next version (BLD-005).
     pub fn authoring_publish(&mut self) -> Result<u32, String> {
         self.require_authoring()?;
+        self.authoring_edit(|l| Ok(l.publish()))
+    }
+
+    // The working section (BLD-004…022).
+
+    /// Stores typical `name` of the chosen library as edited to `t`.
+    pub(crate) fn authoring_store(&self, name: &str, t: Typical) -> Result<(), String> {
+        self.authoring_edit(|l| {
+            *typical_mut(l, name)? = t;
+            Ok(())
+        })
+    }
+
+    /// Renames variable `old` of typical `typical`, with everything that reads it.
+    pub fn authoring_rename_variable(
+        &mut self,
+        typical: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<(), String> {
+        self.authoring_edit(|l| {
+            seized_core::bld_refs::rename_variable(&mut l.editing, typical, old, new)
+        })
+    }
+
+    /// Fills the missing display names of typical `name` and its variables from the current
+    /// dictionary (BLD-008).
+    pub fn authoring_translate(&mut self, name: &str) -> Result<(), String> {
+        let source = self.generator_lang();
+        let dict = self.dictionary()?.dict.clone();
+        let filled = self.authoring_edit(|l| {
+            let languages = l.settings.languages.clone();
+            seized_core::bld_typicals::translate_from(
+                &mut l.editing,
+                &languages,
+                name,
+                &dict,
+                &source,
+            )
+        })?;
+        let told = self.i18n.tr("display names filled").to_string();
+        self.generator_message(format!("{filled} {told}"));
+        Ok(())
+    }
+
+    fn selected_typical(&self) -> Result<(String, TypicalKind), String> {
+        let g = self
+            .generator
+            .as_ref()
+            .ok_or("Open the project generator")?;
+        let name = g.selected.clone().ok_or("Select an object")?;
+        let Nav::Kind(kind) = g.nav else {
+            return Err("Select an object".into());
+        };
+        Ok((name, kind))
+    }
+
+    /// Opens the choice of a macro for the selected typical, for macro `replace` or as a new
+    /// one: what the macro navigator has selected comes first (BLD-009).
+    pub(crate) fn authoring_ask_macro(&mut self, replace: Option<usize>) -> Result<(), String> {
+        use seized_core::macros::Kind;
+        let (_, kind) = self.selected_typical()?;
+        let kinds: &[Kind] = if kind == TypicalKind::LayoutSpace {
+            &[Kind::Layout3d]
+        } else {
+            &[Kind::Window, Kind::Symbol, Kind::Page]
+        };
+        let mut choice = self.macro_choice(kinds);
+        let picked = self.macro_nav.selected.clone();
+        let entry = self
+            .project_macros()
+            .into_iter()
+            .find(|e| e.source.iter().any(|s| picked.contains(s)));
+        if let Some(e) = entry.filter(|e| kinds.contains(&e.kind)) {
+            let path = self.macros_dir.join(&e.file);
+            if path.is_file() {
+                choice.choose(&path, false, &self.lang);
+            }
+        }
+        self.generator_ui()?.edit.ask = Some(Ask::Macro {
+            choice: Box::new(choice),
+            replace,
+        });
+        Ok(())
+    }
+
+    /// Puts variant `letter` of macro file `path` into the selected typical: in place of
+    /// macro `at`, else after the last; a Layout Space Typical holds one (BLD-009, BLD-014).
+    pub fn authoring_put_macro(
+        &mut self,
+        path: &std::path::Path,
+        letter: char,
+        at: Option<usize>,
+    ) -> Result<(), String> {
+        let (name, kind) = self.selected_typical()?;
+        if kind == TypicalKind::LayoutSpace {
+            let (store, library) = (self.generator_store()?, self.chosen_library()?);
+            return self.set_generator_layout_macro(&store, &library, &name, path, letter);
+        }
+        let source = self.generator_macro(path, letter)?;
+        self.authoring_edit(|l| match at {
+            Some(k) => seized_core::bld_typicals::replace_macro(&mut l.editing, &name, k, source),
+            None => seized_core::bld_typicals::add_macro(&mut l.editing, &name, source).map(drop),
+        })
+    }
+
+    /// Asks for the script of Script Typical `typical` (BLD-015).
+    pub(crate) fn authoring_choose_script(&mut self, typical: &str) -> Result<(), String> {
+        let kind = crate::picker::FileKind::Script;
+        let Some(file) = self.picker.open_file(&self.macros_dir, kind) else {
+            return Ok(());
+        };
+        let (store, library) = (self.generator_store()?, self.chosen_library()?);
+        self.set_generator_script(&store, &library, typical, &file)
+    }
+
+    /// Asks where to write the configuration template of elements `picked` of configurator
+    /// `name` (BLD-018).
+    pub(crate) fn authoring_export_template(
+        &mut self,
+        name: &str,
+        picked: &[String],
+    ) -> Result<(), String> {
+        let lib = self.stored_library(&self.chosen_library()?)?;
+        let text = seized_core::bld_groups::template(&lib.editing, name, picked)?;
+        let kind = crate::picker::FileKind::Xml;
+        let file = self
+            .picker
+            .save_file(&self.projects_dir, &format!("{name}.xml"), kind);
+        match file {
+            Some(f) => std::fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display())),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks where to write the chosen library (BLD-006).
+    pub(crate) fn authoring_export(&mut self, what: Export) -> Result<(), String> {
         let library = self.chosen_library()?;
-        let mut st = LibraryStore::open(&self.generator_store()?).map_err(|e| e.to_string())?;
-        let mut lib = st
-            .load(&library)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("There is no library {library}"))?;
-        let n = lib.publish();
-        st.save(&library, &lib).map_err(|e| e.to_string())?;
-        Ok(n)
+        let name = format!("{library}.{LIBRARY_FILE_EXT}");
+        let kind = crate::picker::FileKind::GeneratorLibrary;
+        match self.picker.save_file(&self.projects_dir, &name, kind) {
+            Some(f) => self.export_generator_library(&self.generator_store()?, &library, &f, what),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks for a library file and creates the library in it (BLD-006).
+    pub(crate) fn authoring_import(&mut self) -> Result<(), String> {
+        let kind = crate::picker::FileKind::GeneratorLibrary;
+        let Some(f) = self.picker.open_file(&self.projects_dir, kind) else {
+            return Ok(());
+        };
+        let name = self.import_generator_library(&self.generator_store()?, &f)?;
+        let g = self.generator_ui()?;
+        g.library = Some(name.clone());
+        g.selected = Some(name);
+        Ok(())
+    }
+
+    /// Asks where to write the diagnostic report of library `library` (BLD-007).
+    pub(crate) fn authoring_report(&mut self, library: &str) -> Result<(), String> {
+        let report = LibraryStore::open(&self.generator_store()?)
+            .and_then(|s| s.report(library))
+            .map_err(|e| e.to_string())?;
+        let kind = crate::picker::FileKind::Log;
+        let file = self
+            .picker
+            .save_file(&self.projects_dir, &format!("{library}.txt"), kind);
+        match file {
+            Some(f) => std::fs::write(&f, report).map_err(|e| format!("{}: {e}", f.display())),
+            None => Ok(()),
+        }
+    }
+
+    /// Synchronizes the chosen library's macros and shows what it reports (BLD-007).
+    pub(crate) fn authoring_sync(&mut self) -> Result<(), String> {
+        let (store, library) = (self.generator_store()?, self.chosen_library()?);
+        let mut messages = self.sync_generator_macros(&store, &library)?;
+        if messages.is_empty() {
+            messages.push(self.i18n.tr("The macros are up to date").to_string());
+        }
+        self.generator_ui()?.messages = messages;
+        Ok(())
+    }
+
+    /// The typicals the selected group or configurator can take (BLD-016, BLD-018).
+    pub(crate) fn authoring_addable(&self) -> Result<Vec<(String, TypicalKind)>, String> {
+        let (name, _) = self.selected_typical()?;
+        let mut lib = self.stored_library(&self.chosen_library()?)?;
+        let all: Vec<(String, TypicalKind)> = lib
+            .editing
+            .typicals
+            .iter()
+            .map(|t| (t.name.clone(), t.kind))
+            .collect();
+        Ok(all
+            .into_iter()
+            .filter(|(n, _)| {
+                seized_core::bld_groups::add_element(&mut lib.editing, &name, n).is_ok()
+            })
+            .collect())
+    }
+
+    /// Asks before `name` is deleted: with the groups and configurators that hold it
+    /// (BLD-008), a library by its name (BLD-003).
+    pub(crate) fn authoring_ask_delete(&mut self, nav: Nav, name: String) -> Result<(), String> {
+        let mut lines = vec![name.clone()];
+        if nav != Nav::Libraries {
+            let lib = self.stored_library(&self.chosen_library()?)?;
+            let used = seized_core::bld_typicals::references(&lib.editing, &name);
+            let by = self.i18n.tr("used by").to_string();
+            lines.extend(used.iter().map(|u| format!("  {by} {u}")));
+        }
+        self.generator_ui()?.edit.ask = Some(Ask::delete(Doomed::Selected(nav, name), lines));
+        Ok(())
+    }
+
+    /// Does what question `ask` was answered with.
+    pub(crate) fn authoring_answer(&mut self, ask: Ask) -> Result<(), String> {
+        use seized_core::bld::delete_rows;
+        let done = match ask {
+            Ask::Show { .. } => Ok(()),
+            Ask::Macro { choice, replace } => {
+                let path = choice.chosen.first().ok_or("Choose a macro")?;
+                let shown = choice.shown.as_ref().filter(|(p, _)| p == path);
+                let letter = shown.and_then(|(_, d)| d.as_ref().ok()?.letter);
+                self.authoring_put_macro(path, letter.unwrap_or('A'), replace)
+            }
+            Ask::Elements { picked, .. } => {
+                let (name, _) = self.selected_typical()?;
+                self.authoring_edit(|l| {
+                    for p in &picked {
+                        seized_core::bld_groups::add_element(&mut l.editing, &name, p)?;
+                    }
+                    Ok(())
+                })
+            }
+            Ask::Rail { rail, picked, .. } => {
+                let (name, _) = self.selected_typical()?;
+                self.authoring_edit(|l| {
+                    seized_core::bld_layout::assign_rail(&mut l.editing, &name, &rail, picked)
+                })
+            }
+            Ask::Delete { what, typed, .. } => match what {
+                Doomed::Selected(nav, name) => {
+                    let confirm = if nav == Nav::Libraries { &typed } else { &name };
+                    self.authoring_delete(nav, &name, confirm)?;
+                    self.generator_ui()?.selected = None;
+                    Ok(())
+                }
+                Doomed::Version(n) => self.authoring_edit(|l| l.delete_version(n)),
+                rows => {
+                    let (name, _) = self.selected_typical()?;
+                    self.authoring_edit(|l| {
+                        let t = typical_mut(l, &name)?;
+                        match rows {
+                            Doomed::Variables(k) => delete_rows(&mut t.variables, &k),
+                            Doomed::Macros(k) => {
+                                delete_rows(&mut t.macros, &k);
+                                seized_core::bld_rules::first_stands_alone(t);
+                            }
+                            Doomed::Elements(k) => delete_rows(&mut t.elements, &k),
+                            Doomed::LayoutMacro => t.layout = None,
+                            Doomed::Parameter(p) => {
+                                return seized_core::bld_layout::delete_parameter(
+                                    &mut l.editing,
+                                    &name,
+                                    &p,
+                                );
+                            }
+                            Doomed::Selected(..) | Doomed::Version(_) => {}
+                        }
+                        Ok(())
+                    })
+                }
+            },
+        };
+        self.generator_ui()?.edit.forget_rows();
+        done
     }
 
     // Sharing through the organization's data management (BLD-001).
@@ -491,6 +882,14 @@ impl AppState {
     }
 }
 
+fn typical_mut<'a>(l: &'a mut Library, name: &str) -> Result<&'a mut Typical, String> {
+    l.editing
+        .typicals
+        .iter_mut()
+        .find(|t| t.name == name)
+        .ok_or_else(|| format!("There is no {name}"))
+}
+
 /// Opens the generator window in `area`, reporting what refuses it.
 pub fn open(state: &mut AppState, area: Area) {
     if let Err(e) = state.open_generator(area) {
@@ -507,10 +906,15 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     let mut open = true;
     egui::Window::new(i.tr("Project generator"))
         .open(&mut open)
-        .default_size([760.0, 520.0])
+        .default_size([960.0, 620.0])
+        .min_size([640.0, 360.0])
+        // Held at its top edge: the steps are of different heights, and their buttons stay put.
+        .default_pos(ctx.content_rect().lerp_inside([0.5, 0.12]))
+        .pivot(egui::Align2::CENTER_TOP)
         .show(ctx, |ui| {
             header(state, ui, area);
             ui.separator();
+            messages(state, ui);
             let result = match area {
                 Area::Authoring => authoring(state, ui),
                 Area::Generation => generation(state, ui),
@@ -520,15 +924,30 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
             {
                 g.messages = vec![e];
             }
-            if let Some(g) = state.generator.as_ref() {
-                for m in &g.messages {
-                    ui.label(m);
-                }
-            }
         });
+    crate::bld_edit_ui::ask_window(state, ctx);
     if !open {
         state.generator = None;
     }
+}
+
+/// What the last operation reported, below the area.
+fn messages(state: &AppState, ui: &mut egui::Ui) {
+    let lines = state.generator.iter().flat_map(|g| &g.messages);
+    let lines: Vec<&String> = lines.collect();
+    if lines.is_empty() {
+        return;
+    }
+    egui::Panel::bottom("generator_messages").show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(90.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for m in lines {
+                    ui.label(state.i18n.tr(m));
+                }
+            });
+    });
 }
 
 /// The header (BLD-001): the user's role, the areas, help and the tour.
@@ -565,6 +984,16 @@ fn header(state: &mut AppState, ui: &mut egui::Ui, area: Area) {
                 g.tour = Some(0);
             }
         }
+        // BLD-001: the account and what is new.
+        if ui.button(i.tr("Account…")).clicked()
+            && let Err(e) = state.run_action(None, "data.cloud", &mut Default::default())
+        {
+            state.generator_message(e.to_string());
+        }
+        if ui.link(i.tr("Release notes")).clicked() {
+            let url = format!("{}/releases", crate::backstage::REPOSITORY_URL);
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
     });
     let Some(g) = state.generator.as_mut() else {
         return;
@@ -594,13 +1023,11 @@ fn header(state: &mut AppState, ui: &mut egui::Ui, area: Area) {
 /// The authoring area: navigation, selection area, working section.
 fn authoring(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
     let i = state.i18n.clone();
-    let (nav, selected) = {
-        let g = state
-            .generator
-            .as_ref()
-            .ok_or("Open the project generator")?;
-        (g.nav, g.selected.clone())
-    };
+    let nav = state
+        .generator
+        .as_ref()
+        .ok_or("Open the project generator")?
+        .nav;
     ui.horizontal(|ui| {
         for n in Nav::ALL {
             if ui.selectable_label(nav == n, i.tr(n.label())).clicked()
@@ -608,69 +1035,30 @@ fn authoring(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
             {
                 g.nav = n;
                 g.selected = None;
+                g.edit = EditUi::default();
             }
         }
     });
-    let items = state.authoring_items(nav).unwrap_or_default();
     let mut request: Request = None;
-    ui.columns(2, |cols| {
-        let left = &mut cols[0];
-        egui::ScrollArea::vertical()
-            .id_salt("bld_selection")
-            .max_height(320.0)
-            .show(left, |ui| {
-                for name in &items {
-                    let on = selected.as_deref() == Some(name);
-                    if ui.selectable_label(on, name).clicked()
-                        && let Some(g) = state.generator.as_mut()
-                    {
-                        g.selected = Some(name.clone());
-                        if nav == Nav::Libraries {
-                            g.library = Some(name.clone());
-                        }
-                    }
-                }
-            });
-        if let Some(g) = state.generator.as_mut() {
-            let l = left.label(i.tr("Name"));
-            left.text_edit_singleline(&mut g.name).labelled_by(l.id);
-            let name = g.name.clone();
-            left.horizontal(|ui| {
-                if ui.button(i.tr("Create")).clicked() {
-                    request = Some(Box::new(move |s| s.authoring_create(nav, &name)));
-                } else if let Some(sel) = selected.clone() {
-                    let n2 = name.clone();
-                    if ui.button(i.tr("Rename")).clicked() {
-                        let sel = sel.clone();
-                        request = Some(Box::new(move |s| s.authoring_rename(nav, &sel, &n2)));
-                    }
-                    if nav != Nav::Libraries && ui.button(i.tr("Duplicate")).clicked() {
-                        let sel = sel.clone();
-                        request = Some(Box::new(move |s| s.authoring_duplicate(&sel)));
-                    }
-                    // Deleting a library asks for its name to be typed in the name field.
-                    if ui.button(i.tr("Delete")).clicked() {
-                        request = Some(Box::new(move |s| {
-                            let confirm = if nav == Nav::Libraries {
-                                name
-                            } else {
-                                sel.clone()
-                            };
-                            s.authoring_delete(nav, &sel, &confirm)
-                        }));
-                    }
-                    if nav == Nav::Libraries && ui.button(i.tr("Publish")).clicked() {
-                        request = Some(Box::new(|s| s.authoring_publish().map(drop)));
-                    }
-                }
-            });
-        }
-        if nav == Nav::Libraries {
-            sharing(state, left, &mut request);
-        }
-        let right = &mut cols[1];
-        working_section(state, right, nav, selected.as_deref());
-    });
+    egui::Panel::left("generator_selection")
+        .default_size(250.0)
+        .show(ui, |ui| {
+            ui.spacing_mut().text_edit_width = 230.0;
+            selection(state, ui, nav, &mut request);
+        });
+    let done = egui::CentralPanel::default()
+        .show(ui, |ui| {
+            egui::ScrollArea::both()
+                .id_salt("generator_working")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().text_edit_width = 220.0;
+                    working(state, ui, nav, &mut request)
+                })
+                .inner
+        })
+        .inner;
+    done?;
     if let Some(r) = request {
         if let Some(g) = state.generator.as_mut() {
             g.messages.clear();
@@ -680,7 +1068,110 @@ fn authoring(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
     Ok(())
 }
 
-type Request = Option<Box<dyn FnOnce(&mut AppState) -> Result<(), String>>>;
+fn working(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    nav: Nav,
+    request: &mut Request,
+) -> Result<(), String> {
+    let g = state.generator.as_ref();
+    let chosen = g.and_then(|g| g.library.clone());
+    let selected = g.and_then(|g| g.selected.clone());
+    let (Some(library), Some(selected)) = (chosen, selected) else {
+        ui.weak(state.i18n.tr("Select an object"));
+        return Ok(());
+    };
+    let lib = state.stored_library(&library)?;
+    let typical = (nav != Nav::Libraries).then_some(selected.as_str());
+    crate::bld_edit_ui::working_section(state, ui, &lib, typical, request)
+}
+
+/// The selection area: the objects of the navigation's kind and what can be done with them.
+fn selection(state: &mut AppState, ui: &mut egui::Ui, nav: Nav, request: &mut Request) {
+    let i = state.i18n.clone();
+    let items = state.authoring_items(nav);
+    let Some(g) = state.generator.as_mut() else {
+        return;
+    };
+    match &items {
+        Err(e) => drop(ui.weak(i.tr(e))),
+        Ok(items) => {
+            if items.is_empty() {
+                ui.weak(i.tr("Nothing here"));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("bld_selection")
+                .max_height(260.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for name in items {
+                        let on = g.selected.as_deref() == Some(name);
+                        if ui.selectable_label(on, name).clicked() && !on {
+                            g.selected = Some(name.clone());
+                            g.edit = EditUi::default();
+                            g.messages.clear();
+                            if nav == Nav::Libraries {
+                                g.library = Some(name.clone());
+                            }
+                        }
+                    }
+                });
+        }
+    }
+    ui.separator();
+    let l = ui.label(i.tr("Name"));
+    ui.text_edit_singleline(&mut g.name).labelled_by(l.id);
+    let name = g.name.trim().to_string();
+    let selected = g.selected.clone();
+    let mut ask = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(i.tr("Create")).clicked() {
+            let name = name.clone();
+            *request = Some(Box::new(move |s| s.authoring_create(nav, &name)));
+        }
+        let Some(sel) = selected else {
+            return;
+        };
+        if ui.button(i.tr("Rename")).clicked() {
+            let sel = sel.clone();
+            *request = Some(Box::new(move |s| s.authoring_rename(nav, &sel, &name)));
+        }
+        // Configurators are created or deleted, not duplicated (BLD-008).
+        let kinds = [Nav::Libraries, Nav::Kind(TypicalKind::Configurator)];
+        if !kinds.contains(&nav) && ui.button(i.tr("Duplicate")).clicked() {
+            let sel = sel.clone();
+            *request = Some(Box::new(move |s| s.authoring_duplicate(&sel)));
+        }
+        if ui.button(i.tr("Delete")).clicked() {
+            ask = Some(sel.clone());
+        }
+        if nav == Nav::Libraries {
+            if ui.button(i.tr("Publish")).clicked() {
+                *request = Some(Box::new(|s| s.authoring_publish().map(drop)));
+            }
+            if ui
+                .button(i.tr("Diagnostic report…"))
+                .on_hover_text(i.tr("For a library that does not open: what of it is damaged"))
+                .clicked()
+            {
+                *request = Some(Box::new(move |s| s.authoring_report(&sel)));
+            }
+        }
+    });
+    if let Some(name) = ask {
+        *request = Some(Box::new(move |s| s.authoring_ask_delete(nav, name)));
+    }
+    if nav == Nav::Libraries {
+        if ui.button(i.tr("Import library…")).clicked() {
+            *request = Some(Box::new(|s| s.authoring_import()));
+        }
+        ui.separator();
+        sharing(state, ui, request);
+    }
+}
+
+/// What a click asks for, run after drawing.
+pub(crate) type Request = Option<Box<dyn FnOnce(&mut AppState) -> Result<(), String>>>;
 
 /// Sharing through the organization's data management (BLD-001), with the kept connection.
 fn sharing(state: &mut AppState, ui: &mut egui::Ui, request: &mut Request) {
@@ -692,14 +1183,12 @@ fn sharing(state: &mut AppState, ui: &mut egui::Ui, request: &mut Request) {
     let Some(g) = state.generator.as_mut() else {
         return;
     };
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Folder"));
-        ui.text_edit_singleline(&mut g.folder).labelled_by(l.id);
-        if ui.button(i.tr("Share")).clicked() {
-            let (folder, c) = (g.folder.clone(), c.clone());
-            *request = Some(Box::new(move |s| s.share_generator_library(&c, &folder)));
-        }
-    });
+    let l = ui.label(i.tr("Folder"));
+    ui.text_edit_singleline(&mut g.folder).labelled_by(l.id);
+    if ui.button(i.tr("Share")).clicked() {
+        let (folder, c) = (g.folder.clone(), c.clone());
+        *request = Some(Box::new(move |s| s.share_generator_library(&c, &folder)));
+    }
     if ui.button(i.tr("Import shared")).clicked() {
         *request = Some(Box::new(move |s| {
             // Libraries the store has already stay as they are.
@@ -716,80 +1205,6 @@ fn sharing(state: &mut AppState, ui: &mut egui::Ui, request: &mut Request) {
             }
             Ok(())
         }));
-    }
-}
-
-/// The working section: what the selected object holds.
-fn working_section(state: &AppState, ui: &mut egui::Ui, nav: Nav, selected: Option<&str>) {
-    let i = state.i18n.clone();
-    let Some(name) = selected else {
-        ui.label(i.tr("Select an object"));
-        return;
-    };
-    let Ok(store) = state.generator_store() else {
-        return;
-    };
-    let Ok(Some(lib)) = LibraryStore::open(&store).and_then(|s| {
-        s.load(
-            &state
-                .generator
-                .as_ref()
-                .and_then(|g| g.library.clone())
-                .unwrap_or_default(),
-        )
-    }) else {
-        return;
-    };
-    match nav {
-        Nav::Libraries => {
-            ui.label(format!("{}: {}", i.tr("Library"), lib.name));
-            ui.label(&lib.description);
-            for v in &lib.versions {
-                ui.label(format!(
-                    "{} {} ({})",
-                    i.tr("Version"),
-                    v.number,
-                    i.tr(if v.published {
-                        "published"
-                    } else {
-                        "unpublished"
-                    })
-                ));
-            }
-        }
-        Nav::Kind(_) => {
-            let Some(t) = lib.editing.typicals.iter().find(|t| t.name == name) else {
-                return;
-            };
-            ui.strong(&t.name);
-            ui.label(i.tr("Variables"));
-            for v in &t.variables {
-                ui.label(format!(
-                    "{} ({}){}",
-                    v.name,
-                    v.ty.label(),
-                    if v.mandatory { " *" } else { "" }
-                ));
-            }
-            if !t.macros.is_empty() {
-                ui.label(i.tr("Macros"));
-                for m in &t.macros {
-                    ui.label(format!("{} : {}", m.source.file, m.source.variant));
-                }
-            }
-            if !t.elements.is_empty() {
-                ui.label(i.tr("Elements"));
-                for e in &t.elements {
-                    ui.label(&e.typical);
-                }
-            }
-            if let Some(l) = &t.layout {
-                ui.label(format!("{}: {}", i.tr("Layout macro"), l.source.file));
-            }
-            if let Some(s) = &t.script {
-                ui.label(format!("{}: {}", i.tr("Script"), s.file));
-            }
-        }
     }
 }
 
@@ -825,10 +1240,20 @@ fn generation(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
     ui.separator();
     match g.step {
         Step::Library => {
+            let mut any = false;
             for lib in state.generator_libraries().unwrap_or_default() {
                 let versions = state.generator_versions(&lib).unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(&lib);
+                if versions.is_empty() {
+                    continue;
+                }
+                any = true;
+                ui.strong(&lib);
+                if let Ok(l) = state.stored_library(&lib)
+                    && !l.description.trim().is_empty()
+                {
+                    ui.label(l.description);
+                }
+                ui.horizontal_wrapped(|ui| {
                     for p in versions {
                         let label = match p {
                             Pick::Editing => i.tr("Editing").to_string(),
@@ -842,13 +1267,13 @@ fn generation(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
                 })
                 .inner?;
             }
-        }
-        Step::Project => {
-            ui.label(i.tr("Generate into the open project, or create or open one first."));
-            if ui.button(i.tr("Use the open project")).clicked() {
-                state.generator_use_open_project()?;
+            if !any {
+                ui.weak(i.tr(
+                    "There is no published library yet: write one under Authoring and publish it.",
+                ));
             }
         }
+        Step::Project => project_step(state, ui)?,
         Step::Configurator => {
             for c in state.generator_configurators()? {
                 if ui.button(&c).clicked() {
@@ -861,108 +1286,143 @@ fn generation(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
     Ok(())
 }
 
+/// Step 2 (BLD-023): the open project, another one, or a new one from a template.
+fn project_step(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
+    let i = state.i18n.clone();
+    let open = state.project.as_ref().map(|p| p.name());
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                open.is_some(),
+                egui::Button::new(i.tr("Use the open project")),
+            )
+            .clicked()
+        {
+            return state.generator_use_open_project();
+        }
+        if ui.button(i.tr("Open another project…")).clicked()
+            && let Some(p) = state.picker.pick_project(&state.projects_dir)
+        {
+            state.open_project(&p, seized_store::project_file::OpenMode::Default)?;
+            return state.generator_use_open_project();
+        }
+        Ok(())
+    })
+    .inner?;
+    ui.separator();
+    ui.strong(i.tr("New project"));
+    let recent = state.recent_basic_projects();
+    let Some(g) = state.generator.as_mut() else {
+        return Ok(());
+    };
+    egui::Grid::new("generator_new_project")
+        .num_columns(3)
+        .show(ui, |ui| {
+            let l = ui.label(i.tr("Name"));
+            ui.text_edit_singleline(&mut g.project_name)
+                .labelled_by(l.id);
+            ui.end_row();
+            let l = ui.label(i.tr("Template"));
+            let shown = std::path::Path::new(&g.template)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| i.tr("Empty project").to_string());
+            egui::ComboBox::from_id_salt("generator_template")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut g.template, String::new(), i.tr("Empty project"));
+                    for r in &recent {
+                        let name = r.file_name().map(|n| n.to_string_lossy().to_string());
+                        ui.selectable_value(
+                            &mut g.template,
+                            r.display().to_string(),
+                            name.unwrap_or_default(),
+                        );
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            if ui.button(i.tr("Browse…")).clicked()
+                && let Some(p) = state
+                    .picker
+                    .open_file(&state.projects_dir, crate::picker::FileKind::BasicProject)
+            {
+                g.template = p.display().to_string();
+            }
+            ui.end_row();
+        });
+    let (name, template) = (g.project_name.clone(), g.template.clone());
+    if ui.button(i.tr("Create and continue")).clicked() {
+        state.generator_create_project(&name, &template)?;
+    }
+    Ok(())
+}
+
 /// An edit of the questionnaire's answers, run after the form is drawn.
 type Answer = Option<Box<dyn FnOnce(&Content, &mut Configuration) -> Result<(), String>>>;
 
-/// The questionnaire (BLD-023, BLD-024): per element its tick-box, instances and fields.
+/// The questionnaire (BLD-023, BLD-024): per element its tick-box, and per instance its
+/// fields, macros and the elements inside it.
 fn questionnaire(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> {
     let i = state.i18n.clone();
-    if let Some(g) = state.generator.as_mut() {
-        ui.checkbox(&mut g.mandatory_only, i.tr("Mandatory only"));
-    }
+    let name = state
+        .generator
+        .as_ref()
+        .and_then(|g| g.configurator.clone())
+        .unwrap_or_default();
+    ui.horizontal(|ui| {
+        if let Some(g) = state.generator.as_mut() {
+            ui.checkbox(&mut g.mandatory_only, i.tr("Mandatory only"));
+        }
+        let kind = crate::picker::FileKind::GeneratorConfiguration;
+        if ui.button(i.tr("Import answers…")).clicked() {
+            let (folder, _) = state.answers_file(&name);
+            if let Some(f) = state.picker.open_file(&folder, kind) {
+                state.generator_import_answers(&f)?;
+            }
+        }
+        if ui.button(i.tr("Export answers…")).clicked() {
+            let (folder, file) = state.answers_file(&name);
+            if let Some(f) = state.picker.save_file(&folder, &file, kind) {
+                state.generator_export_answers(&f)?;
+            }
+        }
+        Ok::<(), String>(())
+    })
+    .inner?;
     let form = state.generator_form()?;
+    let settings = state.generator_settings()?;
+    let blocks = crate::bld_edit_ui::offered_blocks(&settings);
     let mut edit: Answer = None;
     egui::ScrollArea::vertical()
         .id_salt("bld_questionnaire")
-        .max_height(320.0)
+        .max_height(ui.available_height() - 40.0)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
+            let mut q = Questions {
+                i: &i,
+                blocks: &blocks,
+                edit: &mut edit,
+            };
             for e in &form {
+                let k = e.index;
                 ui.horizontal(|ui| {
                     let mut on = e.included;
-                    if e.toggle && ui.checkbox(&mut on, &e.element).changed() {
-                        let k = e.index;
-                        edit = Some(Box::new(move |_, cfg| {
+                    if !e.toggle {
+                        ui.strong(&e.element);
+                    } else if ui.checkbox(&mut on, &e.element).changed() {
+                        q.answer(move |_, cfg| {
                             cfg.elements[k].include = Some(on);
                             Ok(())
-                        }));
-                    } else if !e.toggle {
-                        ui.strong(&e.element);
+                        });
                     }
-                    if e.instantiable {
-                        let n = e.instances.len();
-                        let k = e.index;
-                        if ui
-                            .button("+")
-                            .on_hover_text(i.tr("Add an instance"))
-                            .clicked()
-                        {
-                            edit = Some(Box::new(move |c, cfg| cfg.set_instances(c, k, n + 1)));
-                        }
-                        if n > 1
-                            && ui
-                                .button("-")
-                                .on_hover_text(i.tr("Remove the last instance"))
-                                .clicked()
-                        {
-                            edit = Some(Box::new(move |c, cfg| cfg.set_instances(c, k, n - 1)));
-                        }
+                    if e.instantiable
+                        && let Some(n) = q.count(ui, ("top", k), &e.element, e.instances.len())
+                    {
+                        q.answer(move |c, cfg| cfg.set_instances(c, k, n));
                     }
                 });
-                for (n, fields) in e.instances.iter().enumerate() {
-                    let title = if e.instantiable {
-                        format!("{} {}", e.element, n + 1)
-                    } else {
-                        e.element.clone()
-                    };
-                    egui::CollapsingHeader::new(title)
-                        .id_salt(("bld_instance", e.index, n))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for f in fields {
-                                let mut text =
-                                    f.value.as_ref().map(|v| v.to_string()).unwrap_or_default();
-                                ui.horizontal(|ui| {
-                                    let label = if f.mandatory {
-                                        format!("{} *", f.label)
-                                    } else {
-                                        f.label.clone()
-                                    };
-                                    let l = ui.label(label);
-                                    let changed = if f.selection.is_empty() {
-                                        let key = (e.index, n, &f.name);
-                                        crate::widgets::kept_line(ui, key, &l, &mut text)
-                                    } else {
-                                        let mut changed = false;
-                                        egui::ComboBox::from_id_salt((
-                                            "bld_field",
-                                            e.index,
-                                            n,
-                                            &f.name,
-                                        ))
-                                        .selected_text(text.clone())
-                                        .show_ui(
-                                            ui,
-                                            |ui| {
-                                                for s in &f.selection {
-                                                    changed |= ui
-                                                        .selectable_value(&mut text, s.clone(), s)
-                                                        .clicked();
-                                                }
-                                            },
-                                        );
-                                        changed
-                                    };
-                                    if changed {
-                                        let (k, name) = (e.index, f.name.clone());
-                                        let t = text.clone();
-                                        edit = Some(Box::new(move |c, cfg| {
-                                            cfg.set_value(c, k, n, &name, &t)
-                                        }));
-                                    }
-                                });
-                            }
-                        });
-                }
+                q.instances(ui, &e.element, e.instantiable, &e.instances);
             }
         });
     if let Some(e) = edit {
@@ -972,6 +1432,174 @@ fn questionnaire(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> 
         state.generator_generate()?;
     }
     Ok(())
+}
+
+/// What the parts of the questionnaire draw with.
+struct Questions<'a> {
+    i: &'a crate::i18n::I18n,
+    blocks: &'a [seized_core::identifier::Block],
+    edit: &'a mut Answer,
+}
+
+impl Questions<'_> {
+    fn answer(
+        &mut self,
+        f: impl FnOnce(&Content, &mut Configuration) -> Result<(), String> + 'static,
+    ) {
+        *self.edit = Some(Box::new(f));
+    }
+
+    /// The field for the number of instances of `element` (BLD-024); the new number.
+    fn count(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: impl std::hash::Hash + std::fmt::Debug,
+        element: &str,
+        have: usize,
+    ) -> Option<usize> {
+        let l = ui.label(self.i.tr("Instances"));
+        let mut text = have.to_string();
+        let name = format!("{} {element}", self.i.tr("Instances"));
+        let mut asked = None;
+        if crate::widgets::kept(ui, ("instances", key), &mut text, |ui, t| {
+            let r = ui.add(egui::TextEdit::singleline(t).desired_width(36.0));
+            crate::widgets::name_control(r.labelled_by(l.id), &name)
+        }) {
+            asked = text.trim().parse().ok();
+        }
+        if ui
+            .button("+")
+            .on_hover_text(self.i.tr("Add an instance"))
+            .clicked()
+        {
+            asked = Some(have + 1);
+        }
+        if have > 1
+            && ui
+                .button("-")
+                .on_hover_text(self.i.tr("Remove the last instance"))
+                .clicked()
+        {
+            asked = Some(have - 1);
+        }
+        asked.filter(|n| *n != have)
+    }
+
+    fn instances(
+        &mut self,
+        ui: &mut egui::Ui,
+        element: &str,
+        instantiable: bool,
+        all: &[FormInstance],
+    ) {
+        for (n, f) in all.iter().enumerate() {
+            let title = if instantiable {
+                format!("{element} {}", n + 1)
+            } else {
+                element.to_string()
+            };
+            egui::CollapsingHeader::new(title)
+                .id_salt(("bld_instance", &f.spot))
+                .default_open(true)
+                .show(ui, |ui| self.instance(ui, f));
+        }
+    }
+
+    fn instance(&mut self, ui: &mut egui::Ui, f: &FormInstance) {
+        for field in &f.fields {
+            self.field(ui, &f.spot, field);
+        }
+        if !f.macros.is_empty() {
+            egui::CollapsingHeader::new(self.i.tr("Macros"))
+                .id_salt(("bld_macros", &f.spot))
+                .show(ui, |ui| self.macros(ui, f));
+        }
+        for n in &f.nested {
+            ui.horizontal(|ui| {
+                ui.strong(&n.element);
+                let key = (&f.spot, &n.path);
+                if let Some(count) = self.count(ui, key, &n.element, n.instances.len()) {
+                    let (spot, path) = (f.spot.clone(), n.path.clone());
+                    self.answer(move |c, cfg| cfg.set_nested(c, &spot, &path, count));
+                }
+            });
+            ui.indent(("bld_nested", &f.spot, &n.path), |ui| {
+                self.instances(ui, &n.element, true, &n.instances);
+            });
+        }
+    }
+
+    fn field(&mut self, ui: &mut egui::Ui, spot: &Spot, f: &seized_core::bld_plan::Field) {
+        let mut text = f.value.as_ref().map(|v| v.to_string()).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let label = if f.mandatory {
+                format!("{} *", f.label)
+            } else {
+                f.label.clone()
+            };
+            let l = ui.label(label);
+            let changed = if f.selection.is_empty() {
+                crate::widgets::kept_line(ui, (spot, &f.name), &l, &mut text)
+            } else {
+                let mut changed = false;
+                egui::ComboBox::from_id_salt(("bld_field", spot, &f.name))
+                    .selected_text(text.clone())
+                    .show_ui(ui, |ui| {
+                        for s in &f.selection {
+                            changed |= ui.selectable_value(&mut text, s.clone(), s).clicked();
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+                changed
+            };
+            if changed {
+                let (spot, name) = (spot.clone(), f.name.clone());
+                self.answer(move |c, cfg| cfg.set_value(c, &spot, &name, &text));
+            }
+        });
+    }
+
+    /// The instance's macros: their ticks and structure identifiers (BLD-012, BLD-023).
+    fn macros(&mut self, ui: &mut egui::Ui, f: &FormInstance) {
+        egui::Grid::new(("bld_macro_grid", &f.spot))
+            .striped(true)
+            .show(ui, |ui| {
+                ui.label("");
+                for b in self.blocks {
+                    ui.weak(self.i.tr(b.label()));
+                }
+                ui.end_row();
+                for m in &f.macros {
+                    let mut on = m.included.unwrap_or(false);
+                    let tick = ui.add_enabled(m.toggle, egui::Checkbox::new(&mut on, &m.file));
+                    if tick.changed() {
+                        let (spot, key) = (f.spot.clone(), m.key.clone());
+                        self.answer(move |c, cfg| cfg.include_macro(c, &spot, &key, on));
+                    }
+                    for b in self.blocks {
+                        let key = b.key();
+                        if m.fixed.iter().any(|x| x == key) {
+                            ui.weak(self.i.tr("fixed"));
+                            continue;
+                        }
+                        let mut text = m.structure.get(key).cloned().unwrap_or_default();
+                        let name = format!("{}: {}", m.file, self.i.tr(b.label()));
+                        let id = (&f.spot, &m.key, key);
+                        if crate::widgets::kept(ui, id, &mut text, |ui, t| {
+                            let r = ui.add(egui::TextEdit::singleline(t).desired_width(70.0));
+                            crate::widgets::name_control(r, &name)
+                        }) {
+                            let (spot, at) = (f.spot.clone(), m.key.clone());
+                            self.answer(move |c, cfg| {
+                                cfg.set_macro_structure(c, &spot, &at, key, &text)
+                            });
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+    }
 }
 
 #[cfg(test)]
@@ -1047,7 +1675,7 @@ mod tests {
         assert_eq!(form[0].instances.len(), 2);
         assert!(s.generator_generate().is_err(), "Motor is mandatory");
         for (k, m) in ["M1", "M2"].iter().enumerate() {
-            s.generator_answer(|c, cfg| cfg.set_value(c, 0, k, "Motor", m))
+            s.generator_answer(|c, cfg| cfg.set_value(c, &Spot::of(0, k), "Motor", m))
                 .unwrap();
         }
         s.generator_generate().unwrap();

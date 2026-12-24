@@ -7,10 +7,9 @@ use seized_core::prod_notes::{self as pn, Indicator, Level};
 use seized_core::prod_order::Order;
 use seized_core::prod_work::ItemRef;
 
+use super::Done;
 use crate::i18n::I18n;
 use crate::state::AppState;
-
-type Done = Result<(), String>;
 
 /// The annotations dialog's tabs (BLD-033).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
