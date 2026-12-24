@@ -127,6 +127,20 @@ pub(crate) async fn write(
         let (access, old) = admit(c, &who, &a.code)?;
         let mut settings = a.request.settings;
         settings.check().map_err(bad)?;
+        // BLD-038: what may be edited changes only while nobody works.
+        if old.workflow.edits_differently(&settings.workflow)
+            && let Some(o) = crate::orders::summaries(c, &who)?
+                .iter()
+                .find(|o| o.in_use_by.is_some())
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!(
+                    "Editing elements changes only while nobody works; {} is in use",
+                    o.name
+                ),
+            ));
+        }
         if settings.mail.password.is_empty() {
             settings.mail.password = old.mail.password;
         }
@@ -209,6 +223,12 @@ pub(crate) async fn workflow(
         Ok(axum::Json(seized_core::prod_schemes::WorkflowView {
             workflow: settings.workflow,
             schemes: settings.schemes,
+            tags: if settings.tags_enabled {
+                settings.tags
+            } else {
+                Vec::new()
+            },
+            workplaces: settings.workplaces.enabled,
         }))
     })
     .await

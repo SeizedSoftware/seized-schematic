@@ -104,12 +104,12 @@ fn insert(
         modifications: Vec::new(),
         steps: Default::default(),
         locks: Default::default(),
-        edit_rules: Default::default(),
         history: Vec::new(),
         instructions: Vec::new(),
         comments: Vec::new(),
         tags: Default::default(),
         activity: Vec::new(),
+        people: Default::default(),
     };
     c.execute(
         "INSERT INTO orders (id, organization, name, body) VALUES (?1, ?2, ?3, ?4)",
@@ -248,8 +248,11 @@ pub(crate) async fn open(
         may_work(&who)?;
         let mut o = load(c, &who, &id)?;
         if let Some(other) = o.in_use_by.as_ref().filter(|a| **a != who.account.id) {
-            return Err(conflict(format!("The order is in use by {other}")));
+            let name = o.people.get(other).unwrap_or(other);
+            return Err(conflict(format!("The order is in use by {name}")));
         }
+        o.people
+            .insert(who.account.id.clone(), who.account.name.clone());
         o.in_use_by = Some(who.account.id.clone());
         o.edited = now();
         save(c, &o)?;
@@ -390,15 +393,6 @@ pub(crate) async fn settings(
         if let Some(on) = set.modification_mode {
             o.modification_mode = on;
         }
-        if let Some(rules) = set.edit_rules {
-            // BLD-038: changed only while nobody works on the order.
-            if o.in_use_by.is_some() || !o.steps.is_empty() {
-                return Err(conflict(
-                    "Editing rules change only while nobody works on the order",
-                ));
-            }
-            o.edit_rules = rules;
-        }
         save(c, &o)?;
         Ok(axum::Json(o))
     })
@@ -453,9 +447,15 @@ pub(crate) async fn work(
         if o.in_use_by.as_deref() != Some(who.account.id.as_str()) {
             return Err(conflict("Open the order to work on it"));
         }
-        let next =
-            seized_core::prod_work::apply(&mut o, &who.account.id, &action).map_err(conflict)?;
         o.edited = now();
+        let settings = crate::production::settings_of(c, &who.organization)?;
+        let by = seized_core::prod_work::Worker {
+            account: &who.account.id,
+            name: &who.account.name,
+            at: o.edited,
+            workflow: &settings.workflow,
+        };
+        let next = seized_core::prod_work::apply(&mut o, by, &action).map_err(conflict)?;
         // BLD-049: who changed what when, for the processing time and the counts.
         if let Some((step, items)) = action.changes() {
             o.activity.push(seized_core::prod_check::Activity {

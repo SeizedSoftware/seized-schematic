@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::device_tag::Completion;
 use crate::identifier::Block;
 use crate::object::{Document, Object};
+use crate::prod_work::ItemRef;
 
 /// The most orders one series creates (BLD-029).
 pub const MAX_SERIES: usize = 30;
@@ -72,7 +73,7 @@ pub struct Rail {
 }
 
 /// A component (device) of an order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Component {
     pub device_tag: String,
     pub part: String,
@@ -98,7 +99,7 @@ pub struct Component {
 }
 
 /// A connection (wire) of an order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
     pub designation: String,
     pub from: String,
@@ -124,9 +125,6 @@ pub struct Wire {
     pub source_done: bool,
     #[serde(default)]
     pub target_done: bool,
-    /// Its properties were edited in the order (BLD-038: the marker).
-    #[serde(default)]
-    pub edited: bool,
     /// The wire-fabrication machine's holder it is in (BLD-048).
     #[serde(default)]
     pub holder: String,
@@ -490,7 +488,6 @@ pub fn from_project(doc: &Document, c: &Completion, project: &str) -> OrderData 
                 to_enclosure: enclosure_of(w.target()),
                 source_done: false,
                 target_done: false,
-                edited: false,
                 holder: String::new(),
                 state: WorkState::Open,
                 extra: BTreeMap::new(),
@@ -658,8 +655,7 @@ pub fn from_rows(rows: &[Vec<String>]) -> Result<OrderData, String> {
                     to_enclosure,
                     source_done: false,
                     target_done: false,
-                    edited: false,
-                    holder: String::new(),
+                        holder: String::new(),
                     state: WorkState::Open,
                     extra,
                 })
@@ -838,6 +834,39 @@ fn wire_key(w: &Wire) -> (String, String) {
     }
 }
 
+/// For each item of `new` the index of the item of `old` with the same `key`: the first with
+/// the first, the second with the second, where several share a key.
+fn matching<T, K: Ord>(old: &[T], new: &[T], key: impl Fn(&T) -> K) -> Vec<Option<usize>> {
+    let mut by: BTreeMap<K, std::collections::VecDeque<usize>> = BTreeMap::new();
+    for (k, x) in old.iter().enumerate() {
+        by.entry(key(x)).or_default().push_back(k);
+    }
+    new.iter()
+        .map(|x| by.get_mut(&key(x)).and_then(|q| q.pop_front()))
+        .collect()
+}
+
+/// Which item of `old` each item of `new` is, by step: rails and ducts by kind and
+/// designation, components by device tag, connections by their two ends either way round.
+fn matches(old: &OrderData, new: &OrderData) -> BTreeMap<WorkStep, Vec<Option<usize>>> {
+    BTreeMap::from([
+        (
+            WorkStep::RailsAndDucts,
+            matching(&old.rails, &new.rails, |r| {
+                (r.kind == RailKind::Duct, r.designation.clone())
+            }),
+        ),
+        (
+            WorkStep::Components,
+            matching(&old.components, &new.components, |c| c.device_tag.clone()),
+        ),
+        (
+            WorkStep::Connections,
+            matching(&old.connections, &new.connections, wire_key),
+        ),
+    ])
+}
+
 /// `new` with the work of `old` carried over (BLD-030): an item in both keeps its state; one
 /// only in `new` is open. An item done that is gone or has moved becomes a modification:
 /// uninstall, dismantle and reuse (its part used by an added component) or move; items not
@@ -953,17 +982,24 @@ pub fn update(old: &OrderData, new: &OrderData) -> (OrderData, UpdateSummary) {
         });
     }
     // Connections by their two ends, either way round.
-    for w in &mut data.connections {
-        match old.connections.iter().find(|o| wire_key(o) == wire_key(w)) {
+    let same = matching(&old.connections, &data.connections, wire_key);
+    for (w, o) in data.connections.iter_mut().zip(&same) {
+        match o.map(|k| &old.connections[k]) {
             Some(o) => {
                 w.state = o.state;
+                (w.source_done, w.target_done) = if w.from == o.from {
+                    (o.source_done, o.target_done)
+                } else {
+                    (o.target_done, o.source_done)
+                };
+                w.holder.clone_from(&o.holder);
                 sum.kept += 1;
             }
             None => sum.added += 1,
         }
     }
-    for o in &old.connections {
-        if !data.connections.iter().any(|w| wire_key(w) == wire_key(o)) {
+    for (k, o) in old.connections.iter().enumerate() {
+        if !same.contains(&Some(k)) {
             sum.removed += 1;
             if o.state != WorkState::Open {
                 sum.modifications.push(Modification {
@@ -1144,10 +1180,7 @@ pub struct Order {
     /// Items locked by an account: item key (`step:index`) → account (BLD-035).
     #[serde(default)]
     pub locks: BTreeMap<String, String>,
-    /// What connection properties may be edited, and how (BLD-038).
-    #[serde(default)]
-    pub edit_rules: EditRules,
-    /// The connection property changes, oldest first (BLD-038).
+    /// The property changes, oldest first (BLD-038).
     #[serde(default)]
     pub history: Vec<Change>,
     /// The administrator's instructions (BLD-032).
@@ -1162,24 +1195,15 @@ pub struct Order {
     /// Who changed what when (BLD-049: the processing time).
     #[serde(default)]
     pub activity: Vec<crate::prod_check::Activity>,
+    /// The names of the accounts that had it open.
+    #[serde(default)]
+    pub people: BTreeMap<String, String>,
 }
 
-/// The administrator's rules for editing connection properties of a spreadsheet order
-/// (BLD-038): whether editing is on, value ranges by property and locked properties.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditRules {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub ranges: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
-    pub locked: Vec<String>,
-}
-
-/// A property change of a connection (BLD-038: the change history).
+/// A property change of an item (BLD-038: the change history).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
-    pub connection: usize,
+    pub item: ItemRef,
     pub property: String,
     pub old: String,
     pub new: String,
@@ -1227,6 +1251,37 @@ impl Order {
             return Err("An order in check mode cannot be updated".into());
         }
         let (data, sum) = update(&self.data, new);
+        // Locks, tags, comments and edits name items by their place in the lists, which the
+        // new data orders anew; what was on an item that is gone goes, its comments stay with
+        // the order.
+        let moved: BTreeMap<ItemRef, ItemRef> = matches(&self.data, &data)
+            .into_iter()
+            .flat_map(|(step, m)| {
+                m.into_iter().enumerate().filter_map(move |(index, o)| {
+                    o.map(|o| (ItemRef { step, index: o }, ItemRef { step, index }))
+                })
+            })
+            .collect();
+        let keys: BTreeMap<String, String> =
+            moved.iter().map(|(a, b)| (a.key(), b.key())).collect();
+        fn at<V>(m: &mut BTreeMap<String, V>, keys: &BTreeMap<String, String>) {
+            *m = std::mem::take(m)
+                .into_iter()
+                .filter_map(|(k, v)| Some((keys.get(&k)?.clone(), v)))
+                .collect();
+        }
+        at(&mut self.locks, &keys);
+        at(&mut self.tags, &keys);
+        for c in &mut self.comments {
+            c.target = c.target.and_then(|r| moved.get(&r).copied());
+        }
+        self.history.retain_mut(|c| match moved.get(&c.item) {
+            Some(r) => {
+                c.item = *r;
+                true
+            }
+            None => false,
+        });
         self.data = data;
         if self.modification_mode {
             self.modifications.extend(sum.modifications.iter().cloned());
@@ -1243,6 +1298,9 @@ pub struct OrderSummary {
     pub workplaces: Vec<String>,
     pub status: OrderStatus,
     pub in_use_by: Option<String>,
+    /// That account's name.
+    #[serde(default)]
+    pub in_use_name: String,
     pub edited: i64,
 }
 
@@ -1255,6 +1313,12 @@ impl Order {
             workplaces: self.workplaces.clone(),
             status: self.data.status(self.check_mode, self.edited, now),
             in_use_by: self.in_use_by.clone(),
+            in_use_name: self
+                .in_use_by
+                .as_ref()
+                .and_then(|a| self.people.get(a))
+                .cloned()
+                .unwrap_or_default(),
             edited: self.edited,
         }
     }
@@ -1273,9 +1337,6 @@ pub struct OrderSettings {
     pub check_mode: Option<bool>,
     #[serde(default)]
     pub modification_mode: Option<bool>,
-    /// Connection property editing (BLD-038), changed only while nobody works on the order.
-    #[serde(default)]
-    pub edit_rules: Option<EditRules>,
 }
 
 /// Entering a work step (BLD-030).
@@ -1405,7 +1466,6 @@ mod tests {
             to_enclosure: String::new(),
             source_done: false,
             target_done: false,
-            edited: false,
             holder: String::new(),
             state,
             extra: BTreeMap::new(),
@@ -1426,12 +1486,12 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
-            edit_rules: EditRules::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
             tags: BTreeMap::new(),
             activity: Vec::new(),
+            people: BTreeMap::new(),
         }
     }
 
@@ -1535,5 +1595,56 @@ mod tests {
         assert!(DeepLink::parse("https://x/?login=ann").is_err());
         assert!(DeepLink::parse("https://x/?order=C&processStep=painting").is_err());
         assert!(DeepLink::parse("https://x/?order=C&colour=red").is_err());
+    }
+
+    #[test]
+    fn an_update_keeps_locks_tags_and_comments_with_their_items() {
+        // BLD-030: the new data lists the items in another order; what was noted on one
+        // stays with it.
+        let mut rows = template();
+        let base = rows[3].clone();
+        rows.truncate(3);
+        for tag in ["-K1", "-K2", "-K3"] {
+            let mut r = base.clone();
+            r[1] = tag.into();
+            rows.push(r);
+        }
+        let wire = template()[4].clone();
+        rows.push(wire.clone());
+        rows.push(wire);
+        let mut o = order(from_rows(&rows).unwrap());
+        o.data.connections[0].source_done = true;
+        o.data.connections[0].state = WorkState::Partial;
+        o.data.connections[1].holder = "H2".into();
+        let item = |index| ItemRef {
+            step: WorkStep::Components,
+            index,
+        };
+        o.locks.insert(item(2).key(), "ann".into());
+        o.locks.insert(item(1).key(), "ann".into());
+        o.tags.insert(item(2).key(), ["Hot".to_string()].into());
+        for k in [1, 2] {
+            o.comments.push(crate::prod_notes::Comment {
+                target: Some(item(k)),
+                author: "ann".into(),
+                at: 1,
+                text: format!("K{}", k + 1),
+                files: vec![],
+            });
+        }
+        // -K2 goes, -K3 comes first, the ends of the connections are swapped.
+        let mut new = from_rows(&rows).unwrap();
+        new.components = vec![new.components[2].clone(), new.components[0].clone()];
+        for w in &mut new.connections {
+            std::mem::swap(&mut w.from, &mut w.to);
+        }
+        o.update(&new).unwrap();
+        assert_eq!(o.locks.keys().collect::<Vec<_>>(), [&item(0).key()]);
+        assert!(o.tags.contains_key(&item(0).key()));
+        assert_eq!(o.comments[1].target, Some(item(0)));
+        assert_eq!(o.comments[0].target, None, "its item is gone");
+        assert!(o.data.connections[0].target_done && !o.data.connections[0].source_done);
+        assert_eq!(o.data.connections[1].state, WorkState::Open, "each its own");
+        assert_eq!(o.data.connections[1].holder, "H2");
     }
 }

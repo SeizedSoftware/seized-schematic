@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::prod_order::{Change, ConnectionKind, Order, WorkState, WorkStep};
+use crate::prod_schemes::Workflow;
 
 /// An item of an order: its step and its index in that step's list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -57,34 +58,46 @@ pub enum WorkAction {
         item: ItemRef,
         lock: bool,
     },
-    /// One end of a connection installed (BLD-037).
+    /// One end of a connection installed (BLD-037), the list filtered as shown.
     End {
         index: usize,
         end: End,
+        #[serde(default)]
+        filter: ConnectionFilter,
     },
     /// A whole connection installed at once.
     Whole {
         index: usize,
+        #[serde(default)]
+        filter: ConnectionFilter,
     },
-    /// Connection properties edited (BLD-038), at time `at`.
+    /// A property of items edited (BLD-038).
     Edit {
-        indexes: Vec<usize>,
+        items: Vec<ItemRef>,
         property: String,
         value: String,
-        at: i64,
+    },
+    /// A new element of a work step (BLD-046), its properties by name.
+    Add {
+        step: WorkStep,
+        values: BTreeMap<String, String>,
+    },
+    /// Modification `index` worked off, or not after all (BLD-030).
+    Modification {
+        index: usize,
+        done: bool,
     },
     /// An instruction read (BLD-032), confirmed where it needs it.
     ReadInstruction {
         index: usize,
         confirm: bool,
     },
-    /// A comment on the order (no target) or an item (BLD-033), at time `at`.
+    /// A comment on the order (no target) or an item (BLD-033).
     Comment {
         target: Option<ItemRef>,
         text: String,
         #[serde(default)]
         files: Vec<crate::mail::MailFile>,
-        at: i64,
     },
     /// A click in the check of connection `index` (BLD-041).
     Check {
@@ -111,7 +124,9 @@ impl WorkAction {
             WorkAction::End { .. } | WorkAction::Whole { .. } | WorkAction::Check { .. } => {
                 Some((Some(WorkStep::Connections), 1))
             }
-            WorkAction::Edit { indexes, .. } => Some((Some(WorkStep::Connections), indexes.len())),
+            WorkAction::Edit { items, .. } => Some((items.first().map(|r| r.step), items.len())),
+            WorkAction::Add { step, .. } => Some((Some(*step), 1)),
+            WorkAction::Modification { .. } => Some((Some(WorkStep::Modifications), 1)),
             WorkAction::Lock { .. }
             | WorkAction::ReadInstruction { .. }
             | WorkAction::Comment { .. } => None,
@@ -126,8 +141,23 @@ pub struct WorkAnswer {
     pub next: Option<ItemRef>,
 }
 
-/// Does `action` on order `o` for `account`; the item to open next.
-pub fn apply(o: &mut Order, account: &str, action: &WorkAction) -> Result<Option<ItemRef>, String> {
+/// Who works, when, and under which of the administrator's switches (BLD-046).
+#[derive(Debug, Clone, Copy)]
+pub struct Worker<'a> {
+    pub account: &'a str,
+    /// As others read who it was.
+    pub name: &'a str,
+    pub at: i64,
+    pub workflow: &'a Workflow,
+}
+
+/// Does `action` on order `o` for `by`; the item to open next.
+pub fn apply(
+    o: &mut Order,
+    by: Worker<'_>,
+    action: &WorkAction,
+) -> Result<Option<ItemRef>, String> {
+    let account = by.account;
     // BLD-041: while checking, only the check, locks, instructions and comments.
     if o.check_mode
         && !matches!(
@@ -141,20 +171,29 @@ pub fn apply(o: &mut Order, account: &str, action: &WorkAction) -> Result<Option
         return Err("The order is being checked; nothing else changes meanwhile".into());
     }
     match action {
-        WorkAction::Set { items, state } => set_states(o, account, items, *state).map(|_| None),
-        WorkAction::Click { item, filter } => click(o, account, *item, filter),
+        WorkAction::Set { items, state } => set_states(o, items, *state).map(|_| None),
+        WorkAction::Click { item, filter } => click(o, *item, filter),
         WorkAction::RailNode { rail, state } => {
-            set_rail_node(o, account, *rail, *state).map(|_| None)
+            set_rail_node(o, *rail, *state).map(|_| None)
         }
         WorkAction::Lock { item, lock } => set_lock(o, account, *item, *lock).map(|_| None),
-        WorkAction::End { index, end } => install(o, account, *index, Some(*end)),
-        WorkAction::Whole { index } => install(o, account, *index, None),
+        WorkAction::End { index, end, filter } => {
+            install(o, *index, Some(*end), filter)
+        }
+        WorkAction::Whole { index, filter } => install(o, *index, None, filter),
         WorkAction::Edit {
-            indexes,
+            items,
             property,
             value,
-            at,
-        } => edit(o, account, indexes, property, value, *at).map(|_| None),
+        } => edit(o, by, items, property, value).map(|_| None),
+        WorkAction::Add { step, values } => add(o, by, *step, values).map(Some),
+        WorkAction::Modification { index, done } => {
+            o.modifications
+                .get_mut(*index)
+                .ok_or_else(|| format!("The order has no modification {index}"))?
+                .done = *done;
+            Ok(None)
+        }
         WorkAction::Check { index } => {
             crate::prod_check::check_click(o, account, *index).map(|_| None)
         }
@@ -165,13 +204,12 @@ pub fn apply(o: &mut Order, account: &str, action: &WorkAction) -> Result<Option
             target,
             text,
             files,
-            at,
         } => crate::prod_notes::add_comment(
             o,
             crate::prod_notes::Comment {
                 target: *target,
-                author: account.to_string(),
-                at: *at,
+                author: by.name.to_string(),
+                at: by.at,
                 text: text.clone(),
                 files: files.clone(),
             },
@@ -188,18 +226,16 @@ fn wire_ref(index: usize) -> ItemRef {
 }
 
 /// Installs end `end` of connection `index`, or the whole connection (BLD-037): one end makes
-/// it partially installed, both installed. Once it is installed, the next open connection is
-/// the one to open.
+/// it partially installed, both installed. Once it is installed, the next open connection of
+/// the filtered list is the one to open.
 pub fn install(
     o: &mut Order,
-    account: &str,
     index: usize,
     end: Option<End>,
+    filter: &ConnectionFilter,
 ) -> Result<Option<ItemRef>, String> {
     let r = wire_ref(index);
-    if let Some(who) = o.locks.get(&r.key()).filter(|w| w.as_str() != account) {
-        return Err(format!("{} is locked by {who}", r.key()));
-    }
+    unlocked(o, r)?;
     let w = o
         .data
         .connections
@@ -221,17 +257,19 @@ pub fn install(
     if w.state != WorkState::Done {
         return Ok(None);
     }
-    let n = o.data.connections.len();
-    Ok((1..n)
-        .map(|k| (index + k) % n)
-        .find(|k| o.data.connections[*k].state == WorkState::Open)
-        .map(wire_ref))
+    let list = connection_rows(o, filter);
+    let after = list.partition_point(|k| *k <= index);
+    Ok(list[after..]
+        .iter()
+        .chain(&list[..after])
+        .copied()
+        .map(wire_ref)
+        .find(|r| to_do(o, *r)))
 }
 
-/// The colour each connection gets in a daisy chain (BLD-040): every connection point two or
-/// more connections share gets a colour of its own, its connections that colour; a
-/// connection on no shared point gets none.
-pub fn chain_colors(o: &Order) -> Vec<Option<usize>> {
+/// The connection points two or more connections share, each with its number (BLD-040: each
+/// has a colour of its own).
+pub fn shared_points(o: &Order) -> BTreeMap<&str, usize> {
     let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
     for w in &o.data.connections {
         for p in [w.from.as_str(), w.to.as_str()] {
@@ -240,12 +278,17 @@ pub fn chain_colors(o: &Order) -> Vec<Option<usize>> {
             }
         }
     }
-    let shared: BTreeMap<&str, usize> = uses
-        .into_iter()
+    uses.into_iter()
         .filter(|(_, n)| *n >= 2)
         .enumerate()
-        .map(|(colour, (p, _))| (p, colour))
-        .collect();
+        .map(|(number, (p, _))| (p, number))
+        .collect()
+}
+
+/// The daisy chain each connection is in (BLD-040): the number of the shared point at its
+/// source, else at its target; a connection on no shared point is in none.
+pub fn chain_colors(o: &Order) -> Vec<Option<usize>> {
+    let shared = shared_points(o);
     o.data
         .connections
         .iter()
@@ -296,6 +339,23 @@ pub struct ConnectionFilter {
     pub enclosure: Option<String>,
     #[serde(default)]
     pub direction: Direction,
+    /// The daisy chain, by its number (BLD-040).
+    #[serde(default)]
+    pub chain: Option<usize>,
+}
+
+impl ConnectionFilter {
+    /// Whether the daisy chains' colours show under it (BLD-040): any other filter than the
+    /// chain's own hides them.
+    pub fn keeps_chain_colours(&self) -> bool {
+        *self
+            == ConnectionFilter {
+                chain: self.chain,
+                scope: self.scope,
+                direction: self.direction,
+                ..ConnectionFilter::default()
+            }
+    }
 }
 
 /// The connections `f` keeps, in order (BLD-037).
@@ -329,79 +389,267 @@ pub fn connection_rows(o: &Order, f: &ConnectionFilter) -> Vec<usize> {
                     Direction::StartsAndEnds => s && t,
                 }
             });
-            kind_ok && potential_ok && text_ok && place_ok
+            let chain_ok = f.chain.is_none_or(|c| chains[*k] == Some(c));
+            kind_ok && potential_ok && text_ok && place_ok && chain_ok
         })
         .collect()
 }
 
-/// The connection properties an order's edit dialog offers (BLD-038); others are a
-/// spreadsheet's extra columns.
-pub const EDITABLE: [&str; 4] = ["designation", "color", "cross_section", "potential"];
-
-/// Whether property `property` of the order's connections can be edited (BLD-038): editing is
-/// on, the order comes from a spreadsheet and the property is not locked.
-pub fn editable(o: &Order, property: &str) -> bool {
-    o.edit_rules.enabled
+/// Whether property `property` of the order's `step` can be edited (BLD-038): the
+/// administrator turned editing on, the order comes from a spreadsheet, and the property is
+/// neither locked nor one the program sets.
+pub fn editable(o: &Order, workflow: &Workflow, step: WorkStep, property: &str) -> bool {
+    workflow.edit_properties
         && o.data.project.is_empty()
-        && !o.edit_rules.locked.iter().any(|p| p == property)
+        && settable(o, step, property)
+        && !workflow
+            .rules(step)
+            .is_some_and(|r| r.locked.iter().any(|p| p == property))
 }
 
-/// Sets `property` of connections `indexes` to `value` (BLD-038): refused where it is not
-/// editable, outside the property's value range or on a connection locked by someone else;
-/// each change goes to the history and marks the connection.
+/// Whether `property` of an item of `step` is a value a person gives, not one that names the
+/// item in the order or that the program derives.
+fn settable(o: &Order, step: WorkStep, property: &str) -> bool {
+    let derived: &[&str] = match step {
+        WorkStep::RailsAndDucts => &["Row number", "Status", "Device tag", "Designation", "Type"],
+        WorkStep::Components => &["Row number", "Status", "Device tag"],
+        WorkStep::Connections => &[
+            "Row number",
+            "Status",
+            "Source",
+            "Target",
+            "Type",
+            "Chain",
+            "Holder",
+        ],
+        WorkStep::Modifications => return false,
+    };
+    !derived.contains(&property)
+        && (crate::prod_schemes::properties(step).contains(&property)
+            || o.data.columns.iter().any(|c| c == property))
+}
+
+/// The properties the edit dialog lists for `step`: the step's own that a person gives, and
+/// the spreadsheet's further columns.
+pub fn edit_properties(o: &Order, step: WorkStep) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in crate::prod_schemes::properties(step)
+        .iter()
+        .map(|p| p.to_string())
+        .chain(o.data.columns.iter().cloned())
+    {
+        if settable(o, step, &p) && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Whether an edit changed item `r` (BLD-038: the marker).
+pub fn edited(o: &Order, r: ItemRef) -> bool {
+    o.history.iter().any(|c| c.item == r)
+}
+
+/// Writes `value` into `property` of item `r`; the old value.
+fn write(o: &mut Order, r: ItemRef, property: &str, value: &str) -> Result<String, String> {
+    let old = crate::prod_schemes::value(o, r.step, r.index, property);
+    let missing = || format!("The order has no item {}", r.key());
+    let slot = match r.step {
+        WorkStep::RailsAndDucts => {
+            let x = o.data.rails.get_mut(r.index).ok_or_else(missing)?;
+            match property {
+                "Length" => {
+                    x.length = value
+                        .trim()
+                        .replace(',', ".")
+                        .parse()
+                        .ok()
+                        .filter(|l: &f64| l.is_finite() && *l >= 0.0)
+                        .ok_or_else(|| format!("{value} is no length"))?;
+                    return Ok(old);
+                }
+                "Location" => &mut x.enclosure,
+                other => x.extra.entry(other.to_string()).or_default(),
+            }
+        }
+        WorkStep::Components => {
+            let x = o.data.components.get_mut(r.index).ok_or_else(missing)?;
+            match property {
+                "Mounted on" => &mut x.rail,
+                "Location" => &mut x.enclosure,
+                "Part number" => &mut x.part,
+                "Description" => &mut x.description,
+                other => x.extra.entry(other.to_string()).or_default(),
+            }
+        }
+        WorkStep::Connections => {
+            let x = o.data.connections.get_mut(r.index).ok_or_else(missing)?;
+            match property {
+                "Designation" => &mut x.designation,
+                "Colour" => &mut x.color,
+                "Cross-section" => &mut x.cross_section,
+                "Potential" => &mut x.potential,
+                "Cable" => &mut x.cable,
+                other => x.extra.entry(other.to_string()).or_default(),
+            }
+        }
+        WorkStep::Modifications => return Err(missing()),
+    };
+    *slot = value.to_string();
+    Ok(old)
+}
+
+/// Sets `property` of `items` to `value` (BLD-038): refused where it is not editable, outside
+/// the property's value range or on an item locked by someone else, and then nothing changes;
+/// each change goes to the history, which marks the item.
 pub fn edit(
     o: &mut Order,
-    account: &str,
-    indexes: &[usize],
+    by: Worker<'_>,
+    items: &[ItemRef],
     property: &str,
     value: &str,
-    at: i64,
 ) -> Result<(), String> {
-    if !editable(o, property) {
-        return Err(format!("{property} cannot be edited in this order"));
-    }
-    if let Some(range) = o.edit_rules.ranges.get(property)
-        && !range.is_empty()
-        && !range.iter().any(|v| v == value)
-    {
-        return Err(format!("{value} is not offered for {property}"));
-    }
-    for k in indexes {
-        if *k >= o.data.connections.len() {
-            return Err(format!("The order has no connection {k}"));
+    for r in items {
+        if !editable(o, by.workflow, r.step, property) {
+            return Err(format!("{property} cannot be edited in this order"));
         }
-        if let Some(who) = o
-            .locks
-            .get(&wire_ref(*k).key())
-            .filter(|w| w.as_str() != account)
+        if let Some(range) = by.workflow.rules(r.step).and_then(|x| x.ranges.get(property))
+            && !range.is_empty()
+            && !range.iter().any(|v| v == value)
         {
-            return Err(format!("Connection {k} is locked by {who}"));
+            return Err(format!("{value} is not offered for {property}"));
         }
+        if state(o, *r).is_none() {
+            return Err(format!("The order has no item {}", r.key()));
+        }
+        locked_by_other(o, by.account, *r)?;
     }
-    for k in indexes {
-        let w = &mut o.data.connections[*k];
-        let slot = match property {
-            "designation" => &mut w.designation,
-            "color" => &mut w.color,
-            "cross_section" => &mut w.cross_section,
-            "potential" => &mut w.potential,
-            other => w.extra.entry(other.to_string()).or_default(),
-        };
-        if slot == value {
+    for r in items {
+        if crate::prod_schemes::value(o, r.step, r.index, property) == value {
             continue;
         }
-        let old = std::mem::replace(slot, value.to_string());
-        w.edited = true;
+        let old = write(o, *r, property, value)?;
         o.history.push(Change {
-            connection: *k,
+            item: *r,
             property: property.to_string(),
             old,
             new: value.to_string(),
-            account: account.to_string(),
-            at,
+            account: by.account.to_string(),
+            at: by.at,
         });
     }
     Ok(())
+}
+
+/// Adds an element to `step` with properties `values` (BLD-038, BLD-046: "add new elements"),
+/// open; it. For spreadsheet orders with the advanced setting on; the locks on properties do
+/// not apply to it. A cable's conductors come from the cable, so none is added.
+pub fn add(
+    o: &mut Order,
+    by: Worker<'_>,
+    step: WorkStep,
+    values: &BTreeMap<String, String>,
+) -> Result<ItemRef, String> {
+    if !by.workflow.add_elements {
+        return Err("Adding elements is switched off".into());
+    }
+    if !o.data.project.is_empty() {
+        return Err("Elements are added only to orders from a spreadsheet".into());
+    }
+    let v = |k: &str| values.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
+    let need = |k: &str| {
+        Some(v(k))
+            .filter(|x| !x.is_empty())
+            .ok_or_else(|| format!("Give the {}", k.to_lowercase()))
+    };
+    let taken = |tag: &str| Err(format!("The order has {tag} already"));
+    let index = match step {
+        WorkStep::RailsAndDucts => {
+            let designation = need("Designation")?;
+            if o.data.rails.iter().any(|r| r.designation == designation) {
+                return taken(&designation);
+            }
+            o.data.rails.push(crate::prod_order::Rail {
+                designation,
+                kind: if v("Type").eq_ignore_ascii_case("duct") {
+                    crate::prod_order::RailKind::Duct
+                } else {
+                    crate::prod_order::RailKind::Rail
+                },
+                length: 0.0,
+                enclosure: String::new(),
+                state: WorkState::Open,
+                extra: BTreeMap::new(),
+            });
+            o.data.rails.len() - 1
+        }
+        WorkStep::Components => {
+            let device_tag = need("Device tag")?;
+            if o.data.components.iter().any(|c| c.device_tag == device_tag) {
+                return taken(&device_tag);
+            }
+            o.data.components.push(crate::prod_order::Component {
+                device_tag,
+                ..Default::default()
+            });
+            o.data.components.len() - 1
+        }
+        WorkStep::Connections => {
+            let (from, to) = (need("Source")?, need("Target")?);
+            if !v("Cable").is_empty() {
+                return Err("A cable gets no further connections".into());
+            }
+            o.data.connections.push(crate::prod_order::Wire {
+                from,
+                to,
+                ..Default::default()
+            });
+            o.data.connections.len() - 1
+        }
+        WorkStep::Modifications => return Err("Modifications come from an update".into()),
+    };
+    let r = ItemRef { step, index };
+    for (k, x) in values {
+        if settable(o, step, k)
+            && !x.trim().is_empty()
+            && let Err(e) = write(o, r, k, x.trim())
+        {
+            match step {
+                WorkStep::RailsAndDucts => drop(o.data.rails.pop()),
+                WorkStep::Components => drop(o.data.components.pop()),
+                _ => drop(o.data.connections.pop()),
+            }
+            return Err(e);
+        }
+    }
+    Ok(r)
+}
+
+fn locked_message(o: &Order, r: ItemRef, who: &str) -> String {
+    let name = o.people.get(who).map(String::as_str).unwrap_or(who);
+    format!("{} is locked by {name}", crate::prod_notes::item_label(o, r))
+}
+
+/// Refuses a locked item, whoever locked it (BLD-037: neither installed nor not installed
+/// until it is unlocked).
+fn unlocked(o: &Order, r: ItemRef) -> Result<(), String> {
+    match o.locks.get(&r.key()) {
+        Some(who) => Err(locked_message(o, r, who)),
+        None => Ok(()),
+    }
+}
+
+/// Refuses an item someone else locked.
+pub(crate) fn locked_by_other(o: &Order, account: &str, r: ItemRef) -> Result<(), String> {
+    match o.locks.get(&r.key()).filter(|w| w.as_str() != account) {
+        Some(who) => Err(locked_message(o, r, who)),
+        None => Ok(()),
+    }
+}
+
+/// Whether item `r` waits to be installed: open and not locked.
+fn to_do(o: &Order, r: ItemRef) -> bool {
+    state(o, r) == Some(WorkState::Open) && !o.locks.contains_key(&r.key())
 }
 
 fn state_mut(o: &mut Order, r: ItemRef) -> Result<&mut WorkState, String> {
@@ -425,18 +673,15 @@ pub fn state(o: &Order, r: ItemRef) -> Option<WorkState> {
     }
 }
 
-/// Sets items `items` to `state` for `account` (BLD-035: bulk status change), refused when
-/// any is locked by someone else; nothing changes then.
+/// Sets items `items` to `state` (BLD-035: bulk status change), refused when any is locked;
+/// nothing changes then.
 pub fn set_states(
     o: &mut Order,
-    account: &str,
     items: &[ItemRef],
     state: WorkState,
 ) -> Result<(), String> {
     for r in items {
-        if let Some(who) = o.locks.get(&r.key()).filter(|w| w.as_str() != account) {
-            return Err(format!("{} is locked by {who}", r.key()));
-        }
+        unlocked(o, *r)?;
         // Checked up front so a missing item changes nothing either.
         if self::state(o, *r).is_none() {
             return Err(format!("The order has no item {}", r.key()));
@@ -444,6 +689,13 @@ pub fn set_states(
     }
     for r in items {
         *state_mut(o, *r)? = state;
+        // A connection's ends follow what is set for the whole.
+        if r.step == WorkStep::Connections
+            && let Some(w) = o.data.connections.get_mut(r.index)
+        {
+            let on = !matches!(state, WorkState::Open | WorkState::Removed);
+            (w.source_done, w.target_done) = (on, on);
+        }
     }
     Ok(())
 }
@@ -453,10 +705,8 @@ pub fn set_lock(o: &mut Order, account: &str, r: ItemRef, lock: bool) -> Result<
     if self::state(o, r).is_none() {
         return Err(format!("The order has no item {}", r.key()));
     }
+    locked_by_other(o, account, r)?;
     let key = r.key();
-    if let Some(who) = o.locks.get(&key).filter(|w| w.as_str() != account) {
-        return Err(format!("{key} is locked by {who}"));
-    }
     if lock {
         o.locks.insert(key, account.to_string());
     } else {
@@ -491,7 +741,6 @@ pub fn rows(o: &Order, step: WorkStep, filter: &Filter) -> Vec<usize> {
 /// again. The next open item of the filtered list after it, which the client opens.
 pub fn click(
     o: &mut Order,
-    account: &str,
     r: ItemRef,
     filter: &Filter,
 ) -> Result<Option<ItemRef>, String> {
@@ -501,7 +750,7 @@ pub fn click(
     } else {
         WorkState::Open
     };
-    set_states(o, account, &[r], next_state)?;
+    set_states(o, &[r], next_state)?;
     let list = rows(o, r.step, filter);
     let after = list.iter().position(|k| *k == r.index).map_or(0, |p| p + 1);
     Ok(list
@@ -513,7 +762,7 @@ pub fn click(
             step: r.step,
             index,
         })
-        .find(|x| state(o, *x) == Some(WorkState::Open)))
+        .find(|x| to_do(o, *x)))
 }
 
 /// A rail node of the multi view (BLD-036): the rail and the components it carries.
@@ -553,7 +802,6 @@ pub fn by_rail(o: &Order) -> Vec<RailNode> {
 /// Sets a rail node to `state` (BLD-036 AC): the rail and every component it carries.
 pub fn set_rail_node(
     o: &mut Order,
-    account: &str,
     rail: usize,
     state: WorkState,
 ) -> Result<(), String> {
@@ -569,7 +817,7 @@ pub fn set_rail_node(
         step: WorkStep::Components,
         index,
     }));
-    set_states(o, account, &items, state)
+    set_states(o, &items, state)
 }
 
 /// The terminal strip view (BLD-036): each strip with its terminals' indexes, in order.
@@ -660,12 +908,12 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
-            edit_rules: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
             tags: BTreeMap::new(),
             activity: Vec::new(),
+            people: BTreeMap::new(),
         }
     }
 
@@ -681,29 +929,31 @@ mod tests {
         // BLD-035 AC: rail 1 installed, rail 2 opened.
         let mut o = order();
         let all = Filter::default();
-        assert_eq!(click(&mut o, "ann", r(0), &all).unwrap(), Some(r(1)));
+        assert_eq!(click(&mut o, r(0), &all).unwrap(), Some(r(1)));
         assert_eq!(o.data.rails[0].state, WorkState::Done);
         // In one enclosure the list skips the others; after the last it wraps.
         let a1 = Filter {
             enclosure: Some("+A1".into()),
             mounting_site: None,
         };
-        assert_eq!(click(&mut o, "ann", r(1), &a1).unwrap(), None);
+        assert_eq!(click(&mut o, r(1), &a1).unwrap(), None);
         // Clicked again it is open again; the next open one after it is rail 3.
-        assert_eq!(click(&mut o, "ann", r(1), &all).unwrap(), Some(r(2)));
+        assert_eq!(click(&mut o, r(1), &all).unwrap(), Some(r(2)));
         assert_eq!(o.data.rails[1].state, WorkState::Open);
         assert_eq!(rows(&o, WorkStep::RailsAndDucts, &a1), [0, 1]);
         // A lock keeps others out.
         set_lock(&mut o, "bob", r(2), true).unwrap();
-        assert!(
-            click(&mut o, "ann", r(2), &all)
-                .unwrap_err()
-                .contains("bob")
+        assert!(click(&mut o, r(2), &all).unwrap_err().contains("bob"));
+        assert_eq!(
+            click(&mut o, r(0), &all).unwrap(),
+            Some(r(1)),
+            "a locked item is not the next"
         );
+        click(&mut o, r(0), &all).unwrap();
         assert!(set_lock(&mut o, "ann", r(2), false).is_err());
         set_lock(&mut o, "bob", r(2), false).unwrap();
-        click(&mut o, "ann", r(2), &all).unwrap();
-        assert!(set_states(&mut o, "ann", &[r(9)], WorkState::Done).is_err());
+        click(&mut o, r(2), &all).unwrap();
+        assert!(set_states(&mut o, &[r(9)], WorkState::Done).is_err());
     }
 
     #[test]
@@ -713,7 +963,7 @@ mod tests {
         let nodes = by_rail(&o);
         assert_eq!(nodes[1].components, [1, 2]);
         assert_eq!(nodes.last().unwrap().rail, None, "the motor is on no rail");
-        set_rail_node(&mut o, "ann", 1, WorkState::Done).unwrap();
+        set_rail_node(&mut o, 1, WorkState::Done).unwrap();
         assert_eq!(o.data.rails[1].state, WorkState::Done);
         assert_eq!(o.data.components[1].state, WorkState::Done);
         assert_eq!(o.data.components[2].state, WorkState::Done);
@@ -729,7 +979,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(set_rail_node(&mut o, "ann", 0, WorkState::Done).is_err());
+        assert!(set_rail_node(&mut o, 0, WorkState::Done).is_err());
         assert_eq!(o.data.rails[0].state, WorkState::Open);
     }
 
@@ -763,7 +1013,6 @@ mod tests {
             to_enclosure: "+A2".into(),
             source_done: false,
             target_done: false,
-            edited: false,
             holder: String::new(),
             state: WorkState::Open,
             extra: BTreeMap::new(),
@@ -785,17 +1034,17 @@ mod tests {
     fn source_then_target_installs_a_connection() {
         // BLD-037 AC: partially, then fully installed; the next open one opens.
         let mut o = wired();
-        let next = install(&mut o, "ann", 0, Some(End::Source)).unwrap();
+        let next = install(&mut o, 0, Some(End::Source), &ConnectionFilter::default()).unwrap();
         assert_eq!(next, None);
         assert_eq!(o.data.connections[0].state, WorkState::Partial);
-        let next = install(&mut o, "ann", 0, Some(End::Target)).unwrap();
+        let next = install(&mut o, 0, Some(End::Target), &ConnectionFilter::default()).unwrap();
         assert_eq!(o.data.connections[0].state, WorkState::Done);
         assert_eq!(next, Some(wire_ref(1)));
         // The whole connection at once.
-        install(&mut o, "ann", 3, None).unwrap();
+        install(&mut o, 3, None, &ConnectionFilter::default()).unwrap();
         assert!(o.data.connections[3].source_done && o.data.connections[3].target_done);
         set_lock(&mut o, "bob", wire_ref(1), true).unwrap();
-        assert!(install(&mut o, "ann", 1, None).is_err());
+        assert!(install(&mut o, 1, None, &ConnectionFilter::default()).is_err());
     }
 
     #[test]
@@ -841,24 +1090,55 @@ mod tests {
     }
 
     #[test]
+    fn the_next_connection_is_the_next_of_the_filtered_list() {
+        // BLD-037: with the wires filtered, the cable between them does not open.
+        let mut o = wired();
+        o.data.connections[1].kind = ConnectionKind::Cable;
+        let wires = ConnectionFilter {
+            kind: Some(ConnectionKind::Wire),
+            ..ConnectionFilter::default()
+        };
+        assert_eq!(
+            install(&mut o, 0, None, &wires).unwrap(),
+            Some(wire_ref(3))
+        );
+        assert_eq!(install(&mut o, 3, None, &wires).unwrap(), None);
+    }
+
+    fn by(workflow: &Workflow) -> Worker<'_> {
+        Worker {
+            account: "ann",
+            name: "Ann",
+            at: 7,
+            workflow,
+        }
+    }
+
+    #[test]
     fn a_locked_property_cannot_be_edited() {
         // BLD-038 AC: the edit dialog shows a locked property read-only.
+        const C: WorkStep = WorkStep::Connections;
         let mut o = wired();
-        assert!(!editable(&o, "color"), "editing is off");
-        o.edit_rules.enabled = true;
-        o.edit_rules.locked = vec!["cross_section".into()];
-        o.edit_rules
-            .ranges
-            .insert("color".into(), vec!["BK".into(), "BU".into()]);
-        assert!(editable(&o, "color"));
-        assert!(!editable(&o, "cross_section"));
-        assert!(edit(&mut o, "ann", &[0], "cross_section", "2.5", 1).is_err());
+        let mut w = Workflow::default();
+        assert!(!editable(&o, &w, C, "Colour"), "editing is off");
+        w.edit_properties = true;
+        w.edit_rules.insert(
+            C,
+            crate::prod_schemes::EditRules {
+                ranges: BTreeMap::from([("Colour".into(), vec!["BK".into(), "BU".into()])]),
+                locked: vec!["Cross-section".into()],
+            },
+        );
+        assert!(editable(&o, &w, C, "Colour"));
+        assert!(!editable(&o, &w, C, "Cross-section"));
+        assert!(!editable(&o, &w, C, "Source"), "it names the connection");
+        assert!(edit(&mut o, by(&w), &[wire_ref(0)], "Cross-section", "2.5").is_err());
         assert!(
-            edit(&mut o, "ann", &[0], "color", "RD", 1).is_err(),
+            edit(&mut o, by(&w), &[wire_ref(0)], "Colour", "RD").is_err(),
             "out of range"
         );
-        edit(&mut o, "ann", &[0, 3], "color", "BU", 7).unwrap();
-        assert!(o.data.connections[0].edited);
+        edit(&mut o, by(&w), &[wire_ref(0), wire_ref(3)], "Colour", "BU").unwrap();
+        assert!(edited(&o, wire_ref(0)) && !edited(&o, wire_ref(1)));
         assert_eq!(o.history.len(), 2);
         assert_eq!(
             (
@@ -868,8 +1148,59 @@ mod tests {
             ),
             ("BK", "BU", 7)
         );
+        // The rules are the step's own; a rail's length is a number.
+        edit(&mut o, by(&w), &[r(0)], "Length", "400,5").unwrap();
+        assert_eq!(o.data.rails[0].length, 400.5);
+        assert!(edit(&mut o, by(&w), &[r(0)], "Length", "long").is_err());
         // An order from a project is not edited.
         o.data.project = "Plant".into();
-        assert!(!editable(&o, "color"));
+        assert!(!editable(&o, &w, C, "Colour"));
+    }
+
+    #[test]
+    fn new_elements_need_the_advanced_setting_and_what_names_them() {
+        // BLD-046: "add new elements"; BLD-037: none for a cable.
+        let mut o = wired();
+        let mut w = Workflow::default();
+        let values = |p: &[(&str, &str)]| -> BTreeMap<String, String> {
+            p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        let wire = values(&[("Source", "-K1:14"), ("Target", "-X1:2"), ("Colour", "BU")]);
+        assert!(add(&mut o, by(&w), WorkStep::Connections, &wire).is_err());
+        w.add_elements = true;
+        w.edit_rules.entry(WorkStep::Connections).or_default().locked = vec!["Colour".into()];
+        let new = add(&mut o, by(&w), WorkStep::Connections, &wire).unwrap();
+        assert_eq!(new, wire_ref(4));
+        assert_eq!(o.data.connections[4].color, "BU", "locks spare new elements");
+        let half = values(&[("Source", "-K1:14")]);
+        assert!(add(&mut o, by(&w), WorkStep::Connections, &half).is_err());
+        let conductor = values(&[("Source", "-K1:14"), ("Target", "-X1:2"), ("Cable", "-W1")]);
+        assert!(add(&mut o, by(&w), WorkStep::Connections, &conductor).is_err());
+        let twice = values(&[("Device tag", "-K1")]);
+        assert!(add(&mut o, by(&w), WorkStep::Components, &twice).is_err());
+        let bad = values(&[("Designation", "R9"), ("Length", "long")]);
+        assert!(add(&mut o, by(&w), WorkStep::RailsAndDucts, &bad).is_err());
+        assert_eq!(o.data.rails.len(), 3, "nothing half added");
+    }
+
+    #[test]
+    fn a_modification_is_worked_off() {
+        // BLD-030: the Modifications step empties as its rows are done.
+        use crate::prod_order::{Modification, ModificationKind};
+        let mut o = order();
+        o.modification_mode = true;
+        o.modifications = vec![Modification {
+            step: WorkStep::Components,
+            item: "-K9".into(),
+            kind: ModificationKind::Uninstall,
+            to: String::new(),
+            done: false,
+        }];
+        assert!(o.work_steps().contains(&WorkStep::Modifications));
+        let w = Workflow::default();
+        let done = |index| WorkAction::Modification { index, done: true };
+        assert!(apply(&mut o, by(&w), &done(1)).is_err());
+        apply(&mut o, by(&w), &done(0)).unwrap();
+        assert!(!o.work_steps().contains(&WorkStep::Modifications));
     }
 }

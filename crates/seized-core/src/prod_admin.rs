@@ -189,6 +189,7 @@ mod tests {
             workplaces: Vec::new(),
             status: OrderStatus::Created,
             in_use_by: in_use.then(|| "ann".into()),
+            in_use_name: String::new(),
             edited,
         }
     }

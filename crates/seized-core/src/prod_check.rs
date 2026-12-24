@@ -51,14 +51,14 @@ pub fn check_click(o: &mut Order, account: &str, index: usize) -> Result<WorkSta
     if !o.check_mode {
         return Err("The order is not in check mode".into());
     }
-    let key = crate::prod_work::ItemRef {
-        step: WorkStep::Connections,
-        index,
-    }
-    .key();
-    if let Some(who) = o.locks.get(&key).filter(|w| w.as_str() != account) {
-        return Err(format!("{key} is locked by {who}"));
-    }
+    crate::prod_work::locked_by_other(
+        o,
+        account,
+        crate::prod_work::ItemRef {
+            step: WorkStep::Connections,
+            index,
+        },
+    )?;
     let w = o
         .data
         .connections
@@ -320,12 +320,12 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
-            edit_rules: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
             tags: BTreeMap::new(),
             activity: Vec::new(),
+            people: BTreeMap::new(),
         }
     }
 
