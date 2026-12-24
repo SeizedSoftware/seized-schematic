@@ -702,6 +702,9 @@ pub struct AppState {
     pub(crate) usage: crate::improvement::Usage,
     /// The network settings tool while it is open (SYS-016).
     pub network_tool: Option<Box<crate::network_ui::NetworkTool>>,
+    /// Which modules may be used, and the seat that gives them (ADR-0307).
+    pub seats: crate::seats::Seats,
+    pub seat_tools: crate::seat_admin_ui::Tools,
     /// How the data-management client reaches the server: HTTP to the connection's URL when
     /// none; tests set the server in-process (ADR-0146).
     pub cloud_transport: Option<std::sync::Arc<dyn seized_core::cloud::Transport>>,
@@ -755,6 +758,10 @@ pub struct AppState {
     pub harness_auto_place: Option<crate::harness_attached_ui::AutoPlace>,
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
+    /// The drawing or image waiting for its place (HPRJ-047, HPRJ-048).
+    pub harness_background_placing: Option<crate::harness_background_ui::Placing>,
+    /// Bend path segment (HWS-032).
+    pub harness_bend: Option<crate::harness_bend_ui::Bend>,
     /// Reconnect in progress (HPRJ-073).
     pub harness_reconnect: Option<crate::harness_reconnect_ui::Reconnect>,
     /// Add to cable unit waiting for its objects (HWS-033).
@@ -773,6 +780,10 @@ pub struct AppState {
     pub harness_attaching: Option<crate::harness_attach_ui::Attaching>,
     /// The command waiting for points of paths (HPRJ-077).
     pub harness_points: Option<crate::harness_points_ui::PointClicks>,
+    /// Objects waiting for the box, complex entity or strip they go into (HWS-031).
+    pub harness_adding: Option<crate::harness_add_to_ui::Adding>,
+    /// Objects going into a complex entity with what is related to them (HWS-034).
+    pub harness_relating: Option<crate::harness_add_to_ui::Relating>,
     /// A complex entity copied, to paste into any open 3D document (HWS-034).
     pub harness_entity_clipboard: Option<seized_core::harness_complex::Fragment>,
     /// The routing command taking clicks in the 3D view (HPRJ-054 … HPRJ-056).
@@ -1510,6 +1521,8 @@ impl AppState {
             services: Default::default(),
             open_page: crate::session::open_page,
             network_tool: None,
+            seats: Default::default(),
+            seat_tools: Default::default(),
             cloud_transport: None,
             cloud_parts_prompt: None,
             cloud_master_data_prompt: None,
@@ -1540,6 +1553,8 @@ impl AppState {
             },
             harness_route_clicks: None,
             harness_connections_editor: None,
+            harness_background_placing: None,
+            harness_bend: None,
             harness_reconnect: None,
             harness_prototype: None,
             harness_mismatch: None,
@@ -1549,6 +1564,8 @@ impl AppState {
             harness_reshape: None,
             harness_attaching: None,
             harness_points: None,
+            harness_adding: None,
+            harness_relating: None,
             harness_entity_clipboard: None,
             harness_accessory_dialog: None,
             harness_auto_place: None,
@@ -1829,6 +1846,8 @@ impl AppState {
     ) -> seized_core::action::ActionResult {
         crate::crash::note_action(id);
         self.usage.ran(id, channel);
+        // ADR-0307: a module that is not available, or a seat that is lost.
+        self.need_command(id).map_err(crate::actions::fail)?;
         let logged = self
             .settings
             .bool(EXTENDED_LOG_SETTING)
@@ -2219,6 +2238,10 @@ impl AppState {
             .lang_override
             .clone()
             .unwrap_or_else(|| self.settings.text("user.gui.language"));
+        let ui_lang = match seized_core::features::language(&ui_lang) {
+            Some(m) if !self.permits(m) => "en".into(),
+            _ => ui_lang,
+        };
         if self.i18n.lang() != ui_lang {
             self.i18n = Rc::new(I18n::new(&ui_lang));
         }

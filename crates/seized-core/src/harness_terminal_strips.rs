@@ -1,8 +1,9 @@
 //! Terminal strips (T10.51; spec HWS-035): non-graphical groups of placed terminals. A
 //! strip's position comes from its first terminal and stays when more are added; Move to
 //! center puts it at the middle of its members; Move and Rotate turn the strip's members
-//! about it. Each member has a terminal device position, unique within the strip. Place
-//! all accessories places the strip's and its terminals' accessories in a row along it.
+//! about it. Each member has a terminal device position, unique within the strip, and is
+//! called after the strip and itself. Place all accessories places the strip's and its
+//! terminals' accessories in a row along it, by the strip's part sorting.
 
 use crate::command::Change;
 use crate::harness_accessories as ac;
@@ -10,6 +11,7 @@ use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
+use seized_geom::view3d::{Vec3, v3};
 
 /// A terminal strip, under its document.
 pub const CLASS: &str = "harness_terminal_strip";
@@ -23,6 +25,8 @@ pub const AT_KEYS: [&str; 3] = [
 pub const STRIP_KEY: &str = "harness_placement.terminal_strip";
 /// On a terminal: its place along the strip (Terminal device position).
 pub const POSITION_KEY: &str = "harness_placement.terminal_device_position";
+/// On a strip: in which order Place all takes its accessories, a [`Sorting`] key.
+pub const SORTING_KEY: &str = "harness_terminal_strip.part_sorting";
 /// The step between accessories placed in a row, mm.
 pub const ACCESSORY_STEP: f64 = 10.0;
 
@@ -219,9 +223,86 @@ pub fn move_to_center(
     Ok(set_position(s, c))
 }
 
+/// What terminal `o` is called with its strip's name before its own (HWS-035), as in
+/// `X1:3`; one whose name starts with the strip's already, or in no strip, as it is.
+pub fn designation(doc: &Document, o: &Object) -> String {
+    let own = o.text(hd::NAME_KEY);
+    match ObjectId::parse(o.text(STRIP_KEY)).and_then(|s| doc.get(s)) {
+        Some(s) if hd::item_type(o) == Some(ItemType::Terminal) => {
+            let strip = s.text(hd::NAME_KEY);
+            if strip.is_empty() || own.starts_with(strip) {
+                own.to_string()
+            } else {
+                format!("{strip}:{own}")
+            }
+        }
+        _ => own.to_string(),
+    }
+}
+
+/// In which order Place all takes the accessories (HWS-035: the strip's part sorting).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sorting {
+    /// The terminals' by device position, then the strip's own, which close it.
+    #[default]
+    Terminals,
+    PartNumber,
+    /// By item type, then part number.
+    PartType,
+}
+
+impl Sorting {
+    pub const ALL: [Sorting; 3] = [Sorting::Terminals, Sorting::PartNumber, Sorting::PartType];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Sorting::Terminals => "terminals",
+            Sorting::PartNumber => "part_number",
+            Sorting::PartType => "part_type",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sorting::Terminals => "By terminal",
+            Sorting::PartNumber => "By part number",
+            Sorting::PartType => "By part type",
+        }
+    }
+
+    pub fn of(s: &Object) -> Sorting {
+        let key = s.text(SORTING_KEY);
+        Sorting::ALL
+            .into_iter()
+            .find(|x| x.key() == key)
+            .unwrap_or_default()
+    }
+}
+
+/// Which way strip members `ms` run: from the first terminal to the last, or along the only
+/// one's own X axis.
+fn direction(doc: &Document, terminals: &[ObjectId], members: &[ObjectId]) -> Vec3 {
+    let at = |id: &ObjectId| doc.get(*id).map(hd::frame);
+    let of = if terminals.is_empty() {
+        members
+    } else {
+        terminals
+    };
+    let (Some(first), Some(last)) = (of.first().and_then(at), of.last().and_then(at)) else {
+        return v3(1.0, 0.0, 0.0);
+    };
+    let along = last.t - first.t;
+    if along.length() > 1e-6 {
+        along * (1.0 / along.length())
+    } else {
+        first.q.rotate(v3(1.0, 0.0, 0.0))
+    }
+}
+
 /// Place all (HWS-035): the non-graphical accessories of strip `s` and its terminals placed
-/// as parts of the strip in a row along X after its last member, each kept on its host. A
-/// part takes the width between its handles (HLIB-054), else a fixed step.
+/// as parts of the strip, in the strip's part sorting, in a row that goes on where its
+/// members end: along the line of its terminals and turned as the last member is, each kept
+/// on its host. A part takes the width between its handles (HLIB-054), else a fixed step.
 pub fn place_all_accessories(
     doc: &Document,
     document: ObjectId,
@@ -229,25 +310,12 @@ pub fn place_all_accessories(
 ) -> Result<Vec<Change>, String> {
     let st = strip(doc, s)?;
     let ms = members(doc, document, s);
-    let mut hosts = vec![s];
-    hosts.extend(ms.iter().copied());
-    let width = |part: Option<&Object>| {
-        part.and_then(|p| crate::harness_part_logic::strip_width(doc, p.id))
-            .unwrap_or(ACCESSORY_STEP)
-    };
-    let last = ms
-        .iter()
-        .filter_map(|m| doc.get(*m))
-        .max_by(|a, b| hd::position(a)[0].total_cmp(&hd::position(b)[0]));
-    let mut at = last
-        .map(hd::position)
-        .or_else(|| position(st))
-        .unwrap_or([0.0; 3]);
-    let mut step = width(last.and_then(|o| {
-        crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-    }));
-    let mut out = Vec::new();
-    let mut work = doc.clone();
+    let ts = terminals(doc, document, s);
+    let along = direction(doc, &ts, &ms);
+    let mut hosts = ts.clone();
+    hosts.extend(ms.iter().copied().filter(|m| !ts.contains(m)));
+    hosts.push(s);
+    let mut parts = Vec::new();
     for h in hosts {
         for a in ac::of_host(doc, document, h)
             .into_iter()
@@ -257,20 +325,66 @@ pub fn place_all_accessories(
             let part = crate::part_reference::stored(doc, n, v)
                 .ok_or_else(|| format!("{n} is not in the project"))?;
             let t = hl::item_type(part).ok_or_else(|| format!("{n} has no harness type"))?;
-            at[0] += step;
-            step = width(Some(part));
-            let (name, counter) = crate::harness_navigator::next_designation(&work, document, t);
-            let (id, c) = hd::new_placement(document, n, v, t, &name, at);
-            let mut cs = vec![c];
-            cs.extend(counter);
-            cs.extend([
-                Change::set(id, ac::HOST_KEY, Value::Text(h.0.to_string())),
-                Change::set(id, STRIP_KEY, Value::Text(s.0.to_string())),
-                Change::Remove(a.id),
-            ]);
-            crate::command::apply_raw(&mut work, cs.clone());
-            out.extend(cs);
+            parts.push((h, a, part, t));
         }
+    }
+    // Stable, so that equal parts stay in the order of the terminals.
+    match Sorting::of(st) {
+        Sorting::Terminals => {}
+        Sorting::PartNumber => parts.sort_by_key(|(_, a, ..)| hd::natural(a.text(ac::PART_KEY))),
+        Sorting::PartType => {
+            parts.sort_by_key(|(_, a, _, t)| (t.label(), hd::natural(a.text(ac::PART_KEY))));
+        }
+    }
+    let width = |part: Option<&Object>| {
+        part.and_then(|p| crate::harness_part_logic::strip_width(doc, p.id))
+            .unwrap_or(ACCESSORY_STEP)
+    };
+    let last = ms.iter().filter_map(|m| doc.get(*m)).max_by(|a, b| {
+        let far = |o: &Object| hd::frame(o).t.dot(along);
+        far(a).total_cmp(&far(b))
+    });
+    let mut at = last.map_or_else(
+        || {
+            let [x, y, z] = position(st).unwrap_or([0.0; 3]);
+            v3(x, y, z)
+        },
+        |o| hd::frame(o).t,
+    );
+    let turn = last.map(hd::frame).map(|f| f.q);
+    let mut step = width(last.and_then(|o| {
+        crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
+    }));
+    let mut out = Vec::new();
+    let mut work = doc.clone();
+    for (h, a, part, t) in parts {
+        at = at + along * step;
+        step = width(Some(part));
+        let (name, counter) = crate::harness_navigator::next_designation(&work, document, t);
+        let (id, c) = hd::new_placement(
+            document,
+            a.text(ac::PART_KEY),
+            a.text(ac::VARIANT_KEY),
+            t,
+            &name,
+            [at.x, at.y, at.z],
+        );
+        let mut cs = vec![c];
+        cs.extend(counter);
+        if let Some(q) = turn {
+            let keys = hd::TRANSFORM_KEYS[3..].iter();
+            cs.extend(
+                keys.zip([q.w, q.x, q.y, q.z])
+                    .map(|(k, v)| Change::set(id, k, Value::Dec(v))),
+            );
+        }
+        cs.extend([
+            Change::set(id, ac::HOST_KEY, Value::Text(h.0.to_string())),
+            Change::set(id, STRIP_KEY, Value::Text(s.0.to_string())),
+            Change::Remove(a.id),
+        ]);
+        crate::command::apply_raw(&mut work, cs.clone());
+        out.extend(cs);
     }
     Ok(out)
 }
@@ -405,5 +519,71 @@ mod tests {
         let mut xs: Vec<f64> = placed.iter().map(|o| hd::position(o)[0]).collect();
         xs.sort_by(f64::total_cmp);
         assert_eq!(xs, vec![50.0, 60.0]);
+    }
+
+    #[test]
+    fn a_strip_up_the_wall_takes_its_accessories_on_in_its_sorting() {
+        let (mut doc, document) = fixture();
+        let sid = doc
+            .of_class(crate::parts::DATABASE_CLASS)
+            .next()
+            .unwrap()
+            .id;
+        for n in ["C-10", "C-9"] {
+            let mut p = Object::new(crate::parts::CLASS);
+            p.parent = Some(sid);
+            p.props
+                .insert_raw(crate::parts::NUMBER_KEY, 0, Value::Text(n.into()));
+            p.props
+                .insert_raw(hl::TYPE_KEY, 0, Value::Text(ItemType::Part.key().into()));
+            doc.insert(p);
+        }
+        // Two terminals one above the other, turned a quarter about Y.
+        let ts = [0.0, 20.0].map(|x| terminal(&mut doc, document, x));
+        let (s, c) = create(&doc, document, Some("X9")).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let cs = add(&doc, document, s, &ts).unwrap();
+        apply_raw(&mut doc, cs);
+        let cs = crate::harness_manipulate::rotate_objects(&doc, document, &[s], 1, -90.0, false)
+            .unwrap();
+        apply_raw(&mut doc, cs);
+        for (host, n) in [(ts[0], "C-10"), (ts[1], "END"), (s, "C-9")] {
+            let (_, c) = ac::attach(&doc, document, (host, None), n, "", "1").unwrap();
+            apply_raw(&mut doc, vec![c]);
+        }
+        let order = |sorting: Sorting| {
+            let mut doc = doc.clone();
+            let c = Change::set(s, SORTING_KEY, Value::Text(sorting.key().into()));
+            apply_raw(&mut doc, vec![c]);
+            let cs = place_all_accessories(&doc, document, s).unwrap();
+            apply_raw(&mut doc, cs);
+            let mut placed: Vec<(f64, String)> = members(&doc, document, s)
+                .iter()
+                .filter(|m| !ts.contains(m))
+                .map(|m| {
+                    let o = doc.get(*m).unwrap();
+                    let [x, y, z] = hd::position(o);
+                    assert!(x.abs() < 1e-9 && y.abs() < 1e-9, "on the strip's line");
+                    let turned = hd::frame(o).q.rotate(v3(1.0, 0.0, 0.0));
+                    assert!(
+                        (turned.z - 1.0).abs() < 1e-9,
+                        "as its terminals: {turned:?}"
+                    );
+                    (z, o.text(hd::PART_KEY).to_string())
+                })
+                .collect();
+            placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert!((placed[0].0 - 30.0).abs() < 1e-9 && (placed[2].0 - 50.0).abs() < 1e-9);
+            placed.into_iter().map(|p| p.1).collect::<Vec<_>>()
+        };
+        assert_eq!(order(Sorting::Terminals), ["C-10", "END", "C-9"]);
+        assert_eq!(order(Sorting::PartNumber), ["C-9", "C-10", "END"]);
+        // The strip's name goes before its terminals' own, once.
+        assert_eq!(designation(&doc, doc.get(ts[0]).unwrap()), "X9:T0");
+        let named = Change::set(ts[0], hd::NAME_KEY, Value::Text("X9:1".into()));
+        apply_raw(&mut doc, vec![named]);
+        assert_eq!(designation(&doc, doc.get(ts[0]).unwrap()), "X9:1");
+        let row = crate::harness_tree::Row::Object(ts[1]);
+        assert_eq!(crate::harness_tree::label(&doc, row), "X9:T20");
     }
 }

@@ -253,6 +253,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
             })
         })
         .collect();
+    expand_image_borders(doc, &mut items);
     expand_components(doc, page, o, &layers, &mut items);
     expand_connection_symbols(doc, o, &mut items);
     expand_symbol_elements(doc, &layers, o.settings, &mut items);
@@ -294,6 +295,28 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
             connections,
         }
     })
+}
+
+/// The line round each image that has a border colour (HPRJ-048), over the image.
+fn expand_image_borders(doc: &Document, items: &mut Vec<Item>) {
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let border = it
+            .image
+            .as_ref()
+            .and_then(|_| seized_core::image::border(doc.get(it.id)?))
+            .map(|color| Item {
+                image: None,
+                format: seized_core::format::Format {
+                    color,
+                    ..it.format.clone()
+                },
+                ..it.clone()
+            });
+        out.push(it);
+        out.extend(border);
+    }
+    *items = out;
 }
 
 /// Deletion markers (PDAT-049): a cross at the place and the deleted object's name, in the

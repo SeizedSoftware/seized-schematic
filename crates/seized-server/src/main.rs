@@ -27,6 +27,7 @@
 //! seized-server downloads --data DIR --from FOLDER
 //! seized-server tier --data DIR --org NAME demo|free
 //! seized-server mails --data DIR [--relay "COMMAND ARGS" [--from ADDRESS]]
+//! seized-server seats init|serve|reports|password|upgrade|report|install|uninstall --data DIR
 //! ```
 //!
 //! `catalog` loads a parts package into the parts catalog portal (ADR-0151); the extras, a JSON
@@ -56,11 +57,16 @@
 //! directory DIR. Its account has to read that directory and to write the libraries and their
 //! master data.
 //!
+//! `seats` is the optional seat server (ADR-0307), a service of its own with a data directory of
+//! its own; `docs/seat-server.md` describes it.
+//!
 //! The server speaks plain HTTP on `--addr`, and HTTPS on `--https-addr` with the certificate of
 //! a PKCS#12 key store (ECA-013). Whenever it is reached from other machines, open only the
 //! second to them, or put a TLS-terminating reverse proxy in front of it.
 
 use std::path::PathBuf;
+
+mod seats_command;
 
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -361,6 +367,7 @@ fn main() {
     let data = arg(&args, "--data").map(PathBuf::from);
     let result = match (args.first().map(String::as_str), data) {
         (Some("service"), data) => service(&args, data),
+        (Some("seats"), data) => seats_command::run(&args, data),
         (Some("company"), Some(dir)) => company(&args, &dir),
         (Some("provider"), Some(dir)) => provider(&args, &dir),
         (Some("synchronizer"), _) => synchronizer(&args),
@@ -504,7 +511,8 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]... [--program FILE|none] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE] [--program FILE|none] | --selectors FILE | --manufacturer NAME --contact ADDRESS | --messages | --request ID --status TEXT\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server usage --data DIR\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]... [--program FILE|none] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE] [--program FILE|none] | --selectors FILE | --manufacturer NAME --contact ADDRESS | --messages | --request ID --status TEXT\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server usage --data DIR\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]\n{}",
+                seats_command::USAGE.replacen("usage:", "      ", 1)
             );
             std::process::exit(2);
         }

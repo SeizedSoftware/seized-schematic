@@ -19,30 +19,29 @@ use crate::state::AppState;
 /// drawing tool, the view. An agent would get an empty answer and leave the user with a
 /// window they did not open. Other programs may still call them (remote control, API-002).
 const WINDOW: &str = "\
-CleanWorkspace InformationPortal InsertDevice OpenWorkspace PartSelection Preview
-SaveWorkspace StartInteraction UpdatesOpen app.backstage app.exit config.open_popup
-configurator.workbench data.align_connection_designations data.cables data.cloud
-data.cloud_master_data data.compare_projects data.comparison_results data.connection_tables
-data.connections_navigator data.correct_main_functions data.delete_connection_designations
-data.designate_connections data.device_selection data.devices data.external_edit
-data.external_import data.harness_navigator data.interconnect_devices data.interruption_points
-data.layout_spaces_navigator data.macro_navigator data.mounting_layout_3d_navigator
-data.panel_layout_navigator data.parts data.parts_sync data.pipings_navigator
-data.place_definition_points data.placeholder_navigator data.plc data.plc_address
-data.plc_assignment_list data.plc_export data.plc_generate_schematic data.plc_import
-data.plc_schemes data.plc_start_addresses data.plugs data.potentials data.preplanning_navigator
-data.project_option_section data.project_options data.project_options_navigator
-data.reference_generate data.revision_complete_pages data.revision_complete_project
-data.revision_delete_markers data.revision_deleted_pages data.revision_edit data.revision_generate
-data.segment_definitions data.segment_template_navigator data.structure_identifiers
-data.sync_function_texts data.sync_representations data.terminal_strips data.topology_navigator
-data.user_properties draw.arc draw.arc3 draw.circle draw.circle3 draw.complete draw.dim_aligned
-draw.dim_angular draw.dim_baseline draw.dim_continued draw.dim_incremental draw.dim_linear
-draw.dim_radius draw.dxf draw.ellipse draw.ellipse3 draw.hyperlink draw.image draw.line
-draw.path_function_text draw.point draw.polygon draw.polyline draw.qr draw.rectangle
-draw.rectangle_center draw.sector draw.special_text draw.spline draw.text edit.block_properties
-edit.cable edit.chamfer edit.change_length edit.cut_off edit.direct_editing edit.dock_text
-edit.duplicate edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find
+CleanWorkspace InformationPortal InsertDevice OpenWorkspace PartSelection Preview SaveWorkspace
+StartInteraction UpdatesOpen app.backstage app.exit config.open_popup configurator.workbench
+data.align_connection_designations data.cables data.cloud data.cloud_master_data
+data.compare_projects data.comparison_results data.connection_tables data.connections_navigator
+data.correct_main_functions data.delete_connection_designations data.designate_connections
+data.device_selection data.devices data.external_edit data.external_import data.harness_navigator
+data.interconnect_devices data.interruption_points data.layout_spaces_navigator
+data.macro_navigator data.mounting_layout_3d_navigator data.panel_layout_navigator data.parts
+data.parts_sync data.pipings_navigator data.place_definition_points data.placeholder_navigator
+data.plc data.plc_address data.plc_assignment_list data.plc_export data.plc_generate_schematic
+data.plc_import data.plc_schemes data.plc_start_addresses data.plugs data.potentials
+data.preplanning_navigator data.project_option_section data.project_options
+data.project_options_navigator data.reference_generate data.revision_complete_pages
+data.revision_complete_project data.revision_delete_markers data.revision_deleted_pages
+data.revision_edit data.revision_generate data.segment_definitions data.segment_template_navigator
+data.structure_identifiers data.sync_function_texts data.sync_representations data.terminal_strips
+data.topology_navigator data.user_properties draw.arc draw.arc3 draw.circle draw.circle3
+draw.complete draw.dim_aligned draw.dim_angular draw.dim_baseline draw.dim_continued
+draw.dim_incremental draw.dim_linear draw.dim_radius draw.dxf draw.ellipse draw.ellipse3
+draw.hyperlink draw.image draw.line draw.path_function_text draw.point draw.polygon draw.polyline
+draw.qr draw.rectangle draw.rectangle_center draw.sector draw.special_text draw.spline draw.text
+edit.block_properties edit.cable edit.chamfer edit.change_length edit.cut_off edit.direct_editing
+edit.dock_text edit.duplicate edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find
 edit.global_editing edit.go_to_all_representations edit.go_to_cross_referenced
 edit.go_to_part_assemblies edit.grid edit.grouping edit.history edit.legend_items
 edit.linked_segment edit.mirror edit.move edit.multi_level_terminals edit.number_pins
@@ -51,9 +50,9 @@ edit.placeholder_assign_set edit.plug edit.properties edit.properties_global edi
 edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results edit.stretch
 edit.terminal_strip file.export_3d file.export_3d_pdf file.export_design_space
 file.export_production_planning harness.add_to_cable_unit harness.attach harness.attach_accessory
-harness.attach_graphical harness.cable_drawing_create harness.display_configurations
-harness.draw_bundle harness.draw_twist harness.draw_wire harness.hub harness.library_window
-harness.merge_bundles harness.merge_points
+harness.attach_graphical harness.bend_segment harness.cable_drawing_create
+harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
+harness.hub harness.library_window harness.merge_bundles harness.merge_points
 harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
 harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
 harness.project_wizard harness.prototype_cable harness.prototype_capacitor
@@ -108,11 +107,11 @@ project.working_sections project.working_sections_admin routing3d.wiring_manager
 tools.automation_run tools.check tools.clean_up tools.comments_import tools.comments_navigator
 tools.compress tools.connection_numbering tools.designation_sets tools.dictionary
 tools.generate_cables tools.identifier_subclasses tools.identifiers tools.labeling
-tools.machining_export tools.messages tools.number_cables tools.number_plc
-tools.numbering tools.numbering_formats tools.parts_database tools.production_client
-tools.project_generator tools.property_arrangements tools.remove_translation tools.reports
-tools.sql_server tools.translate tools.translation_settings tools.translation_test
-tools.verify_project topology.change_route view.back view.base_point view.cable_connection_points
+tools.machining_export tools.messages tools.number_cables tools.number_plc tools.numbering
+tools.numbering_formats tools.parts_database tools.production_client tools.project_generator
+tools.property_arrangements tools.remove_translation tools.reports tools.sql_server
+tools.translate tools.translation_settings tools.translation_test tools.verify_project
+topology.change_route view.back view.base_point view.cable_connection_points
 view.connection_directions_3d view.connection_points_3d view.coordinate_input
 view.customize_ribbon view.drilling_view_3d view.edit_background view.empty_texts
 view.external_targets view.form_paths view.forward view.further_navigators view.grid
@@ -134,11 +133,10 @@ view3d.only_mounting_panels view3d.panel view3d.parallel_line view3d.place_centr
 view3d.place_devices view3d.placement_area view3d.rear view3d.restricted_area view3d.right
 view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
 view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3
-view3d.saved_view_4
-view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
-view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
-view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail view3d.wire_duct view3d.wiring_comb
-view3d.zoom_in view3d.zoom_out";
+view3d.saved_view_4 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7
+view3d.saved_view_8 view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all
+view3d.surface_size view3d.sw view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail
+view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
 
 /// Actions that change neither the project nor anything outside it.
 const READ: &str = "\

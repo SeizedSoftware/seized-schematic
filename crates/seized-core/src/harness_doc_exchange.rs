@@ -11,6 +11,7 @@ use seized_geom::view3d::{Mesh, Vec3, v3};
 
 use crate::command::Change;
 use crate::export3d::{ModelNode, Solid};
+use crate::harness_cable_place as cp;
 use crate::harness_doc as hd;
 use crate::harness_library::ItemType;
 use crate::harness_paths as hpa;
@@ -260,8 +261,9 @@ pub(crate) fn drawn_diameter(doc: &Document, o: &Object) -> f64 {
     }
 }
 
-/// How far before the pins at its two ends the sheath of path `o` ends: the document's cable
-/// end offset for a cable (HDOC-074), so that its wires are seen fanning out.
+/// How far before the pins at its two ends the sheath of path `o` ends, so that its wires are
+/// seen fanning out: a cable level's own stripping length (HWS-003), else the document's
+/// cable end offset (HDOC-074).
 pub(crate) fn sheath_cuts(doc: &Document, o: &Object) -> [f64; 2] {
     use crate::harness_doc_prefs as prefs;
     if o.text(hd::PATH_KIND_KEY) != hpa::PathKind::Cable.key() {
@@ -272,7 +274,7 @@ pub(crate) fn sheath_cuts(doc: &Document, o: &Object) -> [f64; 2] {
         .and_then(|d| doc.get(d))
         .map_or(0.0, |d| prefs::dec(d, prefs::CABLE_OFFSET_KEY));
     [hpa::EndSide::A, hpa::EndSide::B].map(|s| match hpa::end(o, s) {
-        hpa::End::Pin { .. } => off,
+        hpa::End::Pin { .. } => cp::stripped(o, s).unwrap_or(off),
         _ => 0.0,
     })
 }

@@ -414,6 +414,7 @@ pub mod sample_parts;
 pub mod saved_views3d;
 pub mod scheme;
 pub mod search;
+pub mod seats;
 pub mod segment_carry;
 mod segment_checks;
 pub mod segment_definition;

@@ -89,7 +89,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 |---|---|---|---|
 | D1 | Which licence? | AGPL-3.0-or-later, as the website uses. The licence fields of all 710 or so dependencies are permissive, MPL-2.0 or font licences; T14.33 checks this properly | Publishing in T14.5, T14.36. Building installers can start |
 | D2 | May ADR-0121 change so that wires enter a duct opposite the device? Lengths of existing projects change when they are routed again | **Decided 2026-12-23: enter opposite the device** (ADR-0238) | T14.9, then T14.10 |
-| D3 | Three requirements ask for licensing (ECA-017, HWS-044, CLD-015), but SYS-017 `[core]` forbids activation and licence keys. Which holds? | SYS-017. Amend the three to the optional seat server | T14.32 |
+| D3 | Three requirements ask for licensing (ECA-017, HWS-044, CLD-015), but SYS-017 `[core]` forbids activation and licence keys. Which holds? | **Decided 2026-12-24: SYS-017 holds, no activation and no licence keys. The three are amended to the optional seat server** (ADR-0307) | T14.32 |
 | D4 | Can you supply the outside material: JT files from two CAD systems and a reader, SAP's connector and a test system, RiTherm, documentation of the Komax, Rittal, Perforex and Steinhauer formats, a TIA Portal trial? | Supply what you have. For the rest, amend the requirement, otherwise the page can never truthfully show 100 % | T14.35 |
 | D5 | Will you get a Windows code-signing certificate and an Apple Developer account? | Yes, before 1.0. Test builds go out unsigned until then | Signing in T14.5 |
 
@@ -175,7 +175,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.29 | AI agents: remaining tools and views | 11 gap rows | T14.1 | 2 |
 | [x] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
 | [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 10 gap rows | T14.30 | 4 |
-| [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
+| [x] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
 | [x] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
 | [ ] T14.35 | Formats and systems that need outside material | ECA-015 MFG-044 P3D-047~ P3D-048~ RTE-033~ | D4 | 4 |
@@ -698,9 +698,9 @@ T14.21: CON-015 FLU-002 FLU-005..007 FLU-009 FLU-012..016 FLU-018 FLU-020..022 F
 T14.22: API-054 EDT-006 EDT-051 EDT-054 MAC-022 NEWS-026 NEWS-028 PRE-002 PRE-005..007 PRE-009..015
   PRE-017..032 PRE-034..052 PRE-054..056 PRE-058..060
 T14.23: HLIB-047 HLIB-004~ HLIB-040~ HPRJ-003..005~ HPRJ-007~ HPRJ-008~ HPRJ-011~ HPRJ-012~ HPRJ-016~ HPRJ-017~
-  HPRJ-019~ HPRJ-021..024~ HPRJ-026~ HPRJ-028..031~ HPRJ-033~ HPRJ-034~ HPRJ-038~ HPRJ-043~ HPRJ-045..048~ HPRJ-051~
-  HPRJ-060..062~ HPRJ-065~ HPRJ-066~ HPRJ-068..072~ HPRJ-078~ HPRJ-081~ HPRJ-087~ HPRJ-092~ HPRJ-097~ HPRT-011~
-  HPRT-022~ HWS-001..006~ HWS-020~ HWS-021~ HWS-025~ HWS-031~ HWS-032~ HWS-034..036~ HWS-053~
+  HPRJ-019~ HPRJ-021..024~ HPRJ-026~ HPRJ-029..031~ HPRJ-033~ HPRJ-034~ HPRJ-043~ HPRJ-045~ HPRJ-046~ HPRJ-051~
+  HPRJ-060~ HPRJ-061~ HPRJ-065~ HPRJ-066~ HPRJ-068..072~ HPRJ-078~ HPRJ-081~ HPRJ-087~ HPRJ-097~ HWS-020~ HWS-021~
+  HWS-053~
 T14.24: HDOC-001 HDOC-006..010 HDOC-012..015 HDOC-019 HDOC-020 HDOC-022 HDOC-023 HDOC-025..037 HDOC-039..044 HDOC-046..050
   HDOC-052..054 HDOC-056 HDOC-057 HDOC-060..062 HDOC-064 HDOC-066..075 HLIB-065 HLIB-067..069 HLIB-071
   HLIB-072

@@ -62,9 +62,11 @@ Unter **Schaltplaneigenschaften** zeigt das Dokumentfenster die Werte, die der S
 ### Den Kabelbaum in 3D entwerfen
 
 1. Öffnen Sie einen Arbeitsraum oder einen Arbeitstisch.
-2. {cmd:harness.part_navigator}: Suchen Sie ein Teil und klicken Sie auf seine Position.
+2. {cmd:harness.part_navigator}: Suchen Sie ein Teil und klicken Sie auf seine Position. Ein Doppelklick auf das Teil setzt es auf das vorher ausgewählte Objekt, wenn dieses einen Befestigungspunkt dafür hat. Die Pfeiltasten gehen durch mehrere Befestigungspunkte, die Eingabetaste nimmt einen. Solange die Ansicht auf Ihren Klick wartet, bleiben nur die Optionen zum Platzieren offen. Schalten Sie **Per Klick platzieren** aus, um die Liste wieder zu sehen.
 3. {cmd:harness.draw_bundle}: Zeichnen Sie das Bündel von Stecker zu Stecker. {cmd:harness.draw_wire} zeichnet einen Draht zwischen zwei Kontakten.
 4. {cmd:harness.wire_harness_create} macht aus den verbundenen Objekten einen Kabelbaum.
+
+Der Navigator listet die Teile der Bibliothek, die in seiner Symbolleiste gewählt ist. Der Kategoriebaum grenzt die Liste ein. Unter **Abfrage** geben Sie die Anzahl der Pins an, blenden Arten von Pins und Teilen aus und fügen Bedingungen hinzu, die alle gelten müssen. **Abfrage starten** führt sie aus, **Aktive Abfrage beenden** zeigt wieder alle Teile. Rechts stehen Bild, Eigenschaften und Dokumente des Teils. Dieselbe Liste öffnet sich überall, wo ein Bibliotheksteil gefragt ist.
 
 Über der Ansicht stehen die Griffe und das, worauf Ihre Klicks zielen.
 
@@ -81,7 +83,9 @@ Um ein Kabel zu platzieren, wählen Sie **Kabel platzieren** und sein Teil und z
 2. Die rechte Taste beendet es an seinem letzten Punkt. Ohne Punkt bleibt es dort, wo die Ebene um es herum endet.
 3. Drähte an einem gruppierten Pin ordnen Sie dessen Pins in dem Fenster zu, das sich am Ende öffnet.
 
-Ein Flachbandkabel geht nur an gruppierte Flachbandpins. Unter **Organisatoren** lässt sich jeder seiner Punkte falten oder gibt einen Abzweig mit den Drähten ab, die Sie wählen.
+Bei einem Kabel, das an jedem Ende einen Stecker trägt, wählen Sie unter **Zuerst platzieren** den ersten. Wählen Sie den anderen unter **Jetzt platzieren**, um ihn mit dem nächsten Klick ohne Punkte dazwischen zu setzen. **Kabelende lösen** im Kontextmenü des Kabels löst ein Ende von seinem Stecker.
+
+Ein Flachbandkabel geht nur an gruppierte Flachbandpins. Durch einen mit der Eigenschaft **Durchgang** läuft es hindurch. Unter **Organisatoren** lässt sich jeder seiner Punkte falten oder gibt einen Abzweig mit den Drähten ab, die Sie wählen.
 
 Die **Baumansicht** des Dokumentfensters listet jedes Objekt unter dem auf, wozu es gehört. Ein Steckverbinder enthält seine Pins, ein Pin die Drähte daran, ein Draht seine beiden Enden. Die Tasten + und - öffnen und schließen die gewählte Zeile, * und / alle. Beim Zeichnen eines Drahts klicken Sie einen Pin im Baum an, um ihn zu benutzen. Das Kontextmenü einer Zeile enthält ihre Befehle, zum Beispiel **Draht aktivieren** oder **Schirm anschließen**.
 
@@ -161,6 +165,32 @@ Ein gestricheltes Quadrat kennzeichnet Prototypen im Baum. Ist einer ausgewählt
 3. **OK** nimmt sie auf. Ist nichts angehakt, entsteht eine leere Einheit.
 
 Ein Objekt gehört höchstens einer Einheit an. **Kabeleinheit ändern** im Menü einer Einheit zeigt ihren Inhalt.
+
+<a id="harness-groups"></a>
+### Objekte in Boxen, komplexen Einheiten und Klemmleisten zusammenfassen
+
+Der Dokumentbereich erstellt die Gruppen, jede in ihrem eigenen Abschnitt: **Boxen**, **Komplexe Einheiten** und **Klemmleisten**.
+
+1. Wählen Sie die Objekte aus und nehmen Sie **Zur Box hinzufügen**, **Zur komplexen Einheit hinzufügen** oder **Zur Klemmleiste hinzufügen** im Abschnitt oder im Menü eines Objekts.
+2. Gibt es mehrere Gruppen dieser Art, klicken Sie die gemeinte im Baum an.
+3. Bei einer komplexen Einheit zeigt das Fenster **Verwandte Objekte**, was mitkommt, weil es gebraucht wird, zum Beispiel die Stecker eines Kabels. Haken Sie an, was noch dazugehört.
+
+Eine Box kann in einer anderen liegen. Ein grafisches Zubehör verlässt seine Box zusammen mit dem Teil, an dem es sitzt.
+
+Um einen Teil eines Entwurfs wieder zu verwenden, wählen Sie ihn aus und nehmen {cmd:edit.copy}. {cmd:edit.paste} macht aus den Kopien eine komplexe Einheit im geöffneten Dokument, auch in einem anderen Projekt oder in einem zweiten laufenden Seized Schematic. Ein Kabel bringt seine Stecker mit. Namen, die es im Dokument schon gibt, werden weitergezählt: Aus X1 wird X2. Die Kopien liegen an den Stellen der Originale; verschieben Sie sie danach.
+
+Klemmen tragen den Namen ihrer Klemmleiste vor ihrem eigenen, zum Beispiel X1:3. **Alle Zubehörteile platzieren** setzt das Zubehör einer Klemmleiste hinter ihre letzte Klemme in eine Reihe, in der Reihenfolge der **Teilesortierung**.
+
+<a id="harness-workdesk"></a>
+### Auf einem Arbeitstisch arbeiten
+
+1. {cmd:harness.bend_segment}: Klicken Sie auf den Punkt, an dem ein Pfad gebogen wird, dann auf den Punkt daneben auf der Seite, die sich dreht. Die Maus dreht diese Seite in den Schritten des radialen Rasters. Ein Klick behält sie. Esc beendet den Befehl.
+2. Jedes Segment des gewählten Pfades hat ein Maß. Klicken Sie eines an, um es zu bearbeiten: Geben Sie eine neue **Segmentlänge** oder einen neuen **Abstand** ein, und wählen Sie unter **Ankerpunkt**, welches Ende bleibt. **Gespiegelt** setzt es auf die andere Seite, und **Zusätzlicher Abstand** rückt es ab. Entf entfernt es, und **Neu erzeugen** im Dokumentfenster holt entfernte zurück.
+3. {cmd:harness.import_drawing} legt eine DXF- oder DWG-Zeichnung hinter den Kabelbaum. Klicken Sie auf die linke untere Ecke, dann dorthin, wo der rechte Rand liegen soll. {cmd:harness.import_image} macht dasselbe mit einem Bild, über zwei gegenüberliegende Ecken. Statt zu klicken, können Sie Lage und Größe eingeben und **Platzieren** wählen.
+
+Eine gewählte Zeichnung oder ein gewähltes Bild zeigt Größe, Maßstab, Drehung und Randfarbe als Eigenschaften. Ein Bild kann sein **Seitenverhältnis beibehalten** verlieren. Das Projekt behält eine Kopie der Datei. Von einer Zeichnung werden die Linien gezeigt, nicht die Texte. Eine DWG braucht den Konverter aus den Einstellungen.
+
+Auf Nagelbrettern und Kabelzeichnungen platzieren Sie ein Bild mit {cmd:draw.image}. Seine **Randfarbe** zieht eine Linie darum.
 
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen

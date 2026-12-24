@@ -327,29 +327,41 @@ pub fn panel(
                         }
                     });
                 });
-            // One condition per row, all AND-combined (HLIB-036).
-            let mut drop_row = None;
-            egui::Grid::new("harness_query_conditions").show(ui, |ui| {
-                for (k, c) in w.query.conditions.iter_mut().enumerate() {
-                    condition_row(state, ui, i, k, c);
-                    if ui.small_button(i.tr("Remove")).clicked() {
-                        drop_row = Some(k);
-                    }
-                    ui.end_row();
-                }
-            });
-            if let Some(k) = drop_row {
-                w.query.conditions.remove(k);
-            }
-            if ui.button(i.tr("Add condition")).clicked() {
-                w.query.conditions.push(Condition {
-                    key: seized_core::parts::NUMBER_KEY.into(),
-                    op: Op::Contains,
-                    value: String::new(),
-                    linked: false,
-                });
-            }
+            conditions(
+                state,
+                ui,
+                i,
+                "harness_query_conditions",
+                &mut w.query.conditions,
+            );
         });
+}
+
+/// The rows of the condition table (HLIB-036, HPRT-011), all AND-combined, and the button for
+/// another one.
+pub fn conditions(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    salt: &str,
+    rows: &mut Vec<Condition>,
+) {
+    let mut drop_row = None;
+    egui::Grid::new(salt).show(ui, |ui| {
+        for (k, c) in rows.iter_mut().enumerate() {
+            condition_row(state, ui, i, k, c);
+            if ui.small_button(i.tr("Remove")).clicked() {
+                drop_row = Some(k);
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(k) = drop_row {
+        rows.remove(k);
+    }
+    if ui.button(i.tr("Add condition")).clicked() {
+        rows.push(Condition::default());
+    }
 }
 
 fn condition_row(

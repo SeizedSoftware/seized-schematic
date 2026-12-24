@@ -19,7 +19,6 @@ None left. P3D-059 (viewer mode) is built as a read-only session; see its row in
 | Where | Issue | Portion |
 |---|---|---|
 | PART-030, PART-036 | The VDMA 66413 import: the spec names the format and its mapping dialog but not the file's structure (elements, identifiers, value names); the import needs the published schema or a sample file before it can be written | T14.35 |
-| SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |
 
 ## 4. Generated / generic content
 
@@ -51,7 +50,6 @@ something is missing.
 | T14.23 | HPRJ-032 · HPRJ-065 · HPRJ-078 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
 | T14.31 | CLD-051 |
-| T14.32 | SYS-017 |
 
 ## 8. Implementation decisions that deviate from the spec
 

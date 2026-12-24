@@ -9,6 +9,7 @@ mod identity;
 pub use identity::browser_step;
 pub mod network;
 pub mod private_file;
+pub mod seats;
 
 use std::path::Path;
 use std::sync::Arc;

@@ -339,6 +339,9 @@ desktop's job server worker does not start. Scripts, the command line and job de
 Switching the job server on gives the Job server group (open the administration page, start and stop the desktop's
 worker).
 
+Who uses which of the program's larger modules, such as 3D panel layout or wire harness design, can be limited with a
+module policy or an optional seat server: [seat-server.md](seat-server.md).
+
 ## Folder layout
 
 | Folder | Rights | Content |

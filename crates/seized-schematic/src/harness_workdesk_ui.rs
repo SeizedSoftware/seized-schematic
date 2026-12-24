@@ -1,7 +1,7 @@
 //! The workdesk in the desktop (T10.34; spec HPRJ-038, HPRJ-040, HWS-036, HWS-023~,
-//! HWS-032~): control points snapping to the global grid, the active dimensions of the
-//! selected path with their anchor, flip, space, delete and Regenerate, a control point
-//! placed at a distance along a segment, Bend path segment, and Create > Workspace.
+//! HWS-032): control points snapping to the global grid, the active dimensions of the
+//! selected path, a control point placed at a distance along a segment, Bend path segment,
+//! and Create > Workspace.
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
@@ -10,6 +10,7 @@ use seized_core::harness_workdesk::{self as wd, Anchor, Dimension};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
+use crate::harness_dimension_ui::number;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
@@ -17,35 +18,21 @@ use crate::state::AppState;
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkdeskDraft {
     pub workspace_name: String,
-    pub anchor: Anchor,
     /// Offset placement: from which point, how far, and toward the next point.
     pub from: usize,
     pub distance: String,
     pub forward: bool,
-    /// Bend: the segment and how far its middle moves in X and Y.
-    pub bend_segment: usize,
-    pub bend: [String; 2],
 }
 
 impl Default for WorkdeskDraft {
     fn default() -> Self {
         WorkdeskDraft {
             workspace_name: String::new(),
-            anchor: Anchor::Left,
             from: 0,
             distance: String::new(),
             forward: true,
-            bend_segment: 0,
-            bend: [String::new(), String::new()],
         }
     }
-}
-
-fn number(t: &str) -> Result<f64, String> {
-    t.trim()
-        .replace(',', ".")
-        .parse()
-        .map_err(|_| format!("{t} is no number"))
 }
 
 impl AppState {
@@ -118,7 +105,8 @@ impl AppState {
         self.harness_project_commit(what, cs)
     }
 
-    /// Segment length (HWS-036): the `anchor` side stays, the other point moves.
+    /// Segment length (HWS-036): the `anchor` side stays, the other point moves until what
+    /// the workdesk's dimensions show is `length`.
     pub fn set_harness_segment_length(
         &mut self,
         path: ObjectId,
@@ -126,8 +114,14 @@ impl AppState {
         length: f64,
         anchor: Anchor,
     ) -> Result<(), String> {
+        let default = self.settings.text(wd::DIMENSION_VALUE_SETTING);
         self.path_change("Segment length", path, |doc, o| {
-            wd::set_segment_length(doc, o, segment, length, anchor)
+            let shown = wd::document_of(doc, path)
+                .map_or(wd::Shown::Segment, |d| wd::shown(doc, d, &default));
+            match shown {
+                wd::Shown::Segment => wd::set_length_along(doc, o, segment, length, anchor),
+                wd::Shown::Distance => wd::set_segment_length(doc, o, segment, length, anchor),
+            }
         })
     }
 
@@ -144,25 +138,18 @@ impl AppState {
         })
     }
 
-    /// Bend path segment (HWS-032~).
-    pub fn bend_harness_segment(
-        &mut self,
-        path: ObjectId,
-        segment: usize,
-        offset: [f64; 3],
-    ) -> Result<(), String> {
-        self.path_change("Bend path segment", path, |doc, o| {
-            wd::bend_segment(doc, o, segment, offset)
-        })
-    }
-
     /// Delete, Regenerate, Flipped and Additional space of active dimensions (HWS-036).
     pub fn edit_harness_dimension(
         &mut self,
         path: ObjectId,
-        f: impl FnOnce(&seized_core::object::Object) -> Result<seized_core::command::Change, String>,
+        f: impl FnOnce(
+            &seized_core::object::Document,
+            &seized_core::object::Object,
+        ) -> Result<seized_core::command::Change, String>,
     ) -> Result<(), String> {
-        self.path_change("Active dimension", path, |_, o| f(o).map(|c| vec![c]))
+        self.path_change("Active dimension", path, |doc, o| {
+            f(doc, o).map(|c| vec![c])
+        })
     }
 
     /// Create > Workspace (HPRJ-040): an independent workspace from workdesk `workdesk`.
@@ -255,54 +242,30 @@ pub fn section(
     };
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label(i.tr("Anchor"));
-        ui.selectable_value(&mut d.anchor, Anchor::Left, i.tr("Left"));
-        ui.selectable_value(&mut d.anchor, Anchor::Right, i.tr("Right"));
         if ui.button(i.tr("Regenerate")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
-                s.edit_harness_dimension(path, |o| Ok(wd::regenerate(o)))
+                s.edit_harness_dimension(path, |_, o| Ok(wd::regenerate(o)))
             }));
         }
+        if ui.button(i.tr("Bend path segment")).clicked() {
+            asks.push(Box::new(AppState::start_harness_bend));
+        }
     });
-    egui::Grid::new(("harness_dimensions", path))
-        .striped(true)
-        .show(ui, |ui| {
-            for (dim, text) in state.harness_dimensions(path) {
-                let k = dim.segment;
-                ui.label(format!("{} {}", i.tr("Segment"), k + 1));
-                ui.label(&text);
-                let mut len = format!("{:.1}", dim.distance);
-                if crate::widgets::kept(ui, (path, k, "length"), &mut len, |ui, t| {
-                    ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
-                }) {
-                    let anchor = d.anchor;
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.set_harness_segment_length(path, k, number(&len)?, anchor)
-                    }));
-                }
-                let mut flipped = dim.flipped;
-                if ui.checkbox(&mut flipped, i.tr("Flipped")).changed() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.edit_harness_dimension(path, |o| Ok(wd::set_flipped(o, k, flipped)))
-                    }));
-                }
-                let mut space = dim.space.to_string();
-                if crate::widgets::kept(ui, (path, k, "space"), &mut space, |ui, t| {
-                    ui.add(egui::TextEdit::singleline(t).desired_width(40.0))
-                }) {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        let v = number(&space)?;
-                        s.edit_harness_dimension(path, |o| wd::set_space(o, k, v))
-                    }));
-                }
-                if ui.small_button(i.tr("Delete")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.edit_harness_dimension(path, |o| Ok(wd::delete_dimension(o, k)))
-                    }));
-                }
-                ui.end_row();
+    // Chosen here as by a click in the view: its window edits it.
+    let chosen = state.chosen_harness_dimension().map(|(d, _)| d.segment);
+    ui.horizontal_wrapped(|ui| {
+        for (dim, text) in state.harness_dimensions(path) {
+            let k = dim.segment;
+            let label = format!("{} {}: {text}", i.tr("Segment"), k + 1);
+            if ui.selectable_label(chosen == Some(k), label).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.harness_mouse.dimension =
+                        Some(crate::harness_mouse_ui::PathPoint { path, k });
+                    Ok(())
+                }));
             }
-        });
+        }
+    });
     // HWS-023~: a control point at a distance from another one.
     ui.horizontal(|ui| {
         ui.label(i.tr("From point"));
@@ -317,24 +280,6 @@ pub fn section(
             let (from, t, forward) = (d.from, d.distance.clone(), d.forward);
             asks.push(Box::new(move |s: &mut AppState| {
                 s.harness_point_along(path, from, number(&t)?, forward)
-            }));
-        }
-    });
-    // HWS-032~: bending a segment.
-    ui.horizontal(|ui| {
-        ui.label(i.tr("Bend segment"));
-        ui.add(egui::DragValue::new(&mut d.bend_segment).range(0..=64));
-        for (t, hint) in d.bend.iter_mut().zip(["X", "Y"]) {
-            ui.add(
-                egui::TextEdit::singleline(t)
-                    .hint_text(hint)
-                    .desired_width(40.0),
-            );
-        }
-        if ui.button(i.tr("Bend")).clicked() {
-            let (k, [x, y]) = (d.bend_segment, d.bend.clone());
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.bend_harness_segment(path, k, [number(&x)?, number(&y)?, 0.0])
             }));
         }
     });
@@ -458,18 +403,14 @@ mod tests {
         let cps = hpa::control_points(&s.session().unwrap().doc, b);
         assert_eq!(cps.len(), 2);
         assert_eq!(at(&s, cps[0].id), [40.0, 0.0, 0.0]);
+        let bent = cps[0].id;
         assert!(s.harness_point_along(b, 0, 400.0, true).is_err());
-        // HWS-032~: bending segment 1 puts a point at its middle, moved.
-        s.bend_harness_segment(b, 0, [0.0, 10.0, 0.0]).unwrap();
-        let bent = hpa::control_points(&s.session().unwrap().doc, b)[0].id;
-        assert_eq!(at(&s, bent), [20.0, 10.0, 0.0]);
         // Delete and Regenerate.
-        s.edit_harness_dimension(b, |o| Ok(wd::delete_dimension(o, 0)))
-            .unwrap();
+        s.delete_harness_dimension(b, 0).unwrap();
         assert_eq!(s.harness_dimensions(b)[0].0.segment, 1);
-        s.edit_harness_dimension(b, |o| Ok(wd::regenerate(o)))
+        s.edit_harness_dimension(b, |_, o| Ok(wd::regenerate(o)))
             .unwrap();
-        assert_eq!(s.harness_dimensions(b).len(), 4);
+        assert_eq!(s.harness_dimensions(b).len(), 3);
         // HPRJ-040: a workspace from the workdesk, then a change in the workdesk.
         let ws = s
             .harness_workspace_from_workdesk(desk, "From desk")

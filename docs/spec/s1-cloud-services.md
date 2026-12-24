@@ -181,13 +181,13 @@ Hierarchy: Location (optional, nestable) > Documentation (mandatory) > Folder (o
 - Roles: Admin and User may open downloads, fetch products/updates/archive/tools; only Admin sees license activation keys, copies serial numbers/keys and updates licenses; only User may request a key.
 **Acceptance:** A User-role member cannot see the activation-key list but can issue a request.
 
-### CLD-015 Activation keys and license update `[later]`
-**Shall:** Seized Schematic shall let administrators manage and distribute license activation keys and serial numbers, and let users request keys.
+### CLD-015 Module quantities and requests `[later]`
+**Shall:** Seized Schematic shall let administrators of the optional seat server (SYS-018) manage how many of each module there are, and let users request modules. There are no activation keys or serial numbers (SYS-017).
 **Details:**
-- Admin view lists licenses by type (single/concurrent); copy icons for serial number and key; an eye icon reveals the full key; the key is then forwarded manually.
-- User request: select a product (add more products with an add button), press Request; the administrator of downloads receives it.
-- Update licenses: load license list, select one or more, confirm twice; a new key bound to existing activations is issued and shown with the serial number; irreversible.
-**Acceptance:** After update the old and new activations remain tied; the update cannot be undone.
+- The administration lists the modules with their quantity, or unlimited, and the last day on which they are given out.
+- User request: select a module (add more modules with an add button), press Request; the administrator of the seat server sees who asked for what, and removes the request when it is settled.
+- Changed quantities hold as soon as the service is updated; nothing has to be entered at the workstations.
+**Acceptance:** A user requests two modules; the administrator sees the request, raises the quantities and updates the service, and the user can start with the modules.
 
 ### CLD-016 Organization lifecycle `[later]`
 **Shall:** Seized Schematic shall support creating, switching, renaming, leaving, deleting and restoring organizations.

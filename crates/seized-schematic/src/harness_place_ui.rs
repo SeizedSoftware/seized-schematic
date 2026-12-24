@@ -3,12 +3,10 @@
 //! placing the chosen part by typed coordinates or by a click in the 3D view, which lands on
 //! a placed part's face with the offset above it, or on its mounting point with a constraint.
 
-use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_library as hl;
 use seized_core::harness_merge::Spot;
-use seized_core::harness_navigator::{self as hn, At, Condition, Op, PinType, Query};
-use seized_core::harness_pins as pn;
+use seized_core::harness_navigator::{self as hn, At};
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::parts;
@@ -16,7 +14,7 @@ use seized_core::parts;
 use crate::state::AppState;
 
 /// A typed length in mm; a decimal comma is accepted.
-fn length(t: &str) -> Option<f64> {
+pub(crate) fn length(t: &str) -> Option<f64> {
     t.trim().replace(',', ".").parse().ok()
 }
 
@@ -37,8 +35,7 @@ pub enum Source {
 /// The navigator's state (HPRJ-028).
 #[derive(Debug, Default)]
 pub struct PartNavigator {
-    pub query: Query,
-    pub pins: String,
+    pub finder: crate::harness_finder_ui::Finder,
     /// The part chosen to place: number and variant, read from `from`.
     pub chosen: Option<(String, String)>,
     pub from: Source,
@@ -48,8 +45,6 @@ pub struct PartNavigator {
     pub typed: [String; 3],
     /// Clicks in the 3D view place the chosen part.
     pub armed: bool,
-    /// The conditions row being typed.
-    pub condition: (String, usize, String),
     /// How the part in hand is held (HPRJ-062): turned with R by `angle` degrees, and by which
     /// of its points, `base` counting them with G.
     pub hold: hn::Hold,
@@ -61,14 +56,6 @@ pub struct PartNavigator {
     pub single_slot: bool,
     pub message: Option<String>,
 }
-
-const OPS: [(Op, &str); 5] = [
-    (Op::Equals, "="),
-    (Op::NotEquals, "≠"),
-    (Op::Contains, "contains"),
-    (Op::Greater, ">"),
-    (Op::Less, "<"),
-];
 
 impl PartNavigator {
     /// Part `key` (number and variant) of `from` taken in hand, held as it comes.
@@ -326,6 +313,28 @@ impl AppState {
         Ok(())
     }
 
+    /// The part in hand is the one to place (HWS-001): it goes onto the part selected in the
+    /// document, on the one mounting point that takes it or with the arrow keys where there are
+    /// several; without one, clicks place it.
+    pub fn confirm_harness_part(&mut self) -> Result<(), String> {
+        let onto = match self.selection3d.as_slice() {
+            [one] => self.harness_mount_choices(*one).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if let Some(n) = &mut self.harness_navigator {
+            n.mount = None;
+            n.armed = onto.is_empty();
+        }
+        if onto.is_empty() {
+            return Ok(());
+        }
+        self.cycle_harness_mount(false)?;
+        match onto.len() {
+            1 => self.place_harness_on_mount().map(drop),
+            _ => Ok(()),
+        }
+    }
+
     /// Places the chosen part on the mounting point shown (Enter).
     pub fn place_harness_on_mount(&mut self) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
@@ -344,289 +353,6 @@ impl AppState {
             n.mount = None;
         }
         Ok(id)
-    }
-}
-
-/// What the navigator does with the mounting points of the selected part.
-#[derive(Clone, Copy)]
-enum Mount {
-    Next,
-    Place,
-}
-
-/// The part navigator window (HPRJ-028, HPRT-011).
-pub fn window(state: &mut AppState, ctx: &egui::Context) {
-    let Some(mut nav) = state.harness_navigator.take() else {
-        return;
-    };
-    let i = state.i18n.clone();
-    let mut open = true;
-    let mut place: Option<At> = None;
-    let mut asks: Vec<crate::harness_library_ui::Ask> = Vec::new();
-    // Placing on mounting points: the arrows cycle, Enter places.
-    let mut mount_action: Option<Mount> = None;
-    let document = state.open_harness_document_id();
-    if nav.mount.is_some() && !ctx.egui_wants_keyboard_input() {
-        ctx.input(|inp| {
-            if inp.key_pressed(egui::Key::Enter) {
-                mount_action = Some(Mount::Place);
-            } else if inp.key_pressed(egui::Key::Escape) {
-                nav.mount = None;
-            }
-        });
-    }
-    egui::Window::new(i.tr("Part navigator"))
-        .id(egui::Id::unique("harness_part_navigator"))
-        .open(&mut open)
-        .default_width(420.0)
-        .show(ctx, |ui| {
-            // HPRJ-029, HPRJ-030: placing again without the library.
-            crate::harness_bookmarks_ui::sections(state, ui, &mut nav, &mut asks);
-            ui.separator();
-            let Some(lib) = state.harness_library.as_ref() else {
-                ui.label(i.tr("Open the harness library first"));
-                return;
-            };
-            let doc = &lib.db.session.doc;
-            let fmt = state.display_format();
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Search"));
-                ui.text_edit_singleline(&mut nav.query.search);
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Tag"));
-                ui.text_edit_singleline(&mut nav.query.tag);
-                ui.label(i.tr("No. of pins"));
-                ui.add(egui::TextEdit::singleline(&mut nav.pins).desired_width(40.0));
-            });
-            nav.query.pins = nav.pins.trim().parse().ok();
-            let cats = hl::categories(doc);
-            let shown = nav
-                .query
-                .category
-                .clone()
-                .unwrap_or_else(|| i.tr("All").to_string());
-            egui::ComboBox::from_label(i.tr("Category"))
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut nav.query.category, None, i.tr("All"));
-                    for c in &cats {
-                        ui.selectable_value(&mut nav.query.category, Some(c.key()), c.key());
-                    }
-                });
-            // HPRT-011: the connectable object type and pin type buttons.
-            ui.horizontal_wrapped(|ui| {
-                for t in pn::CONNECTABLE_TYPES {
-                    let mut on = !nav.query.hidden_connectable.contains(t);
-                    if ui.toggle_value(&mut on, i.tr(t)).changed() {
-                        if on {
-                            nav.query.hidden_connectable.remove(t);
-                        } else {
-                            nav.query.hidden_connectable.insert(t.to_string());
-                        }
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (t, label) in [
-                    (PinType::Single, "Single pins"),
-                    (PinType::Grouped, "Grouped pins"),
-                    (PinType::RibbonGrouped, "Ribbon grouped pins"),
-                ] {
-                    let mut on = !nav.query.hidden_pins.contains(&t);
-                    if ui.toggle_value(&mut on, i.tr(label)).changed() {
-                        if on {
-                            nav.query.hidden_pins.remove(&t);
-                        } else {
-                            nav.query.hidden_pins.insert(t);
-                        }
-                    }
-                }
-            });
-            // The AND-combined conditions.
-            let mut drop_row = None;
-            for (k, c) in nav.query.conditions.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let op = OPS.iter().find(|o| o.0 == c.op).map_or("", |o| o.1);
-                    ui.label(format!("{} {op} {}", c.key, c.value));
-                    if ui.small_button(i.tr("Remove")).clicked() {
-                        drop_row = Some(k);
-                    }
-                });
-            }
-            if let Some(k) = drop_row {
-                nav.query.conditions.remove(k);
-            }
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut nav.condition.0).desired_width(130.0))
-                    .on_hover_text(i.tr("Property key"));
-                egui::ComboBox::from_id_salt("harness_nav_op")
-                    .selected_text(OPS[nav.condition.1.min(OPS.len() - 1)].1)
-                    .show_ui(ui, |ui| {
-                        for (k, o) in OPS.iter().enumerate() {
-                            ui.selectable_value(&mut nav.condition.1, k, o.1);
-                        }
-                    });
-                ui.add(egui::TextEdit::singleline(&mut nav.condition.2).desired_width(80.0));
-                if ui.button(i.tr("Add condition")).clicked() && !nav.condition.0.trim().is_empty()
-                {
-                    nav.query.conditions.push(Condition {
-                        key: nav.condition.0.trim().to_string(),
-                        op: OPS[nav.condition.1.min(OPS.len() - 1)].0,
-                        value: nav.condition.2.clone(),
-                    });
-                    nav.condition = Default::default();
-                }
-            });
-            ui.separator();
-            // The parts list: part number and state always shown.
-            let found = hn::run(doc, &nav.query, &fmt);
-            ui.label(format!("{} {}", found.len(), i.tr("parts")));
-            egui::ScrollArea::vertical()
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    egui::Grid::new("harness_nav_parts")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for h in ["Part number", "Variant", "Status", "Description"] {
-                                ui.strong(i.tr(h));
-                            }
-                            ui.end_row();
-                            for id in &found {
-                                let Some(o) = doc.get(*id) else { continue };
-                                let key = (
-                                    parts::Part(o).number().to_string(),
-                                    parts::Part(o).variant().to_string(),
-                                );
-                                let on = nav.from == Source::Library
-                                    && nav.chosen.as_ref() == Some(&key);
-                                // HLIB-023: red without its mandatory harness data.
-                                let missing = seized_core::harness_part::check_part(doc, o);
-                                let mut text = egui::RichText::new(&key.0);
-                                if !missing.is_empty() {
-                                    text = text.color(ui.visuals().error_fg_color);
-                                }
-                                let r = ui.selectable_label(on, text);
-                                let r = if missing.is_empty() {
-                                    r
-                                } else {
-                                    r.on_hover_text(missing.join("\n"))
-                                };
-                                if r.clicked() {
-                                    nav.choose(key.clone(), Source::Library);
-                                }
-                                ui.label(&key.1);
-                                ui.label(i.tr(seized_core::harness_part::status(o).label()));
-                                ui.label(
-                                    o.get("part.description")
-                                        .map(|v| v.display(&fmt))
-                                        .unwrap_or_default(),
-                                );
-                                ui.end_row();
-                            }
-                        });
-                });
-            ui.separator();
-            // Placing (HPRJ-062, HPRJ-037).
-            ui.add_enabled_ui(nav.chosen.is_some() && document.is_some(), |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Offset"));
-                    ui.add(egui::TextEdit::singleline(&mut nav.offset).desired_width(50.0));
-                    ui.toggle_value(&mut nav.armed, i.tr("Place by click"));
-                    // HPRJ-062: how far R turns the part in hand.
-                    let l = ui.label(i.tr("Angle"));
-                    ui.add(egui::DragValue::new(&mut nav.angle).suffix("°"))
-                        .labelled_by(l.id)
-                        .on_hover_text(i.tr(
-                            "R turns the part in hand by this angle, G holds it by its next point",
-                        ));
-                    // HPRJ-028, HPRJ-030: the chosen library part bookmarked.
-                    if nav.from == Source::Library
-                        && ui.button(i.tr("Add bookmark")).clicked()
-                        && let Some((n, v)) = nav.chosen.clone()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.add_harness_bookmark(Source::Library, &n, &v)
-                        }));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                        ui.label(*axis);
-                        ui.add(egui::TextEdit::singleline(&mut nav.typed[k]).desired_width(50.0));
-                    }
-                    if ui.button(i.tr("Place")).clicked() {
-                        let v: Vec<f64> =
-                            nav.typed.iter().map(|t| length(t).unwrap_or(0.0)).collect();
-                        place = Some(At::Free([v[0], v[1], v[2]]));
-                    }
-                });
-            });
-            // HLIB-054: onto the selected part's mounting points; the arrows cycle, Enter places.
-            ui.horizontal(|ui| {
-                if ui
-                    .button(i.tr("Place on mounting points"))
-                    .on_hover_text(i.tr("Arrow keys: next mounting point, Enter: place"))
-                    .clicked()
-                {
-                    mount_action = Some(Mount::Next);
-                }
-                ui.checkbox(&mut nav.single_slot, i.tr("Single slot placement"));
-            });
-            if let Some((target, Some(k))) = nav.mount {
-                let name = state
-                    .session()
-                    .and_then(|x| {
-                        let o = x.doc.get(target)?;
-                        seized_core::harness_part_logic::placed_mounting_points(&x.doc, o)
-                            .get(k)
-                            .map(|m| m.0.clone())
-                    })
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(format!("{} {name}", i.tr("Mounting point")));
-                    if ui.button(i.tr("Place")).clicked() {
-                        mount_action = Some(Mount::Place);
-                    }
-                });
-            }
-            if document.is_none() {
-                ui.label(i.tr("Open a workspace or workdesk to place parts"));
-            }
-            if let Some(m) = &nav.message {
-                ui.colored_label(ui.visuals().warn_fg_color, m);
-            }
-        });
-    if let (Some(at), Some(d), Some((n, v))) = (place, document, nav.chosen.clone()) {
-        let hold = nav.hold;
-        nav.message = state
-            .place_held_harness_part(d, nav.from, &n, &v, at, &hold)
-            .err();
-    }
-    for a in asks {
-        if let Err(e) = a(state) {
-            nav.message = Some(e);
-        }
-    }
-    // HPRJ-087: placing is another command; the measurement goes.
-    if nav.armed
-        && let Some(p) = &mut state.harness_panel
-        && p.measure.active
-    {
-        p.measure.stop();
-    }
-    if !open {
-        return;
-    }
-    state.harness_navigator = Some(nav);
-    if let Some(m) = mount_action {
-        let r = match m {
-            Mount::Place => state.place_harness_on_mount().map(drop),
-            Mount::Next => state.cycle_harness_mount(false),
-        };
-        if let Some(n) = &mut state.harness_navigator {
-            n.message = r.err();
-        }
     }
 }
 
@@ -668,6 +394,7 @@ pub(crate) mod tests {
     use seized_core::harness_doc as hd;
     use seized_core::harness_library::ItemType;
     use seized_core::harness_part as hp;
+    use seized_core::harness_pins as pn;
     use seized_geom::view3d::{Vec3, v3};
 
     /// Connector `number` with two pins in the open harness library (its Connectors

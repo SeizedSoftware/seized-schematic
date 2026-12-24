@@ -379,7 +379,7 @@ impl Format {
     }
 }
 
-fn clamp_color(v: i64) -> u8 {
+pub(crate) fn clamp_color(v: i64) -> u8 {
     v.clamp(0, 255) as u8
 }
 

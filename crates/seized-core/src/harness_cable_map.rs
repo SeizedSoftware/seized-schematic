@@ -246,30 +246,44 @@ fn end_pin(doc: &Document, part: &Object) -> Option<ObjectId> {
         .map(|p| p.id)
 }
 
-/// Places cable `number`/`variant` (stored in the project with its mapped objects) from
-/// `start` through `points` to `end` (HPRT-022, HWS-004): each mapped object is placed at its
-/// end, the cable ends on it and each wire on its mapped pin (or the object's grouped pin
-/// when unmapped there). A prefabricated cable and its objects are marked one structure.
-/// Returns the cable and the objects placed.
+/// Where a cable that carries objects is placed (HWS-004).
+pub struct Way<'a> {
+    pub start: End,
+    pub points: &'a [[f64; 3]],
+    pub end: End,
+    /// The cable's end at `start`: the user may place the second object first.
+    pub first: EndSide,
+}
+
+/// Places cable `number`/`variant` (stored in the project with its mapped objects) along
+/// `way` (HPRT-022, HWS-004): each mapped object is placed at its end, the cable ends on it
+/// and each wire on its mapped pin (or the object's grouped pin when unmapped there); the
+/// last control point goes beside the object placed second. A prefabricated cable and its
+/// objects are marked one structure. Returns the cable and the objects placed.
 pub fn place_mapped(
     doc: &Document,
     document: ObjectId,
     number: &str,
     variant: &str,
-    start: [f64; 3],
-    points: &[[f64; 3]],
-    end: [f64; 3],
+    way: &Way<'_>,
 ) -> Result<(ObjectId, Vec<ObjectId>, Vec<Change>), String> {
     let cable = crate::part_reference::stored(doc, number, variant)
         .ok_or_else(|| format!("{number} is not in the project"))?;
     let prefab = hl::item_type(cable) == Some(ItemType::PrefabricatedCable);
     let mut work = doc.clone();
     let mut out = Vec::new();
+    let mut points = way.points.to_vec();
+    let mut ends = [way.start, way.end];
+    if way.first == EndSide::B {
+        points.reverse();
+        ends.reverse();
+    }
     let mut placed: Vec<(EndSide, ObjectId, Option<&Object>)> = Vec::new();
-    for (side, at) in [(EndSide::A, start), (EndSide::B, end)] {
+    for side in [EndSide::A, EndSide::B] {
         let Some((n, v)) = end_object(cable, side) else {
             continue;
         };
+        let at = hpa::end_position(doc, ends[side.index()]).ok_or("The end has no place")?;
         let part = crate::part_reference::stored(doc, &n, &v)
             .ok_or_else(|| format!("{n} is not in the project"))?;
         let (id, cs) = hn::place(&work, document, part, At::Free(at))?;
@@ -277,7 +291,7 @@ pub fn place_mapped(
         out.extend(cs);
         placed.push((side, id, Some(part)));
     }
-    let end_of = |side: EndSide, at: [f64; 3]| {
+    let end_of = |side: EndSide| {
         placed
             .iter()
             .find(|(s, _, _)| *s == side)
@@ -287,16 +301,25 @@ pub fn place_mapped(
                     pin: end_pin(doc, part.as_ref()?)?,
                 })
             })
-            .unwrap_or(End::Free(at))
+            .unwrap_or(ends[side.index()])
     };
+    let last = match way.first {
+        EndSide::A => EndSide::B,
+        EndSide::B => EndSide::A,
+    };
+    if placed.iter().any(|(s, ..)| *s == last)
+        && let Some(pin) = hpa::end_position(&work, end_of(last))
+    {
+        beside(&mut points, last, pin, hc::auto_diameter(doc, cable.id));
+    }
     let (id, cs) = cp::place(
         &work,
         document,
         number,
         variant,
-        end_of(EndSide::A, start),
-        points,
-        end_of(EndSide::B, end),
+        end_of(EndSide::A),
+        &points,
+        end_of(EndSide::B),
         false,
     )?;
     crate::command::apply_raw(&mut work, cs.clone());
@@ -341,6 +364,40 @@ pub fn place_mapped(
         }
     }
     Ok((id, placed.iter().map(|(_, p, _)| *p).collect(), out))
+}
+
+/// The control point next to end `side` moved beside the pin at `pin`, in the direction the
+/// cable comes from (HWS-004), two diameters away.
+fn beside(points: &mut [[f64; 3]], side: EndSide, pin: [f64; 3], diameter: Option<f64>) {
+    let k = match side {
+        EndSide::A => 0,
+        EndSide::B => points.len().saturating_sub(1),
+    };
+    let Some(p) = points.get_mut(k) else { return };
+    let v = |[x, y, z]: [f64; 3]| seized_geom::view3d::v3(x, y, z);
+    let away = v(*p) - v(pin);
+    let near = 2.0 * diameter.unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER);
+    if away.length() > near {
+        let at = v(pin) + away * (near / away.length());
+        *p = [at.x, at.y, at.z];
+    }
+}
+
+/// Release cable end (HWS-004): end `side` of cable `cable` off the object it is bound to,
+/// free where it is; its wires stay on their pins.
+pub fn release(doc: &Document, cable: ObjectId, side: EndSide) -> Result<Vec<Change>, String> {
+    let o = doc.get(cable).ok_or("No such cable")?;
+    let e = hpa::end(o, side);
+    if !matches!(e, End::Pin { .. }) {
+        return Err("The cable end is bound to no object".into());
+    }
+    let at = hpa::end_position(doc, e).ok_or("The end has no place")?;
+    Ok(hpa::end_changes(cable, side, End::Free(at)))
+}
+
+/// Whether the ends of `o` are cable ends that can be released: a cable, no content of one.
+pub fn has_cable_ends(o: &Object) -> bool {
+    o.text(hd::PATH_KIND_KEY) == "cable" && cp::cable_of(o).is_none()
 }
 
 /// The prefabricated cable structure object `id` belongs to (HWS-004): the cable, its
@@ -480,6 +537,15 @@ mod tests {
         (doc, document)
     }
 
+    fn straight() -> Way<'static> {
+        Way {
+            start: End::Free([0.0; 3]),
+            points: &[],
+            end: End::Free([300.0, 0.0, 0.0]),
+            first: EndSide::A,
+        }
+    }
+
     #[test]
     fn a_three_wire_cable_mapped_to_two_connectors_places_with_both() {
         let (lib, cab) = library(ItemType::Cable);
@@ -489,8 +555,7 @@ mod tests {
         assert!(set_end(&lib, cab, EndSide::A, Some(("CAB", ""))).is_err());
         let (mut doc, document) = project(&lib);
         // HPRT-022 AC: placed, both connectors come with it and the wires are on their pins.
-        let (cable, objects, cs) =
-            place_mapped(&doc, document, "CAB", "", [0.0; 3], &[], [300.0, 0.0, 0.0]).unwrap();
+        let (cable, objects, cs) = place_mapped(&doc, document, "CAB", "", &straight()).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(objects.len(), 2);
         let wires = cp::content(&doc, document, cable);
@@ -506,6 +571,40 @@ mod tests {
         }
         // Not prefabricated: no structure.
         assert!(structure(&doc, document, cable).is_empty());
+        // Released, the end stays when its connector goes; the wires are still on it.
+        let cs = release(&doc, cable, EndSide::B).unwrap();
+        apply_raw(&mut doc, cs);
+        assert!(release(&doc, cable, EndSide::B).is_err());
+        let end = |doc: &Document| hpa::end(doc.get(cable).unwrap(), EndSide::B);
+        let was = end(&doc);
+        let by = [50.0, 0.0, 0.0];
+        let cs = crate::harness_manipulate::move_objects(&doc, document, &[objects[1]], by, false);
+        apply_raw(&mut doc, cs.unwrap());
+        assert_eq!(end(&doc), was);
+        let w = cp::content(&doc, document, cable)[0];
+        assert_eq!(hpa::connected_pins(&doc, w).len(), 2);
+    }
+
+    #[test]
+    fn the_second_object_may_be_placed_first_and_the_last_point_goes_beside_the_other() {
+        // HWS-004.
+        let (lib, _) = library(ItemType::Cable);
+        let (mut doc, document) = project(&lib);
+        let way = Way {
+            start: End::Free([0.0; 3]),
+            points: &[[100.0, 0.0, 0.0], [150.0, 0.0, 0.0]],
+            end: End::Free([300.0, 0.0, 0.0]),
+            first: EndSide::B,
+        };
+        let (cable, objects, cs) = place_mapped(&doc, document, "CAB", "", &way).unwrap();
+        apply_raw(&mut doc, cs);
+        let at = |k: usize| hd::position(doc.get(objects[k]).unwrap())[0];
+        assert_eq!((at(0), at(1)), (300.0, 0.0), "A's object comes second");
+        let points = hpa::points(&doc, doc.get(cable).unwrap());
+        assert_eq!(points.len(), 4);
+        let beside = (points[1].at - points[0].at).length();
+        assert!(beside > 0.0 && beside < 50.0, "{beside}");
+        assert_eq!(points[2].at.x, 100.0);
     }
 
     #[test]
@@ -519,8 +618,7 @@ mod tests {
         );
         assert!(problems(lib.get(cab).unwrap()).is_empty());
         let (mut doc, document) = project(&lib);
-        let (cable, objects, cs) =
-            place_mapped(&doc, document, "CAB", "", [0.0; 3], &[], [300.0, 0.0, 0.0]).unwrap();
+        let (cable, objects, cs) = place_mapped(&doc, document, "CAB", "", &straight()).unwrap();
         apply_raw(&mut doc, cs);
         // HWS-004 AC: moving one connector drags the cable end.
         let cs = crate::harness_manipulate::move_objects(

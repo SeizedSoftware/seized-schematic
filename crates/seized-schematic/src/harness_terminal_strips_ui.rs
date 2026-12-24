@@ -1,14 +1,14 @@
 //! Terminal strips in the app (T10.51; spec HWS-035): the document panel's Terminal strips
-//! section. Create; Add to the chosen strip (the only one when there is one) and Remove
-//! from for the selected terminals; for a selected strip, its terminals with their device
-//! positions (positions held twice in the warning colour), Move to center and Place all
-//! accessories. Move and Rotate take a selected strip with its members about its position.
+//! section. Create; Add to and Remove from for the selected terminals; for a selected strip,
+//! its terminals with their device positions (positions held twice in the warning colour),
+//! its part sorting, Move to center and Place all accessories. Move and Rotate take a selected strip with its members about its position.
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_terminal_strips as ts;
 use seized_core::object::ObjectId;
 
+use crate::harness_add_to_ui as add_to;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
@@ -59,6 +59,18 @@ impl AppState {
         self.harness_strip_commit("Move to center", |doc, d| ts::move_to_center(doc, d, s))
     }
 
+    /// The strip's part sorting, which Place all follows (HWS-035).
+    pub fn sort_harness_strip(&mut self, s: ObjectId, by: ts::Sorting) -> Result<(), String> {
+        self.harness_strip_commit("Part sorting", |_, _| {
+            let v = seized_core::value::Value::Text(by.key().into());
+            Ok(vec![seized_core::command::Change::set(
+                s,
+                ts::SORTING_KEY,
+                v,
+            )])
+        })
+    }
+
     /// Place all accessories (HWS-035).
     pub fn place_harness_strip_accessories(&mut self, s: ObjectId) -> Result<(), String> {
         self.harness_strip_commit("Place all accessories", |doc, d| {
@@ -73,8 +85,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
     let Some(document) = state.open_harness_document_id() else {
         return;
     };
-    let salt = egui::Id::unique("harness_strip_target");
-    let mut target: Option<ObjectId> = ui.data_mut(|x| x.get_temp(salt)).flatten();
     egui::CollapsingHeader::new(i.tr("Terminal strips"))
         .id_salt("harness_strips_section")
         .show(ui, |ui| {
@@ -128,6 +138,23 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     );
                 }
                 ui.horizontal(|ui| {
+                    let label = ui.label(i.tr("Part sorting"));
+                    let now = ts::Sorting::of(st);
+                    egui::ComboBox::from_id_salt("harness_strip_sorting")
+                        .selected_text(i.tr(now.label()))
+                        .show_ui(ui, |ui| {
+                            for x in ts::Sorting::ALL {
+                                if ui.selectable_label(x == now, i.tr(x.label())).clicked() {
+                                    asks.push(Box::new(move |st: &mut AppState| {
+                                        st.sort_harness_strip(s, x)
+                                    }));
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                });
+                ui.horizontal(|ui| {
                     if ui.button(i.tr("Move to center")).clicked() {
                         asks.push(Box::new(move |st: &mut AppState| {
                             st.harness_strip_to_center(s)
@@ -141,33 +168,11 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 });
                 return;
             }
-            let strips = ts::strips(doc, document);
-            if selected.is_empty() || strips.is_empty() {
+            if selected.is_empty() || ts::strips(doc, document).is_empty() {
                 return;
             }
-            if strips.len() == 1 || target.is_some_and(|t| !strips.iter().any(|s| s.id == t)) {
-                target = Some(strips[0].id);
-            }
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("harness_strip_target")
-                    .selected_text(
-                        target
-                            .and_then(|t| doc.get(t))
-                            .map_or("", |s| s.text(hd::NAME_KEY)),
-                    )
-                    .show_ui(ui, |ui| {
-                        for s in &strips {
-                            ui.selectable_value(&mut target, Some(s.id), s.text(hd::NAME_KEY));
-                        }
-                    });
-                if let Some(t) = target {
-                    let ids = selected.clone();
-                    if ui.button(i.tr("Add to terminal strip")).clicked() {
-                        asks.push(Box::new(move |st: &mut AppState| {
-                            st.add_to_harness_strip(t, &ids)
-                        }));
-                    }
-                }
+                add_to::button(state, ui, i, add_to::Group::Strip, asks);
                 let ids = selected.clone();
                 if ui.button(i.tr("Remove from terminal strip")).clicked() {
                     asks.push(Box::new(move |st: &mut AppState| {
@@ -176,7 +181,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 }
             });
         });
-    ui.data_mut(|x| x.insert_temp(salt, target));
 }
 
 #[cfg(test)]

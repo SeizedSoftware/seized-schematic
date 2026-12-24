@@ -445,7 +445,9 @@ pub fn entries(doc: &Document, q: &Query) -> Vec<Entry> {
             containers(doc, &q.sources, q.on("group_by_part"))
         }
         ReportType::ConnectableObject => placements(&|t, p| {
+            // HWS-004: what a prefabricated cable carries is a part of the cable.
             !t.is_special_component()
+                && p.text(crate::harness_cable_map::PREFAB_KEY).is_empty()
                 && stored(doc, p).is_some_and(|part| !pn::top_pins(doc, part.id).is_empty())
         })
         .into_iter()

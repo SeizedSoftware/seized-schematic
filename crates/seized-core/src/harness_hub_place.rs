@@ -10,6 +10,7 @@ use seized_geom::view3d::v3;
 use crate::command::{Change, apply_raw};
 use crate::harness_accessories as ac;
 use crate::harness_attached as at;
+use crate::harness_boxes as bx;
 use crate::harness_cable::{self as hc, Node};
 use crate::harness_cable_place as hcp;
 use crate::harness_cable_units as cu;
@@ -607,6 +608,7 @@ impl<'a> Placer<'a> {
     pub fn need(&self, key: &str) -> Result<Need, String> {
         let it = self.item(key)?;
         Ok(match &it.kind {
+            Kind::Function(f) if empty_box(f) => Need::Nothing,
             Kind::Function(_) | Kind::Strip(_) => Need::Points(1),
             Kind::Connection(_) | Kind::Object(_) => Need::Nothing,
             Kind::Cable(f) => {
@@ -693,6 +695,9 @@ impl<'a> Placer<'a> {
     }
 
     fn function(&mut self, it: &Item, f: &Function, given: &Given) -> Result<ObjectId, String> {
+        if let Some(kind) = hh::box_kind(&f.file).filter(|_| empty_box(f)) {
+            return Ok(self.boxed(kind, it, None));
+        }
         let to = *given.at.first().ok_or("Choose where the part goes")?;
         let part = self.part_for(it)?;
         let (id, cs) = hn::place(&self.doc, self.document, &part, to)?;
@@ -733,7 +738,70 @@ impl<'a> Placer<'a> {
         if let Some(name) = &f.strip {
             self.add_to_strip(id, name, f.position())?;
         }
+        match hh::box_kind(&f.file) {
+            Some(kind) => {
+                self.boxed(kind, it, Some(id));
+            }
+            None => self.box_up(id),
+        }
         Ok(())
+    }
+
+    /// The box of item `it` (HWS-031), made when the document lacks it: around its main part
+    /// `main` and what is placed of its devices, in the box it is in itself.
+    fn boxed(&mut self, kind: bx::Kind, it: &Item, main: Option<ObjectId>) -> ObjectId {
+        let there = self.now().of_class(bx::CLASS, &it.key).map(|b| b.id);
+        let b = there.unwrap_or_else(|| {
+            let (b, made) = bx::create(&self.doc, self.document, kind);
+            let text = || Value::Text(it.key.clone());
+            self.apply(vec![
+                made,
+                Change::set(b, hd::NAME_KEY, text()),
+                Change::set(b, bx::SOURCE_KEY, text()),
+            ]);
+            b
+        });
+        if let Some(m) = main
+            && self
+                .doc
+                .get(m)
+                .is_some_and(|o| bx::admits(hd::item_type(o)) && o.text(bx::IN_KEY).is_empty())
+        {
+            let text = || Value::Text(b.0.to_string());
+            self.apply(vec![
+                Change::set(m, bx::IN_KEY, text()),
+                Change::set(m, bx::MAIN_OF_KEY, text()),
+            ]);
+        }
+        let inside: Vec<ObjectId> = self
+            .doc
+            .children(self.document)
+            .filter(|o| matches!(o.class.as_str(), hd::PLACEMENT_CLASS | bx::CLASS))
+            .filter(|o| within(hh::source_key(o), &it.key))
+            .map(|o| o.id)
+            .collect();
+        for id in inside {
+            self.box_up(id);
+        }
+        self.box_up(b);
+        b
+    }
+
+    /// Object `id` goes into the nearest box around its device tag, unless it is in one.
+    fn box_up(&mut self, id: ObjectId) {
+        let Some(o) = self.doc.get(id) else { return };
+        let key = hh::source_key(o);
+        let around = bx::boxes(&self.doc, self.document)
+            .into_iter()
+            .filter(|b| within(key, hh::source_key(b)))
+            .max_by_key(|b| hh::source_key(b).len())
+            .map(|b| b.id);
+        // What cannot be in a box, or was put in another, stays where it is.
+        if let Some(b) = around
+            && let Ok(cs) = bx::add(&self.doc, b, &[id])
+        {
+            self.apply(cs);
+        }
     }
 
     /// Terminal `id` in the strip named `name` (HWS-035, HWS-046), at the device position the
@@ -850,9 +918,12 @@ impl<'a> Placer<'a> {
                 self.document,
                 &number,
                 &variant,
-                a,
-                &[],
-                b,
+                &crate::harness_cable_map::Way {
+                    start: End::Free(a),
+                    points: &[],
+                    end: End::Free(b),
+                    first: EndSide::A,
+                },
             )?;
             (id, cs)
         } else {
@@ -1354,6 +1425,8 @@ impl<'a> Placer<'a> {
     /// Delete (HWS-043): what is placed for `key`, which the source has no more.
     pub fn delete(&mut self, key: &str) -> Result<(), String> {
         let id = self.object(key).ok_or("The item is not placed")?;
+        let main_of = self.doc.get(id).map_or("", |o| o.text(bx::MAIN_OF_KEY));
+        let id = ObjectId::parse(main_of).unwrap_or(id);
         let cs = crate::harness_delete::delete(&self.doc, self.document, &[id]);
         self.apply(cs);
         Ok(())
@@ -1426,6 +1499,19 @@ pub fn group_data(source: &Source, id: ObjectId, name: &str, unit: bool) -> Vec<
         .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| Change::set(id, k, Value::Text(v.clone())))
         .collect()
+}
+
+/// Whether the device tag `key` is inside that of the box `of`.
+fn within(key: &str, of: &str) -> bool {
+    !of.is_empty()
+        && key
+            .strip_prefix(of)
+            .is_some_and(|rest| rest.starts_with('-'))
+}
+
+/// Whether `f` is a box without a part or connection points: it only holds others.
+fn empty_box(f: &Function) -> bool {
+    hh::box_kind(&f.file).is_some() && f.file.part.is_empty() && f.file.points.is_empty()
 }
 
 /// The place `step` mm beside `to` in the document's X.
@@ -1568,6 +1654,63 @@ mod tests {
 
     fn accessory(number: &str, role: Role) -> FilePart {
         FilePart::new(number, "", role)
+    }
+
+    #[test]
+    fn a_device_box_holds_the_devices_of_its_tag_and_its_part_is_its_main_part() {
+        // HWS-031: -K1 is a box with part ECU, -K1-K2 a PLC box in it without one.
+        let of = |role| {
+            let mut all = crate::function_definitions::library().definitions.iter();
+            let d = all.find(|d| d.report == role).unwrap();
+            d.key.clone()
+        };
+        use crate::function_definitions::ReportRole as R;
+        let mut ecu = func("=A+B-K1", "H1", ["", "", ""], &["9"]);
+        (ecu.definition, ecu.part) = (of(R::DeviceBox), "ECU".into());
+        let mut inner = func("=A+B-K1-K2", "H1", ["", "", ""], &[]);
+        inner.definition = of(R::PlcBox);
+        let mut f = file();
+        f.connections.clear();
+        f.functions = vec![
+            func("=A+B-K1-X1", "H1", PLUG, &["1"]),
+            ecu,
+            inner,
+            func("=A+B-K1-K2-X2", "H1", PLUG, &["1"]),
+            func("=A+B-K10", "H1", PLUG, &["1"]),
+        ];
+        let mut d = Desk::new(f);
+        let types = |d: &Desk| hv::values(&d.doc, &d.items(), hv::Criterion::Type);
+        assert!(
+            !types(&d).contains(&"Device box".to_string()),
+            "ECU is not known"
+        );
+        d.part("ECU", ItemType::Device);
+        assert!(types(&d).contains(&"Device box".to_string()));
+        let x1 = d.place("=A+B-K1-X1", 0.0);
+        assert!(d.doc.get(x1).unwrap().text(bx::IN_KEY).is_empty());
+        let main = d.place("=A+B-K1", 50.0);
+        let b = bx::box_of(d.doc.get(main).unwrap()).unwrap();
+        assert_eq!(bx::main_part(&d.doc, d.document, b), Some(main));
+        assert_eq!(bx::part_number(&d.doc, d.document, b), "ECU");
+        let inside = |d: &Desk, id| bx::box_of(d.doc.get(id).unwrap());
+        assert_eq!(inside(&d, x1), Some(b), "placed before its box");
+        assert_eq!(d.item("=A+B-K1").state, State::Placed);
+        // The inner box needs no place, and takes the innermost devices.
+        assert_eq!(d.act(|p| p.need("=A+B-K1-K2")), Ok(Need::Nothing));
+        let inner = d.place("=A+B-K1-K2", 0.0);
+        assert_eq!(inside(&d, inner), Some(b));
+        let x2 = d.place("=A+B-K1-K2-X2", 80.0);
+        assert_eq!(inside(&d, x2), Some(inner));
+        let k10 = d.place("=A+B-K10", 90.0);
+        assert_eq!(inside(&d, k10), None);
+        assert_eq!(
+            d.count(State::Placed),
+            5,
+            "the main part is no item of its own"
+        );
+        d.act(|p| p.delete("=A+B-K1")).unwrap();
+        assert!(d.doc.get(b).is_none() && d.doc.get(main).is_none());
+        assert!(d.doc.get(x1).is_some());
     }
 
     #[test]

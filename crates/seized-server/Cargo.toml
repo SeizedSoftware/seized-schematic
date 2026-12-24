@@ -13,7 +13,7 @@ seized-i18n.workspace = true
 # Project backups are read and lowered to older formats with the desktop's own code (ADR-0148).
 seized-store.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "fs", "io-util", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "fs", "io-util", "time", "signal"] }
 # Uploads and downloads are streamed, never held in memory (ADR-0148).
 tokio-util = { version = "0.7.20", features = ["io"] }
 http-body-util = "0.1.5"
@@ -23,8 +23,11 @@ serde_json = "1.0.154"
 # HTML form requests to job definitions (ECS-043).
 serde_urlencoded = "0.7.1"
 # Job completion callbacks (ECS-046).
-ureq = { version = "3.5.2", features = ["json"] }
+# The seat servers trust each other by the system's certificates (ADR-0307).
+ureq = { version = "3.5.2", features = ["json", "platform-verifier"] }
 sha2 = "0.11.1"
+# The seat server replaces its state in one step (ADR-0307).
+tempfile = "3.27.0"
 # Mail through the mail server of the production settings (BLD-050, ADR-0296): the
 # certificates are the system's, because a workshop's mail server often has its own authority.
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "rustls", "ring", "rustls-native-certs"] }
@@ -50,7 +53,6 @@ windows-service = "0.8.1"
 [dev-dependencies]
 seized-cloud.workspace = true
 seized-geom.workspace = true
-tempfile = "3.27.0"
 # A certificate for the HTTPS test.
 rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 # The pages' texts are looked for in their scripts.

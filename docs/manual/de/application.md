@@ -160,6 +160,40 @@ Für [Strukturkennzeichen](glossary.md#structure-identifier) öffnet sich eine A
 
 **Frühere Versionen** listet auf, was es vorher gab. **Add-ons** schaltet die optionalen Funktionen und installiert Add-ons; hat eines eine Lizenz, klicken Sie vorher auf **Übernehmen**. **Kompatibilität** zeigt die Betriebssysteme und anderen Programme, mit denen diese Version getestet ist.
 
+<a id="seats"></a>
+### Ein Modulbündel wählen
+
+Jedes Modul des Programms steht allen zur Verfügung. Nur wenn Ihre Firma einen *Platzserver* betreibt oder eine Modulrichtlinie neben das Programm gelegt hat, gibt es Grenzen: Befehle von Modulen, die Sie nicht haben, fehlen, und Daten daraus können Sie nur ansehen.
+
+1. Beim ersten Start mit einem Platzserver öffnet sich das Fenster **Plätze**. {cmd:tools.seats} öffnet es jederzeit, ebenso die gedrückte Umschalttaste beim Start des Programms.
+2. Wählen Sie eines der **Bündel für Sie**. Ist ein Bündel anderswo in Gebrauch oder Ihnen nicht erlaubt, steht das dabei.
+3. Haken Sie bei Bedarf **Immer dieses Bündel verwenden, ohne zu fragen** an und klicken Sie auf **Mit diesem Bündel starten**.
+
+Fehlt ein Modul, wählen Sie es unter **Module anfragen** und klicken Sie auf **Anfrage senden**. Die Administration des Platzservers sieht es.
+
+Antwortet der Server längere Zeit nicht, öffnet sich das Fenster von selbst und bleibt, bis es wieder einen Platz gibt. Ihre Arbeit ist gespeichert.
+
+<a id="borrow-seat"></a>
+### Ohne den Platzserver arbeiten
+
+Ein ausgeliehener Platz gilt ohne Verbindung bis zum Ende seiner Frist, zum Beispiel auf einer Baustelle.
+
+* Mit Verbindung: Wählen Sie das Bündel und die Tage und klicken Sie auf **Ausleihen**.
+* Ohne Verbindung: Öffnen Sie **Ohne Verbindung ausleihen** und klicken Sie auf **Anforderungsdatei schreiben…**. Schicken Sie die Datei der Administration und laden Sie die Datei, die Sie zurückbekommen, mit **Bestätigungsdatei laden…**. Sie gilt einmal und nur auf diesem Rechner.
+
+**Ab heute verlängern** beginnt die Frist neu, **Platz zurückgeben** beendet sie. Beides braucht eine Verbindung. In einer Remotedesktop-Sitzung können Sie nicht ausleihen.
+
+<a id="seat-administration"></a>
+### Einen Platzserver verwalten
+
+{cmd:tools.seat_administration} ist für Administratoren. Geben Sie die Adresse des Servers und sein Kennwort ein.
+
+1. **Modulbündel**: Klicken Sie auf **Neues Bündel…**, wählen Sie rechts Module aus und fügen Sie sie hinzu. Ein statisches Bündel hält seine Module frei, ein variables nimmt sie, wenn es gestartet wird.
+2. **Rechteverwaltung**: Wählen Sie, wer jedes Bündel verwenden und ausleihen darf. Wem ein Eintrag es nicht erlaubt, der darf es nicht, was immer ein anderer erlaubt.
+3. **Anwenden** behält Ihre Änderungen. Sie gelten erst nach **Dienst aktualisieren**.
+
+**Anforderungsdatei bestätigen…** antwortet denen, die ohne Verbindung ausleihen. {cmd:tools.seat_monitor} zeigt, wer gerade was verwendet, und **Bericht erstellen…** schreibt die Nutzung eines Zeitraums in eine Datei. Wie man den Server, einen Ersatzserver und die Ports einrichtet, steht in `docs/seat-server.md` im Quelltext des Programms.
+
 <a id="exit"></a>
 ### Das Programm beenden
 

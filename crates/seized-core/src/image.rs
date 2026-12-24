@@ -17,6 +17,9 @@ pub const ORIGINAL_HEIGHT_KEY: &str = "image_original_height";
 /// Width and height change together (GED-044); on by default.
 pub const KEEP_ASPECT_KEY: &str = "keep_aspect_ratio";
 
+/// The colour of the line round an image; no line while unset (HPRJ-048).
+pub const BORDER_COLOR_KEY: &str = "image_border_color";
+
 /// Pixels per inch assumed for an image's own size.
 pub const DPI: f64 = 96.0;
 
@@ -44,6 +47,13 @@ pub fn new_image(
         o.props.insert_raw(k, 0, v);
     }
     (o.id, Change::Insert(o))
+}
+
+/// The colour of the line round image `o`, if it has one.
+pub fn border(o: &Object) -> Option<u8> {
+    o.get(BORDER_COLOR_KEY)
+        .and_then(Value::as_int)
+        .map(crate::format::clamp_color)
 }
 
 /// The file of image `o`.

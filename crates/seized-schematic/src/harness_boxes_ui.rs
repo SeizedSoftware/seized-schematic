@@ -9,6 +9,7 @@ use seized_core::harness_boxes::{self as bx, Kind};
 use seized_core::harness_doc as hd;
 use seized_core::object::ObjectId;
 
+use crate::harness_add_to_ui as add_to;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
@@ -30,7 +31,8 @@ impl AppState {
 
     /// Remove from (HWS-031): `objects` out of their boxes.
     pub fn remove_from_harness_box(&mut self, objects: &[ObjectId]) -> Result<(), String> {
-        let cs = bx::remove(self.project_doc()?, objects)?;
+        let document = self.required_harness_document()?;
+        let cs = bx::remove(self.project_doc()?, document, objects)?;
         self.harness_project_commit("Remove from box", cs)
     }
 
@@ -57,8 +59,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
     let Some(document) = state.open_harness_document_id() else {
         return;
     };
-    let salt = egui::Id::unique("harness_boxes_target");
-    let mut target: Option<ObjectId> = ui.data_mut(|x| x.get_temp(salt)).flatten();
     egui::CollapsingHeader::new(i.tr("Boxes"))
         .id_salt("harness_boxes_section")
         .show(ui, |ui| {
@@ -107,36 +107,11 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     });
                 }
             }
-            let boxes = bx::boxes(doc, document);
-            if selected.is_empty() || boxes.is_empty() {
+            if selected.is_empty() || bx::boxes(doc, document).is_empty() {
                 return;
             }
-            // HWS-031: chosen automatically when there is only one box.
-            if boxes.len() == 1 || target.is_some_and(|t| !boxes.iter().any(|b| b.id == t)) {
-                target = Some(boxes[0].id);
-            }
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("harness_box_target")
-                    .selected_text(
-                        target
-                            .and_then(|t| doc.get(t))
-                            .map_or("", |b| b.text(hd::NAME_KEY)),
-                    )
-                    .show_ui(ui, |ui| {
-                        for b in &boxes {
-                            ui.selectable_value(&mut target, Some(b.id), b.text(hd::NAME_KEY));
-                        }
-                    })
-                    .response
-                    .accessible_name(i.tr("Box"));
-                if let Some(t) = target {
-                    let ids = selected.clone();
-                    if ui.button(i.tr("Add to box")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.add_to_harness_box(t, &ids)
-                        }));
-                    }
-                }
+                add_to::button(state, ui, i, add_to::Group::Box, asks);
                 if selected
                     .iter()
                     .any(|id| doc.get(*id).and_then(bx::box_of).is_some())
@@ -150,7 +125,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 }
             });
         });
-    ui.data_mut(|x| x.insert_temp(salt, target));
 }
 
 #[cfg(test)]

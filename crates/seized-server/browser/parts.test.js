@@ -56,6 +56,11 @@ test("parts are created and edited tab by tab", async ({ server, page, context }
   await card.getByRole("button", { name: "Edit" }).click();
   await card.getByRole("searchbox").fill("accessory");
   await card.getByLabel("Part is accessory").selectOption("yes");
+  // Whoever goes on while the server still saves is not asked whether to leave unsaved work.
+  await page.route("**/sheet", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
   await card.getByRole("button", { name: "Save" }).click();
   await card.getByRole("tab", { name: "Accessories" }).click();
   await expect(card).toContainText("has no accessories of its own");

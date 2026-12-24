@@ -233,11 +233,17 @@ impl DxfImportDialog {
 
 /// Reads a DXF, or a DWG through the converter (ADR-0017).
 pub(crate) fn read_drawing(file: &Path, converter: &str, i: &I18n) -> Result<Imported, String> {
+    let bytes = dxf_bytes(file, converter, i)?;
+    dxf::import(&bytes).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// What a DXF holds, or the DXF the converter makes of a DWG.
+pub(crate) fn dxf_bytes(file: &Path, converter: &str, i: &I18n) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let dwg = file
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dwg"));
-    let bytes = if dwg {
+    if dwg {
         if converter.trim().is_empty() {
             return Err(i
                 .tr("DWG needs a converter: set it in the settings (Interfaces)")
@@ -247,11 +253,10 @@ pub(crate) fn read_drawing(file: &Path, converter: &str, i: &I18n) -> Result<Imp
             .file_name()
             .map(|n| n.to_string_lossy())
             .unwrap_or_default();
-        oda_convert(converter, &name, &bytes, "DXF", "R2018")?
+        oda_convert(converter, &name, &bytes, "DXF", "R2018")
     } else {
-        bytes
-    };
-    dxf::import(&bytes).map_err(|e| format!("{}: {e}", file.display()))
+        Ok(bytes)
+    }
 }
 
 /// The internal layer of every CAD layer the elements use, with the changes that create the

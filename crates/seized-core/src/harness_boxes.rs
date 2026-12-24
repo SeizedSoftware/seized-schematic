@@ -17,6 +17,8 @@ pub const CLASS: &str = "harness_box";
 pub const KIND_KEY: &str = "harness_box.kind";
 /// The box an object (placement or box) is in, by id.
 pub const IN_KEY: &str = "harness.in_box";
+/// The item of the schematic it was made from (ADR-0157), as other objects have theirs.
+pub const SOURCE_KEY: &str = "harness_box.source_key";
 /// On a placement: the box it is the main part of.
 pub const MAIN_OF_KEY: &str = "harness_placement.main_part_of";
 
@@ -192,9 +194,14 @@ pub fn add(doc: &Document, b: ObjectId, objects: &[ObjectId]) -> Result<Vec<Chan
     Ok(out)
 }
 
-/// Remove from (HWS-031): `objects` out of their boxes; they stay in the document. A main
-/// part stays with its box.
-pub fn remove(doc: &Document, objects: &[ObjectId]) -> Result<Vec<Change>, String> {
+/// Remove from (HWS-031): `objects` out of their boxes, with what hangs on them in the same
+/// box (graphical accessories, constraint slaves); they stay in the document. A main part
+/// stays with its box, whatever it hangs on.
+pub fn remove(
+    doc: &Document,
+    document: ObjectId,
+    objects: &[ObjectId],
+) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     for id in objects {
         let o = doc.get(*id).ok_or("No such object")?;
@@ -204,8 +211,23 @@ pub fn remove(doc: &Document, objects: &[ObjectId]) -> Result<Vec<Change>, Strin
                 o.text(hd::NAME_KEY)
             ));
         }
-        if box_of(o).is_some() {
-            out.push(Change::set(*id, IN_KEY, Value::Text(String::new())));
+    }
+    let mut leaving = objects.to_vec();
+    for id in objects {
+        let from = doc.get(*id).and_then(box_of);
+        for s in crate::harness_manipulate::with_slaves(doc, document, &[*id]) {
+            if !leaving.contains(&s)
+                && doc
+                    .get(s)
+                    .is_some_and(|o| box_of(o) == from && o.text(MAIN_OF_KEY).is_empty())
+            {
+                leaving.push(s);
+            }
+        }
+    }
+    for id in leaving {
+        if doc.get(id).and_then(box_of).is_some() {
+            out.push(Change::set(id, IN_KEY, Value::Text(String::new())));
         }
     }
     Ok(out)
@@ -361,8 +383,27 @@ mod tests {
         assert_eq!(box_of(doc.get(x).unwrap()), None);
         let cs = add(&doc, outer, &[x]).unwrap();
         apply_raw(&mut doc, cs);
-        let cs = remove(&doc, &[x]).unwrap();
+        let cs = remove(&doc, document, &[x]).unwrap();
         apply_raw(&mut doc, cs);
         assert!(members(&doc, document, outer).is_empty());
+    }
+
+    #[test]
+    fn what_hangs_on_a_removed_part_leaves_the_box_with_it() {
+        let (mut doc, document) = fixture();
+        let [host, cap, other] =
+            [0.0, 10.0, 20.0].map(|x| placed(&mut doc, document, ItemType::Connector, x));
+        let (b, c) = create(&doc, document, Kind::Device);
+        apply_raw(&mut doc, vec![c]);
+        let mut cs = add(&doc, b, &[host, cap, other]).unwrap();
+        cs.push(Change::set(
+            cap,
+            crate::harness_accessories::HOST_KEY,
+            Value::Text(host.0.to_string()),
+        ));
+        apply_raw(&mut doc, cs);
+        let cs = remove(&doc, document, &[host]).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(members(&doc, document, b), [other]);
     }
 }

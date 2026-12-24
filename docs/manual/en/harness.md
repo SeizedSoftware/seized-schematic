@@ -62,13 +62,15 @@ Placed items are grey. The context menu excludes an item, marks it for deletion 
 Under **Schematic platform properties** the document panel shows the values the schematic gives a selected object. They can stand in labels and property tags.
 
 <a id="harness-3d"></a>
-<!-- help: #harness_document_panel; #harness_part_navigator; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
+<!-- help: #harness_document_panel; #harness_part_navigator; #harness_part_placing; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
 ### Design the harness in 3D
 
 1. Open a workspace or a workdesk.
-2. {cmd:harness.part_navigator}: find a part and click its position.
+2. {cmd:harness.part_navigator}: find a part and click its position. A double-click on the part puts it on the object you selected before, where that has a mounting point for it. The arrow keys go through several mounting points and Enter takes one. While the view waits for your click, only the placing options stay open. Switch **Place by click** off to see the list again.
 3. {cmd:harness.draw_bundle}: draw the bundle from connector to connector. {cmd:harness.draw_wire} draws a wire between two pins.
 4. {cmd:harness.wire_harness_create} makes a harness of the connected objects.
+
+The navigator lists the parts of the library chosen in its toolbar. The category tree narrows the list down. Under **Query** set the number of pins, hide kinds of pins and parts, and add conditions, which must all hold. **Start query** runs it and **Stop active query** shows every part again. The right pane shows the part's picture, properties and documents. The same list opens wherever a library part is asked for.
 
 Above the view are the handles and what your clicks aim at.
 
@@ -85,7 +87,9 @@ To place a cable, choose **Place cable** and its part, then draw it. When it end
 2. The right button ends it at its last point. Without a point it stays where the level around it ends.
 3. Wires on a grouped pin are assigned to its pins in the window that opens at the end.
 
-A ribbon cable goes to ribbon grouped pins only. Under **Organizers** each of its points can be folded, or sends off a branch with the wires you choose.
+A cable that carries a connector at each end asks which to **Place first**. Choose the other under **Place now** to put it down with the next click, without points in between. **Release cable end** in the cable's context menu frees an end from its connector.
+
+A ribbon cable goes to ribbon grouped pins only. It runs through one with the **Inline** property. Under **Organizers** each of its points can be folded, or sends off a branch with the wires you choose.
 
 The **Tree view** of the document panel lists every object under what it belongs to. A connector holds its pins, a pin the wires on it, a wire its two ends. The keys + and - open and close the selected row, * and / all of them. While you draw a wire, click a pin in the tree to use it. The context menu of a row has its commands, for example **Activate wire** or **Connect shield**.
 
@@ -171,6 +175,34 @@ A dashed square marks prototypes in the tree. With one selected, the same sectio
 3. **OK** adds them. With nothing ticked, an empty unit is made.
 
 An object is in one unit at most. **Modify cable unit** in the menu of a unit shows its content.
+
+<a id="harness-groups"></a>
+<!-- help: #harness_related -->
+### Group objects in boxes, complex entities and terminal strips
+
+The document panel makes the groups, each in a section of its own: **Boxes**, **Complex entities** and **Terminal strips**.
+
+1. Select the objects and choose **Add to box**, **Add to complex entity** or **Add to terminal strip** in the section or in the menu of an object.
+2. With several groups of that kind, click the one you mean in the tree.
+3. For a complex entity, the window **Related objects** shows what comes along because it is needed, such as the connectors of a cable. Tick what else belongs to it.
+
+A box can lie in another box. A graphical accessory leaves its box together with the part it sits on.
+
+To use a part of a design again, select it and press {cmd:edit.copy}. {cmd:edit.paste} makes a complex entity of the copies in the open document, also in another project or in a second running Seized Schematic. A cable brings its connectors. Names that the document has given already are counted on: X1 becomes X2. The copies lie on the places of the originals, so move them afterwards.
+
+Terminals carry the name of their strip before their own, such as X1:3. **Place all accessories** puts the accessories of a strip in line behind its last terminal, in the order of its **Part sorting**.
+
+<a id="harness-workdesk"></a>
+<!-- help: #harness_bend; #harness_dimension; #harness_background -->
+### Work on a workdesk
+
+1. {cmd:harness.bend_segment}: click the point a path bends at, then the point beside it on the side that turns. The mouse turns that side in the steps of the radial grid. Click to keep it. Esc ends.
+2. Every segment of the selected path has a dimension. Click one to edit it: type a new **Segment length** or **Distance** and choose under **Anchor point** which end stays. **Flipped** puts it on the other side and **Additional space** moves it away. Del removes it and **Regenerate** in the document panel brings removed ones back.
+3. {cmd:harness.import_drawing} lays a DXF or DWG drawing behind the harness. Click its lower-left corner, then where its right edge goes. {cmd:harness.import_image} does the same with a picture, by two opposite corners. Instead of clicking, type the position and the size and choose **Place**.
+
+A chosen drawing or picture shows its size, scale, rotation and border colour as properties. A picture can lose its **Keep aspect ratio**. The project keeps a copy of the file. The lines of a drawing are shown, not its texts. A DWG needs the converter from the settings.
+
+On nailboards and cable drawings a picture is placed with {cmd:draw.image}. Its **Border colour** draws a line around it.
 
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->

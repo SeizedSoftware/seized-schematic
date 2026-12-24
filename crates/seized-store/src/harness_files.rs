@@ -70,7 +70,29 @@ pub fn copy_in(folder: &Path, dir: &str, source: &Path, sep: &str) -> std::io::R
         ));
     }
     let dir = folder.join(dir);
-    fs::create_dir_all(&dir)?;
+    let name = free_name(&dir, source, sep)?;
+    fs::copy(source, dir.join(&name))?;
+    Ok(name)
+}
+
+/// Writes `bytes` into `dir` of project folder `folder` as `file`, made unique as
+/// [`copy_in`] does. Returns the file name.
+pub fn write_in(
+    folder: &Path,
+    dir: &str,
+    file: &Path,
+    bytes: &[u8],
+    sep: &str,
+) -> std::io::Result<String> {
+    let dir = folder.join(dir);
+    let name = free_name(&dir, file, sep)?;
+    fs::write(dir.join(&name), bytes)?;
+    Ok(name)
+}
+
+/// The name for a copy of `source` that no file in `dir`, made if missing, has.
+fn free_name(dir: &Path, source: &Path, sep: &str) -> std::io::Result<String> {
+    fs::create_dir_all(dir)?;
     let stem = source
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -80,7 +102,7 @@ pub fn copy_in(folder: &Path, dir: &str, source: &Path, sep: &str) -> std::io::R
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let sep = file_index_separator(sep);
-    let name = (1..)
+    Ok((1..)
         .map(|n| {
             if n == 1 {
                 format!("{stem}{ext}")
@@ -89,9 +111,7 @@ pub fn copy_in(folder: &Path, dir: &str, source: &Path, sep: &str) -> std::io::R
             }
         })
         .find(|n| !dir.join(n).exists())
-        .expect("a free name");
-    fs::copy(source, dir.join(&name))?;
-    Ok(name)
+        .expect("a free name"))
 }
 
 /// The folder of auto backups in a harness project folder (HDOC-063).

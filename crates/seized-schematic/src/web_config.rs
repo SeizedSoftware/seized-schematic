@@ -996,6 +996,11 @@ impl WebConfigurator {
             Box::new(seized_store::project_file::SystemEnv),
             seized_store::settings_store::ConfigDirs::at(&o.config),
         ));
+        state.begin_seats(&crate::seats::Start {
+            silent: true,
+            ..Default::default()
+        });
+        state.need_module(seized_core::features::CONFIGURATOR)?;
         state.open_config_model(&file)?;
         let doc = state
             .config_doc()

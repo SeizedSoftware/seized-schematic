@@ -13,3 +13,14 @@ Categories=Graphics;Engineering;Electronics;
 MimeType=application/vnd.seized.schematic-project;
 StartupWMClass=seized-schematic
 Keywords=ECAD;schematic;electrical;panel;harness;
+Actions=seat-administration;seat-monitor;
+
+[Desktop Action seat-administration]
+Name=Seat server administration
+Name[de]=Platzserver verwalten
+Exec=seized-schematic --seat-administration
+
+[Desktop Action seat-monitor]
+Name=Seat monitor
+Name[de]=Platzmonitor
+Exec=seized-schematic --seat-monitor

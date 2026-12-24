@@ -136,11 +136,13 @@ mod grid;
 mod groups_ui;
 mod handles3d;
 mod harness_accessories_ui;
+mod harness_add_to_ui;
 mod harness_aim_ui;
 mod harness_attach_ui;
 mod harness_attached_ui;
 mod harness_auxiliary_ui;
 mod harness_background_ui;
+mod harness_bend_ui;
 mod harness_board_compare_ui;
 mod harness_board_objects_ui;
 mod harness_board_print_ui;
@@ -160,6 +162,7 @@ mod harness_complex_ui;
 mod harness_connections_ui;
 mod harness_cutting_ui;
 mod harness_derivation_ui;
+mod harness_dimension_ui;
 mod harness_display_ui;
 mod harness_doc_import_ui;
 mod harness_doc_settings_ui;
@@ -167,6 +170,7 @@ mod harness_document_tree_ui;
 mod harness_draw_ui;
 mod harness_exchange_ui;
 mod harness_files_ui;
+mod harness_finder_ui;
 mod harness_functions_ui;
 mod harness_group_ui;
 mod harness_hub_export_ui;
@@ -188,6 +192,7 @@ mod harness_menu_ui;
 mod harness_mouse_ui;
 mod harness_nailboard_ui;
 mod harness_nav;
+mod harness_navigator_ui;
 mod harness_options_ui;
 mod harness_organizers_ui;
 mod harness_panel_layout_ui;
@@ -403,6 +408,10 @@ mod routing_aids_ui;
 mod routing_ui;
 mod saved_views_ui;
 mod scripting;
+mod seat_admin_ui;
+mod seat_monitor_ui;
+mod seats;
+mod seats_ui;
 mod segment_definitions_ui;
 mod segment_dialog_ui;
 mod segment_icon;
@@ -564,6 +573,14 @@ pub fn run() {
             Some(instance) => mcp_stdio::bridge(&instance, stdin, stdout),
             None => {
                 let mut s = state::AppState::new(cmdline::environment(&cmd), &startup);
+                s.begin_seats(&seats::Start {
+                    silent: true,
+                    ..cmd.seats.clone()
+                });
+                if let Err(e) = s.need_module(seized_core::features::AGENTS) {
+                    eprintln!("{APP_NAME}: MCP: {e}");
+                    exit(1);
+                }
                 if let Some(project) = project
                     && let Err(e) = s.open_project(
                         std::path::Path::new(project),
@@ -638,19 +655,14 @@ pub fn run() {
         let state = state::AppState::new(cmdline::environment(&cmd), &cmd.startup);
         let tool = network_ui::Standalone::new(&state);
         let title = format!("{APP_NAME}: {}", state.i18n.tr("Network settings"));
-        let viewport = eframe::egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_app_id("seized-schematic")
-            .with_inner_size([680.0, 460.0]);
-        let options = eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        };
-        if let Err(e) = platform::run_window(options, Box::new(|_| Ok(Box::new(tool)))) {
-            crash::end();
-            platform::fail(&format!("The window could not be opened: {e}"));
-        }
-        exit(0);
+        run_tool(tool, title, [680.0, 460.0]);
+    }
+    if let Some(administration) = cmd.seat_tool {
+        let state = state::AppState::new(cmdline::environment(&cmd), &cmd.startup);
+        let i18n = state.i18n.clone();
+        let tool = seat_admin_ui::Standalone::new(state, administration);
+        let title = format!("{APP_NAME}: {}", i18n.tr(tool.title()));
+        run_tool(tool, title, [820.0, 620.0]);
     }
     if cmd.auto {
         // AUTO-008: run the action and exit, without a window. Failures are printed as
@@ -659,6 +671,8 @@ pub fn run() {
         for e in &app.state.errors {
             eprintln!("{APP_NAME}: {e}");
         }
+        // A seat is given back when the program's state goes.
+        drop(app);
         exit(i32::from(!ok));
     }
     let icon =
@@ -706,6 +720,9 @@ pub fn run() {
                 }
                 let mut app = app::SeizedSchematicApp::boot(&cmd).0;
                 app.state.note_unfinished_runs(unfinished);
+                if !cmd.seats.silent {
+                    app.state.greet_seats();
+                }
                 app.state.install_delivered_content_in_background();
                 Ok(Box::new(app))
             }),
@@ -733,6 +750,23 @@ pub fn run() {
             std::process::exit(101);
         }
     }
+}
+
+/// Shows `tool` in a window of its own, without the application, and ends the program with it.
+fn run_tool(tool: impl eframe::App + 'static, title: String, size: [f32; 2]) -> ! {
+    let viewport = eframe::egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_app_id("seized-schematic")
+        .with_inner_size(size);
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    if let Err(e) = platform::run_window(options, Box::new(|_| Ok(Box::new(tool)))) {
+        crash::end();
+        platform::fail(&format!("The window could not be opened: {e}"));
+    }
+    std::process::exit(0)
 }
 
 /// Makes every request to the network as the user set it up (SYS-016), for the program and
