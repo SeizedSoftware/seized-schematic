@@ -19,6 +19,7 @@ use seized_core::cloud::{
 use seized_core::cloud_access::{
     External, Op, Permission, Reach, Reaching, allowed, effective, may_reshare, role_allows,
 };
+use seized_core::cloud_accounts::OrganizationKind;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -206,7 +207,7 @@ pub(crate) fn checked(
     if r.organization != who.organization {
         return Err(missing());
     }
-    let role = who.account.role;
+    let role = who.role;
     let reach = reach(c, id, &r.item.owner, &who.account.id)?;
     let t = now();
     if !allowed(role, &reach, Op::ViewDetails, t) {
@@ -341,13 +342,65 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The largest upload the caller may make now: a free organization has what is left of its
+/// storage, since anybody can make one on an open server.
+async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
+    let (most, whole, dir) = (s.max_upload, s.free_storage, s.dir.clone());
+    with(s.clone(), headers.clone(), move |c, who| {
+        if crate::accounts::organizations::kind(c, &who.organization)? == OrganizationKind::Company
+        {
+            return Ok(most);
+        }
+        let used = stored_bytes(c, &dir, &who.organization)?;
+        let left = whole.saturating_sub(used);
+        if left == 0 {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The organization's storage is full".into(),
+            ));
+        }
+        Ok(most.min(left))
+    })
+    .await
+}
+
+/// The bytes of all files organization `org` keeps here.
+fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
+    let files: Vec<Option<String>> = c
+        .prepare(
+            "SELECT sha256 FROM items WHERE organization = ?1
+             UNION SELECT sha256 FROM parts_databases WHERE organization = ?1
+             UNION SELECT sha256 FROM config_models WHERE organization = ?1
+             UNION SELECT sha256 FROM order_models WHERE organization = ?1
+             UNION SELECT f.sha256 FROM scheme_files f JOIN schemes s ON s.id = f.scheme
+                 WHERE s.organization = ?1
+             UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p
+                 ON p.id = v.project WHERE p.organization = ?1
+             UNION SELECT json_extract(draft, '$.document') FROM library_elements
+                 WHERE organization = ?1
+             UNION SELECT json_extract(released, '$.document') FROM library_elements
+                 WHERE organization = ?1",
+        )
+        .and_then(|mut q| {
+            q.query_map(params![org], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(internal)?;
+    Ok(files
+        .iter()
+        .flatten()
+        .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
+        .map(|m| m.len())
+        .sum())
+}
+
 /// Streams `body` into a new temporary file, hashing it; refused with 413 past `limit`.
 pub(crate) async fn receive(
-    dir: &Path,
+    s: &AppState,
     headers: &HeaderMap,
     mut body: Body,
-    limit: u64,
 ) -> Result<(Incoming, String, u64), ApiError> {
+    let limit = allowance(s, headers).await?;
     let too_large = || {
         ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -361,7 +414,7 @@ pub(crate) async fn receive(
     if announced.is_some_and(|n| n > limit) {
         return Err(too_large());
     }
-    let incoming = Incoming::new(dir)?;
+    let incoming = Incoming::new(&s.dir)?;
     let mut file = tokio::fs::File::create(&incoming.path)
         .await
         .map_err(internal)?;
@@ -447,9 +500,9 @@ pub(crate) async fn list_items(
         let mut out = Vec::new();
         for r in rows {
             let reach = reach(c, &r.item.id, &r.item.owner, &who.account.id)?;
-            if allowed(who.account.role, &reach, Op::ViewDetails, t) {
+            if allowed(who.role, &reach, Op::ViewDetails, t) {
                 let mut item = r.item;
-                item.permission = effective(who.account.role, &reach, t);
+                item.permission = effective(who.role, &reach, t);
                 out.push(item);
             }
         }
@@ -474,7 +527,7 @@ pub(crate) async fn upload(
         may_upload(c, &who, &f, kind, &n).map(|_| ())
     })
     .await?;
-    let (incoming, sha, size) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, size) = receive(&s, &h, body).await?;
     if kind == ItemKind::Project {
         let path = incoming.path.clone();
         tokio::task::spawn_blocking(move || seized_store::backup::read_info(&path))
@@ -540,7 +593,7 @@ fn may_upload(
     kind: ItemKind,
     name: &str,
 ) -> Result<Option<Item>, ApiError> {
-    if !role_allows(who.account.role, Op::Upload) {
+    if !role_allows(who.role, Op::Upload) {
         return Err(forbidden("upload"));
     }
     if !folder_exists(c, &who.organization, folder)? {
@@ -705,6 +758,12 @@ pub(crate) async fn older(
         )
         .map_err(internal)?;
         let (item, _) = checked(c, &who, &id, Op::ViewDetails)?;
+        crate::accounts::notices::tell(
+            c,
+            &who.account.id,
+            seized_core::cloud_accounts::NoticeKind::OlderVersion,
+            &item.name,
+        )?;
         Ok((StatusCode::CREATED, axum::Json(item)))
     })
     .await
@@ -797,7 +856,7 @@ pub(crate) async fn put_shares(
     with(s, h, move |c, who| {
         let (_, reach) = checked(c, &who, &id, Op::Share)?;
         let t = now();
-        let mine = effective(who.account.role, &reach, t).unwrap_or(Permission::View);
+        let mine = effective(who.role, &reach, t).unwrap_or(Permission::View);
         let my_until = own_period(&reach, t);
         let before = shares_of(c, &id)?;
         let members: Vec<String> = crate::accounts_of(c, &who.organization)?
@@ -915,7 +974,9 @@ pub(crate) async fn link(
         let missing = || not_found("No such link");
         let (item, access, until): (String, String, Option<i64>) = c
             .query_row(
-                "SELECT item, access, until FROM links WHERE hash = ?1",
+                "SELECT l.item, l.access, l.until FROM links l JOIN items i ON i.id = l.item
+                 JOIN organizations o ON o.id = i.organization
+                 WHERE l.hash = ?1 AND o.deleted IS NULL",
                 params![hash(secret.trim())],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -993,7 +1054,7 @@ fn items_below(
 }
 
 fn folder_of(c: &Connection, who: &Caller, id: &str) -> Result<(Option<String>, String), ApiError> {
-    if !role_allows(who.account.role, Op::ManageFolders) {
+    if !role_allows(who.role, Op::ManageFolders) {
         return Err(forbidden("change folders"));
     }
     c.query_row(

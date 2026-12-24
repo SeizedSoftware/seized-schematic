@@ -74,3 +74,5 @@ Gespeicherte Projekte werden nicht gemeinsam bearbeitet. Wer zuletzt hochlädt, 
 ### Für Administratoren
 
 Der Server ist ein eigenes Programm, `seized-server`. Wie man ihn installiert, Benutzer und Token anlegt und Sicherungen macht, steht in `docs/deployment.md` im Quelltext des Programms.
+
+Bevor Sie einen Server aktualisieren, halten Sie ihn an und kopieren Sie seinen ganzen Datenordner an einen sicheren Ort. Die neue Version wandelt die Datenbank beim ersten Start um. Eine ältere Version kann sie danach nicht mehr lesen; nur diese Kopie führt zurück.

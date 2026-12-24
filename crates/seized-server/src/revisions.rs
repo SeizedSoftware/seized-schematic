@@ -80,7 +80,7 @@ pub(crate) fn find(
 }
 
 pub(crate) fn may_change(kind: &Kind, who: &Caller) -> Result<(), ApiError> {
-    if role_allows(who.account.role, Op::Upload) {
+    if role_allows(who.role, Op::Upload) {
         Ok(())
     } else {
         Err(forbidden(kind.change))
@@ -276,7 +276,7 @@ pub(crate) async fn upload(
         Ok(db)
     })
     .await?;
-    let (incoming, sha, size) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, size) = receive(&s, &h, body).await?;
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || (kind.check)(&path))
         .await

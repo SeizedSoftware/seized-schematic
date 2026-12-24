@@ -26,8 +26,22 @@ pub struct Account {
     pub id: String,
     pub email: String,
     pub name: String,
-    /// The data-management role (CLD-028).
-    pub role: Role,
+    /// The data-management role (CLD-028); none when it is Unassigned (CLD-018).
+    pub role: Option<Role>,
+}
+
+impl Account {
+    /// Whether the member's data-management role may ever do `op`.
+    pub fn may(&self, op: crate::cloud_access::Op) -> bool {
+        self.role
+            .is_some_and(|r| crate::cloud_access::role_allows(r, op))
+    }
+
+    /// The name of that role, shown; `Unassigned` without one (CLD-018).
+    pub fn role_label(&self) -> &'static str {
+        self.role
+            .map_or("Unassigned", crate::cloud_access::Role::label)
+    }
 }
 
 /// Who is asking: their account and organization.
@@ -44,6 +58,15 @@ pub struct NewAccount {
     pub email: String,
     pub name: String,
     pub role: Role,
+}
+
+/// A token of a member without a sign-in, as those who manage the members see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenInfo {
+    pub id: String,
+    /// None for one made before that was kept.
+    pub created: Option<i64>,
+    pub expires: Option<i64>,
 }
 
 /// A personal access token as created: the secret is shown this once.

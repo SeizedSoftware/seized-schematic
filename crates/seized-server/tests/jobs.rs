@@ -178,8 +178,8 @@ fn jobs_get_unique_names_and_old_ones_are_cleaned_up() {
     assert_ne!(oa.suffix, ob.suffix);
     assert_ne!(oa.id, ob.id);
     // ECC-040 AC: a 31-day-old job's folder and log entries are deleted; a newer one stays.
-    let results = [tmp.path().join("results")];
-    let folder = results[0].join("feed_old");
+    let folder = tmp.path().join("results/feed_old");
+    let results = [seized_server::Results::from(tmp.path().join("results"))];
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("job.log"), "ok").unwrap();
     done(&c, &w, &a, true, Some(folder.display().to_string()));
@@ -279,7 +279,7 @@ struct Raw {
 
 fn raw_server(mut options: seized_server::Options) -> Raw {
     let tmp = tempfile::tempdir().unwrap();
-    options.results.push(tmp.path().join("results"));
+    options.results.push(tmp.path().join("results").into());
     let data = tmp.path().join("server");
     let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
         .unwrap()
@@ -628,7 +628,10 @@ fn a_failing_job_mails_its_recipients_through_the_relay() {
         .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
         .next()
         .unwrap();
-    assert!(mail.contains("From: jobs@acme.example\r\n"), "{mail}");
+    assert!(
+        mail.contains("From: x@y\r\nReply-To: jobs@acme.example\r\n"),
+        "{mail}"
+    );
     assert!(
         mail.contains("To: ops@acme.example, lead@acme.example\r\n"),
         "{mail}"
@@ -650,7 +653,16 @@ fn a_failing_job_mails_its_recipients_through_the_relay() {
     done(&c, &w, &again, false, None);
     let (sent, errors) = seized_server::relay_mails(&data, &["false".into()], "x@y").unwrap();
     assert_eq!((sent, errors.len()), (0, 1));
-    let (sent, _) =
-        seized_server::relay_mails(&data, &[relay.display().to_string()], "x@y").unwrap();
+    // Not at once: a mail nobody takes must not hold up the others.
+    let relay = [relay.display().to_string()];
+    assert_eq!(
+        seized_server::relay_mails(&data, &relay, "x@y").unwrap().0,
+        0
+    );
+    rusqlite::Connection::open(data.join("server.db"))
+        .unwrap()
+        .execute("UPDATE mail_outbox SET later = 0", [])
+        .unwrap();
+    let (sent, _) = seized_server::relay_mails(&data, &relay, "x@y").unwrap();
     assert_eq!(sent, 1);
 }

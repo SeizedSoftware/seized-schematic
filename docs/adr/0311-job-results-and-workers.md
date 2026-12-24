@@ -42,3 +42,10 @@ HTML on the address its administration page is on, where the administrator's tok
   Give organizations that must not see each other's results a server each.
 * A status page that fetches from the server itself no longer can; images, styles and scripts it links still load, and
   the page reloads itself with a `refresh` as the built-in one does.
+
+## Amendment (2026-12-24, T14.30)
+
+* Workers have a role of their own, *Worker*, which only company organizations give (ADR-0301). A free organization,
+  which anybody can make on an open server, runs no workers: a worker supplies web pages and names folders.
+* A result folder belongs to one organization: `--results ORG=DIR`. A folder without a name counts while the server has
+  one company organization, and for nobody once it has several. This ends the shared folders named above.

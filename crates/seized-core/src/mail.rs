@@ -12,6 +12,8 @@ use base64::Engine as _;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Mail {
     pub from: String,
+    /// Where answers go, when that is not the sender.
+    pub reply_to: String,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub bcc: Vec<String>,
@@ -90,6 +92,7 @@ impl Mail {
             }
         };
         header("From", &self.from);
+        header("Reply-To", &self.reply_to);
         header("To", &self.to.join(", "));
         header("Cc", &self.cc.join(", "));
         header("Bcc", &self.bcc.join(", "));

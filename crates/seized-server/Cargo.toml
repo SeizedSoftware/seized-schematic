@@ -30,6 +30,12 @@ lettre = { version = "0.11.26", default-features = false, features = ["smtp-tran
 uuid = { version = "1.29.0", features = ["v4"] }
 # The in-process transport hands requests to the router directly (ADR-0146).
 tower = { version = "0.5.3", features = ["util"] }
+# The signed answers of OpenID Connect providers (ADR-0302).
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+# Codes of authenticator apps (ADR-0301), with the QR code they scan.
+ring = "0.17.14"
+qrcodegen = "1.8.0"
+base64 = "0.22.1"
 
 # The server as a Windows service (ADR-0227).
 [target.'cfg(windows)'.dependencies]
