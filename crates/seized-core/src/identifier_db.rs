@@ -606,6 +606,62 @@ pub fn apply_draft(
     Ok(changes)
 }
 
+/// The order of identifiers `asked` merged into the existing one (ECM-049): both orders
+/// hold in the result unless they contradict each other, where `asked` wins. An asked
+/// identifier the table lacks goes after the one before it in `asked`.
+pub fn merged_order(existing: &[String], asked: &[String]) -> Vec<String> {
+    let mut wanted: Vec<&String> = Vec::new();
+    for a in asked.iter().filter(|a| !a.is_empty()) {
+        if !wanted.contains(&a) {
+            wanted.push(a);
+        }
+    }
+    // The places of the common ones, filled in the asked order.
+    let mut common = wanted.iter().filter(|a| existing.contains(a));
+    let mut out: Vec<String> = existing
+        .iter()
+        .map(|e| {
+            if wanted.contains(&e) {
+                common.next().map_or_else(|| e.clone(), |a| (*a).clone())
+            } else {
+                e.clone()
+            }
+        })
+        .collect();
+    for (k, a) in wanted.iter().enumerate() {
+        if out.contains(a) {
+            continue;
+        }
+        let place = |x: &String| out.iter().position(|o| o == x);
+        let at = match k.checked_sub(1).and_then(|p| place(wanted[p])) {
+            Some(before) => before + 1,
+            None => wanted[k + 1..]
+                .iter()
+                .find_map(|x| place(x))
+                .unwrap_or(out.len()),
+        };
+        out.insert(at, (*a).clone());
+    }
+    out
+}
+
+/// The changes giving `block`'s identifiers the order `order`; those it does not name keep
+/// their place behind.
+pub fn reorder(doc: &Document, block: Block, order: &[String]) -> Vec<Change> {
+    let mut rows: Vec<(usize, ObjectId)> = identifiers(doc, block)
+        .iter()
+        .map(|i| {
+            let at = order.iter().position(|o| o == i.identifier());
+            (at.unwrap_or(usize::MAX), i.id())
+        })
+        .collect();
+    rows.sort_by_key(|(at, _)| *at);
+    rows.into_iter()
+        .enumerate()
+        .map(|(k, (_, id))| Change::set(id, POSITION_KEY, Value::Int(k as i64)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1017,5 +1073,19 @@ mod tests {
             order.key(b, "D") < order.key(b, "AA"),
             "unknown values last"
         );
+    }
+
+    #[test]
+    fn two_orders_merge_unless_they_contradict() {
+        // ECM-049: template B, C and request A, C.
+        let m = |e: &[&str], a: &[&str]| {
+            let v = |x: &[&str]| x.iter().map(|t| (*t).to_string()).collect::<Vec<_>>();
+            merged_order(&v(e), &v(a)).join("")
+        };
+        assert_eq!(m(&["B", "C"], &["A", "C"]), "BAC");
+        assert_eq!(m(&[], &["A", "B", "C"]), "ABC");
+        assert_eq!(m(&["A", "D"], &["A", "B", "C", "D"]), "ABCD");
+        assert_eq!(m(&["A", "B", "X"], &["B", "A"]), "BAX");
+        assert_eq!(m(&["A"], &["C", "C", "", "B"]), "ACB");
     }
 }

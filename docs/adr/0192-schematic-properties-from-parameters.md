@@ -51,3 +51,15 @@ disciplines, is arranged at generation and not stored in the model.
 * Templates do not yet offer their page-structure configuration as parameters: a schematic component declares the
   structure parameters it needs, and pages test them with `dc.parameter('Location').isNull()`.
 * Re-generating with another order list re-registers the identifiers; the empty project's order is the list's.
+
+## Amendment 2026-12-24: chapters, page properties, partial orders (T14.26)
+
+* **Chapters number their pages** (ADR-0175 as amended today).
+* **A template offers its page structure.** Synchronizing a schematic class with a project template offers a parameter
+  for each identifier block its page structure uses, so `dc.parameter('Location').isNull()` has something to test.
+* **Orders are merged.** Listed identifiers the template already has are brought into the list's order at the places
+  they hold; the others keep theirs, and new ones follow the one listed before them.
+* **Generated names are checked** by the project's rules for identifiers, before the page is inserted.
+* **Page components set page properties** the way the schematic sets project properties. A user-defined property is
+  found by its key or by the name its users see. A parameter of type `PropertyMap` gives any of them by key.
+* **The names of all these parameters are model variables** (ADR-0292).

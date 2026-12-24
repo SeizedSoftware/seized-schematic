@@ -372,6 +372,15 @@ pub fn without_representation(doc: &Document, representation: i64) -> (Vec<Chang
     (changes, stays)
 }
 
+/// The changes removing the variants `letters`.
+pub fn without_letters(doc: &Document, letters: &[char]) -> Vec<Change> {
+    letters
+        .iter()
+        .filter_map(|l| variant_object(doc, *l))
+        .flat_map(|o| remove_tree(doc, o.id))
+        .collect()
+}
+
 /// Removing `id` and everything below it, deepest first.
 fn remove_tree(doc: &Document, id: ObjectId) -> Vec<Change> {
     let mut out = Vec::new();

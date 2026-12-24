@@ -61,8 +61,8 @@ pub struct ClassDraft {
     pub resource: String,
     /// A text class's output type (ECM-035), its key; empty: inherited.
     pub output: String,
-    /// The class's own parameters: id (none for a new one), name, type, comment, formula.
-    pub parameters: Vec<(Option<ObjectId>, String, String, String, String)>,
+    /// The class's own parameters.
+    pub parameters: Vec<ParameterDraft>,
     /// The installed components (ECM-011): inherited, own and new.
     pub installed: Vec<InstalledDraft>,
     /// Own parameters, installed components and placeholders removed in the draft.
@@ -179,6 +179,42 @@ impl DefinitionDraft {
     }
 }
 
+/// A class's own parameter in a component editor (ECM-012).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParameterDraft {
+    /// None for a new one.
+    pub id: Option<ObjectId>,
+    pub name: String,
+    pub ty: String,
+    pub comment: String,
+    pub formula: String,
+    /// What a function block declares it as (ECC-015).
+    pub kind: Option<seized_core::config_plc::Kind>,
+}
+
+impl ParameterDraft {
+    fn of(doc: &Document, p: &seized_core::object::Object) -> Self {
+        ParameterDraft {
+            id: Some(p.id),
+            name: cm::name(p).to_string(),
+            ty: cc::param_type(doc, p),
+            comment: p.text(cm::COMMENT_KEY).to_string(),
+            formula: p.text(cc::FORMULA_KEY).to_string(),
+            kind: seized_core::config_plc::kind_of(p),
+        }
+    }
+
+    /// A new parameter `name` of type `ty`.
+    pub fn new(name: &str, ty: &str, formula: &str) -> Self {
+        ParameterDraft {
+            name: name.into(),
+            ty: ty.into(),
+            formula: formula.into(),
+            ..Self::default()
+        }
+    }
+}
+
 /// An installed component in a component editor (ECM-011, ECT-014, ECT-017).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstalledDraft {
@@ -240,15 +276,7 @@ impl ClassDraft {
             parameters: doc
                 .children(id)
                 .filter(|o| o.class == cc::PARAMETER_CLASS)
-                .map(|p| {
-                    (
-                        Some(p.id),
-                        cm::name(p).to_string(),
-                        cc::param_type(doc, p),
-                        p.text(cm::COMMENT_KEY).to_string(),
-                        p.text(cc::FORMULA_KEY).to_string(),
-                    )
-                })
+                .map(|p| ParameterDraft::of(doc, p))
                 .collect(),
             installed: cc::installed(doc, c)
                 .into_iter()
@@ -428,7 +456,12 @@ pub struct Workbench {
     /// Creating components from resources and synchronizing them (ECM-009, ECM-010).
     pub resources: crate::config_resource_ui::ResourceState,
     /// The schematic discipline structure as generated (ECU-053).
-    pub schematic_structure: Vec<String>,
+    pub structures: crate::config_structure_ui::StructureView,
+    /// The parts database on a server the model variables name (ECA-043).
+    pub parts: Option<(
+        seized_store::sql_server::Server,
+        seized_store::parts_store::PartsDb,
+    )>,
     pub login_name: String,
     pub login_password: String,
 }
@@ -490,7 +523,8 @@ impl Workbench {
             text: crate::config_text_ui::TextState::default(),
             import: crate::config_import_ui::ImportWizard::default(),
             resources: crate::config_resource_ui::ResourceState::default(),
-            schematic_structure: Vec::new(),
+            structures: Default::default(),
+            parts: None,
             login_name: String::new(),
             login_password: String::new(),
         }
@@ -1259,13 +1293,7 @@ impl AppState {
         self.config_commit("Attach parameter", vec![c])?;
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let p = doc.get(pid).ok_or("The parameter is gone")?;
-        let row = (
-            Some(pid),
-            cm::name(p).to_string(),
-            cc::param_type(doc, p),
-            p.text(cm::COMMENT_KEY).to_string(),
-            p.text(cc::FORMULA_KEY).to_string(),
-        );
+        let row = ParameterDraft::of(doc, p);
         if let Some(d) = self.workbench()?.editors.get_mut(&class) {
             d.parameters.push(row);
         }
@@ -1593,48 +1621,44 @@ impl AppState {
             let c = seized_core::config_search::remove(&planned, *r)?;
             step(&mut planned, c, &mut cs);
         }
-        for (pid, name, ty, comment, formula) in &draft.parameters {
-            match pid {
+        for d in &draft.parameters {
+            let old = match d.id {
                 None => {
-                    let (_, c) = cc::add_parameter(&planned, id, name, ty, comment, formula)?;
+                    let (pid, c) =
+                        cc::add_parameter(&planned, id, &d.name, &d.ty, &d.comment, &d.formula)?;
                     step(&mut planned, vec![c], &mut cs);
-                }
-                Some(pid) => {
-                    let Some(old) = saved.parameters.iter().find(|p| p.0 == Some(*pid)) else {
-                        continue;
-                    };
-                    if *name != old.1 {
-                        let c = cc::rename(&planned, *pid, name)?;
-                        step(&mut planned, c, &mut cs);
-                    }
-                    if *comment != old.3 {
-                        step(
-                            &mut planned,
-                            vec![Change::set(
-                                *pid,
-                                cm::COMMENT_KEY,
-                                Value::Text(comment.clone()),
-                            )],
-                            &mut cs,
-                        );
-                    }
-                    if *formula != old.4 {
-                        if seized_core::config_formula::is_formula(formula) {
-                            seized_core::config_formula::parse(formula)?;
-                        } else if !formula.trim().is_empty() {
-                            cc::parse_literal(&planned, ty, formula)?;
-                        }
-                        step(
-                            &mut planned,
-                            vec![Change::set(
-                                *pid,
-                                cc::FORMULA_KEY,
-                                Value::Text(formula.clone()),
-                            )],
-                            &mut cs,
-                        );
+                    ParameterDraft {
+                        id: Some(pid),
+                        kind: None,
+                        ..d.clone()
                     }
                 }
+                Some(_) => match saved.parameters.iter().find(|p| p.id == d.id) {
+                    Some(old) => old.clone(),
+                    None => continue,
+                },
+            };
+            let pid = old.id.expect("saved or added above");
+            if d.name != old.name {
+                let c = cc::rename(&planned, pid, &d.name)?;
+                step(&mut planned, c, &mut cs);
+            }
+            if d.comment != old.comment {
+                let c = Change::set(pid, cm::COMMENT_KEY, Value::Text(d.comment.clone()));
+                step(&mut planned, vec![c], &mut cs);
+            }
+            if d.formula != old.formula {
+                if seized_core::config_formula::is_formula(&d.formula) {
+                    seized_core::config_formula::parse(&d.formula)?;
+                } else if !d.formula.trim().is_empty() {
+                    cc::parse_literal(&planned, &d.ty, &d.formula)?;
+                }
+                let c = Change::set(pid, cc::FORMULA_KEY, Value::Text(d.formula.clone()));
+                step(&mut planned, vec![c], &mut cs);
+            }
+            if let Some(k) = d.kind.filter(|k| old.kind != Some(*k)) {
+                let c = seized_core::config_plc::set_kind(pid, k);
+                step(&mut planned, vec![c], &mut cs);
             }
         }
         let mut order = Vec::new();
@@ -1747,7 +1771,7 @@ impl AppState {
         }
         // ECM-036: a text resource assigned or changed names the parameters it needs.
         if resource_changed && !draft.resource.trim().is_empty() {
-            self.sync_text_parameters(id)?;
+            self.adopt_text_resource(id)?;
         }
         let fresh = ClassDraft::of(self.config_doc().ok_or("Choose a model file")?, id)
             .ok_or("The class is gone")?;
@@ -2213,6 +2237,10 @@ struct Look {
     signs: bool,
     /// Components that are switched off (ECA-022).
     inactive: egui::Color32,
+    /// Macros are edited only in the external program (ECM-046).
+    macros_outside: bool,
+    /// The components that contribute to a generated structure shown (ECM-018).
+    in_structure: std::collections::HashSet<ObjectId>,
 }
 
 impl Look {
@@ -2223,6 +2251,13 @@ impl Look {
             images: state.image_folders(),
             signs: state.settings.bool(cp::DECORATORS_SETTING),
             inactive: state.config_inactive_colour(),
+            macros_outside: state.model_flag("config_model.edit_macros_externally"),
+            in_structure: state
+                .config_workbench
+                .as_ref()
+                .and_then(|w| Some((w, w.model.as_ref()?)))
+                .map(|(w, m)| w.structures.contributors(&m.session.doc))
+                .unwrap_or_default(),
         }
     }
 
@@ -2295,6 +2330,8 @@ fn node(
                         | cc::INSTANCE_CLASS
                         | seized_core::config_param_def::DEF_CLASS
                         | seized_core::config_action::ACTION_CLASS
+                        | seized_core::config_text_discipline::DISCIPLINE_CLASS
+                        | seized_core::config_text_discipline::PARSER_CLASS
                 ) || cs::is_source(&c.class)
             })
             .collect();
@@ -2477,6 +2514,14 @@ fn context_menu(
         .get(id)
         .is_some_and(|o| o.class == seized_core::config_action::ACTION_CLASS);
     let editor = doc.get(id).is_some_and(has_editor);
+    // Whether its resource is a macro, when it has one.
+    let resource = (instance || class)
+        .then(|| crate::config_resource_ui::holder(doc, id))
+        .flatten()
+        .map(|c| {
+            let path = seized_core::config_resource::path(doc, c);
+            crate::config_resource_ui::is_macro(Path::new(&path))
+        });
     if actions.is_empty() && !instance && !root && !editor && !folder {
         return;
     }
@@ -2484,6 +2529,24 @@ fn context_menu(
         if editor && ui.button(i.tr("Open")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| s.open_config_editor(id)));
             ui.close();
+        }
+        // ECM-010, ECM-046: greyed out, not hidden, when macros are edited only externally.
+        if let Some(macro_file) = resource {
+            let label = if macro_file {
+                "Edit macro"
+            } else {
+                "Edit resource"
+            };
+            let b = egui::Button::new(i.tr(label));
+            if ui
+                .add_enabled(!(macro_file && look.macros_outside), b)
+                .clicked()
+            {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.edit_resource(id).map(drop)
+                }));
+                ui.close();
+            }
         }
         // ECM-008: a component derived from one there is, which it inherits all from.
         if folder {
@@ -2589,6 +2652,12 @@ fn context_menu(
             asks.push(Box::new(move |s: &mut AppState| {
                 s.copy_config_class(id).map(drop)
             }));
+            ui.close();
+        }
+        if look.in_structure.contains(&id)
+            && ui.button(i.tr("Go to discipline structure")).clicked()
+        {
+            asks.push(Box::new(move |s: &mut AppState| s.reveal_in_structure(id)));
             ui.close();
         }
         if (instance || class) && ui.button(i.tr("Show in analysis")).clicked() {
@@ -3354,22 +3423,10 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
                 }));
             }
         });
-        // ECU-053: the schematic discipline structure as generated.
-        if !w.schematic_structure.is_empty() {
-            egui::CollapsingHeader::new(i.tr("Discipline structure"))
-                .id_salt("config_schematic_structure")
-                .show(ui, |ui| {
-                    for l in &w.schematic_structure {
-                        ui.monospace(l);
-                    }
-                });
-        }
         ui.horizontal_wrapped(|ui| {
             type Run = fn(&mut AppState, ObjectId) -> Result<(), String>;
             let buttons: [(&str, Run); 3] = [
-                ("Generate structure", |s, p| {
-                    s.generate_schematic_structure(p).map(drop)
-                }),
+                ("Generate structure", AppState::generate_schematic_structure),
                 ("Generate electrical project", |s, p| {
                     s.generate_schematic_project(
                         p,
@@ -3485,6 +3542,7 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
     }
     ui.separator();
     component_selector(ui, &i, doc, &mut w.selector_base, &mut w.selector_filters);
+    crate::config_structure_ui::section(ui, &i, doc, &mut w.structures, w.selected, &mut asks);
     report(state, asks);
 }
 
@@ -3622,6 +3680,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     if o.class == seized_core::config_param_def::DEF_CLASS {
         definition_page(ui, fields, o, &mut w.definition, &mut asks);
     }
+    crate::config_text_ui::discipline_page(ui, &i, o, &mut asks);
     notes_section(ui, &i, doc, id, &notes, &mut w.notes, &mut asks);
     // ECM-009, ECM-010: resources of a library, a unit or a class.
     if ([cm::ASSEMBLY_CLASS, cm::UNIT_CLASS, cc::CLASS_CLASS].contains(&o.class.as_str())
@@ -4203,21 +4262,24 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                         let l = ui.label(i.tr("Resource"));
                         ui.text_edit_singleline(&mut d.resource).labelled_by(l.id);
                         ui.end_row();
-                        let is_macro = Path::new(d.resource.trim()).extension().is_some_and(|e| {
-                            e.eq_ignore_ascii_case("sschpm") || e.eq_ignore_ascii_case("sschwm")
-                        });
-                        if is_macro {
+                        if !d.resource.trim().is_empty() {
+                            let own =
+                                crate::config_resource_ui::is_macro(Path::new(d.resource.trim()));
                             ui.label("");
                             // Greyed out, not hidden, when macros are edited only externally.
                             if ui
                                 .add_enabled(
-                                    !edit_externally,
-                                    egui::Button::new(i.tr("Edit macro")),
+                                    !(own && edit_externally),
+                                    egui::Button::new(i.tr(if own {
+                                        "Edit macro"
+                                    } else {
+                                        "Edit resource"
+                                    })),
                                 )
                                 .clicked()
                             {
                                 asks.push(Box::new(move |s: &mut AppState| {
-                                    s.edit_config_macro(id).map(drop)
+                                    s.edit_resource(id).map(drop)
                                 }));
                             }
                             ui.end_row();
@@ -4263,27 +4325,47 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 egui::Grid::new(("config_params", id))
                     .striped(true)
                     .show(ui, |ui| {
-                        let heads: Vec<egui::Id> = ["Name", "Type", "Comment", "Formula"]
-                            .iter()
-                            .map(|h| ui.strong(i.tr(h)).id)
-                            .collect();
+                        // ECC-015: a function block declares its parameters by their kind.
+                        let block = doc.get(id).is_some_and(|c| {
+                            cc::is_a(doc, c, seized_core::config_plc::FUNCTION_BLOCK)
+                        });
+                        let heads: Vec<egui::Id> =
+                            ["Name", "Type", "Comment", "Formula", "Variable kind"]
+                                [..4 + usize::from(block)]
+                                .iter()
+                                .map(|h| ui.strong(i.tr(h)).id)
+                                .collect();
                         ui.end_row();
                         let width = ui.spacing().text_edit_width;
                         let mut remove = None;
-                        for (k, (saved, n, ty, c, f)) in d.parameters.iter_mut().enumerate() {
-                            ui.text_edit_singleline(n).labelled_by(heads[0]);
+                        for (k, p) in d.parameters.iter_mut().enumerate() {
+                            // Fixed widths: in a grid, fields shrink to the first frame's.
+                            ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(140.0))
+                                .labelled_by(heads[0]);
                             // A parameter keeps the type it was made with.
-                            if saved.is_some() {
-                                ui.label(ty.as_str());
+                            if p.id.is_some() {
+                                ui.label(p.ty.as_str());
                             } else {
-                                type_picker(ui, &i, doc, ("config_param_type", id, k), id, ty)
-                                    .labelled_by(heads[1]);
+                                let salt = ("config_param_type", id, k);
+                                type_picker(ui, &i, doc, salt, id, &mut p.ty).labelled_by(heads[1]);
                             }
-                            ui.text_edit_singleline(c).labelled_by(heads[2]);
+                            ui.add(egui::TextEdit::singleline(&mut p.comment).desired_width(200.0))
+                                .labelled_by(heads[2]);
                             let salt = ("config_formula", id, k);
                             fields
-                                .formula(ui, salt, f, width, true, &Place::of(id))
+                                .formula(ui, salt, &mut p.formula, width, true, &Place::of(id))
                                 .labelled_by(heads[3]);
+                            if block {
+                                egui::ComboBox::from_id_salt(("config_param_kind", id, k))
+                                    .selected_text(p.kind.map_or("", |x| x.name()))
+                                    .show_ui(ui, |ui| {
+                                        for x in seized_core::config_plc::Kind::ALL {
+                                            ui.selectable_value(&mut p.kind, Some(x), x.name());
+                                        }
+                                    })
+                                    .response
+                                    .labelled_by(heads[4]);
+                            }
                             if ui
                                 .small_button(i.tr("Remove"))
                                 .on_hover_text(i.tr("With the values components have for it"))
@@ -4294,19 +4376,15 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                             ui.end_row();
                         }
                         if let Some(k) = remove {
-                            d.removed.extend(d.parameters.remove(k).0);
+                            d.removed.extend(d.parameters.remove(k).id);
                         }
                     });
                 if ui.button(i.tr("Add parameter")).clicked() {
                     // Of the type of the one before: parameters often come in groups.
-                    let ty = d.parameters.last().map_or("String", |p| p.2.as_str());
-                    d.parameters.push((
-                        None,
-                        format!("P{}", d.parameters.len() + 1),
-                        ty.to_string(),
-                        String::new(),
-                        String::new(),
-                    ));
+                    let ty = d.parameters.last().map_or("String", |p| p.ty.as_str());
+                    let name = format!("P{}", d.parameters.len() + 1);
+                    let new = ParameterDraft::new(&name, ty, "");
+                    d.parameters.push(new);
                 }
                 // ECM-012: a parameter defined once in a library, attached by reference.
                 let al = ui.label(i.tr("Attach parameter"));
@@ -5034,13 +5112,10 @@ pub(crate) mod tests {
             .unwrap();
         let feeder = s.new_config_class(l, "Feeder", "L.Machine").unwrap();
         s.open_config_editor(feeder).unwrap();
-        s.config_draft(feeder).unwrap().parameters.push((
-            None,
-            "Speed".into(),
-            "Integer".into(),
-            String::new(),
-            "10".into(),
-        ));
+        s.config_draft(feeder)
+            .unwrap()
+            .parameters
+            .push(ParameterDraft::new("Speed", "Integer", "10"));
         s.save_config_editor(feeder).unwrap();
         s.close_config_editor(feeder);
     }
@@ -5054,13 +5129,10 @@ pub(crate) mod tests {
         let l = cm::assemblies(s.config_doc().unwrap(), AssemblyKind::Library)[0].id;
         let pump = s.new_config_class(l, "Pump", "L.FunctionGroup").unwrap();
         s.open_config_editor(pump).unwrap();
-        s.config_draft(pump).unwrap().parameters.push((
-            None,
-            "Power".into(),
-            "Integer".into(),
-            String::new(),
-            "1".into(),
-        ));
+        s.config_draft(pump)
+            .unwrap()
+            .parameters
+            .push(ParameterDraft::new("Power", "Integer", "1"));
         s.save_config_editor(pump).unwrap();
         s.close_config_editor(pump);
         let feeder = cc::class_named(s.config_doc().unwrap(), "L.Feeder")

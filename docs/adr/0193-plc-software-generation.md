@@ -43,7 +43,20 @@ statics, temporaries) and of calls, and replace parameters whose tokens do not c
 
 * The target platform is the templates': the methods write IEC 61131-3 declarations and STEP 7 calls, and a
   template for another platform writes its own calls with formulas over the same parameters.
-* Symbol tables are templates looping over the structure (`rdos`); importing into and compiling in the target tool
-  is not done (KNOWN-GAPS).
+* A symbol table of another form than those below is a template looping over the structure (`rdos`).
 * Nothing PLC-specific is stored beyond the discipline flag and the parameters' kinds; the structure stays derived
   (ADR-0192).
+
+## Amendment 2026-12-24: symbol tables and the hand-over to the PLC tool (T14.26)
+
+* **Generate code writes the symbol table too** when the discipline names a format: `Symbols.sdf` (Siemens),
+  `Symbols.xml` (PLCopen XML) or `Symbols.csv`. A symbol stands for each sensor or actuator connected to a connection
+  point of the plant's controllers, is named by its path and has the point's address. An address no controller has is
+  a warning.
+* **A command of the preferences takes over the code** (`user.configurator.plc_tool`), with the folder, the symbol table
+  and the project in its arguments. It is run without a shell and by itself: that it did not start is reported, what
+  it does is its own affair. The target tools' own interfaces need their installation and licence, so a script beside
+  them does the import and compiling.
+* **A parameter's variable kind can be chosen** in the class editor of a function block, not only declared by a template.
+
+The files follow the published formats and are tested by reading them back; no target tool was at hand to import them.

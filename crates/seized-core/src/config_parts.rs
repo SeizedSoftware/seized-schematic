@@ -128,7 +128,7 @@ pub struct Instruction {
     pub values: Vec<(String, String)>,
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

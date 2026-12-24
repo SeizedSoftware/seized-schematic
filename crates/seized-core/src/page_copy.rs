@@ -255,6 +255,14 @@ pub fn existing_targets(doc: &Document, rows: &[CopyRow], st: &PageStructure) ->
         .collect()
 }
 
+/// The pages of `doc` that have the rows' full names.
+pub fn existing_pages(doc: &Document, rows: &[CopyRow], st: &PageStructure) -> Vec<ObjectId> {
+    rows.iter()
+        .map(|r| format!("{}/{}", prefix_of(&r.structure, st), r.name.trim()))
+        .filter_map(|full| find_by_full_name(doc, &full, None, st))
+        .collect()
+}
+
 /// Who pastes and when.
 #[derive(Debug, Clone, Copy)]
 pub struct Stamp<'a> {
