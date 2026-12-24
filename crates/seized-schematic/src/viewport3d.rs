@@ -378,6 +378,15 @@ const SNAP_POINTS: f64 = 8.0;
 /// Wheel scroll points per zoom step.
 const SCROLL_PER_STEP: f64 = 50.0;
 
+/// The views of layout spaces on the number keys.
+const VIEW_KEYS: [(egui::Key, Viewpoint); 5] = [
+    (egui::Key::Num7, Viewpoint::Top),
+    (egui::Key::Num1, Viewpoint::Front),
+    (egui::Key::Num3, Viewpoint::Right),
+    (egui::Key::Num5, Viewpoint::SouthWest),
+    (egui::Key::Num0, Viewpoint::SouthWest),
+];
+
 /// The views of harness documents on the number keys (HPRJ-003). The spec has them on the
 /// keypad, which egui does not tell from the number row.
 const HARNESS_VIEW_KEYS: [(egui::Key, Viewpoint); 7] = [
@@ -924,8 +933,7 @@ impl Viewport3d {
         if let Some((lo, hi)) = self.zoom_request.take() {
             self.camera.fit(lo, hi, size);
         }
-        // HPRJ-067: the predefined views on the number keys while the mouse is over the
-        // view: 7 top, 1 front, 3 right, with Ctrl the opposite side, 5 or 0 isometric.
+        // HPRJ-067: the predefined views on the number keys while the mouse is over the view.
         self.hovered = resp.hovered();
         if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() {
             let harness = self.nearest_cube;
@@ -936,20 +944,14 @@ impl Viewport3d {
                         .find(|(k, _)| inp.key_pressed(*k))
                         .map(|(_, v)| v);
                 }
-                let ctrl = inp.modifiers.command;
-                if self.digits_taken && !ctrl {
+                // The keys with Ctrl are shortcuts of the viewpoint actions.
+                if self.digits_taken || inp.modifiers.command {
                     return None;
                 }
-                [
-                    (egui::Key::Num7, Viewpoint::Top, Viewpoint::Bottom),
-                    (egui::Key::Num1, Viewpoint::Front, Viewpoint::Rear),
-                    (egui::Key::Num3, Viewpoint::Right, Viewpoint::Left),
-                    (egui::Key::Num5, Viewpoint::SouthWest, Viewpoint::SouthWest),
-                    (egui::Key::Num0, Viewpoint::SouthWest, Viewpoint::SouthWest),
-                ]
-                .into_iter()
-                .find(|(k, _, _)| inp.key_pressed(*k))
-                .map(|(_, plain, with_ctrl)| if ctrl { with_ctrl } else { plain })
+                VIEW_KEYS
+                    .into_iter()
+                    .find(|(k, _)| inp.key_pressed(*k))
+                    .map(|(_, v)| v)
             });
             if let Some(p) = key {
                 self.go_to(p.view(), animate);
@@ -1236,18 +1238,19 @@ impl Viewport3d {
     }
 }
 
-/// The viewpoint actions (P3D-008, P3D-009: assignable to shortcuts and the ribbon).
-const VIEWPOINT_ACTIONS: [(&str, Viewpoint); 10] = [
-    ("view3d.top", Viewpoint::Top),
-    ("view3d.bottom", Viewpoint::Bottom),
-    ("view3d.left", Viewpoint::Left),
-    ("view3d.right", Viewpoint::Right),
-    ("view3d.front", Viewpoint::Front),
-    ("view3d.rear", Viewpoint::Rear),
-    ("view3d.sw", Viewpoint::SouthWest),
-    ("view3d.se", Viewpoint::SouthEast),
-    ("view3d.ne", Viewpoint::NorthEast),
-    ("view3d.nw", Viewpoint::NorthWest),
+/// The viewpoint actions with their shortcuts over the 3D view (P3D-008, P3D-009). Digits
+/// without Ctrl are kept for the input box; the view reads them itself while no command does.
+const VIEWPOINT_ACTIONS: [(&str, Viewpoint, Option<&str>); 10] = [
+    ("view3d.top", Viewpoint::Top, None),
+    ("view3d.bottom", Viewpoint::Bottom, Some("Ctrl+7")),
+    ("view3d.left", Viewpoint::Left, Some("Ctrl+3")),
+    ("view3d.right", Viewpoint::Right, None),
+    ("view3d.front", Viewpoint::Front, None),
+    ("view3d.rear", Viewpoint::Rear, Some("Ctrl+1")),
+    ("view3d.sw", Viewpoint::SouthWest, None),
+    ("view3d.se", Viewpoint::SouthEast, Some("Ctrl+5")),
+    ("view3d.ne", Viewpoint::NorthEast, Some("Ctrl+6")),
+    ("view3d.nw", Viewpoint::NorthWest, Some("Ctrl+4")),
 ];
 
 impl crate::state::AppState {
@@ -1259,7 +1262,7 @@ impl crate::state::AppState {
 }
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppState>) {
-    use seized_core::action::ActionDef;
+    use seized_core::action::{ActionDef, KeyScope};
     use seized_core::value::Value;
     r.register(
         ActionDef::new("view.view3d", "3D view", "Show or hide the 3D view"),
@@ -1268,23 +1271,61 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppSta
             Ok(())
         },
     );
-    for (id, v) in VIEWPOINT_ACTIONS {
+    let def = |id, label, text, key| {
+        ActionDef::new(id, label, text)
+            .shortcut(key)
+            .scope(KeyScope::View3d)
+    };
+    for (id, v, key) in VIEWPOINT_ACTIONS {
         r.register(
-            ActionDef::new(id, v.label(), "Look at the 3D view from this viewpoint")
-                .channels(crate::actions::NOT_ON_RIBBON),
+            def(
+                id,
+                v.label(),
+                "Look at the 3D view from this viewpoint",
+                key,
+            ),
             move |s, _| {
                 s.view3d_go_to(v.view());
                 Ok(())
             },
         );
     }
+    for (id, label, key, roll) in [
+        ("view3d.turn_cw", "Rotate 90° clockwise", "Ctrl+8", 1),
+        (
+            "view3d.turn_ccw",
+            "Rotate 90° counter-clockwise",
+            "Ctrl+2",
+            -1,
+        ),
+    ] {
+        r.register(
+            def(id, label, "Turn the 3D view on the screen", Some(key)),
+            move |s, _| {
+                s.view3d_go_to(quarter_turn(s.view3d.camera.view, roll, 0, 0));
+                Ok(())
+            },
+        );
+    }
     r.register(
-        ActionDef::new(
+        def(
+            "view3d.rotate_mode",
+            "Rotate viewing angle",
+            "Rotate the 3D view by dragging with the left mouse button",
+            None,
+        ),
+        |s, _| {
+            s.view3d.rotate_mode = !s.view3d.rotate_mode;
+            Ok(())
+        },
+    );
+    r.register(
+        def(
             "view3d.home",
             "Home view",
             "Go to the home view of the 3D view",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
+            Some("Home"),
+        ),
         |s, _| {
             let home = home_view(&s.settings);
             s.view3d_go_to(home);
@@ -1292,12 +1333,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppSta
         },
     );
     r.register(
-        ActionDef::new(
+        def(
             "view3d.set_home",
             "Set as home view",
             "Make the current viewpoint of the 3D view the home view",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
+            Some("Ctrl+Home"),
+        ),
         |s, _| {
             let v = s.view3d.camera.view;
             let p = Viewpoint::ALL
@@ -1317,8 +1358,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppSta
         ("view3d.zoom_out", "Zoom out", -1.0),
     ] {
         r.register(
-            ActionDef::new(id, label, "Zoom the 3D view about the coordinate origin")
-                .channels(crate::actions::NOT_ON_RIBBON),
+            def(
+                id,
+                label,
+                "Zoom the 3D view about the coordinate origin",
+                None,
+            ),
             move |s, _| {
                 s.view3d.camera.zoom_origin(steps);
                 Ok(())

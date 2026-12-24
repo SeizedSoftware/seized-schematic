@@ -1196,6 +1196,56 @@ fn a_locked_area_is_drawn_with_an_offset_and_changes_its_size() {
 }
 
 #[test]
+fn viewpoints_have_shortcuts_over_the_view_and_buttons_on_the_ribbon() {
+    // P3D-008, P3D-009.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let set = vs::ANIMATE_SETTING;
+    let s = &mut h.state_mut().state;
+    s.set_setting(set, Value::Bool(false)).unwrap();
+    let over = on(&h, panel, (300.0, 400.0));
+    point(&mut h, over);
+    let view = |h: &Checked| h.state().state.view3d.camera.view;
+    let ctrl = egui::Modifiers::COMMAND;
+    for (key, seen) in [
+        (egui::Key::Num1, Viewpoint::Rear),
+        (egui::Key::Num3, Viewpoint::Left),
+        (egui::Key::Num7, Viewpoint::Bottom),
+        (egui::Key::Num5, Viewpoint::SouthEast),
+        (egui::Key::Num6, Viewpoint::NorthEast),
+        (egui::Key::Num4, Viewpoint::NorthWest),
+    ] {
+        h.key_press_modifiers(ctrl, key);
+        h.run_steps(2);
+        assert_eq!(view(&h), seen.view(), "{key:?}");
+    }
+    h.key_press_modifiers(ctrl, egui::Key::Home);
+    h.key_press(egui::Key::Num1);
+    h.run_steps(2);
+    assert_eq!(view(&h), Viewpoint::Front.view());
+    h.key_press_modifiers(ctrl, egui::Key::Num8);
+    h.run_steps(2);
+    assert_eq!(view(&h).roll.abs(), 90.0);
+    h.key_press_modifiers(ctrl, egui::Key::Num2);
+    h.run_steps(2);
+    assert_eq!(view(&h), Viewpoint::Front.view());
+    h.key_press(egui::Key::Home);
+    h.run_steps(2);
+    assert_eq!(view(&h), Viewpoint::NorthWest.view());
+    // Pressed beside the view they do nothing.
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.run_steps(2);
+    h.key_press_modifiers(ctrl, egui::Key::Num1);
+    h.run_steps(2);
+    assert_eq!(view(&h), Viewpoint::NorthWest.view());
+
+    let ribbon = crate::actions::default_ribbon();
+    let tab = ribbon.tabs.iter().find(|t| t.id == "view").unwrap();
+    let group = tab.groups.iter().find(|g| g.id == "view.view3d").unwrap();
+    assert_eq!(group.items.len(), 4);
+}
+
+#[test]
 fn where_two_panels_meet_a_list_asks_for_the_surface() {
     // P3D-018.
     let tmp = tempfile::tempdir().unwrap();

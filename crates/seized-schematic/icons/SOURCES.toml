@@ -424,6 +424,23 @@
 "view.zoom_page" = { kind = "tabler", from = "arrows-maximize" }
 "view.zoom_window" = { kind = "tabler", from = "zoom-scan" }
 "view.view3d" = { kind = "tabler", from = "box" }
+"view3d.top" = { kind = "own", from = "a cube with its top filled" }
+"view3d.bottom" = { kind = "own", from = "a cube with its bottom filled" }
+"view3d.left" = { kind = "own", from = "a cube with its left side filled" }
+"view3d.right" = { kind = "own", from = "a cube with its right side filled" }
+"view3d.front" = { kind = "own", from = "a cube with its front filled" }
+"view3d.rear" = { kind = "own", from = "a cube with its rear filled" }
+"view3d.sw" = { kind = "own", from = "a square with an arrow from the lower left" }
+"view3d.se" = { kind = "own", from = "a square with an arrow from the lower right" }
+"view3d.ne" = { kind = "own", from = "a square with an arrow from the upper right" }
+"view3d.nw" = { kind = "own", from = "a square with an arrow from the upper left" }
+"view3d.turn_cw" = { kind = "own", from = "an arrow bent to the right" }
+"view3d.turn_ccw" = { kind = "own", from = "an arrow bent to the left" }
+"view3d.rotate_mode" = { kind = "own", from = "a cube between two orbit arrows" }
+"view3d.zoom_in" = { kind = "tabler", from = "zoom-in" }
+"view3d.zoom_out" = { kind = "tabler", from = "zoom-out" }
+"view3d.home" = { kind = "tabler-derived", from = "home" }
+"view3d.set_home" = { kind = "tabler-derived", from = "home + plus" }
 "ui/block-document-type" = { kind = "own", from = "block-document-type" }
 "ui/block-function-designation" = { kind = "own", from = "block-function-designation" }
 "ui/block-functional-assignment" = { kind = "own", from = "block-functional-assignment" }

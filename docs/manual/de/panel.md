@@ -73,6 +73,16 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 
 Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
+<a id="look-around-3d"></a>
+### Sich in der 3D-Ansicht umsehen
+
+* Ziehen Sie mit der mittleren Maustaste, um das Bild zu verschieben, mit Umschalt, um es zu drehen. Die Einstellungen vertauschen beides. Das Mausrad zoomt an der Stelle der Maus. {cmd:view3d.rotate_mode} lässt die linke Taste drehen.
+* Klicken Sie auf eine Fläche, Kante oder Ecke des Würfels oben rechts, um von dort zu schauen. Dieselben Blickpunkte stehen in der Gruppe **3D-Ansicht** der Registerkarte **Ansicht**, von {cmd:view3d.front} bis {cmd:view3d.nw}.
+* Ist die Maus über der Ansicht und läuft kein Befehl, zeigt 7 die Ansicht von oben, 1 von vorn, 3 von rechts und 5 von Südwesten. Mit Strg zeigen 7, 1 und 3 die Gegenseite und 5, 6 und 4 die anderen Ecken. Strg+8 und Strg+2 drehen das Bild um einen rechten Winkel.
+* {cmd:view3d.set_home} merkt sich den jetzigen Blickpunkt, und {cmd:view3d.home} kehrt zu ihm zurück.
+
+Die Tasten mit Strg und die der Ausgangsansicht lassen sich in {cmd:settings.keys} ändern.
+
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
 
