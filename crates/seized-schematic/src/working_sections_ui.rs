@@ -551,7 +551,7 @@ pub fn sections_ui(
         });
     }
     if let Some(scheme) = edit {
-        crate::filter_ui::edit_section_scheme(state, &scheme);
+        crate::filter_ui::edit_scheme(state, crate::filter_ui::FilterTarget::Pages, &scheme);
     }
     ui.checkbox(
         &mut d.active,

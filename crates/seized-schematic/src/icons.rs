@@ -147,7 +147,7 @@ pub mod ui {
             Entry::PartPlacement => DEVICE,
             Entry::LockedArea => LOCKED_AREA,
             Entry::LockedForCutouts => LOCKED_AREA_CUTOUTS,
-            Entry::Cutout => CUTOUT,
+            Entry::Cutout | Entry::WiringCutout => CUTOUT,
             Entry::Logic(Kind::PlacementArea) => PLACEMENT_AREA,
             Entry::Logic(Kind::Handle) => HANDLE_3D,
             Entry::Logic(Kind::MountingSurface) => MOUNTING_SURFACE,

@@ -714,7 +714,7 @@ impl AppState {
     /// Properties offered as criteria, by group: the listed objects' own (for pages, with
     /// whether they are in the search results), then the functions placed on pages
     /// (PAGE-010).
-    fn filter_criteria(&self, target: FilterTarget) -> Vec<Choice> {
+    pub(crate) fn filter_criteria(&self, target: FilterTarget) -> Vec<Choice> {
         let own = |(key, label): (String, String)| Choice {
             key,
             label,
@@ -935,10 +935,11 @@ pub fn apply_selector(state: &mut AppState, target: FilterTarget, out: SelectorO
     }
 }
 
-/// Opens the filter dialog on the page filter scheme of a working section (PRJ-077), the
-/// default one while `scheme` names none, leaving the active filter alone.
-pub fn edit_section_scheme(state: &mut AppState, scheme: &str) {
-    let schemes = &state.page_filter.schemes;
+/// Opens the filter dialog on filter scheme `scheme` of `target`, the default one while it
+/// names none, leaving the active filter alone: for a working section (PRJ-077) or a
+/// bundling scheme (RTE-032).
+pub fn edit_scheme(state: &mut AppState, target: FilterTarget, scheme: &str) {
+    let schemes = &state.filter_choice(target).schemes;
     let name = if schemes.get(scheme).is_some() {
         scheme
     } else {
@@ -948,7 +949,7 @@ pub fn edit_section_scheme(state: &mut AppState, scheme: &str) {
         .get(name)
         .and_then(|s| Filter::from_values(&s.values).ok())
         .unwrap_or_default();
-    let d = FilterDialog::new(FilterTarget::Pages, name.to_string(), filter);
+    let d = FilterDialog::new(target, name.to_string(), filter);
     state.filter_dialog = Some(FilterDialog {
         activate: false,
         ..d
@@ -1210,7 +1211,7 @@ pub fn rows_table(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut FilterD
 }
 
 /// How a criterion shows: its label, under its group's name when it has one.
-fn choice_label(i: &I18n, criteria: &[Choice], key: &str) -> String {
+pub(crate) fn choice_label(i: &I18n, criteria: &[Choice], key: &str) -> String {
     match criteria.iter().find(|c| c.key == key) {
         None => key.to_string(),
         Some(c) if c.group.is_empty() => i.tr(&c.label).to_string(),
@@ -1220,7 +1221,7 @@ fn choice_label(i: &I18n, criteria: &[Choice], key: &str) -> String {
 
 /// The criteria tree (UI-024): a find field, the own properties, then a node per group;
 /// choosing one sets `key` and closes the drop-down.
-fn criteria_tree(
+pub(crate) fn criteria_tree(
     ui: &mut egui::Ui,
     i: &I18n,
     criteria: &[Choice],

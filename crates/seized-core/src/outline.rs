@@ -939,6 +939,35 @@ pub fn comb_cutout(o: &Outline) -> Option<(f64, f64)> {
     Some((width, depth))
 }
 
+/// A wiring comb as its outline describes it (MD-057), mm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Comb {
+    /// The outline's width and height.
+    pub profile: (f64, f64),
+    /// The cut-out: how far from the outline's side it starts, its width and its depth.
+    pub cutout: (f64, f64, f64),
+}
+
+/// The comb `o` describes; none without its wiring comb points or a contour.
+pub fn comb(o: &Outline) -> Option<Comb> {
+    let (width, depth) = comb_cutout(o)?;
+    let ring = contours(&o.elements).into_iter().next()?.polyline();
+    let of = |pick: fn(f64, f64) -> f64, along: fn(&Point) -> f64| {
+        ring.iter().map(along).reduce(pick).unwrap_or_default()
+    };
+    let (left, right) = (of(f64::min, |p| p.x), of(f64::max, |p| p.x));
+    let (low, high) = (of(f64::min, |p| p.y), of(f64::max, |p| p.y));
+    let front = o.points.iter();
+    let start = front
+        .filter(|p| p.kind == PointKind::WiringCombFront && p.counter == 1)
+        .map(|p| p.at.x)
+        .reduce(f64::min)?;
+    Some(Comb {
+        profile: (right - left, high - low),
+        cutout: (start - left, width, depth),
+    })
+}
+
 // --- NC records (MD-058, MFG-006) -------------------------------------------------------------
 
 /// The least distance of a start point from corners and roundings for `cutter`.

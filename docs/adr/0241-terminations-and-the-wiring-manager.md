@@ -1,6 +1,6 @@
-# ADR-0241: Terminations by technical data and the live wiring manager
+# ADR-0241: Terminations by technical data, the live wiring manager and wire fabrication schemes
 
-**Status:** accepted (2026-12-23) · **Spec:** RTE-004, RTE-006, PART-028 (T14.10) ·
+**Status:** accepted (2026-12-23) · **Spec:** RTE-004…006, RTE-033…041, API-052, PART-028 (T14.10) ·
 **Builds on:** ADR-0122 and ADR-0137 (wire fabrication), ADR-0238 (routing)
 
 ## Context
@@ -29,6 +29,21 @@ cross-section, and left a line of English text. The wiring manager was a fixed t
 * **The manager follows the selection made last**, wherever it was made, and computes its rows again when the project,
   the settings or that selection change. For a layout space it lists the connections with at least one end placed there.
   Connections with neither end placed appear for a device, a page or the entire project.
+
+### Wire fabrication
+
+* **A machine's scheme is edited in one dialog with the tabs of its machine**, from the company settings and from the
+  export dialog. Schemes stay in the user's scheme store, as all schemes do. The shipped one carries the manufacturer's
+  name in dialogs and keeps the name `Default` in files, so stored references stay valid.
+* **The machines' files stay our own table** (ADR-0122): the manufacturers' formats need their documents. What a scheme
+  holds is worked out and written as columns: Komax steps for each end, keys, continuous texts and marker tubes; CadCabel wire
+  types and cable codes; the mark for an endless text.
+* **For a Komax end one row per machine step applies**: rows with the part pressed on there come before rows without a
+  part, then the lowest cross-section limit that covers the wire. A stripping length at the connection comes before the
+  row's.
+* **Cross-sections are written in mm²**; the generic list can keep AWG. Limits compare mm² in either case.
+* **Routing directions a scheme does not name** are the program's words in the language chosen for the export.
+* **The export remembers the scheme used last** for each machine, and the wiring manager's statuses are judged by it.
 
 ## Consequences
 

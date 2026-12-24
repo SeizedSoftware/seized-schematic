@@ -21,6 +21,8 @@ use crate::state::AppState;
 pub struct Chosen<T> {
     group: String,
     shipped: T,
+    /// What the shipped scheme is called, when not Default.
+    shipped_label: Option<&'static str>,
     pub scheme: String,
     /// The name typed for New and Copy, or the file for Import.
     pub name: String,
@@ -34,6 +36,7 @@ impl<T: Clone + Serialize + DeserializeOwned> Chosen<T> {
             group: group.into(),
             values: shipped.clone(),
             shipped,
+            shipped_label: None,
             scheme: DEFAULT_SCHEME.into(),
             name: String::new(),
         };
@@ -42,11 +45,18 @@ impl<T: Clone + Serialize + DeserializeOwned> Chosen<T> {
         c
     }
 
+    /// The shipped scheme is called `label` (RTE-034).
+    pub fn labelled(mut self, label: &'static str) -> Chosen<T> {
+        self.shipped_label = Some(label);
+        self
+    }
+
     /// The schemes: Default and the user's.
     fn set(&self, state: &AppState) -> SchemeSet {
         let mut set = SchemeSet::new(&self.group, sc::to_values(&self.shipped));
         let user = state.env.user();
         let _ = seized_store::scheme_store::load(&mut set, &state.config, &user, None);
+        set.default_label = self.shipped_label;
         set
     }
 
@@ -67,6 +77,17 @@ impl<T: Clone + Serialize + DeserializeOwned> Chosen<T> {
 
     /// The toolbar and the name field; what a command failed with.
     pub fn bar(&mut self, ui: &mut egui::Ui, i: &I18n, state: &mut AppState) -> Result<(), String> {
+        self.bar_checked(ui, i, state, |_| Ok(()))
+    }
+
+    /// [`Self::bar`], storing only values `check` accepts.
+    pub fn bar_checked(
+        &mut self,
+        ui: &mut egui::Ui,
+        i: &I18n,
+        state: &mut AppState,
+        check: impl FnOnce(&T) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut set = self.set(state);
         let cmd = crate::widgets::scheme_bar(ui, i, &self.group, &set, &self.scheme);
         ui.horizontal(|ui| {
@@ -74,6 +95,12 @@ impl<T: Clone + Serialize + DeserializeOwned> Chosen<T> {
             ui.text_edit_singleline(&mut self.name).labelled_by(l.id);
         });
         let Some(cmd) = cmd else { return Ok(()) };
+        if matches!(
+            cmd,
+            crate::widgets::SchemeCmd::New | crate::widgets::SchemeCmd::Save
+        ) {
+            check(&self.values)?;
+        }
         let values = sc::to_values(&self.values);
         let root = state.config.root.clone();
         let target = crate::widgets::SchemeTarget {
@@ -97,7 +124,7 @@ impl<T: Clone + Serialize + DeserializeOwned> Chosen<T> {
 }
 
 /// The name of property `key` in the first of `classes` that has it, else the key.
-fn property_name(i: &I18n, classes: &[&str], key: &str) -> String {
+pub(crate) fn property_name(i: &I18n, classes: &[&str], key: &str) -> String {
     let registry = seized_core::props::PropertyRegistry::shared();
     classes
         .iter()
@@ -106,7 +133,12 @@ fn property_name(i: &I18n, classes: &[&str], key: &str) -> String {
 }
 
 /// A menu named `label` with the properties of `classes` and a find field; the key chosen.
-fn property_menu(ui: &mut egui::Ui, i: &I18n, label: &str, classes: &[&str]) -> Option<String> {
+pub(crate) fn property_menu(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    label: &str,
+    classes: &[&str],
+) -> Option<String> {
     let mut chosen = None;
     ui.menu_button(label, |ui| {
         let id = ui.scope_id().with("find");
