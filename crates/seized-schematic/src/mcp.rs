@@ -485,7 +485,16 @@ impl AppState {
             r.headers.push(("WWW-Authenticate".into(), "Bearer".into()));
             return Ok(r);
         };
-        let session = req.header("mcp-session-id").map(str::to_string);
+        // Another client's session is as good as none.
+        let session = req
+            .header("mcp-session-id")
+            .filter(|s| {
+                let sessions = self.mcp.as_ref().map(|m| &m.sessions);
+                sessions
+                    .and_then(|all| all.get(*s))
+                    .is_some_and(|own| own.client == client)
+            })
+            .map(str::to_string);
         match req.method.as_str() {
             "DELETE" => {
                 if let (Some(s), Some(m)) = (&session, self.mcp.as_mut()) {
@@ -495,11 +504,7 @@ impl AppState {
                 Ok(json_response(200, &json!({})))
             }
             // MCP-009: the server-to-client stream of the session's notifications.
-            "GET" => match session.filter(|s| {
-                self.mcp
-                    .as_ref()
-                    .is_some_and(|m| m.sessions.contains_key(s))
-            }) {
+            "GET" => match session {
                 Some(s) => Err(Waiting::Stream(s)),
                 None => Ok(json_response(
                     400,
@@ -542,11 +547,7 @@ impl AppState {
                     }
                     id
                 } else {
-                    match session.filter(|s| {
-                        self.mcp
-                            .as_ref()
-                            .is_some_and(|m| m.sessions.contains_key(s))
-                    }) {
+                    match session {
                         Some(s) => s,
                         None => {
                             return Ok(json_response(

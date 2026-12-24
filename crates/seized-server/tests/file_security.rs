@@ -136,6 +136,35 @@ fn a_database_that_brings_queries_is_refused() {
     assert_eq!(status, 200, "{answer}");
 }
 
+/// The server reads a form whole.
+#[test]
+fn a_viewer_form_has_its_own_limit() {
+    let s = Server::open();
+    let eve = s.company_of("Plant", "eve@example.com");
+    let folder = id(&eve.ok("POST", "/folders", json!({"name": "F"})));
+    let project = s.dir().join("p.sschbak");
+    let mut db = seized_store::ProjectDb::create(&project).unwrap();
+    db.add_basic_file(
+        ".package/backup.toml",
+        b"project = \"Plant\"\nsubdirectory = \"\"\ndescription = \"\"\ncreated_by = \"Ada\"\ncreated_at = 0\n",
+    )
+    .unwrap();
+    drop(db);
+    let (status, item) = put(
+        &eve,
+        &format!("/folders/{folder}/projects/p.sschbak"),
+        &std::fs::read(&project).unwrap(),
+    );
+    assert_eq!(status, 201, "{item}");
+    let publish = |announced: &str| {
+        let headers = [("seized-page", "1"), ("content-length", announced)];
+        let path = format!("{API}/viewer/items/{}/versions", id(&item));
+        eve.send("PUT", &path, &headers, b"{}".to_vec()).status
+    };
+    assert_eq!(publish("2"), 400, "no form");
+    assert_eq!(publish("300000000"), 413);
+}
+
 #[test]
 fn a_guest_starts_no_jobs() {
     let s = Server::open();

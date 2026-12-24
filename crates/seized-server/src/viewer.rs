@@ -16,7 +16,7 @@ use seized_core::cloud_accounts::NoticeKind;
 use seized_core::viewer::{Form, Hit, Tier, Version, ViewerProject};
 use serde::Deserialize;
 
-use crate::storage::{bad, blob, checked, collect, not_found, receive, send_blob};
+use crate::storage::{bad, blob, checked, collect, not_found, receive_up_to, send_blob};
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
@@ -127,6 +127,9 @@ pub(crate) async fn list(
     .await
 }
 
+/// The largest form taken, in bytes: publishing and searching read it whole.
+const MAX_FORM: u64 = 256 << 20;
+
 /// `PUT /viewer/items/{item}/versions`: a new version of the viewer project of data-management
 /// project `item`, the project made by its first version (CLD-074). Needs Publish on the item;
 /// refused in the demo tier (CLD-070).
@@ -148,7 +151,7 @@ pub(crate) async fn publish(
         Ok(())
     })
     .await?;
-    let (incoming, sha, _) = receive(&s, &h, body).await?;
+    let (incoming, sha, _) = receive_up_to(&s, &h, body, MAX_FORM).await?;
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
         let text = std::fs::read_to_string(&path).map_err(internal)?;
