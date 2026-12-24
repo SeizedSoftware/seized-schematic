@@ -1669,6 +1669,7 @@ fn preview_ui(
                 crate::table::Features {
                     configurable: true,
                     keyboard: false,
+                    ..Default::default()
                 },
                 |ui, r, c| {
                     let p = &mut proposals[r];

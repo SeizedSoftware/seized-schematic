@@ -526,6 +526,7 @@ fn table(
         crate::table::Features {
             configurable: true,
             keyboard: false,
+            ..Default::default()
         },
         |ui, r, c| {
             let l = rows[r];

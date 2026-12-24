@@ -284,7 +284,7 @@ mod tests {
 
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_core::cloud::{NewPartsDatabase, PartEdit, Transport};
+    use seized_core::cloud::{NewRevisionedFile, PartEdit, Transport};
 
     #[test]
     fn a_part_edited_in_the_cloud_prompts_at_start_and_local_edits_go_up() {
@@ -305,7 +305,7 @@ mod tests {
         crate::cloud_ui::save_connection(&s.config.root, &conn).unwrap();
         let cloud = seized_cloud::Client::with(server.clone(), &token);
         let db = cloud
-            .create_parts_database(&NewPartsDatabase {
+            .create_parts_database(&NewRevisionedFile {
                 name: "Company".into(),
                 description: String::new(),
             })

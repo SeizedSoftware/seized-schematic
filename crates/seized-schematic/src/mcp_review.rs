@@ -71,7 +71,8 @@ impl Checkpoint {
                 })
             })
             .collect();
-        v.sort_by_key(|c| c.at);
+        // Several can be set in one second; their files' names are ids that grow with time.
+        v.sort_by(|a, b| (a.at, &a.copy).cmp(&(b.at, &b.copy)));
         v
     }
 
@@ -730,12 +731,36 @@ pub fn review_window(state: &mut AppState, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::own;
+    use super::{Checkpoint, own};
 
     #[test]
     fn own_steps_are_named_after_their_agent() {
         assert!(own("Agent writer: page.add_text", "writer"));
         assert!(!own("Agent writer2: page.add_text", "writer"));
         assert!(!own("Add text", "writer"));
+    }
+
+    #[test]
+    fn checkpoints_of_the_same_second_come_back_in_the_order_they_were_set() {
+        // MCP-011: the review offers the latest checkpoint, also after the project was closed.
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("project.db");
+        seized_store::ProjectDb::create(&db).unwrap();
+        let folder = tmp.path().join("checkpoints");
+        let names: Vec<String> = (0..12).map(|k| k.to_string()).collect();
+        for name in &names {
+            let mut c = Checkpoint {
+                name: name.clone(),
+                client: "writer".into(),
+                at: 1_000,
+                seq: None,
+                project: tmp.path().into(),
+                copy: None,
+            };
+            c.save(&folder, &db).unwrap();
+        }
+        let saved = Checkpoint::saved(&folder, tmp.path());
+        let saved: Vec<String> = saved.into_iter().map(|c| c.name).collect();
+        assert_eq!(saved, names);
     }
 }

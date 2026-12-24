@@ -224,7 +224,7 @@ mod tests {
         let p1 = project(&mut m, "P1", 2);
         project(&mut m, "P2", 1);
         let p = m.doc.get(p1).unwrap();
-        assert_eq!(cm::imports(p), ["L"]);
+        assert_eq!(cm::imports(p), ["L", "Base"]);
         let root = cm::mechatronic_root_of(&m.doc, p1).unwrap();
         let names: Vec<&str> = m.doc.children(root).map(cm::name).collect();
         assert_eq!(names, ["Motor", "Motor_1"], "a taken name is made distinct");
