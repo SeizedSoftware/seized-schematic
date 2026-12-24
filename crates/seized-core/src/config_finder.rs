@@ -16,7 +16,11 @@ use crate::value::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Unit,
+    /// A mechatronic component of a library.
     Class,
+    /// A component of a discipline: a schematic page, a text, a 3D body.
+    Discipline,
+    Interface,
     Parameter,
     Placeholder,
     Installed,
@@ -25,9 +29,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Unit,
         Kind::Class,
+        Kind::Discipline,
+        Kind::Interface,
         Kind::Parameter,
         Kind::Placeholder,
         Kind::Installed,
@@ -35,10 +41,12 @@ impl Kind {
         Kind::Note,
     ];
 
-    pub fn of(o: &Object) -> Option<Kind> {
+    pub fn of(doc: &Document, o: &Object) -> Option<Kind> {
         Some(match o.class.as_str() {
             cm::UNIT_CLASS => Kind::Unit,
-            cc::CLASS_CLASS => Kind::Class,
+            cc::CLASS_CLASS if cc::is_interface(o) => Kind::Interface,
+            cc::CLASS_CLASS if cc::is_a(doc, o, cc::MECHATRONIC) => Kind::Class,
+            cc::CLASS_CLASS => Kind::Discipline,
             cc::PARAMETER_CLASS | crate::config_param_def::DEF_CLASS => Kind::Parameter,
             cc::PLACEHOLDER_CLASS => Kind::Placeholder,
             cc::INSTALLED_CLASS => Kind::Installed,
@@ -51,7 +59,9 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Unit => "Unit",
-            Kind::Class => "Class",
+            Kind::Class => "Mechatronic component",
+            Kind::Discipline => "Discipline component",
+            Kind::Interface => "Interface",
             Kind::Parameter => "Parameter",
             Kind::Placeholder => "Placeholder",
             Kind::Installed => "Installed component",
@@ -122,6 +132,7 @@ pub struct Query {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub id: ObjectId,
+    pub kind: Kind,
     pub name: String,
     /// The absolute path of what holds it.
     pub unit: String,
@@ -134,7 +145,7 @@ pub struct Row {
 fn row(doc: &Document, o: &Object, kind: Kind) -> Row {
     let ty = match kind {
         Kind::Component | Kind::Installed => o.text(cc::OF_KEY).to_string(),
-        Kind::Class => o.text(cc::SUPER_KEY).to_string(),
+        Kind::Class | Kind::Discipline | Kind::Interface => o.text(cc::SUPER_KEY).to_string(),
         Kind::Parameter => cc::param_type(doc, o),
         Kind::Placeholder => o.text(cc::TYPE_KEY).to_string(),
         Kind::Unit | Kind::Note => String::new(),
@@ -146,6 +157,7 @@ fn row(doc: &Document, o: &Object, kind: Kind) -> Row {
     };
     Row {
         id: o.id,
+        kind,
         name: cm::name(o).to_string(),
         unit: o
             .parent
@@ -157,20 +169,20 @@ fn row(doc: &Document, o: &Object, kind: Kind) -> Row {
     }
 }
 
-/// The objects of kind `kind` within assembly `scope` (or the whole model) that match
-/// `q` (ECC-034); empty criteria list them all; sorted by name.
+/// The objects of the kinds `kinds` (none: every kind) within assembly `scope` (or the whole
+/// model) that match `q` (ECC-034, ECM-019); empty criteria list them all; sorted by name.
 pub fn find(
     doc: &Document,
     scope: Option<ObjectId>,
-    kind: Option<Kind>,
+    kinds: &[Kind],
     q: &Query,
 ) -> Result<Vec<Row>, String> {
     let pattern = Pattern::new(&q.text, q.case_sensitive, q.regex)?;
     let matcher = |s: &str| pattern.is_match(s);
     let mut out: Vec<Row> = doc
         .iter()
-        .filter_map(|o| Kind::of(o).map(|k| (o, k)))
-        .filter(|(_, k)| kind.is_none_or(|x| x == *k))
+        .filter_map(|o| Kind::of(doc, o).map(|k| (o, k)))
+        .filter(|(_, k)| kinds.is_empty() || kinds.contains(k))
         .filter(|(o, _)| {
             scope.is_none_or(|s| cm::assembly_of(doc, o.id).is_some_and(|a| a.id == s))
         })
@@ -233,7 +245,7 @@ impl Filter {
             return false;
         }
         let Some(o) = doc.get(id) else { return false };
-        if Kind::of(o).is_some_and(|k| self.kinds.contains(&k)) {
+        if Kind::of(doc, o).is_some_and(|k| self.kinds.contains(&k)) {
             return true;
         }
         let class = match o.class.as_str() {
@@ -341,11 +353,11 @@ mod tests {
             regex: true,
             ..Query::default()
         };
-        let rows = find(&doc, Some(lib), Some(Kind::Class), &q).unwrap();
+        let rows = find(&doc, Some(lib), &[Kind::Class], &q).unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["PositionSensorInductive", "PositionSensorOptical"]);
         assert_eq!(rows[0].unit, "T_Mechatronic.Sensors");
-        assert!(rows[0].meta.starts_with("Class ("));
+        assert!(rows[0].meta.starts_with("Mechatronic component ("));
         let csv = to_csv(&rows, true);
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(lines[0], "Name;Unit;Comment;Type;Meta type");
@@ -356,9 +368,7 @@ mod tests {
             ..Query::default()
         };
         assert_eq!(
-            find(&doc, Some(lib), Some(Kind::Class), &plain)
-                .unwrap()
-                .len(),
+            find(&doc, Some(lib), &[Kind::Class], &plain).unwrap().len(),
             1
         );
         let bad = Query {
@@ -366,9 +376,9 @@ mod tests {
             regex: true,
             ..Query::default()
         };
-        assert!(find(&doc, None, None, &bad).is_err());
+        assert!(find(&doc, None, &[], &bad).is_err());
         assert!(
-            find(&doc, Some(lib), Some(Kind::Class), &Query::default())
+            find(&doc, Some(lib), &[Kind::Class], &Query::default())
                 .unwrap()
                 .len()
                 > 10

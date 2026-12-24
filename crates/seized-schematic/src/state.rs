@@ -2126,6 +2126,7 @@ impl AppState {
 
     /// Applies settings that drive app state (UI language, projects folder).
     pub fn apply_settings(&mut self) {
+        self.config_pools_from_settings();
         let ui_lang = self
             .lang_override
             .clone()

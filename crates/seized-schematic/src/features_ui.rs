@@ -285,7 +285,7 @@ mod deployment_tests {
         let mut c = ActionContext::from([("XMLFile", prefs.to_str().unwrap())]);
         old.run_action(None, "ExportSettings", &mut c).unwrap();
         let model = backup.join("model.sscmx");
-        old.export_config_model(&model, &[]).unwrap();
+        old.export_config_model(&model, &[], &[]).unwrap();
         std::fs::write(
             backup.join("resources.zip"),
             fa::backup(&resources, Kind::Resources, "old", None).unwrap(),

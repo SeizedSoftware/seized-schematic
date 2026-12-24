@@ -2671,6 +2671,7 @@ impl eframe::App for SeizedSchematicApp {
         self.state.exit_plugins();
         // Session writes are throttled; keep the last page change.
         crate::session::flush(&mut self.state);
+        self.state.keep_config_log();
     }
 
     /// What goes on between frames, and also while the window is minimized, hidden or covered,

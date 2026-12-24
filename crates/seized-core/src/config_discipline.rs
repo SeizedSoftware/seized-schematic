@@ -97,6 +97,7 @@ pub fn text_of(doc: &Document, d: &Datum) -> String {
         Datum::Null => String::new(),
         Datum::Bool(b) => b.to_string(),
         Datum::Int(i) => i.to_string(),
+        Datum::Whole(i) => i.to_string(),
         Datum::Real(r) => r.to_string(),
         Datum::Str(s) => s.clone(),
         Datum::List(l) | Datum::Set(l) | Datum::Bag(l) => l
@@ -317,6 +318,23 @@ pub fn plugs_and_sockets(doc: &Document, root: ObjectId) -> Vec<String> {
             }
         }
     }
+    out
+}
+
+/// Every discipline structure below configuration root `root`: the schematic's, the 3D
+/// layout's and each text discipline's.
+pub fn structures(doc: &Document, root: ObjectId) -> Vec<Structure> {
+    use crate::config_text_discipline as td;
+    let mut out = vec![
+        plan(doc, root, SORT_ORDER, "").structure,
+        crate::config_layout3d::structure(doc, root),
+    ];
+    out.extend(
+        td::disciplines(doc)
+            .iter()
+            .filter_map(|n| td::discipline(doc, n))
+            .map(|d| td::structure(doc, root, &d)),
+    );
     out
 }
 
@@ -734,6 +752,14 @@ mod tests {
             let c = cc::set_value(&doc, kid(&doc, n), SORT_ORDER, &Datum::Int(o)).unwrap();
             apply_raw(&mut doc, vec![c]);
         }
+        // ECU-063: clearing the page clears what the structure puts below it.
+        let mut cleared = doc.clone();
+        let cs = crate::config_param_def::clear_values(&doc, kid(&doc, "Page"));
+        apply_raw(&mut cleared, cs);
+        assert_eq!(
+            cc::value(&cleared, kid(&cleared, "F2"), SORT_ORDER),
+            Ok(Datum::Int(0))
+        );
         let plan = plan(&doc, root, SORT_ORDER, "");
         assert_eq!(plan.template.as_deref(), Some("basic.zw9"));
         assert_eq!(plan.pages.len(), 1);

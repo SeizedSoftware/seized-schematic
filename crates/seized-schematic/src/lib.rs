@@ -61,8 +61,10 @@ mod config_parts_ui;
 mod config_resource_ui;
 mod config_script_ui;
 mod config_server_ui;
+mod config_source_ui;
 mod config_text_ui;
 mod config_tools_ui;
+mod config_transfer_ui;
 mod config_tutorial;
 mod config_tutorial_macros;
 #[cfg(test)]

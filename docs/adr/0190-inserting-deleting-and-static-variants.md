@@ -41,11 +41,15 @@ both exist, clear values cannot tell a project's own value from the library's.
 * **Create instance resolves a taken name** by appending `_1`, `_2`, and so on. With *instantiate extensions*, the
   new component's extension points are updated at once (all levels, automatic). This is how a drop evaluates the
   extension points in the dropped component (ECM-017).
+  * Several objects are deleted in one step, each with its own check box in the question, so that one can be kept.
+* **Clear values on a discipline component** also clears what the discipline's structure puts below it, wherever
+  those components stand in the project.
 * **The static variant update is a project flag.**
   * In such a project, each component stores whether it is switched off. Reading the structure uses the stored state,
     not the disabler.
   * The update stores the disablers' current results. The project is *outdated* while any stored state differs from
     its disabler.
+  * A model variable says it for every project that does not say it itself.
   * A component added after the last update counts as on until the next update, as an explicit update implies.
 * The commands are configurator commands (ADR-0176): `config.create_instance`, `config.new_project`,
   `config.clear_values` and `config.update_variants`.

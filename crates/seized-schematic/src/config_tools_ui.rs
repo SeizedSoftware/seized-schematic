@@ -4,13 +4,17 @@
 //! and navigating to a configuration object by its id from anywhere in the program.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui;
 use seized_core::config_analysis::{self as ca, Relation};
 use seized_core::config_component::{self as cc};
 use seized_core::config_finder::Pattern;
 use seized_core::config_formula::{Branch, Trace};
-use seized_core::config_log::{Entry, Severity};
+use seized_core::config_log::{Entry, Log, Severity};
 use seized_core::config_maintenance::{self as mt, NameCheck, Problem, Targets};
 use seized_core::config_model as cm;
 use seized_core::config_search::{self as cs, FormulaHit};
@@ -22,6 +26,9 @@ use crate::state::AppState;
 
 /// The component this module logs as (ECA-032).
 const LOG_COMPONENT: &str = "ModelTools";
+
+/// The file of the settings folder the message log is kept in.
+const LOG_FILE: &str = "configurator-log.json";
 
 type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
 
@@ -45,10 +52,12 @@ pub enum Search {
     ProjectData,
     /// The model validation with the file-system name check (ECA-051).
     Model,
+    /// ECM-020: native methods no loaded plug-in implements.
+    NativeMethods,
 }
 
 impl Search {
-    pub const ALL: [Search; 8] = [
+    pub const ALL: [Search; 9] = [
         Search::Unused,
         Search::Failed,
         Search::Formula,
@@ -57,6 +66,7 @@ impl Search {
         Search::ByType,
         Search::ProjectData,
         Search::Model,
+        Search::NativeMethods,
     ];
 
     pub fn label(self) -> &'static str {
@@ -69,6 +79,7 @@ impl Search {
             Search::ByType => "By type",
             Search::ProjectData => "Check project data",
             Search::Model => "Check model",
+            Search::NativeMethods => "Check native methods",
         }
     }
 
@@ -141,6 +152,77 @@ impl Found {
     }
 }
 
+/// A search as it was asked for: what a search running beside the window needs.
+#[derive(Debug, Clone)]
+struct Request {
+    search: Search,
+    pattern: Pattern,
+    /// The type searched for, by name.
+    ty: String,
+    scope: Option<ObjectId>,
+    targets: Targets,
+    constraints: bool,
+    level: NameCheck,
+}
+
+/// What a search found: its rows and, for the formula searches, the formulas.
+type Results = (Vec<Found>, Vec<FormulaHit>);
+
+impl Request {
+    /// The search over `doc`; once `stop` says so it ends early, its results worthless.
+    fn run(&self, doc: &Document, stop: &dyn Fn() -> bool) -> Results {
+        let rows = |v: Vec<cs::Row>| v.into_iter().map(Found::of_row).collect();
+        let problems = |v: Vec<Problem>| {
+            v.into_iter()
+                .map(|p| Found::of_problem(doc, p))
+                .collect::<Vec<_>>()
+        };
+        let found = match self.search {
+            Search::Unused => match cs::unused_objects(doc, stop) {
+                Ok(v) => rows(v),
+                // The model validation stopped the search: its errors are the result.
+                Err(v) => problems(v),
+            },
+            Search::Failed => rows(cs::failed_formulas(doc, self.scope, self.targets, stop)),
+            Search::Formula | Search::Disabler => {
+                let only = self.search == Search::Disabler;
+                let hits = cs::formulas(doc, self.scope, &self.pattern, only);
+                return (hits.iter().map(Found::of_hit).collect(), hits);
+            }
+            Search::File => rows(cs::files(doc, &self.pattern)),
+            Search::ByType => rows(cs::by_type(doc, &self.ty)),
+            Search::ProjectData => problems(mt::check_project_data(
+                doc,
+                self.scope,
+                self.targets,
+                self.constraints,
+                stop,
+            )),
+            Search::Model => problems(
+                mt::validate(doc)
+                    .into_iter()
+                    .chain(mt::name_check(doc, self.level))
+                    .collect(),
+            ),
+            // The plug-ins are the program's: it adds what it finds.
+            Search::NativeMethods => Vec::new(),
+        };
+        (found, Vec::new())
+    }
+}
+
+/// A search running beside the window (ECM-019: it can be cancelled, and then has no result).
+#[derive(Debug)]
+pub struct Running {
+    request: Request,
+    cancelled: Arc<AtomicBool>,
+    results: Receiver<Results>,
+}
+
+/// The stack of a search's thread: formulas read parameters whose formulas read others, and
+/// the main thread's stack is that large on Linux.
+const SEARCH_STACK: usize = 8 * 1024 * 1024;
+
 /// An evaluation shown in the formula inspector (ECM-021).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inspection {
@@ -167,10 +249,12 @@ pub struct Tools {
     pub results: Vec<Found>,
     pub hits: Vec<FormulaHit>,
     pub marked: Vec<bool>,
+    /// The search under way.
+    pub running: Option<Rc<Running>>,
     /// The formula inspector's parameter and its evaluation (ECM-021).
     pub inspect_parameter: String,
     pub inspection: Option<Inspection>,
-    /// The log's severity filter (ECM-022) and the message last clicked.
+    /// The log's severity filter (ECM-022) and the message last pointed at.
     pub log_filter: Vec<Severity>,
     pub log_status: String,
     /// Expand or collapse every action of the log once.
@@ -191,6 +275,7 @@ impl Default for Tools {
             results: Vec::new(),
             hits: Vec::new(),
             marked: Vec::new(),
+            running: None,
             inspect_parameter: String::new(),
             inspection: None,
             log_filter: Severity::ALL.to_vec(),
@@ -212,55 +297,102 @@ impl AppState {
         NameCheck::of(&self.model_var(crate::config_workbench_ui::NAME_CHECK_VAR))
     }
 
-    /// Runs the search the search view is set to (ECM-019, ECM-022, ECA-051); the results
-    /// replace the last ones, and the run is logged. Returns how many were found.
-    pub fn run_config_search(&mut self) -> Result<usize, String> {
-        let level = self.name_check_level();
+    /// The search the search view is set to.
+    fn config_search_request(&self) -> Result<Request, String> {
         let w = self
             .config_workbench
             .as_ref()
             .ok_or("The configurator is not open")?;
-        let doc = &w.model.as_ref().ok_or("Choose a model file")?.session.doc;
         let t = &w.tools;
-        let scope = if t.in_selected { w.selected } else { None };
-        let pattern = Pattern::new(&t.text, t.case_sensitive, t.regex)?;
-        let mut hits = Vec::new();
-        let results: Vec<Found> = match t.search {
-            Search::Unused => match cs::unused_objects(doc) {
-                Ok(rows) => rows.into_iter().map(Found::of_row).collect(),
-                // The model validation stopped the search: its errors are the result.
-                Err(problems) => problems
-                    .into_iter()
-                    .map(|p| Found::of_problem(doc, p))
-                    .collect(),
-            },
-            Search::Failed => cs::failed_formulas(doc, scope, t.targets)
-                .into_iter()
-                .map(Found::of_row)
-                .collect(),
-            Search::Formula | Search::Disabler => {
-                hits = cs::formulas(doc, scope, &pattern, t.search == Search::Disabler);
-                hits.iter().map(Found::of_hit).collect()
-            }
-            Search::File => cs::files(doc, &pattern)
-                .into_iter()
-                .map(Found::of_row)
-                .collect(),
-            Search::ByType => cs::by_type(doc, t.text.trim())
-                .into_iter()
-                .map(Found::of_row)
-                .collect(),
-            Search::ProjectData => mt::check_project_data(doc, scope, t.targets, t.constraints)
-                .into_iter()
-                .map(|p| Found::of_problem(doc, p))
-                .collect(),
-            Search::Model => mt::validate(doc)
-                .into_iter()
-                .chain(mt::name_check(doc, level))
-                .map(|p| Found::of_problem(doc, p))
-                .collect(),
+        Ok(Request {
+            search: t.search,
+            pattern: Pattern::new(&t.text, t.case_sensitive, t.regex)?,
+            ty: t.text.trim().to_string(),
+            scope: if t.in_selected { w.selected } else { None },
+            targets: t.targets,
+            constraints: t.constraints,
+            level: self.name_check_level(),
+        })
+    }
+
+    /// Runs the search the search view is set to (ECM-019, ECM-022, ECA-051) and waits for
+    /// it; the results replace the last ones, and the run is logged. Returns how many were
+    /// found.
+    pub fn run_config_search(&mut self) -> Result<usize, String> {
+        let request = self.config_search_request()?;
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let results = request.run(doc, &|| false);
+        self.finish_config_search(&request, results)
+    }
+
+    /// Starts the search the search view is set to beside the window, on the model as it is
+    /// now; one still running is cancelled.
+    pub fn start_config_search(&mut self) -> Result<(), String> {
+        self.cancel_config_search()?;
+        let request = self.config_search_request()?;
+        let doc = self.config_doc().ok_or("Choose a model file")?.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (send, results) = channel();
+        let (asked, stop) = (request.clone(), Arc::clone(&cancelled));
+        std::thread::Builder::new()
+            .name("configurator-search".into())
+            .stack_size(SEARCH_STACK)
+            .spawn(move || {
+                let found = asked.run(&doc, &|| stop.load(Ordering::Relaxed));
+                // Nobody waits for a cancelled search.
+                let _ = send.send(found);
+            })
+            .map_err(|e| e.to_string())?;
+        self.config_tools()?.running = Some(Rc::new(Running {
+            request,
+            cancelled,
+            results,
+        }));
+        Ok(())
+    }
+
+    /// Cancels the search under way: it ends without a result.
+    pub fn cancel_config_search(&mut self) -> Result<(), String> {
+        if let Some(r) = self.config_tools()?.running.take() {
+            r.cancelled.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// Takes over the results of the search under way once it has them; whether it still
+    /// runs.
+    fn poll_config_search(&mut self) -> bool {
+        let Some(r) = self
+            .config_workbench
+            .as_ref()
+            .and_then(|w| w.tools.running.clone())
+        else {
+            return false;
         };
-        let label = t.search.label();
+        let done = match r.results.try_recv() {
+            Err(TryRecvError::Empty) => return true,
+            Ok(found) => self.finish_config_search(&r.request, found).map(drop),
+            Err(TryRecvError::Disconnected) => Err("The search failed".to_string()),
+        };
+        if let Some(w) = self.config_workbench.as_mut() {
+            w.tools.running = None;
+            w.message = done.err();
+        }
+        false
+    }
+
+    /// Shows what `request` found, with what only the program knows, and logs it.
+    fn finish_config_search(
+        &mut self,
+        request: &Request,
+        (mut results, hits): Results,
+    ) -> Result<usize, String> {
+        match request.search {
+            Search::Model => results.extend(self.missing_resources()),
+            Search::NativeMethods => results = self.unimplemented_methods(),
+            _ => {}
+        }
+        let label = request.search.label();
         let n = results.len();
         let problems: Vec<(Severity, String, ObjectId)> = results
             .iter()
@@ -276,6 +408,108 @@ impl AppState {
             self.log_config(LOG_COMPONENT, s, &text, Some(id));
         }
         Ok(n)
+    }
+
+    /// The discipline components whose resource file is not there. A warning: generating says
+    /// so again where it matters, and a model can come before its files.
+    fn missing_resources(&self) -> Vec<Found> {
+        let Some(doc) = self.config_doc() else {
+            return Vec::new();
+        };
+        doc.of_class(cc::CLASS_CLASS)
+            .filter_map(|c| {
+                let path = c.text(seized_core::config_discipline::RESOURCE_KEY).trim();
+                if path.is_empty() {
+                    return None;
+                }
+                let detail = match self.resource_file(c.id, path) {
+                    Ok(f) if f.exists() => return None,
+                    Ok(f) => format!("{}: there is no such file", f.display()),
+                    Err(e) => e,
+                };
+                Some(Found::of_problem(
+                    doc,
+                    Problem {
+                        id: c.id,
+                        severity: Severity::Warning,
+                        text: detail,
+                        at: None,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Check native method contributions (ECM-020): the native methods that no loaded plug-in
+    /// registers and that name no action of the program.
+    fn unimplemented_methods(&self) -> Vec<Found> {
+        use seized_core::config_method as cmeth;
+        let Some(doc) = self.config_doc() else {
+            return Vec::new();
+        };
+        doc.of_class(cmeth::METHOD_CLASS)
+            .filter(|m| {
+                cmeth::Language::of(m.text(cmeth::LANGUAGE_KEY)) == Some(cmeth::Language::Native)
+            })
+            .filter_map(|m| {
+                let action = m.text(cmeth::NATIVE_KEY).trim();
+                let text = match self.native_registration(doc, m) {
+                    Some(Ok(_)) => return None,
+                    Some(Err(e)) => e,
+                    None if self.knows_action(action) => return None,
+                    None if action.is_empty() => "No loaded plug-in implements it".to_string(),
+                    None => format!("No loaded plug-in implements it, and there is no {action}"),
+                };
+                Some(Found::of_problem(
+                    doc,
+                    Problem {
+                        id: m.id,
+                        severity: Severity::Error,
+                        text,
+                        at: None,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Maintain copy sources (ECM-020).
+    pub fn maintain_config_copies(&mut self) -> Result<usize, String> {
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let changes = seized_core::config_project::maintain_copy_sources(doc);
+        let n = changes.len();
+        if n > 0 {
+            self.config_commit("Maintain copy sources", changes)?;
+        } else {
+            self.log_config_action("Maintain copy sources");
+        }
+        Ok(n)
+    }
+
+    /// The message log of the last session (ECM-022). One that cannot be read is begun anew:
+    /// it is a record, nothing depends on it.
+    pub(crate) fn kept_config_log(&self) -> Log {
+        Log {
+            actions: std::fs::read_to_string(self.config.root.join(LOG_FILE))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default(),
+            ..Log::default()
+        }
+    }
+
+    /// Keeps the message log for the next session.
+    pub(crate) fn keep_config_log(&self) {
+        let Some(w) = &self.config_workbench else {
+            return;
+        };
+        let path = self.config.root.join(LOG_FILE);
+        let kept = serde_json::to_string(&w.log.actions)
+            .map_err(|e| e.to_string())
+            .and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string()));
+        if let Err(e) = kept {
+            eprintln!("{}: {e}", path.display());
+        }
     }
 
     /// Removes the marked matches from the model (ECM-019 "remove selected match"), or every
@@ -469,6 +703,8 @@ pub fn log(state: &mut AppState, ui: &mut egui::Ui) {
     let force = w.tools.log_open.take();
     let filter = w.tools.log_filter.clone();
     let mut clicked: Option<(usize, Option<usize>)> = None;
+    // The status line shows the object of the message under the pointer (ECM-022).
+    let mut pointed: Option<&Entry> = None;
     egui::ScrollArea::vertical()
         .max_height(ui.available_height() - 24.0)
         .show(ui, |ui| {
@@ -477,7 +713,11 @@ pub fn log(state: &mut AppState, ui: &mut egui::Ui) {
                     continue;
                 }
                 if a.children.is_empty() {
-                    if ui.selectable_label(false, entry_text(ui, a)).clicked() {
+                    let r = ui.selectable_label(false, entry_text(ui, a));
+                    if r.hovered() {
+                        pointed = Some(a);
+                    }
+                    if r.clicked() {
                         clicked = Some((k, None));
                     }
                     continue;
@@ -487,9 +727,14 @@ pub fn log(state: &mut AppState, ui: &mut egui::Ui) {
                     .open(force)
                     .show(ui, |ui| {
                         for (c, m) in a.children.iter().enumerate() {
-                            if filter.contains(&m.severity)
-                                && ui.selectable_label(false, entry_text(ui, m)).clicked()
-                            {
+                            if !filter.contains(&m.severity) {
+                                continue;
+                            }
+                            let r = ui.selectable_label(false, entry_text(ui, m));
+                            if r.hovered() {
+                                pointed = Some(m);
+                            }
+                            if r.clicked() {
                                 clicked = Some((k, Some(c)));
                             }
                         }
@@ -499,6 +744,12 @@ pub fn log(state: &mut AppState, ui: &mut egui::Ui) {
                 }
             }
         });
+    if let Some(e) = pointed {
+        w.tools.log_status = match (e.object, names) {
+            (Some(id), Some(doc)) if doc.get(id).is_some() => cm::absolute_name(doc, id),
+            _ => e.text.clone(),
+        };
+    }
     if let Some((k, c)) = clicked {
         let a = &mut w.log.actions[k];
         let e = match c {
@@ -506,10 +757,6 @@ pub fn log(state: &mut AppState, ui: &mut egui::Ui) {
             None => a,
         };
         e.read = true;
-        w.tools.log_status = match (e.object, names) {
-            (Some(id), Some(doc)) => cm::absolute_name(doc, id),
-            _ => e.text.clone(),
-        };
         if let Some(id) = e.object {
             asks.push(Box::new(move |s: &mut AppState| s.navigate_config(id)));
         }
@@ -525,6 +772,7 @@ pub fn search(state: &mut AppState, ui: &mut egui::Ui) {
     if no_model(state, ui) {
         return;
     }
+    let running = state.poll_config_search();
     let i = state.i18n.clone();
     let w = state.config_workbench.as_mut().expect("checked");
     let t = &mut w.tools;
@@ -563,8 +811,15 @@ pub fn search(state: &mut AppState, ui: &mut egui::Ui) {
         if t.search == Search::ProjectData {
             ui.checkbox(&mut t.constraints, i.tr("Check for constraint violation"));
         }
-        if ui.button(i.tr("Run")).clicked() {
-            asks.push(Box::new(|s: &mut AppState| s.run_config_search().map(drop)));
+        if running {
+            ui.spinner();
+            if ui.button(i.tr("Cancel")).clicked() {
+                asks.push(Box::new(AppState::cancel_config_search));
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        } else if ui.button(i.tr("Run")).clicked() {
+            asks.push(Box::new(AppState::start_config_search));
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -577,6 +832,11 @@ pub fn search(state: &mut AppState, ui: &mut egui::Ui) {
         if ui.button(i.tr("Maintain absolute type names")).clicked() {
             asks.push(Box::new(|s: &mut AppState| {
                 s.repair_config_type_names().map(drop)
+            }));
+        }
+        if ui.button(i.tr("Maintain copy sources")).clicked() {
+            asks.push(Box::new(|s: &mut AppState| {
+                s.maintain_config_copies().map(drop)
             }));
         }
     });
@@ -703,7 +963,34 @@ fn relation_symbol(r: Relation) -> &'static str {
         Relation::ParameterOf => "○",
         Relation::UsedFor => "⤴",
         Relation::Caller => "ƒ",
+        Relation::Original => "■",
+        Relation::Copy => "○",
     }
+}
+
+/// The components and classes in a formula's result, each once.
+pub(crate) fn objects_in(d: &cc::Datum) -> Vec<ObjectId> {
+    use cc::Datum;
+    fn go(d: &Datum, out: &mut Vec<ObjectId>) {
+        match d {
+            Datum::Component(c) if !out.contains(c) => out.push(*c),
+            Datum::List(l) | Datum::Set(l) | Datum::Bag(l) => l.iter().for_each(|x| go(x, out)),
+            Datum::Pair(a, b) => {
+                go(a, out);
+                go(b, out);
+            }
+            Datum::Map(_, m) => {
+                for (k, v) in m.iter() {
+                    go(k, out);
+                    go(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    go(d, &mut out);
+    out
 }
 
 fn shown(doc: &Document, r: &Result<cc::Datum, String>) -> String {
@@ -728,6 +1015,7 @@ fn trace_rows(
     depth: usize,
     max_depth: usize,
     toggled: &mut Option<usize>,
+    named: &mut Option<Vec<ObjectId>>,
 ) {
     let n = &insp.trace.nodes[k];
     let open = insp.open.contains(&k);
@@ -751,7 +1039,21 @@ fn trace_rows(
     match &n.result {
         _ if n.branch == Branch::Skipped => ui.weak(i.tr("Not evaluated")),
         _ if n.branch == Branch::Other => ui.weak(result),
-        Ok(_) => ui.label(result),
+        Ok(d) => {
+            // ECM-019: a result opens the objects in it, a collection all of them.
+            let ids = objects_in(d);
+            if ids.is_empty() {
+                ui.label(result)
+            } else {
+                let r = ui
+                    .link(result)
+                    .on_hover_text(i.tr("Open what the result names"));
+                if r.clicked() {
+                    *named = Some(ids);
+                }
+                r
+            }
+        }
         Err(_) => ui.colored_label(ui.visuals().error_fg_color, result),
     };
     ui.label(millis(n.total));
@@ -760,7 +1062,7 @@ fn trace_rows(
     if open {
         let children = n.children.clone();
         for c in children {
-            trace_rows(ui, i, doc, insp, c, depth + 1, max_depth, toggled);
+            trace_rows(ui, i, doc, insp, c, depth + 1, max_depth, toggled, named);
         }
     }
 }
@@ -841,6 +1143,7 @@ pub fn analysis(state: &mut AppState, ui: &mut egui::Ui) {
                 }
             });
             let mut toggled = None;
+            let mut named = None;
             egui::ScrollArea::both().show(ui, |ui| {
                 egui::Grid::new("config_inspector")
                     .striped(true)
@@ -850,10 +1153,25 @@ pub fn analysis(state: &mut AppState, ui: &mut egui::Ui) {
                         }
                         ui.end_row();
                         if !insp.trace.nodes.is_empty() {
-                            trace_rows(ui, &i, doc, insp, 0, 0, max_depth, &mut toggled);
+                            trace_rows(
+                                ui,
+                                &i,
+                                doc,
+                                insp,
+                                0,
+                                0,
+                                max_depth,
+                                &mut toggled,
+                                &mut named,
+                            );
                         }
                     });
             });
+            if let Some(ids) = named {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.open_config_objects(&ids)
+                }));
+            }
             if let Some(k) = toggled
                 && !insp.open.remove(&k)
             {
@@ -1092,6 +1410,76 @@ mod tests {
             w.tools.constraints = true;
         }
         s.run_config_search().unwrap();
+    }
+
+    #[test]
+    fn a_search_runs_beside_the_window_and_a_cancelled_one_leaves_nothing() {
+        // ECM-019: cancelable, without a partial result.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, f1) = feeder(tmp.path());
+        let wait = |s: &mut Checked| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while s.poll_config_search() {
+                assert!(std::time::Instant::now() < end, "the search does not end");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        s.config_workbench.as_mut().unwrap().tools.search = Search::ByType;
+        s.config_workbench.as_mut().unwrap().tools.text = cc::MECHATRONIC.into();
+        s.start_config_search().unwrap();
+        wait(&mut s);
+        let found = |s: &Checked| s.config_workbench.as_ref().unwrap().tools.results.clone();
+        assert!(found(&s).iter().any(|r| r.id == f1));
+        let before = found(&s);
+        s.config_workbench.as_mut().unwrap().tools.search = Search::Unused;
+        s.start_config_search().unwrap();
+        s.cancel_config_search().unwrap();
+        assert!(!s.poll_config_search());
+        assert_eq!(found(&s), before, "the results of the search before it");
+        // ECM-020: a native method no plug-in implements, and one naming an action there is.
+        use seized_core::config_method as cmeth;
+        let doc = s.config_doc().unwrap();
+        let lib = cm::assemblies(doc, AssemblyKind::Library)[0].id;
+        let (cmd, c) = cmeth::add_command(doc, lib, "Greet").unwrap();
+        s.config_commit("command", vec![c]).unwrap();
+        let (m, c) = cmeth::add_method(
+            s.config_doc().unwrap(),
+            cmd,
+            cmeth::EXECUTE,
+            cmeth::Language::Native,
+        )
+        .unwrap();
+        s.config_commit("method", vec![c]).unwrap();
+        s.config_workbench.as_mut().unwrap().tools.search = Search::NativeMethods;
+        assert_eq!(s.run_config_search(), Ok(1));
+        assert_eq!(found(&s)[0].id, m);
+        let native = seized_core::command::Change::set(
+            m,
+            cmeth::NATIVE_KEY,
+            Value::Text("config.start_cache".into()),
+        );
+        s.config_commit("method", vec![native]).unwrap();
+        assert_eq!(s.run_config_search(), Ok(0));
+        // The model check names the resource files that are not there.
+        let page = s
+            .new_config_class(lib, "PageX", seized_core::config_discipline::PAGE)
+            .unwrap();
+        let c = seized_core::config_discipline::set_resource(page, "gone.sschpm");
+        s.config_commit("resource", vec![c]).unwrap();
+        s.config_workbench.as_mut().unwrap().tools.search = Search::Model;
+        s.run_config_search().unwrap();
+        assert!(
+            found(&s)
+                .iter()
+                .any(|r| r.id == page && r.severity == Some(Severity::Warning))
+        );
+        // ECM-022: the log is there again in the next session.
+        let actions = s.config_workbench.as_ref().unwrap().log.actions.clone();
+        assert!(!actions.is_empty());
+        s.keep_config_log();
+        assert_eq!(s.kept_config_log().actions, actions);
+        std::fs::write(s.config.root.join(LOG_FILE), "{").unwrap();
+        assert!(s.kept_config_log().actions.is_empty());
     }
 
     #[test]

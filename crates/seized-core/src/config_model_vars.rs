@@ -40,6 +40,10 @@ pub struct ModelVariable {
 /// enabled when its formula gives true; false (the default), it is disabled then.
 pub const POSITIVE_LOGIC_KEY: &str = "config_model.positive_logic";
 
+/// The variable giving projects the explicit variant update (ECU-084) unless they say
+/// otherwise themselves.
+pub const EXPLICIT_VARIANTS_KEY: &str = "config_model.explicit_variants";
+
 /// The tokens around a replace variable's name in the blocks of a new PLC discipline.
 pub const PLC_REPLACE_START_KEY: &str = "config_model.plc_replace_start";
 pub const PLC_REPLACE_END_KEY: &str = "config_model.plc_replace_end";
@@ -518,6 +522,14 @@ pub const VARIABLES: &[ModelVariable] = &[
         "A component is enabled when its activation formula gives true, instead of disabled (ECA-048)",
     ),
     var(
+        EXPLICIT_VARIANTS_KEY,
+        "Disciplines/Mechatronic",
+        Kind::Bool,
+        "false",
+        "Explicit variant update",
+        "A project that does not say otherwise applies its activation formulas when its variants are updated, not at once (ECU-084)",
+    ),
+    var(
         PLC_REPLACE_START_KEY,
         "Disciplines/PLC",
         Kind::Text,
@@ -543,6 +555,17 @@ pub const VARIABLES: &[ModelVariable] = &[
         "0",
         "Classes tested for a selection (0: all)",
         "How many classes a placeholder's selection formula is tested on (ECA-049)",
+    ),
+    var(
+        crate::config_extension::CLASS_WARNING_KEY,
+        "Placeholders",
+        Kind::Int {
+            min: 0,
+            max: 10_000,
+        },
+        "100",
+        "Classes a selection is warned about (0: never)",
+        "From how many classes on an update says that a selection formula can be slow (ECM-024)",
     ),
     var(
         crate::support::SUPPORT_ADDRESS_KEY,

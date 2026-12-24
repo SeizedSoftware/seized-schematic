@@ -66,12 +66,11 @@ impl cf::Host for Runner<'_> {
         source: &seized_core::config_source::Source,
         request: &seized_core::config_source::Request,
     ) -> Result<seized_core::config_source::Table, String> {
-        let w = self
-            .state
-            .config_workbench
-            .as_ref()
-            .ok_or("The configurator is not open")?;
-        w.sources.query(&self.base_dir(), source, request)
+        self.state.query_config_source(source, request)
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        self.state.config_env(name)
     }
 
     /// ECF-037: a property of a part in the open parts database, by its key.
