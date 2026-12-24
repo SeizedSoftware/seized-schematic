@@ -711,6 +711,37 @@ impl AppState {
         Ok(id)
     }
 
+    /// The library or unit of a library the selection is or lies in: where new classes,
+    /// parameters and units of the keyboard go (ECU-088).
+    fn config_place(&self) -> Option<ObjectId> {
+        let doc = self.config_doc()?;
+        let selected = self.config_workbench.as_ref()?.selected?;
+        cm::assembly_of(doc, selected).filter(|a| cm::kind(a) == Some(AssemblyKind::Library))?;
+        std::iter::successors(doc.get(selected), |o| doc.get(o.parent?))
+            .find(|o| [cm::ASSEMBLY_CLASS, cm::UNIT_CLASS].contains(&o.class.as_str()))
+            .map(|o| o.id)
+    }
+
+    /// Creates a component, parameter or unit at the selection, numbered (`Component1`) and
+    /// selected, so its name is changed next to it; a component's editor opens (ECU-088).
+    fn new_config_object(&mut self, what: NewObject) -> Result<(), String> {
+        let place = self
+            .config_place()
+            .ok_or("Select a library or something in it")?;
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let name = free_name(doc, place, what.base());
+        let id = match what {
+            NewObject::Component => {
+                let id = self.new_config_class(place, &name, cc::MECHATRONIC)?;
+                self.open_config_editor(id)?;
+                id
+            }
+            NewObject::Parameter => self.new_config_parameter(place, &name, "String")?,
+            NewObject::Unit => self.new_config_unit(place, &name, "")?,
+        };
+        self.select_config(id)
+    }
+
     /// Renames any named model object (ECC-026: every view shows the new name at once).
     pub fn rename_config_object(&mut self, id: ObjectId, name: &str) -> Result<(), String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
@@ -1441,6 +1472,24 @@ impl AppState {
 
     pub fn discard_model(&mut self) -> Result<(), String> {
         self.model_mut()?.discard().map_err(|e| e.to_string())
+    }
+}
+
+/// What the keyboard creates in a library (ECU-088).
+#[derive(Debug, Clone, Copy)]
+enum NewObject {
+    Component,
+    Parameter,
+    Unit,
+}
+
+impl NewObject {
+    fn base(self) -> &'static str {
+        match self {
+            NewObject::Component => "Component",
+            NewObject::Parameter => "Parameter",
+            NewObject::Unit => "Unit",
+        }
     }
 }
 
@@ -3449,6 +3498,101 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             s.open_configurator().map_err(ActionError::Failed)
         },
     );
+    // ECU-088: the engineering keys, Alt+E then a letter.
+    for (id, label, description, keys, what) in [
+        (
+            "configurator.new_component",
+            "New component",
+            "Create a mechatronic component in the selected library or unit and open its editor",
+            "Alt+E Alt+M",
+            NewObject::Component,
+        ),
+        (
+            "configurator.new_parameter",
+            "New parameter",
+            "Create a parameter in the selected library or unit",
+            "Alt+E Alt+P",
+            NewObject::Parameter,
+        ),
+        (
+            "configurator.new_unit",
+            "New unit",
+            "Create a unit in the selected library or unit",
+            "Alt+E Alt+U",
+            NewObject::Unit,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, label, description)
+                .shortcut(Some(keys))
+                .ui_only(),
+            move |s: &mut AppState, _| s.new_config_object(what).map_err(ActionError::Failed),
+        );
+        r.enabled_when(id, |s| s.config_place().is_some());
+    }
+    // ECU-088: the view keys, Alt+Shift+Q then a letter.
+    for (id, label, description, keys, tab) in [
+        (
+            "configurator.show_libraries",
+            "Library catalog",
+            "Show the configurator's library catalog",
+            "Alt+Shift+Q B",
+            Tab::ConfigLibraries,
+        ),
+        (
+            "configurator.show_projects",
+            "Project catalog",
+            "Show the configurator's project catalog",
+            "Alt+Shift+Q P",
+            Tab::ConfigProjects,
+        ),
+        (
+            "configurator.show_properties",
+            "Configurator properties",
+            "Show the values and variables of what is selected in the configurator",
+            "Alt+Shift+Q V",
+            Tab::ConfigProperties,
+        ),
+        (
+            "configurator.show_log",
+            "Message log",
+            "Show the configurator's messages and errors",
+            "Alt+Shift+Q L",
+            Tab::ConfigLog,
+        ),
+        (
+            "configurator.show_search",
+            "Configurator search",
+            "Show the configurator's search",
+            "Alt+Shift+Q S",
+            Tab::ConfigSearch,
+        ),
+        (
+            "configurator.show_analysis",
+            "Analysis",
+            "Show the configurator's analysis",
+            "Alt+Shift+Q A",
+            Tab::ConfigAnalysis,
+        ),
+        (
+            "configurator.show_team_work",
+            "Team work",
+            "Show the configurator's import, export and comparison",
+            "Alt+Shift+Q T",
+            Tab::ConfigExchange,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, label, description)
+                .shortcut(Some(keys))
+                .ui_only(),
+            move |s: &mut AppState, _| {
+                crate::dock::show_panel(&mut s.dock, &mut s.flyouts, tab);
+                Ok(())
+            },
+        );
+        r.enabled_when(id, |s| s.config_workbench.is_some());
+    }
 }
 
 #[cfg(test)]
