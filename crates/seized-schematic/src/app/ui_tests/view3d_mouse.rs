@@ -923,7 +923,8 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
     let (mut h, left) = with_panel(tmp.path());
     let s = &mut h.state_mut().state;
     let space = s.view3d.layout_space.unwrap();
-    s.place_free_panel_at(space, v3(600.0, 0.0, 0.0), (600.0, 800.0, 3.0))
+    let beside = seized_core::edit3d::shift(v3(600.0, 0.0, 0.0));
+    s.place_free_panel_at(space, &beside, (600.0, 800.0, 3.0))
         .unwrap();
     h.run_steps(4);
     look(&mut h, Viewpoint::Top);
@@ -938,10 +939,7 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
     let list = h.state().state.tools3d.coinciding.clone().expect("a list");
     let on: Vec<_> = list.picks.iter().map(|p| p.surface.unwrap().0).collect();
     assert!(on.len() == 2 && on.contains(&left) && on.contains(&right));
-    assert!(
-        h.query_by_label("Several mounting surfaces lie here")
-            .is_some()
-    );
+    assert!(h.query_by_label("Several elements lie here").is_some());
     // Escape closes the list and the command goes on.
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -1345,4 +1343,161 @@ fn a_device_with_a_restricted_handle_goes_to_its_mounting_points_only() {
     let before = count(&h);
     click_on(&mut h, panel, (300.0, 400.0));
     assert!(count(&h) > before, "{}", h.state().state.status);
+}
+
+#[test]
+fn a_device_goes_to_a_grid_a_mounting_point_or_the_surface_as_chosen() {
+    // P3D-018, P3D-030: what lies at the spot clicked is listed.
+    use seized_core::command::Change;
+    use seized_core::logic3d as lg;
+    use seized_core::object::Object;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let grid = {
+        let s = doc(&h).get(panel).unwrap();
+        lg::mounting_grid(s, "G", (103.0, 104.0), (50.0, 70.0), (4, 3)).unwrap()
+    };
+    let devices: Vec<Object> = (0..4)
+        .map(|k| {
+            let mut f = Object::new(seized_core::function::CLASS);
+            f.parent = Some(h.state().state.project.as_ref().unwrap().root);
+            for (key, text) in [
+                (
+                    seized_core::identifier::Block::Device.key(),
+                    format!("K{k}"),
+                ),
+                (
+                    seized_core::function::DEFINITION_KEY,
+                    seized_core::panel_layout::PLACEMENT.to_string(),
+                ),
+            ] {
+                f.props.insert_raw(key, 0, Value::Text(text));
+            }
+            f
+        })
+        .collect();
+    let ids: Vec<ObjectId> = devices.iter().map(|d| d.id).collect();
+    let c = devices.into_iter().chain([grid]).map(Change::Insert);
+    let c = c.collect();
+    h.state_mut().state.commit_3d("setup", c).unwrap();
+    command(&mut h, "Mounting aids", "Mounting point");
+    option(&mut h, "Angle", 90.0);
+    click_on(&mut h, panel, (400.0, 600.0));
+    h.state_mut().state.cancel_tool3d();
+
+    let s = &mut h.state_mut().state;
+    s.tools3d.arrangement.mode = PlacingMode::Individual;
+    s.place_generated_3d(&ids).unwrap();
+    h.run_steps(3);
+    let title = "Several elements lie here";
+    let newest = |h: &Checked| {
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let o = p3::items_in(doc(h), space).last().unwrap().id;
+        let w = p3::world(doc(h), doc(h).get(o).unwrap());
+        let to = lg::world(doc(h), doc(h).get(panel).unwrap()).inverse();
+        let (at, x) = (
+            to.apply(w.translation),
+            to.apply_direction(w.apply_direction(v3(1.0, 0.0, 0.0))),
+        );
+        ((at.x, at.y), (x.x, x.y))
+    };
+    let near = |a: (f64, f64), b: (f64, f64)| {
+        assert!(
+            (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3,
+            "{a:?} {b:?}"
+        );
+    };
+    let before = count(&h);
+    // On the grid: the first entry, and from then on without asking.
+    click_on(&mut h, panel, (160.0, 180.0));
+    assert!(h.query_by_label(title).is_some());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
+    near(newest(&h).0, (153.0, 174.0));
+    click_on(&mut h, panel, (250.0, 110.0));
+    assert!(h.query_by_label(title).is_none());
+    assert_eq!(count(&h), before + 2, "{}", h.state().state.status);
+    near(newest(&h).0, (253.0, 104.0));
+    // Anywhere on the surface again, and a mounting point turns the device.
+    let (surface, _) = h.state().state.tools3d.snap_on.unwrap();
+    h.state_mut().state.tools3d.snap_on = Some((surface, None));
+    h.run_steps(2);
+    click_on(&mut h, panel, (400.0, 600.0));
+    assert!(h.query_by_label(title).is_some());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(count(&h), before + 3, "{}", h.state().state.status);
+    let (at, x) = newest(&h);
+    near(at, (400.0, 600.0));
+    assert!(x.0.abs() < 1e-6 && x.1.abs() > 0.999, "turned {x:?}");
+    click_on(&mut h, panel, (200.0, 400.0));
+    assert_eq!(count(&h), before + 4, "{}", h.state().state.status);
+    near(newest(&h).0, (200.0, 400.0));
+}
+
+#[test]
+fn a_panel_is_hung_below_the_one_it_is_put_on_only_when_asked_to() {
+    // P3D-013: Integrate into enclosure hierarchy, while placing and afterwards.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let base = doc(&h).get(panel).unwrap().parent.unwrap();
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let option = "Integrate into enclosure hierarchy";
+    let tick = |h: &mut Checked| {
+        h.get_by_role_and_label(Role::CheckBox, option).click();
+        h.run_steps(3);
+    };
+    h.state_mut().state.logic_ui.mechanics.panel = (100.0, 100.0, 3.0);
+    command(&mut h, "Place", "Free mounting panel");
+    tick(&mut h);
+    click_on(&mut h, panel, (200.0, 300.0));
+    h.state_mut().state.cancel_tool3d();
+    h.run_steps(3);
+    let items = p3::items_in(doc(&h), space);
+    let new = items.iter().find(|o| o.parent == Some(base)).unwrap().id;
+    let at = |h: &Checked| p3::world(doc(h), doc(h).get(new).unwrap()).translation;
+    let start = at(&h);
+    assert!((start - on(&h, panel, (200.0, 300.0))).length() < 1e-3);
+
+    // Picked up again it stays below the panel, unless that is unticked.
+    let move_by = |h: &mut Checked, untick: bool, to: (f64, f64)| {
+        let s = &mut h.state_mut().state;
+        s.selection3d = vec![new];
+        s.start_tool3d(Command::Move).unwrap();
+        h.run_steps(3);
+        if untick {
+            tick(h);
+        }
+        let from = at(h);
+        click(h, from);
+        click_on(h, panel, to);
+        h.state_mut().state.cancel_tool3d();
+        h.run_steps(3);
+    };
+    move_by(&mut h, false, (300.0, 300.0));
+    assert_eq!(doc(&h).get(new).unwrap().parent, Some(base));
+    assert!(
+        (at(&h) - start - v3(100.0, 0.0, 0.0)).length() < 1e-2,
+        "{:?}",
+        at(&h)
+    );
+    move_by(&mut h, true, (300.0, 400.0));
+    let status = h.state().state.status.clone();
+    assert_eq!(doc(&h).get(new).unwrap().parent, Some(space), "{status}");
+    assert!((at(&h).x - start.x - 100.0).abs() < 1e-2, "{:?}", at(&h));
+
+    // By the offset from where it is, without a click.
+    let before = at(&h);
+    let s = &mut h.state_mut().state;
+    s.selection3d = vec![new];
+    s.start_tool3d(Command::Move).unwrap();
+    s.tools3d.offset = (5.0, -10.0, 0.0);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Move by offset")
+        .click();
+    h.run_steps(3);
+    let moved = at(&h) - before;
+    assert!((moved - v3(5.0, -10.0, 0.0)).length() < 1e-6, "{moved:?}");
+    assert!(h.state().state.tools3d.running.is_none());
 }

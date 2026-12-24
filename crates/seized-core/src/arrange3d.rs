@@ -117,6 +117,8 @@ pub struct Arrangement {
     pub handle: Handle,
     /// Held by the handle its 3D macro defines instead, where it has one ("graphical macro").
     pub graphical: bool,
+    /// A handle on an edge lies out by the item's mounting clearance there (P3D-013).
+    pub clearances: bool,
     /// Degrees about the surface's Z, counter-clockwise.
     pub angle: f64,
     /// Added to the picked point, in the surface's axes.
@@ -131,6 +133,7 @@ impl Default for Arrangement {
         Arrangement {
             handle: Handle::LOWER_LEFT,
             graphical: false,
+            clearances: false,
             angle: 0.0,
             offset: (0.0, 0.0, 0.0),
             mode: PlacingMode::LeftToRight,
@@ -154,14 +157,27 @@ pub struct Footprint {
     pub size: (f64, f64),
     /// The handle its 3D macro defines, from its lower left.
     pub graphical: Option<(f64, f64)>,
+    /// The mounting clearances of its part: left, right, above, below.
+    pub clearances: [f64; 4],
 }
 
 impl Footprint {
     /// Where arrangement `a` holds it, from its lower left.
     pub fn held(&self, a: &Arrangement) -> (f64, f64) {
-        self.graphical
-            .filter(|_| a.graphical)
-            .unwrap_or_else(|| a.handle.on(self.size))
+        if let Some(at) = self.graphical.filter(|_| a.graphical) {
+            return at;
+        }
+        let [left, right, above, below] = if a.clearances {
+            self.clearances
+        } else {
+            [0.0; 4]
+        };
+        // The middle stays the item's own, which a rail holds it by.
+        let (x, y) = a.handle.on(self.size);
+        (
+            x + [-left, 0.0, right][usize::from(a.handle.column)],
+            y + [-below, 0.0, above][usize::from(a.handle.row)],
+        )
     }
 }
 
@@ -326,13 +342,15 @@ pub enum Target {
     Surface(ObjectId, (f64, f64)),
     /// By a vector of the layout space, keeping what the items stand on.
     By(Vec3),
+    /// By a vector, no longer hung below any item but free in layout space `.0`.
+    Free(ObjectId, Vec3),
 }
 
 impl Target {
     /// How far a point of the layout space goes that is picked up at `base` and put down here.
     pub fn from(self, doc: &Document, base: Vec3) -> Result<Vec3, String> {
         match self {
-            Target::By(v) => Ok(v),
+            Target::By(v) | Target::Free(_, v) => Ok(v),
             Target::Surface(s, (x, y)) => {
                 let s = doc.get(s).ok_or("the mounting surface no longer exists")?;
                 Ok(lg::world(doc, s).apply(v3(x, y, 0.0)) - base)
@@ -359,14 +377,13 @@ pub fn moved(
             .ok_or("Select 3D items")?;
         let parent = o.parent.ok_or("The item is not placed")?;
         let world = p3::world(doc, o);
+        let along = |v: Vec3| Rigid {
+            translation: world.translation + v,
+            rotation: world.rotation,
+        };
         let (parent, world) = match target {
-            Target::By(v) => (
-                parent,
-                Rigid {
-                    translation: world.translation + v,
-                    rotation: world.rotation,
-                },
-            ),
+            Target::By(v) => (parent, along(v)),
+            Target::Free(space, v) => (space, along(v)),
             Target::Surface(s, at) => {
                 let surface = doc
                     .get(s)
@@ -443,6 +460,7 @@ pub fn copy_items(
         let k = f64::from(k);
         let target = match target {
             Target::By(v) => Target::By(v * k),
+            Target::Free(space, v) => Target::Free(space, v * k),
             Target::Surface(id, at) => {
                 let s = doc.get(id).ok_or("the mounting surface no longer exists")?;
                 let from = lg::world(doc, s).inverse().apply(base);
@@ -755,6 +773,7 @@ mod tests {
             let items = sizes.map(|size| Footprint {
                 size,
                 graphical: None,
+                clearances: [1.0, 2.0, 3.0, 4.0],
             });
             row(&items, (100.0, 200.0), a)
                 .iter()
@@ -779,6 +798,10 @@ mod tests {
         let b = boxes(&a);
         let y: Vec<f64> = b.iter().map(|b| b.1.1.round()).collect();
         assert_eq!(y, [200.0, 100.0, 30.0]);
+        // Clear of the picked point by what is to stay free there.
+        a.clearances = true;
+        assert!(boxes(&a).iter().all(|b| b.1.1 <= 197.0 + 1e-9));
+        a.clearances = false;
         a.mode = PlacingMode::LeftToRight;
         a.reference = DistanceReference::Centers;
         a.distance = 50.0;
