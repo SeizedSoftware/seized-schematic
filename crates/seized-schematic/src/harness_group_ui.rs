@@ -260,14 +260,8 @@ mod tests {
                 },
             ],
             connections: vec![seized_core::harness_exchange::FileConnection {
-                source: seized_core::harness_exchange::FileEnd {
-                    dt: "-X1".into(),
-                    point: "1".into(),
-                },
-                target: seized_core::harness_exchange::FileEnd {
-                    dt: "-X2".into(),
-                    point: "1".into(),
-                },
+                source: seized_core::harness_exchange::FileEnd::new("-X1", "1"),
+                target: seized_core::harness_exchange::FileEnd::new("-X2", "1"),
                 ..Default::default()
             }],
             ..Default::default()

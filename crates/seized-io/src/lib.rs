@@ -17,7 +17,7 @@ pub mod export3d;
 pub mod folder_archive;
 pub mod harness_report;
 pub mod html3d;
-mod ifc_import;
+pub mod ifc_import;
 mod iges;
 pub mod job_definition;
 pub mod list_file;

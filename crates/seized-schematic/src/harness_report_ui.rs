@@ -1046,10 +1046,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
         let file = tmp.path().join("h.json");
-        let point = |dt: &str| seized_core::harness_exchange::FileEnd {
-            dt: dt.into(),
-            point: "1".into(),
-        };
+        let point = |dt: &str| seized_core::harness_exchange::FileEnd::new(dt, "1");
         let f = seized_core::harness_exchange::File {
             functions: ["-X1", "-X2"]
                 .iter()

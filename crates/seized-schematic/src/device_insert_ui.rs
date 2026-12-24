@@ -197,7 +197,7 @@ impl AppState {
     /// ([`ft::overlay_macro`]). A part without templates takes the functions of every variant
     /// with the setting on (DEV-060, [`ft::of_macro`]), else its macro's preset (else first)
     /// variant. None without a macro file, or when the templates serve.
-    fn generating_macro(
+    pub(crate) fn generating_macro(
         &self,
         part: &seized_core::object::Object,
         all: bool,
