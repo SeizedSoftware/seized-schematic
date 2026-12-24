@@ -16,7 +16,7 @@ use seized_geom::Point;
 use crate::filter_ui::NavList;
 use crate::i18n::I18n;
 use crate::nav_commands::{Click, Common, ListMode};
-use crate::panel_layout_ui::{Ask, Extension, Pending, ToPlace};
+use crate::panel_layout_ui::{Ask, Extension, PartsFrom, Pending, ToPlace};
 use crate::state::AppState;
 
 /// New device (GED-077): a part placed without a schematic counterpart.
@@ -60,7 +60,7 @@ pub struct PanelLayoutNav {
     /// GED-073: the placements whose deletion waits for the warning's answer.
     pub confirm_delete: Option<Vec<ObjectId>>,
     /// GED-084: the placements whose main elements wait for the warning's answer.
-    pub confirm_main_elements: Option<Vec<ObjectId>>,
+    pub confirm_main_elements: Option<PartsFrom>,
     /// GED-084: the parts whose changed dimensions wait for their answer, first asked first.
     pub dimension_updates: Vec<pl::DimensionUpdate>,
     /// GED-083: the Edit legend item dialog.
@@ -472,7 +472,7 @@ fn run(state: &mut AppState, a: Do, order: Vec<ObjectId>) {
         Do::GoTo(ids) => state.go_to_graphic(&ids),
         Do::GoToMain(id) => state.go_to_main_function(id),
         Do::UpdateMainElements(ids) => {
-            state.ask_update_main_elements(ids);
+            state.ask_update_main_elements(PartsFrom::Placements(ids));
             Ok(())
         }
         Do::UpdateDimensions => state.start_dimension_update(),
@@ -530,7 +530,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
         state.panel_layout_nav.settings = open;
     }
     // GED-084: the warning before Update main elements.
-    let Some(ids) = state.panel_layout_nav.confirm_main_elements.clone() else {
+    let Some(from) = state.panel_layout_nav.confirm_main_elements.clone() else {
         return;
     };
     let mut answer = None;
@@ -545,7 +545,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
         });
     if let Some(yes) = answer {
         state.panel_layout_nav.confirm_main_elements = None;
-        if yes && let Err(e) = state.update_main_elements(&ids) {
+        if yes && let Err(e) = state.update_main_elements(&from) {
             state.status = e;
         }
     }

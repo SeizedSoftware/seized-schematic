@@ -115,6 +115,7 @@ pub mod drilling_view;
 pub mod eclass;
 pub mod edit3d;
 pub mod enclosure_weight;
+pub mod exchange3d;
 pub mod export3d;
 pub mod external_edit;
 pub mod features;

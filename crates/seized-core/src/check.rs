@@ -276,6 +276,8 @@ pub mod numbers {
     pub const FEEDTHROUGH_PATTERN: u32 = 24012;
     pub const FEEDTHROUGH_ENTRY: u32 = 24013;
     pub const NO_TRACK_THROUGH: u32 = 24014;
+    /// P3D-042: a placement whose mounting surface the exchanged enclosure lacks.
+    pub const PLACEMENT_WITHOUT_SURFACE: u32 = 24015;
     /// NEWS-013: an electrical valve or sensor on a fluid page not in pair cross-reference.
     pub const FLUID_CHARACTER: u32 = 19004;
     /// PDAT-025: a part placement's part its device's main function lacks.
@@ -1666,6 +1668,13 @@ static REPORTED: &[Reported] = &[
         "The ends and the device the connection passes are placed in one layout space, but the routing path network does not join them (CON-014, RTE-006). Add a duct or a routing path on both sides of the device.",
         Category::Warning,
         crate::termination3d::unrouted_through_issues,
+    ),
+    reported(
+        numbers::PLACEMENT_WITHOUT_SURFACE,
+        "The 3D placement {1} has no mounting surface in the new enclosure",
+        "Its enclosure was exchanged for one without the mounting surface it stood on (P3D-042). It is listed below \"Incorrectly placed\" in the layout space navigator. Move it to a mounting surface.",
+        Category::Error,
+        crate::exchange3d::misplaced_issues,
     ),
     reported(
         numbers::PIPING_DIRECTION,

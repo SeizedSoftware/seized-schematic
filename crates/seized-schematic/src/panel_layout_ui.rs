@@ -105,6 +105,15 @@ fn marks(corner: Point) -> Vec<Shape> {
     ]
 }
 
+/// The placements whose parts Update main elements copies.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartsFrom {
+    /// Placements on panel layout pages (GED-084).
+    Placements(Vec<ObjectId>),
+    /// The 3D placements of layout spaces (P3D-041).
+    LayoutSpaces(Vec<ObjectId>),
+}
+
 impl AppState {
     /// Whether the selected page is a panel layout page: panels, locked areas and
     /// placements go there only (GED-072).
@@ -613,17 +622,20 @@ impl AppState {
         })
     }
 
-    /// GED-084 Update main elements for placements `ids`: asks first, as the main
+    /// Update main elements (GED-084, P3D-041) from placements `from`: asks first, as the main
     /// functions' parts are replaced.
-    pub fn ask_update_main_elements(&mut self, ids: Vec<ObjectId>) {
-        self.panel_layout_nav.confirm_main_elements = Some(ids);
+    pub fn ask_update_main_elements(&mut self, from: PartsFrom) {
+        self.panel_layout_nav.confirm_main_elements = Some(from);
     }
 
     /// GED-084 Update main elements, confirmed: each device's main function takes the
     /// parts of its placements.
-    pub fn update_main_elements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+    pub fn update_main_elements(&mut self, from: &PartsFrom) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = pl::update_main_elements(doc, &self.completion(), ids)?;
+        let changes = match from {
+            PartsFrom::Placements(ids) => pl::update_main_elements(doc, &self.completion(), ids)?,
+            PartsFrom::LayoutSpaces(ids) => seized_core::devices3d::update_main_elements(doc, ids)?,
+        };
         if changes.is_empty() {
             return Err("No selected device has a main function".into());
         }
@@ -835,7 +847,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
                 if ids.is_empty() {
                     return Err("Select part placements first".into());
                 }
-                s.ask_update_main_elements(ids);
+                s.ask_update_main_elements(PartsFrom::Placements(ids));
                 Ok(())
             }) as fn(&mut AppState) -> Result<(), String>,
         ),
