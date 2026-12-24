@@ -50,6 +50,38 @@ pub fn choices(library: &Document, part: ObjectId) -> Vec<Choice> {
         .collect()
 }
 
+/// The accessories `wanted` on object `host` (HWS-017), stored from `library`: graphical ones
+/// placed, the others not.
+pub fn attach_choices(
+    doc: &Document,
+    library: &Document,
+    document: ObjectId,
+    host: ObjectId,
+    wanted: &[Choice],
+) -> Result<Vec<Change>, String> {
+    let numbers: Vec<(String, String)> = wanted
+        .iter()
+        .map(|c| (c.number.clone(), c.variant.clone()))
+        .collect();
+    let mut out = crate::part_reference::store_parts(doc, library, &numbers)?;
+    let mut work = doc.clone();
+    crate::command::apply_raw(&mut work, out.clone());
+    for c in wanted {
+        let cs = if c.graphical {
+            let part = crate::part_reference::stored(&work, &c.number, &c.variant)
+                .ok_or("The accessory is not in the project")?
+                .clone();
+            attach_graphical(&work, document, host, &part)?.1
+        } else {
+            let at = (host, None);
+            vec![attach(&work, document, at, &c.number, &c.variant, &c.amount)?.1]
+        };
+        crate::command::apply_raw(&mut work, cs.clone());
+        out.extend(cs);
+    }
+    Ok(out)
+}
+
 /// The wire harness object `host` belongs to: its own, a pin's part's, a placement's.
 fn harness_of(doc: &Document, host: &Object) -> Option<Value> {
     host.get(hg::MEMBER_KEY).cloned().or_else(|| {

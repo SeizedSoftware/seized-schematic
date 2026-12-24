@@ -13,6 +13,7 @@ use seized_geom::view3d::{Vec3, v3};
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
+use crate::harness_pins as pn;
 use crate::harness_window3d as w3;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts;
@@ -207,6 +208,89 @@ pub fn contents(doc: &Document, part: ObjectId) -> Vec<(ObjectId, Insert)> {
         .into_iter()
         .filter_map(|o| inserted(o).map(|i| (o.id, i)))
         .collect()
+}
+
+/// The pins assembly or device `part` of `doc` has through the connectable objects in it
+/// (HWS-011), as pins of the assembly itself: at their places in its 3D window, each with the
+/// name of the object it is on. A connection pin that maps pins leaves only those. The
+/// project's copy takes them, so a wire goes on them as on any pin, also where an assembly
+/// holds one connector twice.
+pub fn contained_pins(doc: &Document, part: &Object) -> Vec<Object> {
+    let mapped: Vec<ObjectId> = doc
+        .children(part.id)
+        .filter(|o| o.class == pn::PIN_CLASS && pn::kind(o) == pn::PinKind::Connection)
+        .flat_map(pn::mapped)
+        .collect();
+    let mut out = Vec::new();
+    add_contained(doc, part, &Placement::default(), "", MAX_DEPTH, &mut out);
+    if !mapped.is_empty() {
+        out.retain(|(from, _)| mapped.contains(from));
+    }
+    out.into_iter().map(|(_, pin)| pin).collect()
+}
+
+fn add_contained(
+    doc: &Document,
+    part: &Object,
+    frame: &Placement,
+    within: &str,
+    depth: usize,
+    out: &mut Vec<(ObjectId, Object)>,
+) {
+    let assembly = matches!(
+        hl::item_type(part),
+        Some(ItemType::Assembly | ItemType::Device)
+    );
+    if !assembly || depth == 0 {
+        return;
+    }
+    for o in w3::objects(doc, part.id) {
+        let Some(item) = inserted(o)
+            .filter(|i| i.graphical)
+            .and_then(|i| parts::find(doc, &i.number, &i.variant))
+        else {
+            continue;
+        };
+        let Some(t) = hl::item_type(item) else {
+            continue;
+        };
+        let (origin, _) = main_handle(doc, item.id);
+        let at = frame.compose(&w3::world(doc, o)).compose(&Placement {
+            t: -origin,
+            ..Placement::default()
+        });
+        let name = match within {
+            "" => o.text(w3::NAME_KEY).to_string(),
+            w => format!("{w}/{}", o.text(w3::NAME_KEY)),
+        };
+        for p in pn::pins(doc, item.id) {
+            // A grouped pin's members lie where it does.
+            let shown = p
+                .parent
+                .and_then(|g| doc.get(g))
+                .filter(|g| g.class == pn::PIN_CLASS)
+                .unwrap_or(p);
+            let c = at.apply(w3::pin_position(shown));
+            let mut copy = Object::new(pn::PIN_CLASS);
+            for (k, slot, v) in p.props.iter() {
+                copy.props.insert_raw(k, slot, v.clone());
+            }
+            for (k, v) in [(pn::X_KEY, c.x), (pn::Y_KEY, c.y), (pn::Z_KEY, c.z)] {
+                copy.props.insert_raw(k, 0, Value::Dec(v));
+            }
+            // Named as its own type names pins; an assembly shows the designation.
+            if t != ItemType::Connector && t != ItemType::ConnectableObject {
+                let full = pn::name_in_item(t, p, &Default::default());
+                copy.props
+                    .insert_raw(pn::DESIGNATION_KEY, 0, Value::Text(full));
+                copy.props.remove(pn::CP_KEY, 0);
+            }
+            copy.props
+                .insert_raw(pn::ITEM_KEY, 0, Value::Text(name.clone()));
+            out.push((p.id, copy));
+        }
+        add_contained(doc, item, &at, &name, depth - 1, out);
+    }
 }
 
 /// Whether auxiliary or logic object `a` may be added to part `part` (HLIB-052, HLIB-054):

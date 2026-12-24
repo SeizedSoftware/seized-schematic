@@ -121,6 +121,8 @@ pub enum FileKind {
     HarnessDocument,
     /// A template of a harness project (HPRJ-008).
     HarnessProjectTemplate,
+    /// A template of an import into a harness document, with its extension (HPRJ-043).
+    HarnessImportTemplate(&'static [&'static str]),
     /// A project backup (HPRJ-012).
     ProjectBackup,
     /// A text or CSV file of parts, its header or template file (HLIB-013).
@@ -227,6 +229,7 @@ impl FileKind {
             ),
             FileKind::HarnessConnection => ("Library connection", &["toml"]),
             FileKind::HarnessDocument => ("3D document", &["json"]),
+            FileKind::HarnessImportTemplate(extension) => ("Import template", extension),
             FileKind::HarnessProjectTemplate => (
                 "Project template",
                 &[seized_store::harness_files::TEMPLATE_EXT],

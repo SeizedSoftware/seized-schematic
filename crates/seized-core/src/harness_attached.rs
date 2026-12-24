@@ -63,7 +63,7 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.key() == o.text(KIND_KEY))
     }
 
-    fn item_type(self) -> ItemType {
+    pub fn item_type(self) -> ItemType {
         match self {
             Kind::Seal => ItemType::CavitySeal,
             Kind::Plug => ItemType::CavityPlug,

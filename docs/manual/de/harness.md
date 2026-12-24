@@ -62,6 +62,19 @@ Platzierte Einträge sind grau. Das Kontextmenü schließt einen Eintrag aus, ma
 
 Unter **Schaltplaneigenschaften** zeigt das Dokumentfenster die Werte, die der Schaltplan einem ausgewählten Objekt gibt. Sie können in Beschriftungen und Eigenschafts-Tags stehen.
 
+<a id="harness-lists"></a>
+### Listen aus Textdateien übernehmen
+
+**Importieren** im Dokumentbereich liest Bündel, verbindbare Objekte, nur deren Namen oder Drähte aus einer CSV- oder Textdatei in UTF-8.
+
+1. Wählen Sie die Datei, und eine Vorlage, wenn Sie eine gespeichert haben.
+2. Kreuzen Sie die Zeichen an, die die Spalten trennen. Die ersten Zeilen erscheinen darunter so, wie sie gelesen werden. Zeilen lassen sich nach ihrem ersten Zeichen auslassen, Spalten und Zeilen begrenzen.
+3. Geben Sie an, welche Spalte was enthält. Spalten, die wie die Felder heißen, werden von selbst gefunden, und ein Feld kann ohne Spalte bleiben. Bündel haben zwei Tabellen, daher kommen diese beiden Schritte zweimal.
+4. Stellen Sie die Optionen ein. **Vorhandene aktualisieren** mit **Geänderte Objekte aktualisieren** verschiebt oder verbindet neu, was das Dokument schon hat, nach Name und Artikelnummer. **Als Vorlage speichern** bewahrt die Einstellungen für die nächste Datei auf.
+5. Klicken Sie auf **Import starten**. Das Ergebnis führt auf, was angelegt, geändert und ausgelassen wurde.
+
+Eine Datei mit Bündeln hat einen Abschnitt `[ControlPoints]` mit Name, X, Y und Z und einen Abschnitt `[Bundles]` mit Name, Farbe und Punkten. Bündel, die denselben Punkt nennen, treffen sich dort. Ein Teil, das der Bibliothek fehlt, wird eine Aufgabe, oder mit **Rapid-Prototype-Teile verwenden** ein Prototyp.
+
 <a id="harness-3d"></a>
 ### Den Kabelbaum in 3D entwerfen
 

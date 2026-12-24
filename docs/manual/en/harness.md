@@ -65,6 +65,20 @@ Placed items are grey. The context menu excludes an item, marks it for deletion 
 
 Under **Schematic platform properties** the document panel shows the values the schematic gives a selected object. They can stand in labels and property tags.
 
+<a id="harness-lists"></a>
+<!-- help: #harness_import_wizard -->
+### Take over lists from text files
+
+**Import** in the document panel reads bundles, connectable objects, their names alone or wires from a CSV or text file in UTF-8.
+
+1. Choose the file, and a template if you have saved one.
+2. Tick the characters that separate the columns. The first rows show below as they are read. You can leave out rows by their first character and limit the columns and rows.
+3. Say which column holds what. Columns named like the fields are found by themselves, and a field can stay without a column. Bundles have two tables, so these two steps come twice.
+4. Set the options. **Update existing ones** with **Update changed objects** moves or connects again what the document has, by name and part number. **Save as template** keeps the settings for the next file.
+5. Click **Start import**. The result lists what was made, changed and left out.
+
+A file with bundles has a section `[ControlPoints]` with name, X, Y and Z, and a section `[Bundles]` with name, colour and points. Bundles that name the same point meet there. A part the library lacks becomes a task, or a prototype with **Use rapid prototype parts**.
+
 <a id="harness-3d"></a>
 <!-- help: #harness_document_panel; #harness_part_navigator; #harness_part_placing; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
 ### Design the harness in 3D

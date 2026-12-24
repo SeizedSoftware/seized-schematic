@@ -306,6 +306,11 @@ fn saved(state: &AppState, kind: ItemType) -> Settings {
     }
 }
 
+/// The prototype of `kind` the project starts with, for what is made without asking.
+pub(crate) fn spec(state: &AppState, kind: ItemType) -> Spec {
+    saved(state, kind).spec()
+}
+
 impl Settings {
     fn spec(&self) -> Spec {
         match self.kind {

@@ -6,7 +6,6 @@
 //! selection as a non-graphical or graphical accessory.
 
 use eframe::egui;
-use seized_core::command::apply_raw;
 use seized_core::harness_accessories::{self as ac, Choice};
 use seized_core::harness_doc as hd;
 use seized_core::harness_library::ItemType;
@@ -121,39 +120,8 @@ impl AppState {
         ticked: &[Choice],
     ) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let wanted: Vec<(String, String)> = ticked
-            .iter()
-            .map(|c| (c.number.clone(), c.variant.clone()))
-            .collect();
-        let stored = seized_core::part_reference::store_parts(
-            self.project_doc()?,
-            self.library_doc()?,
-            &wanted,
-        )?;
-        let mut work = self.project_doc()?.clone();
-        let mut changes = stored.clone();
-        apply_raw(&mut work, stored);
-        for c in ticked {
-            if c.graphical {
-                let part = seized_core::part_reference::stored(&work, &c.number, &c.variant)
-                    .ok_or("The accessory is not in the project")?
-                    .clone();
-                let (_, cs) = ac::attach_graphical(&work, document, host, &part)?;
-                apply_raw(&mut work, cs.clone());
-                changes.extend(cs);
-            } else {
-                let (_, ch) = ac::attach(
-                    &work,
-                    document,
-                    (host, None),
-                    &c.number,
-                    &c.variant,
-                    &c.amount,
-                )?;
-                apply_raw(&mut work, vec![ch.clone()]);
-                changes.push(ch);
-            }
-        }
+        let (doc, library) = (self.project_doc()?, self.library_doc()?);
+        let changes = ac::attach_choices(doc, library, document, host, ticked)?;
         self.harness_project_commit("Accessories", changes)
     }
 

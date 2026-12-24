@@ -195,7 +195,7 @@ impl AppState {
                 let [name, part] = args[..] else {
                     return Ok(());
                 };
-                self.resolve_harness_name(name, part.trim_matches('-'), false)
+                self.resolve_harness_name(name, part.trim_matches('-'))
                     .map(drop)
             }
             // It is drawn with a part of the navigator, or the file is imported again.

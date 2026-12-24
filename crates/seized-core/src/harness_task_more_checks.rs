@@ -231,7 +231,7 @@ pub(crate) fn swap_family_member(
             fmt(length)
         )
     })?;
-    crate::harness_replace::replace_cable(doc, document, cable, best).map_err(|m| m.join(", "))
+    crate::harness_replace::replace_cable(doc, doc, document, cable, best).map_err(|m| m.join(", "))
 }
 
 /// Ambiguous names (HWS-040): names held twice within one node of the tree.

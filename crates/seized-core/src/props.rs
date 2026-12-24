@@ -1363,6 +1363,7 @@ impl PropertyRegistry {
             PropertyDef::new(pn::LENGTH_KEY, "Length", ValueType::Dec),
             PropertyDef::new(pn::INLINE_KEY, "Inline", ValueType::Bool),
             PropertyDef::new(pn::MAPPED_KEY, "Mapped pins", ValueType::Text).internal(),
+            PropertyDef::new(pn::ITEM_KEY, "Connectable object", ValueType::Text).read_only(),
         ];
         for d in pin_defs {
             self.define(pn::PIN_CLASS, d);

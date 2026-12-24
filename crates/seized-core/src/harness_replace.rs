@@ -250,8 +250,10 @@ pub fn replace_placement(
 /// Replace (HPRJ-063) for cable `cable` of `document`: it becomes cable part `part`; its
 /// wires stay where their names are in the new cable, the new cable's other wires come
 /// latent, and its levels are made anew through the same points. Every active wire's name
-/// must be in the new cable.
+/// must be in the new cable: the name its part gave it, which `before` tells, where that part
+/// still is as it was; a wire renamed in the document keeps its own name.
 pub fn replace_cable(
+    before: &Document,
     doc: &Document,
     document: ObjectId,
     cable: ObjectId,
@@ -270,6 +272,14 @@ pub fn replace_cable(
     }
     let old = hcp::content(doc, document, cable);
     let is_wire = |x: &Object| x.text(hd::PATH_KIND_KEY) == "wire";
+    let named = |w: &Object| {
+        ObjectId::parse(w.text(hcp::NODE_KEY))
+            .and_then(|n| before.get(n))
+            .map_or(w.text(hd::NAME_KEY), |n| {
+                n.text(crate::harness_cable::NODE_NAME_KEY)
+            })
+            .to_string()
+    };
     // The new content, as placing the new cable through the same points would make it.
     let pts = hpa::points(doc, o);
     let at = |p: &seized_geom::harness_path::ControlPoint| [p.at.x, p.at.y, p.at.z];
@@ -297,7 +307,7 @@ pub fn replace_cable(
         .filter(|w| {
             !fresh
                 .iter()
-                .any(|f| is_wire(f) && f.text(hd::NAME_KEY) == w.text(hd::NAME_KEY))
+                .any(|f| is_wire(f) && f.text(hd::NAME_KEY) == named(w))
         })
         .map(|w| format!("wire {}", w.text(hd::NAME_KEY)))
         .collect();
@@ -327,7 +337,7 @@ pub fn replace_cable(
         crate::object::remap_ids(&mut n, &to_old);
         let same = old
             .iter()
-            .find(|w| is_wire(w) && is_wire(f) && w.text(hd::NAME_KEY) == f.text(hd::NAME_KEY));
+            .find(|w| is_wire(w) && is_wire(f) && named(w) == f.text(hd::NAME_KEY));
         match same {
             // The old wire stays with its ends: its node and route follow the new cable.
             Some(w) => {
@@ -363,7 +373,7 @@ pub fn replace(
     part: &Object,
 ) -> Result<Vec<Change>, Mismatch> {
     match doc.get(id) {
-        Some(o) if o.class == hd::PATH_CLASS => replace_cable(doc, document, id, part),
+        Some(o) if o.class == hd::PATH_CLASS => replace_cable(doc, doc, document, id, part),
         Some(_) => replace_placement(doc, id, part),
         None => Err(vec!["an object to replace".into()]),
     }
@@ -431,7 +441,7 @@ pub fn update(
             if u.class == hd::PATH_CLASS {
                 // A cable's content is made anew from the new copy's tree.
                 let Some(document) = u.parent else { continue };
-                match replace_cable(&next, document, u.id, new_part) {
+                match replace_cable(&work, &next, document, u.id, new_part) {
                     Ok(c) => follow.extend(c),
                     Err(m) => problems.extend(
                         m.into_iter()

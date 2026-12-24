@@ -150,3 +150,54 @@ fn a_document_template_keeps_the_settings_and_a_restored_document_its_revision()
     s.run_harness_command(&node, Command::Restore).unwrap();
     assert_eq!(shown(doc(&h).get(ws).unwrap()), Some(Value::Bool(true)));
 }
+
+#[test]
+fn bundles_that_meet_are_imported_step_by_step() {
+    // HPRJ-043 AC, and the settings of the first import as a template for the second.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    h.state_mut().state.harness_structure = None;
+    let list = tmp.path().join("bundles.csv");
+    // The names of the points are the last column here.
+    let text = "[ControlPoints]\nX;Y;Z;ID\n0;0;0;P1\n100;0;0;P2\n200;50;0;P3\n200;-50;0;P4\n[Bundles]\nID;Color;Points\nB1;#ff0000;P1,P2\nB2;;P2,P3\nB3;;P2,P4\n";
+    std::fs::write(&list, text).unwrap();
+    h.run_steps(2);
+    let open = |h: &mut Checked| {
+        if h.query_by_label("Bundles…").is_none() {
+            // The ribbon has a group of that name too.
+            let heading = h.get_all_by_label("Import").last().unwrap();
+            heading.scroll_to_me();
+            heading.click();
+            h.run_steps(8);
+        }
+        press(h, "Bundles…");
+        write(h, "Source file", &list.display().to_string());
+    };
+    open(&mut h);
+    press(&mut h, "Continue");
+    assert!(h.query_by_label("P4").is_some(), "the preview");
+    press(&mut h, "Continue");
+    assert!(h.query_by_value("4 ID").is_some(), "found by its name");
+    press(&mut h, "Continue");
+    press(&mut h, "Continue");
+    let template = tmp.path().join("points.ssbt");
+    answer(&mut h, &template);
+    press(&mut h, "Save as template");
+    press(&mut h, "Start import");
+    let bundles = |h: &Checked| seized_core::harness_routing::organizers(doc(h), ws).count();
+    assert_eq!(bundles(&h), 3);
+    press(&mut h, "Finish");
+    assert!(h.state().state.harness_import.is_none());
+    open(&mut h);
+    write(
+        &mut h,
+        "Template file (optional)",
+        &template.display().to_string(),
+    );
+    for _ in 0..4 {
+        press(&mut h, "Continue");
+    }
+    press(&mut h, "Start import");
+    assert!(h.query_by_label("Finish").is_some());
+    assert_eq!(bundles(&h), 3, "none twice");
+}

@@ -287,6 +287,7 @@ pub mod harness_visibility;
 pub mod harness_window2d;
 pub mod harness_window3d;
 pub mod harness_window_exchange;
+pub mod harness_wire_import;
 pub mod harness_workdesk;
 pub mod hose;
 pub mod identifier;
