@@ -3142,6 +3142,11 @@ impl SeizedSchematicApp {
         crate::harness_attached_ui::window(&mut self.state, &ctx);
         crate::harness_attach_ui::window(&mut self.state, &ctx);
         crate::harness_points_ui::window(&mut self.state, &ctx);
+        crate::harness_replace_ui::mismatch_window(&mut self.state, &ctx);
+        crate::harness_replace_ui::update_window(&mut self.state, &ctx);
+        crate::harness_cable_units_ui::window(&mut self.state, &ctx);
+        crate::harness_prototypes_ui::window(&mut self.state, &ctx);
+        crate::harness_reconnect_ui::window(&mut self.state, &ctx);
         crate::harness_hub_ui::window(&mut self.state, &ctx);
         crate::harness_group_ui::keys(&mut self.state, &ctx);
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);

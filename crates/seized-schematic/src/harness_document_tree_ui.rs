@@ -14,7 +14,7 @@ use seized_core::harness_paths::{self as hpa, End, EndSide};
 use seized_core::harness_prefs as prefs;
 use seized_core::harness_project_prefs::TreeNames;
 use seized_core::harness_tree::{self as ht, Group, Node, Row};
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 
 use crate::harness_library_ui::Ask;
@@ -159,8 +159,8 @@ impl AppState {
         }
         if let Row::Pin { placement, pin } = row {
             let to = End::Pin { placement, pin };
-            if let Some(r) = self.harness_reconnect.take() {
-                return self.reconnect_harness_wire(r.wire, r.from, to);
+            if self.harness_reconnect.is_some() {
+                return self.harness_reconnect_to(to);
             }
             if self
                 .harness_drawing
@@ -278,6 +278,23 @@ pub fn show(
         });
 }
 
+/// A dashed square: the mark of a rapid prototype (HWS-052).
+fn prototype_mark(ui: &mut egui::Ui) -> egui::Response {
+    let (r, response) = ui.allocate_exact_size(egui::Vec2::splat(INDENT), egui::Sense::hover());
+    let r = r.shrink(2.0);
+    let corners = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    let stroke = egui::Stroke::new(1.0, ui.visuals().text_color());
+    ui.painter()
+        .extend(egui::Shape::dashed_line(&corners, stroke, 2.0, 2.0));
+    response
+}
+
 impl Rows<'_> {
     fn node(
         &self,
@@ -373,6 +390,9 @@ impl Rows<'_> {
                 text = text.color(ANCHORED);
             }
         }
+        if matches!(row, Row::Object(_)) && o.is_some_and(|o| self.is_prototype(o)) {
+            prototype_mark(ui).on_hover_text(self.i.tr("Rapid prototype"));
+        }
         let on = match row {
             Row::Object(id) => {
                 self.state.selection3d.contains(&id)
@@ -388,6 +408,17 @@ impl Rows<'_> {
             }));
         }
         r
+    }
+
+    fn is_prototype(&self, o: &Object) -> bool {
+        use seized_core::part_reference::stored;
+        let (number, variant) = if o.class == hd::PATH_CLASS {
+            (hpa::PART_KEY, hpa::VARIANT_KEY)
+        } else {
+            (hd::PART_KEY, hd::VARIANT_KEY)
+        };
+        stored(self.doc, o.text(number), o.text(variant))
+            .is_some_and(seized_core::harness_prototypes::is_prototype)
     }
 
     /// The buttons of an object's states: each stays while its state is on.

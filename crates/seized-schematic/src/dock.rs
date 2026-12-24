@@ -56,6 +56,8 @@ pub enum Tab {
     Preplanning,
     /// The topology navigator (CAB-058).
     Topology,
+    /// The tasks list of the open harness document (HWS-037).
+    HarnessTasks,
     /// The wire harness navigator (CAB-075).
     Harnesses,
     SegmentTemplates,
@@ -104,7 +106,7 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
 
     /// One tab of every title: the windows rights are given on (PART-043).
-    pub const PANELS: [Tab; 43] = [
+    pub const PANELS: [Tab; 44] = [
         Tab::Pages,
         Tab::Properties,
         Tab::Editor,
@@ -134,6 +136,7 @@ impl Tab {
         Tab::View3d,
         Tab::LayoutSpaces,
         Tab::LayoutViews,
+        Tab::HarnessTasks,
         Tab::MountingLayout3d,
         Tab::WiringManager,
         Tab::ConfigLibraries,
@@ -209,6 +212,7 @@ impl Tab {
             Tab::View3d => "🎥",
             Tab::LayoutSpaces => "🏠",
             Tab::LayoutViews => "📷",
+            Tab::HarnessTasks => "📌",
             Tab::MountingLayout3d => "📦",
             Tab::WiringManager => "🔨",
             Tab::ConfigLibraries => "📚",
@@ -260,6 +264,7 @@ impl Tab {
             Tab::View3d | Tab::LayoutSpace(_) => "3D view",
             Tab::LayoutSpaces => "Layout spaces",
             Tab::LayoutViews => "Layout space views",
+            Tab::HarnessTasks => "Tasks",
             Tab::MountingLayout3d => "3D mounting layout",
             Tab::WiringManager => "Wiring manager",
             Tab::ConfigLibraries => "Library catalog",
@@ -733,6 +738,7 @@ impl Tab {
             Tab::View3d => Some("view3d"),
             Tab::LayoutSpaces => Some("layout_spaces"),
             Tab::LayoutViews => Some("layout_views"),
+            Tab::HarnessTasks => Some("harness_tasks"),
             Tab::MountingLayout3d => Some("mounting_layout_3d"),
             Tab::WiringManager => Some("wiring_manager"),
             Tab::ConfigLibraries => Some("config_libraries"),
@@ -803,6 +809,7 @@ pub fn flyouts_from_text(text: &str) -> Flyouts {
         Tab::View3d,
         Tab::LayoutSpaces,
         Tab::LayoutViews,
+        Tab::HarnessTasks,
         Tab::MountingLayout3d,
         Tab::WiringManager,
         Tab::ConfigLibraries,

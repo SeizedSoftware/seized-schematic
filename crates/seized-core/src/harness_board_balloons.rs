@@ -113,7 +113,7 @@ fn groups(
             .collect()
     };
     let number = of(&Entry::of(doc, RowKind::Main, o));
-    let part = stored(doc, o).filter(|p| bt::is_assembly(p));
+    let part = stored(doc, o).filter(|p| crate::harness_report_types::is_assembly(p));
     let Some(part) = part else {
         return vec![Group {
             at,
@@ -121,7 +121,7 @@ fn groups(
             accessories: count(own()),
         }];
     };
-    let inside = bt::part_accessories_inside(doc, o);
+    let inside = crate::harness_report_types::accessories_inside(doc, o);
     match (bt::prefers_symbol(part), types::breaks_up(part)) {
         (true, false) => vec![Group {
             at,

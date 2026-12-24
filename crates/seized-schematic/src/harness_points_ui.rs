@@ -1,10 +1,12 @@
 //! Commands on points clicked in the view (T14.23; spec HPRJ-076, HPRJ-077, HPRJ-082,
-//! HWS-010): Merge control points, Merge bundles, Split and Loop. Each waits for the next
+//! HWS-008, HWS-010): Merge control points, Merge bundles, Split, Loop and Remove special
+//! component. Each waits for the next
 //! point when it is done, until Esc or the right button ends it.
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_merge::{self as hm, Spot};
+use seized_core::harness_path_parts as pp;
 use seized_core::harness_paths as hpa;
 use seized_core::object::{Document, ObjectId};
 use seized_geom::view3d::Vec3;
@@ -23,6 +25,8 @@ pub enum Command {
     MergeBundles,
     Split,
     Loop,
+    /// Takes a special component off its path, to where is clicked next.
+    Remove,
 }
 
 impl Command {
@@ -32,6 +36,7 @@ impl Command {
             Command::MergeBundles => "Merge bundles",
             Command::Split => "Split",
             Command::Loop => "Loop",
+            Command::Remove => "Remove special component",
         }
     }
 }
@@ -40,7 +45,7 @@ impl Command {
 #[derive(Debug, Clone)]
 pub struct PointClicks {
     command: Command,
-    /// What Merge control points moves.
+    /// What Merge control points or Remove special component moves.
     first: Option<Spot>,
     message: Option<String>,
 }
@@ -58,7 +63,7 @@ pub(crate) fn nearest_on(line: &[Vec3], c: &Click) -> Option<Vec3> {
 }
 
 /// Where path `id` was clicked: on a point of its own within `reach`, else in between.
-fn on_path(doc: &Document, id: ObjectId, c: &Click, reach: f64) -> Option<Spot> {
+pub(crate) fn on_path(doc: &Document, id: ObjectId, c: &Click, reach: f64) -> Option<Spot> {
     let o = doc.get(id)?;
     let ray = c.ray();
     let own = hpa::points(doc, o)
@@ -83,9 +88,14 @@ impl AppState {
             let at = hpa::points(doc, doc.get(p.path)?).get(p.k)?.at;
             Some(Spot::Path { path: p.path, at })
         });
+        // A selected component on a path is the one taken off.
+        let first = self.selection3d.first().copied().filter(|id| {
+            let o = self.project_doc().ok().and_then(|d| d.get(*id));
+            command == Command::Remove && o.is_some_and(pp::sits)
+        });
         self.harness_points = Some(PointClicks {
             command,
-            first: None,
+            first: first.map(|part| Spot::Part { part, at: None }),
             message: None,
         });
         if let Some(spot) = chosen {
@@ -106,12 +116,28 @@ impl AppState {
         let waiting = self.harness_points.clone().ok_or("No command is waiting")?;
         let document = self.required_harness_document()?;
         let doc = self.project_doc()?;
+        let sits = |id| doc.get(id).is_some_and(pp::sits);
         let path = match spot {
             Spot::Path { path, at } => Ok((path, at)),
             Spot::Part { .. } => Err("Click a point of a path"),
         };
         match (waiting.command, waiting.first) {
-            (Command::Merge, None) => {
+            (Command::Remove, None) if !matches!(spot, Spot::Part { part, .. } if sits(part)) => {
+                return Err("Click a special component on a path".into());
+            }
+            (Command::Remove, Some(first)) => {
+                let (Spot::Part { part, .. }, Spot::Part { at: Some(to), .. }) = (first, spot)
+                else {
+                    return Err("Click where it goes".into());
+                };
+                let cs = pp::remove_from_path(doc, part, [to.x, to.y, to.z])?;
+                self.harness_project_commit("Remove special component", cs)?;
+                self.selection3d = vec![part];
+                if let Some(p) = &mut self.harness_points {
+                    p.first = None;
+                }
+            }
+            (Command::Merge | Command::Remove, None) => {
                 if let Some(p) = &mut self.harness_points {
                     p.first = Some(spot);
                 }
@@ -168,6 +194,13 @@ impl AppState {
     }
 
     fn harness_spot(&mut self, c: &Click, waiting: &PointClicks) -> Option<Spot> {
+        if let (Command::Remove, Some(first)) = (waiting.command, waiting.first) {
+            let Spot::Part { part, .. } = first else {
+                return None;
+            };
+            let at = Some(self.harness_aim(c, None)?.at);
+            return Some(Spot::Part { part, at });
+        }
         let reach = self.view3d.reach();
         let under = self.harness_objects_under(c);
         let aids = crate::harness_aim_ui::Aids {
@@ -183,12 +216,13 @@ impl AppState {
             Spot::Path { path, .. } => path,
             Spot::Part { part, .. } => part,
         });
-        let parts = waiting.command == Command::Merge;
+        let parts = matches!(waiting.command, Command::Merge | Command::Remove);
+        let paths = waiting.command != Command::Remove;
         under
             .into_iter()
             .filter(|id| Some(*id) != taken)
             .find_map(|id| match doc.get(id)?.class.as_str() {
-                hd::PATH_CLASS => on_path(doc, id, c, reach),
+                hd::PATH_CLASS if paths => on_path(doc, id, c, reach),
                 hd::PLACEMENT_CLASS if parts => Some(Spot::Part { part: id, at: face }),
                 _ => None,
             })
@@ -223,7 +257,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 (Command::Merge, None) => {
                     "Click what is moved: a point of a path, a clip or a component"
                 }
-                (Command::Merge, Some(_)) => "Click where it goes",
+                (Command::Remove, None) => "Click the special component taken off its path",
+                (Command::Merge | Command::Remove, Some(_)) => "Click where it goes",
                 (Command::MergeBundles, _) => "Click the point where two bundles meet",
                 (Command::Split, _) => "Click where the bundle or cable tray is split",
                 (Command::Loop, _) => "Click where the loop goes",
@@ -263,6 +298,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Loop",
             "Store extra length in a loop where a path is clicked",
             Command::Loop,
+        ),
+        (
+            "harness.remove_special",
+            "Remove special component",
+            "Take a splice, fuse, light, capacitor or resistor off its path, to where is clicked next",
+            Command::Remove,
         ),
     ] {
         r.register(

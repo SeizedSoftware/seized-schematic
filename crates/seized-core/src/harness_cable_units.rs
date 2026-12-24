@@ -7,9 +7,11 @@
 
 use crate::command::Change;
 use crate::harness_doc as hd;
+use crate::harness_drawing_layout::Segment;
 use crate::harness_library::ItemType;
 use crate::harness_paths::{self as hpa, End, EndSide};
 use crate::harness_routing as hr;
+use crate::harness_tasks::Said;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -306,16 +308,20 @@ pub fn generate(
 }
 
 /// Why unit `u` is not valid (HWS-040: "Cable unit is not valid"), empty when it is: it
-/// holds no wire or cable, or a path runs into a bundle or protection of the unit without
-/// being in the unit.
-pub fn problems(doc: &Document, document: ObjectId, u: &Object) -> Vec<String> {
+/// holds no wire or cable, a path runs into a bundle or protection of the unit without
+/// being in the unit, or no segment can be the main one because each is in a loop.
+///
+/// The main segment is what a drawing of the unit begins with. Of the segments beside the
+/// connectors any can be it that leads from one part of the unit to another, so only a unit
+/// all of whose segments are in loops has none.
+pub fn problems(doc: &Document, document: ObjectId, u: &Object) -> Vec<Said> {
     let items: Vec<ObjectId> = content(u).iter().map(|i| i.object).collect();
     let mut out = Vec::new();
     let conductor = |o: &Object| {
         o.class == hd::PATH_CLASS && matches!(o.text(hd::PATH_KIND_KEY), "wire" | "cable")
     };
     if !items.iter().filter_map(|i| doc.get(*i)).any(conductor) {
-        out.push("it holds no wire or cable".to_string());
+        out.push(Said::new("it holds no wire or cable", []));
     }
     // What runs into the unit's bundles and the bundles its protections cover.
     let mut organizers: Vec<ObjectId> = Vec::new();
@@ -330,15 +336,40 @@ pub fn problems(doc: &Document, document: ObjectId, u: &Object) -> Vec<String> {
     for org in organizers {
         for c in hr::content(doc, document, org) {
             if !items.contains(&c) {
-                out.push(format!(
-                    "{} runs into {} without being in the unit",
-                    doc.get(c).map_or("", |o| o.text(hd::NAME_KEY)),
-                    doc.get(org).map_or("", |o| o.text(hd::NAME_KEY))
+                let name = |id| crate::harness_tasks::name(doc, id);
+                out.push(Said::new(
+                    "{1} runs into {2} without being in the unit",
+                    [name(c), name(org)],
                 ));
             }
         }
     }
+    let paths = crate::harness_cable_drawing::with_wires(doc, document, items);
+    let g = crate::harness_drawing_layout::graph(doc, &paths, None, false);
+    if !g.segments.is_empty() && (0..g.segments.len()).all(|k| in_loop(&g.segments, k)) {
+        out.push(Said::new("its main segment is in a loop", []));
+    }
     out
+}
+
+/// Whether segment `k` closes a loop: its ends are joined by the others too.
+fn in_loop(segments: &[Segment], k: usize) -> bool {
+    let mut reached = vec![segments[k].a];
+    let mut next = 0;
+    while let Some(n) = reached.get(next).copied() {
+        next += 1;
+        for (_, s) in segments.iter().enumerate().filter(|(j, _)| *j != k) {
+            let to = match n {
+                n if n == s.a => s.b,
+                n if n == s.b => s.a,
+                _ => continue,
+            };
+            if !reached.contains(&to) {
+                reached.push(to);
+            }
+        }
+    }
+    reached.contains(&segments[k].b)
 }
 
 /// The changes taking deleted objects `gone` out of the units of `document`.

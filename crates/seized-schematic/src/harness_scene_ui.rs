@@ -292,6 +292,7 @@ impl AppState {
         painter: &crate::style_ui::Painter,
     ) -> Vec<Drawn> {
         use seized_core::harness_cutting as hc;
+        use seized_core::part_reference::stored;
         let mut placed: Vec<(bool, ObjectId, Mesh)> = Vec::new();
         for o in doc
             .children(document)
@@ -307,6 +308,10 @@ impl AppState {
             let plain = look == Look::Normal;
             for b in hx::placement_bodies(doc, o, color, &|h| self.model_by_hash(h)) {
                 let mut m = b.mesh;
+                let part = || stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY));
+                if plain && let Some(c) = part().and_then(seized_core::harness_prototypes::color) {
+                    m.color = c;
+                }
                 if plain
                     && !painter.paint(&mut m, o, &b.frame)
                     && let Some(look) = doc.get(b.look)

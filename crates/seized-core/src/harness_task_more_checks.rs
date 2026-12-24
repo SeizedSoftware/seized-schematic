@@ -9,7 +9,7 @@ use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_paths::{self as hpa, End, EndField, EndSide};
 use crate::harness_pins as pn;
-use crate::harness_tasks::{Context, Found};
+use crate::harness_tasks::{Context, Found, Said, all_said};
 use crate::object::{Document, Object, ObjectId};
 
 fn found(o: &Object, args: &[String]) -> Found {
@@ -17,6 +17,7 @@ fn found(o: &Object, args: &[String]) -> Found {
     a.extend(args.iter().cloned());
     Found {
         object: o.id,
+        other: None,
         args: a,
     }
 }
@@ -40,11 +41,12 @@ fn is_wire(o: &Object) -> bool {
     o.text(hd::PATH_KIND_KEY) == "wire"
 }
 
-fn side_name(s: EndSide) -> String {
-    match s {
-        EndSide::A => "start".into(),
-        EndSide::B => "end".into(),
-    }
+pub(crate) fn side_name(s: EndSide) -> String {
+    let text = match s {
+        EndSide::A => "start",
+        EndSide::B => "end",
+    };
+    Said::new(text, []).stored()
 }
 
 /// Unconnected wires (HWS-039): a wire end on no pin, or on a grouped pin without being
@@ -68,6 +70,23 @@ pub(crate) fn unconnected_wires(ctx: &Context) -> Vec<Found> {
         }
     }
     out
+}
+
+/// Unconnected pins (HWS-039): the pins of a grouped pin that carry no wire, in one task per
+/// placed part.
+pub(crate) fn unconnected_pins(ctx: &Context) -> Vec<Found> {
+    objects(ctx, hd::PLACEMENT_CLASS)
+        .filter_map(|p| {
+            let c = crate::harness_connections::connections(ctx.doc, ctx.document, p.id).ok()?;
+            let open: Vec<&str> = c
+                .group
+                .and(Some(c.pins.iter()))?
+                .filter(|r| r.wires.is_empty())
+                .map(|r| r.name.as_str())
+                .collect();
+            (!open.is_empty()).then(|| found(p, &[open.join(", ")]))
+        })
+        .collect()
 }
 
 /// Latent wires (HWS-039): a cable's wires not active yet.
@@ -185,9 +204,10 @@ pub(crate) fn cable_lengths(ctx: &Context) -> Vec<Found> {
         let length = crate::harness_routing::length(ctx.doc, c);
         let better = best_member(ctx.doc, part, length).filter(|b| b.id != part.id);
         if length > fixed + 1e-9 || better.is_some() {
-            let suggested = better
-                .and_then(part_length)
-                .map_or_else(|| "none".to_string(), fmt);
+            let suggested = better.and_then(part_length).map_or_else(
+                || Said::new("nothing", []).stored(),
+                |l| format!("{} mm", fmt(l)),
+            );
             out.push(found(c, &[fmt(fixed), fmt(length), suggested]));
         }
     }
@@ -274,17 +294,22 @@ pub(crate) fn delete_unit(_: &Document, _: ObjectId, u: ObjectId) -> Result<Vec<
 
 /// Cable unit is not valid (HWS-040).
 pub(crate) fn invalid_units(ctx: &Context) -> Vec<Found> {
-    crate::harness_cable_units::units(ctx.doc, ctx.document)
+    units_not_valid(ctx.doc, ctx.document)
+}
+
+pub(crate) fn units_not_valid(doc: &Document, document: ObjectId) -> Vec<Found> {
+    crate::harness_cable_units::units(doc, document)
         .into_iter()
         .filter(|u| !crate::harness_cable_units::content(u).is_empty())
         .filter_map(|u| {
-            let p = crate::harness_cable_units::problems(ctx.doc, ctx.document, u);
-            (!p.is_empty()).then(|| found(u, &[p.join("; ")]))
+            let p = crate::harness_cable_units::problems(doc, document, u);
+            (!p.is_empty()).then(|| found(u, &[all_said(&p)]))
         })
         .collect()
 }
 
-/// Terminal strips (HWS-040): device positions missing or held twice.
+/// Terminal strips (HWS-040): device positions and terminal designations missing or held
+/// twice.
 pub(crate) fn terminal_strips(ctx: &Context) -> Vec<Found> {
     use crate::harness_terminal_strips as ts;
     let mut out = Vec::new();
@@ -295,29 +320,39 @@ pub(crate) fn terminal_strips(ctx: &Context) -> Vec<Found> {
                 .filter_map(|i| ctx.doc.get(*i))
                 .map(|o| o.text(hd::NAME_KEY).to_string())
                 .collect();
-            out.push(found(
-                s,
-                &[format!(
-                    "device position {n} is held by {}",
-                    names.join(", ")
-                )],
-            ));
+            let held = [n.to_string(), names.join(", ")];
+            let said = Said::new("device position {1} is held by {2}", held);
+            out.push(found(s, &[said.stored()]));
         }
-        for t in ts::terminals(ctx.doc, ctx.document, s.id) {
-            if ctx
-                .doc
-                .get(t)
-                .is_some_and(|o| o.get(ts::POSITION_KEY).is_none())
-            {
-                let name = ctx.doc.get(t).map_or("", |o| o.text(hd::NAME_KEY));
-                out.push(found(s, &[format!("{name} has no device position")]));
+        let terminals: Vec<&Object> = ts::terminals(ctx.doc, ctx.document, s.id)
+            .into_iter()
+            .filter_map(|t| ctx.doc.get(t))
+            .collect();
+        for (k, t) in terminals.iter().enumerate() {
+            let name = t.text(hd::NAME_KEY);
+            let mut say = |said: Said| out.push(found(s, &[said.stored()]));
+            if t.get(ts::POSITION_KEY).is_none() {
+                say(Said::new("{1} has no device position", [name.to_string()]));
+            }
+            let same = |o: &&Object| o.text(hd::NAME_KEY) == name;
+            if name.is_empty() {
+                let at = ts::device_position(t).to_string();
+                say(Said::new(
+                    "the terminal at device position {1} has no designation",
+                    [at],
+                ));
+            } else if !terminals[..k].iter().any(&same) && terminals[k + 1..].iter().any(same) {
+                say(Said::new(
+                    "terminal designation {1} is given twice",
+                    [name.to_string()],
+                ));
             }
         }
     }
     out
 }
 
-fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
+pub(crate) fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
     let (n, v) = if o.class == hd::PLACEMENT_CLASS {
         (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
     } else {
@@ -336,14 +371,32 @@ pub(crate) fn obsolete_parts(ctx: &Context) -> Vec<Found> {
         .collect()
 }
 
-/// Missing objects (HWS-039): imported connectable object names (HPRJ-044) no placed
-/// object carries yet; the task is on the document.
-pub(crate) fn unplaced_names(ctx: &Context) -> Vec<Found> {
+/// Missing objects (HWS-039): connectable objects an import named (HPRJ-044) and the
+/// document lacks; the task is on the document.
+pub(crate) fn missing_objects(ctx: &Context) -> Vec<Found> {
+    imported_and_missing(ctx, false)
+}
+
+/// The wires and cables an import named and the document lacks (HWS-039, HPRJ-046).
+pub(crate) fn missing_paths(ctx: &Context) -> Vec<Found> {
+    imported_and_missing(ctx, true)
+}
+
+fn imported_and_missing(ctx: &Context, paths: bool) -> Vec<Found> {
     crate::harness_doc_import::unplaced_names(ctx.doc, ctx.document)
         .into_iter()
-        .map(|(n, p)| Found {
+        .filter(|n| n.path == paths)
+        .map(|n| Found {
             object: ctx.document,
-            args: vec![n, if p.is_empty() { "-".into() } else { p }],
+            other: None,
+            args: vec![
+                n.name,
+                if n.part.is_empty() {
+                    "-".into()
+                } else {
+                    n.part
+                },
+            ],
         })
         .collect()
 }
@@ -414,6 +467,8 @@ mod tests {
             doc,
             document,
             load: &no_models,
+            library: None,
+            file_hash: &|_| None,
         });
         apply_raw(doc, cs);
         tk::tasks(doc, document)
@@ -550,5 +605,48 @@ mod tests {
             found.contains(&("ambiguous_name".into(), w))
                 && found.contains(&("ambiguous_name".into(), w2))
         );
+    }
+
+    #[test]
+    fn a_unit_of_a_ring_has_no_main_segment_and_is_checked_with_every_change() {
+        let (mut doc, document) = fixture();
+        let corners = [[0.0; 3], [100.0, 0.0, 0.0], [50.0, 80.0, 0.0]];
+        let mut ids = Vec::new();
+        for k in 0..3 {
+            let mut d = Draft::new(PathKind::Bundle, Default::default());
+            d.start = Some(End::Free(corners[k]));
+            let end = End::Free(corners[(k + 1) % 3]);
+            let (id, cs) = hpa::finish(&doc, document, &d, end, None).unwrap();
+            apply_raw(&mut doc, cs);
+            ids.push(id);
+        }
+        let mut d = Draft::new(PathKind::Cable, Default::default());
+        d.start = Some(End::Free(corners[0]));
+        let (c, cs) = hpa::finish(&doc, document, &d, End::Free(corners[1]), None).unwrap();
+        apply_raw(&mut doc, cs);
+        let through = crate::harness_routing::Segment {
+            organizer: ids[0],
+            index: 0,
+        };
+        let route = crate::harness_routing::set_routed(c, &[through]);
+        apply_raw(&mut doc, vec![route]);
+        ids.push(c);
+        let settle = |doc: &mut Document, cs| {
+            let cs = crate::harness_follow::settled(doc, cs);
+            apply_raw(doc, cs);
+            tk::tasks(doc, document)
+                .iter()
+                .map(|t| tk::text(t))
+                .collect::<Vec<_>>()
+        };
+        let (u, made) = crate::harness_cable_units::create(&doc, document, None).unwrap();
+        settle(&mut doc, vec![made]);
+        let add = crate::harness_cable_units::add(&doc, document, u, &ids).unwrap();
+        let told = settle(&mut doc, vec![add]);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].ends_with("its main segment is in a loop"));
+        // The ring opened, the unit is valid.
+        let open = hpa::end_changes(ids[2], EndSide::B, End::Free([-60.0, 0.0, 0.0]));
+        assert!(settle(&mut doc, open).is_empty());
     }
 }

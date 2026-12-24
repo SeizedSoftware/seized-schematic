@@ -15,6 +15,7 @@ use crate::function_definitions::{self as fd, Definition, ReportRole};
 use crate::function_template as ft;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_pins::{self as pn, Gender, PinKind};
+use crate::harness_tasks::Said;
 use crate::object::{Document, Object, ObjectId};
 use crate::terminal_devices::TEMPLATE_DESIGNATION_KEY;
 use crate::value::Value;
@@ -145,6 +146,72 @@ pub fn unassigned(doc: &Document, part: ObjectId) -> Vec<&Object> {
         .into_iter()
         .filter(|p| !templates.iter().any(|t| place(item, t, p).is_some()))
         .collect()
+}
+
+/// Where the pins one function definition of part `part` holds differ though they are of one
+/// function (HWS-040): a plug's in their plug designation, a relay's in their index, a
+/// terminal's in level and terminal designation; and levels of a terminal whose function
+/// definitions give them different terminal designations.
+pub fn mixed(doc: &Document, part: ObjectId) -> Vec<Said> {
+    let Some(item) = doc.get(part).and_then(hl::item_type) else {
+        return Vec::new();
+    };
+    let keys: &[(&str, &'static str)] = match item {
+        ItemType::Connector | ItemType::ConnectableObject => &[(
+            pn::DESIGNATION_KEY,
+            "one function definition has the plug designations {1}",
+        )],
+        ItemType::RelayContactor => &[(
+            pn::INDEX_KEY,
+            "one function definition has the coil and contact indices {1}",
+        )],
+        ItemType::Terminal => &[
+            (pn::LEVEL_KEY, "one function definition has the levels {1}"),
+            (
+                pn::TERMINAL_KEY,
+                "one function definition has the terminal designations {1}",
+            ),
+        ],
+        _ => &[],
+    };
+    let pins = pn::pins(doc, part);
+    let several = |pins: &[&Object], key: &str| -> Option<String> {
+        let mut values: Vec<&str> = pins.iter().map(|p| p.text(key)).collect();
+        values.retain(|v| !v.is_empty());
+        values.sort_unstable();
+        values.dedup();
+        (values.len() > 1).then(|| values.join(", "))
+    };
+    let mut out: Vec<Said> = Vec::new();
+    let mut held: Vec<&Object> = Vec::new();
+    for t in ft::templates(doc, part) {
+        let its: Vec<&Object> = pins
+            .iter()
+            .copied()
+            .filter(|p| place(item, t, p).is_some())
+            .collect();
+        for (key, text) in keys {
+            out.extend(several(&its, key).map(|v| Said::new(text, [v])));
+        }
+        held.extend(its);
+    }
+    if item == ItemType::Terminal {
+        let mut levels: Vec<&str> = held.iter().map(|p| p.text(pn::LEVEL_KEY)).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        for level in levels {
+            let there: Vec<&Object> = held
+                .iter()
+                .copied()
+                .filter(|p| p.text(pn::LEVEL_KEY) == level)
+                .collect();
+            let text = "level {1} has the terminal designations {2}";
+            let values = several(&there, pn::TERMINAL_KEY);
+            out.extend(values.map(|v| Said::new(text, [level.to_string(), v])));
+        }
+    }
+    out.dedup();
+    out
 }
 
 /// A part's function definitions and pins while an action works on them.

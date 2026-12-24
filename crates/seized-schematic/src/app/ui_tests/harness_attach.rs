@@ -224,3 +224,51 @@ fn bundles_are_split_joined_into_one_branched_and_looped_by_clicks() {
     super::harness_mouse::key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
     assert!(h.state().state.harness_points.is_none());
 }
+
+#[test]
+fn prototypes_are_placed_by_clicks_a_splice_on_the_bundle_it_is_clicked_on() {
+    use seized_core::harness_merge as hm;
+    use seized_core::harness_prototypes as pt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    look(&mut h, Viewpoint::Top);
+    let part = |h: &Checked, number: &str| {
+        let p = seized_core::part_reference::stored(doc(h), number, "").unwrap();
+        assert!(pt::is_prototype(p));
+        p.id
+    };
+    // HWS-052: its settings first, then a cable through points, no library needed.
+    run(&mut h, "harness.prototype_cable");
+    h.get_by_label("Continue").click();
+    h.run_steps(3);
+    for x in [-100.0, 100.0] {
+        click(&mut h, v3(x, 60.0, 0.0));
+    }
+    right_click(&mut h, v3(0.0, -120.0, 0.0));
+    let cables = |h: &Checked| -> Vec<String> {
+        let all = of(h, ws, hd::PATH_CLASS);
+        let top = all.iter().filter(|o| o.text(hd::PATH_KIND_KEY) == "cable");
+        let n = seized_core::harness_paths::PART_KEY;
+        top.map(|o| o.text(n).to_string())
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    let first = cables(&h);
+    assert!(!first.is_empty(), "{:?}", h.state().state.status);
+    part(&h, &first[0]);
+    drawn(&mut h, PathKind::Bundle, &[[-100.0, 0.0], [100.0, 0.0]]);
+    // Without asking: a splice where the bundle is clicked parts it there.
+    let s = &mut h.state_mut().state;
+    let show = seized_core::harness_prefs::PROTOTYPE_SHOW_SETTING;
+    s.set_setting(show, Value::Bool(false)).unwrap();
+    run(&mut h, "harness.prototype_splice");
+    click(&mut h, v3(20.0, 0.0, 0.0));
+    click(&mut h, v3(20.0, -70.0, 0.0));
+    let placed = of(&h, ws, hd::PLACEMENT_CLASS);
+    assert_eq!(placed.len(), 2, "{:?}", h.state().state.harness_prototype);
+    let joined: Vec<usize> = placed.iter().map(|o| hm::joins(o).len()).collect();
+    assert_eq!(joined, [2, 0]);
+    // Each is a part of its own.
+    let numbers = [0, 1].map(|k| placed[k].text(hd::PART_KEY).to_string());
+    assert_ne!(part(&h, &numbers[0]), part(&h, &numbers[1]));
+}

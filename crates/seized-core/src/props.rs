@@ -1563,6 +1563,9 @@ impl PropertyRegistry {
                     .read_only(),
                 PropertyDef::new(hx::ORIGINAL_KEY, "Original file's content", ValueType::Text)
                     .internal(),
+                PropertyDef::new(hx::SOURCE_PATH_KEY, "Read from", ValueType::Text).read_only(),
+                PropertyDef::new(hx::SOURCE_HASH_KEY, "Hash of the file", ValueType::Text)
+                    .internal(),
             ] {
                 self.define(hd::PLACEMENT_CLASS, d);
             }
@@ -2134,6 +2137,11 @@ impl PropertyRegistry {
             (
                 crate::harness_window_exchange::ORIGINAL_KEY,
                 "Original file's content",
+            ),
+            (crate::harness_window_exchange::SOURCE_PATH_KEY, "Read from"),
+            (
+                crate::harness_window_exchange::SOURCE_HASH_KEY,
+                "Hash of the file",
             ),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
@@ -2833,6 +2841,7 @@ impl PropertyRegistry {
             for (k, n) in [
                 (tk::TYPE_KEY, "Task type"),
                 (tk::OBJECT_KEY, "Object"),
+                (tk::OTHER_KEY, "Second object"),
                 (tk::ARGS_KEY, "Arguments"),
                 (tk::TEXT_KEY, "Text"),
             ] {
@@ -2879,6 +2888,10 @@ impl PropertyRegistry {
                 crate::parts::CLASS,
                 PropertyDef::new(rp::MIN_ORDER_KEY, "Minimum order quantity", ValueType::Int)
                     .category("Harness"),
+            );
+            self.define(
+                crate::parts::CLASS,
+                PropertyDef::new(rp::SHAPE_KEY, "Prototype shape", ValueType::Text).internal(),
             );
         }
         // T10.51: terminal strips (HWS-035).
@@ -3000,10 +3013,15 @@ impl PropertyRegistry {
                     PropertyDef::new(k, n, ValueType::Text).category("General"),
                 );
             }
-            self.define(
-                cu::CLASS,
-                PropertyDef::new(cu::CONTENT_KEY, "Content", ValueType::Text).internal(),
-            );
+            for (k, n) in [
+                (cu::CONTENT_KEY, "Content"),
+                (crate::harness_project::FREE_KEY, "Free properties"),
+            ] {
+                self.define(
+                    cu::CLASS,
+                    PropertyDef::new(k, n, ValueType::Text).internal(),
+                );
+            }
         }
         // T10.49: cable trays and their junctions (HWS-026).
         {
@@ -3185,6 +3203,15 @@ impl PropertyRegistry {
             self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(pp::ON_POINT_KEY, "On control point", ValueType::Text).internal(),
+            );
+            self.define(
+                hd::PLACEMENT_CLASS,
+                PropertyDef::new(
+                    crate::harness_attached::ONE_TERMINAL_KEY,
+                    "Use one wire terminal for multiple wires",
+                    ValueType::Bool,
+                )
+                .internal(),
             );
             self.define(
                 hd::PLACEMENT_CLASS,

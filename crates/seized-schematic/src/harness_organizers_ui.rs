@@ -126,14 +126,6 @@ impl AppState {
         Ok(id)
     }
 
-    /// Remove special component from bundle (HWS-008): it stays where it is, off the path.
-    pub fn remove_harness_special(&mut self, id: ObjectId) -> Result<(), String> {
-        let doc = self.project_doc()?;
-        let at = hd::position(doc.get(id).ok_or("No such part")?);
-        let cs = pp::remove_from_path(doc, id, at)?;
-        self.harness_project_commit("Remove special component", cs)
-    }
-
     /// A ribbon cable control point's fold (HWS-005).
     pub fn set_harness_fold(
         &mut self,
@@ -560,7 +552,13 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         assert_eq!(hd::position(doc.get(f).unwrap()), [50.0, 0.0, 0.0]);
         assert_eq!(hpa::control_points(doc, b).len(), 2);
-        s.remove_harness_special(f).unwrap();
+        s.start_harness_points(crate::harness_points_ui::Command::Remove)
+            .unwrap();
+        s.harness_point_taken(seized_core::harness_merge::Spot::Part {
+            part: f,
+            at: Some(v3(50.0, 80.0, 0.0)),
+        })
+        .unwrap();
         let doc = &s.session().unwrap().doc;
         assert!(pp::on_point(doc.get(f).unwrap()).is_none());
         assert_eq!(hpa::control_points(doc, b).len(), 2);

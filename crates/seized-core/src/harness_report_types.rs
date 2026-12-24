@@ -154,15 +154,67 @@ pub fn bill(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
     out
 }
 
-/// Whether part `p` is an assembly or device whose parts replace it in bills (HWS-011).
-pub fn breaks_up(p: &Object) -> bool {
+/// Whether part `p` is made of other parts.
+pub fn is_assembly(p: &Object) -> bool {
     matches!(
         hl::item_type(p),
         Some(ItemType::Assembly | ItemType::Device)
-    ) && p
-        .get(crate::harness_path_parts::BREAK_UP_KEY)
-        .and_then(Value::as_bool)
-        == Some(true)
+    )
+}
+
+/// The accessories the parts of assembly or device `p` have inside it: the non-graphical
+/// items of its content.
+pub fn accessories_inside(doc: &Document, p: &Object) -> Vec<Entry> {
+    stored(doc, p)
+        .filter(|part| is_assembly(part))
+        .map(|part| contents(doc, part, p, RowKind::Main))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(i, _)| !i.graphical)
+        .map(|(_, e)| {
+            let n = cell(doc, &e, "quantity_length");
+            e.with("amount", n)
+        })
+        .collect()
+}
+
+/// The category of the accessories of an assembly or device its parts replace (HWS-011,
+/// HDOC-026).
+pub const OTHERS: &str = "Others";
+
+/// The accessories among `objects`, each under the part it serves; the own ones of an assembly
+/// or device its parts replace under Others, and its parts' accessories under it either way.
+fn accessories(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
+    let graphical = |o: &Object| o.class == hd::PLACEMENT_CLASS && !o.text(ha::HOST_KEY).is_empty();
+    let name = |o: &Object| o.text(hd::NAME_KEY).to_string();
+    let own = objects.iter().filter(|o| is_accessory(o) || graphical(o));
+    let mut out: Vec<Entry> = own
+        .map(|a| {
+            let host = ObjectId::parse(a.text(ha::HOST_KEY)).and_then(|h| doc.get(h));
+            let replaced = host.and_then(|h| stored(doc, h)).is_some_and(breaks_up);
+            let category = if replaced {
+                OTHERS.to_string()
+            } else {
+                host.map_or(String::new(), name)
+            };
+            accessory(doc, RowKind::Main, a).with("category", category)
+        })
+        .collect();
+    let placed = objects.iter().filter(|o| o.class == hd::PLACEMENT_CLASS);
+    out.extend(placed.flat_map(|p| {
+        accessories_inside(doc, p)
+            .into_iter()
+            .map(|e| e.with("category", name(p)).with("host", name(p)))
+    }));
+    out
+}
+
+/// Whether part `p` is an assembly or device whose parts replace it in bills (HWS-011).
+pub fn breaks_up(p: &Object) -> bool {
+    is_assembly(p)
+        && p.get(crate::harness_path_parts::BREAK_UP_KEY)
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 /// The parts of assembly or device part `part`, placed as `p` (HPRT-029), each with its item
@@ -374,15 +426,7 @@ pub fn entries(doc: &Document, q: &Query) -> Vec<Entry> {
             .collect()
     };
     match q.kind {
-        ReportType::Accessory => {
-            let graphical =
-                |o: &Object| o.class == hd::PLACEMENT_CLASS && !o.text(ha::HOST_KEY).is_empty();
-            objects
-                .iter()
-                .filter(|o| is_accessory(o) || graphical(o))
-                .map(|a| accessory(doc, RowKind::Main, a))
-                .collect()
-        }
+        ReportType::Accessory => accessories(doc, &objects),
         ReportType::AssemblyDevice => {
             placements(&|t, _| matches!(t, ItemType::Assembly | ItemType::Device))
                 .into_iter()

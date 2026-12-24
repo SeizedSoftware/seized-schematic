@@ -22,6 +22,9 @@ pub const FREE_KEY: &str = "harness_w3d.free";
 /// its bytes as base64, so that they travel with the part as its meshes do (ADR-0161).
 pub const ORIGINAL_NAME_KEY: &str = "harness_w3d.original_name";
 pub const ORIGINAL_KEY: &str = "harness_w3d.original";
+/// Where it was read from and the hash of what it held then (HWS-040).
+pub const SOURCE_PATH_KEY: &str = "harness_w3d.model_path";
+pub const SOURCE_HASH_KEY: &str = "harness_w3d.model_hash";
 
 /// The change keeping file `name` with its `bytes` on imported node `id`.
 pub fn keep_original(id: ObjectId, name: &str, bytes: &[u8]) -> Vec<Change> {

@@ -269,6 +269,7 @@ pub mod harness_table;
 pub mod harness_tags;
 pub mod harness_task_checks;
 pub mod harness_task_more_checks;
+pub mod harness_task_parts;
 pub mod harness_tasks;
 pub mod harness_terminal_strips;
 pub mod harness_ties;

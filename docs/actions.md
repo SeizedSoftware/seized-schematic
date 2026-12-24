@@ -3619,6 +3619,12 @@ Add to bookmarks: Bookmark the parts of the selected placed objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 
+## `harness.add_to_cable_unit`
+
+Add to cable unit: Put the selected objects and what belongs to them into a cable unit
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.aim_free`
 
 In free space: Whether points are taken in free space
@@ -3865,6 +3871,66 @@ New harness project…: Open the wizard creating a harness project
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.prototype_cable`
+
+Prototype cable: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_capacitor`
+
+Prototype capacitor: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_connectable`
+
+Prototype connectable object: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_fuse`
+
+Prototype fuse: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_light`
+
+Prototype light: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_resistor`
+
+Prototype resistor: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_ribbon_cable`
+
+Prototype ribbon cable: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_splice`
+
+Prototype splice: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.prototype_wire`
+
+Prototype wire: Place a rapid prototype, for which no library is needed
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.reconnect`
+
+Reconnect: Move the end of a wire or ribbon cable from one pin to another
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.remove_highlight`
 
 Remove permanent highlight: Take the highlight off the selected objects of the open harness 3D document
@@ -3876,6 +3942,18 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+P 
 Remove all permanent highlights: Take the highlight off every object of the open harness 3D document
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+P (in the 3D view of a harness document).
+
+## `harness.remove_special`
+
+Remove special component: Take a splice, fuse, light, capacitor or resistor off its path, to where is clicked next
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.replace`
+
+Replace: Put the part chosen in the part navigator in the place of the selected objects
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.report_create`
 
@@ -3894,6 +3972,18 @@ Channels: menus, command line, scripts, ribbon customization.
 | `Name` | The report's name | no |  |  |
 | `Type` | The report type | yes | wire_list |  |
 | `Template` | A report template file to start from | yes |  |  |
+
+## `harness.resolve_all_tasks`
+
+Resolve all tasks: Resolve every listed task that needs no decision
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.resolve_selected_tasks`
+
+Resolve selected tasks: Resolve the ticked tasks
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.rotate`
 
@@ -3937,6 +4027,18 @@ Split: Split a bundle or a cable tray where it is clicked
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.task_processing`
+
+Perform task processing: Check the open harness document and list the tasks
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.tasks`
+
+Tasks: Open the tasks list, which says what is wrong or missing in the open harness document
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.toggle_cutting`
 
 Cutting planes on or off: Turn the open 3D document's cutting planes on or off
@@ -3946,6 +4048,12 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+C 
 ## `harness.translation_editor`
 
 Translation editor: Edit the translation file of harness reports and drawings
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.update_parts`
+
+Update parts from library: Take the parts that are newer in the library into the project, with what uses them
 
 Channels: menus, command line, scripts, ribbon customization.
 

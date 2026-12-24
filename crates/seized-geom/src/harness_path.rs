@@ -188,6 +188,49 @@ pub fn span_length(
     evaluate(sub, interpolation, default_radius).length()
 }
 
+/// The tightest radius the path bends with between control points `from` and `to` (indices,
+/// `from < to`), those two aside; none where it runs straight. A corner's is the radius it is
+/// rounded with, a spline's that of the circle through each three neighbours on its line.
+pub fn tightest(
+    points: &[ControlPoint],
+    interpolation: Interpolation,
+    default_radius: f64,
+    from: usize,
+    to: usize,
+) -> Option<f64> {
+    if to <= from || to >= points.len() {
+        return None;
+    }
+    let e = evaluate(points, interpolation, default_radius);
+    let radii: Vec<f64> = match interpolation {
+        Interpolation::RoundedCorners => e.actual_radius[from + 1..to].to_vec(),
+        Interpolation::Spline => {
+            // The line passes through every control point, in order.
+            let mut at = 0;
+            let mut ends = [0, e.polyline.len() - 1];
+            for (k, p) in points.iter().enumerate().take(to + 1) {
+                at += e.polyline[at..]
+                    .iter()
+                    .position(|q| dist(*q, p.at) < 1e-9)
+                    .unwrap_or(0);
+                if k == from {
+                    ends[0] = at;
+                }
+            }
+            ends[1] = at;
+            e.polyline[ends[0]..=ends[1]]
+                .windows(3)
+                .filter_map(|w| {
+                    let (a, b, c) = (dist(w[0], w[1]), dist(w[1], w[2]), dist(w[0], w[2]));
+                    let double_area = (w[1] - w[0]).cross(w[2] - w[0]).length();
+                    (double_area > 1e-9 * a * b).then(|| a * b * c / (2.0 * double_area))
+                })
+                .collect()
+        }
+    };
+    radii.into_iter().filter(|r| *r > 0.0).reduce(f64::min)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +301,29 @@ mod tests {
         assert!(
             (span_length(&line, Interpolation::RoundedCorners, 0.0, 0, 1) - 50.0).abs() < 1e-12
         );
+    }
+
+    #[test]
+    fn the_tightest_bend_of_a_stretch() {
+        let pts = [
+            cp(0.0, 0.0, 0.0),
+            cp(100.0, 0.0, 0.0),
+            cp(100.0, 100.0, 0.0),
+            cp(300.0, 100.0, 0.0),
+        ];
+        let round = |a, b| tightest(&pts, Interpolation::RoundedCorners, 15.0, a, b);
+        assert_eq!(round(0, 1), None);
+        assert!((round(0, 2).unwrap() - 15.0).abs() < 1e-9);
+        // A spline through points of a circle of radius 50 bends about as the circle does.
+        let circle: Vec<ControlPoint> = (0..=12)
+            .map(|k| {
+                let t = f64::from(k) * std::f64::consts::PI / 12.0;
+                cp(50.0 * t.cos(), 50.0 * t.sin(), 0.0)
+            })
+            .collect();
+        let r = tightest(&circle, Interpolation::Spline, 0.0, 3, 9).unwrap();
+        assert!((r - 50.0).abs() < 2.0, "{r}");
+        let line = [cp(0.0, 0.0, 0.0), cp(50.0, 0.0, 0.0), cp(100.0, 0.0, 0.0)];
+        assert_eq!(tightest(&line, Interpolation::Spline, 0.0, 0, 2), None);
     }
 }
