@@ -78,13 +78,13 @@ Double-click a placed part or a mounting panel.
 A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
 <a id="panel-3d"></a>
-<!-- help: panel:Layout spaces; panel:3D mounting layout -->
+<!-- help: panel:Layout spaces; panel:3D mounting layout; Device dimensions -->
 ### Build a cabinet in 3D
 
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. When a part has no width, height or depth, the program asks for them first. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. If a part can be mounted in several ways, **Used drilling pattern** above the view chooses which holes it needs. The preview turns red where items would collide, and the program refuses such a place.
 

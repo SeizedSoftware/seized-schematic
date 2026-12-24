@@ -483,7 +483,7 @@ pub(crate) mod tests {
         let at = (300.0, 400.0);
         let none = (0.0, 0.0, 0.0);
         let placed = s
-            .place_devices_3d(on, &[device], at, &Default::default(), none)
+            .place_devices_3d(on, &[device], at, &Default::default(), |_| none)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let item = doc.get(placed[0]).unwrap();
@@ -512,7 +512,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let other = s
-            .place_devices_3d(on, &[device], (140.0, 617.5), &a, none)
+            .place_devices_3d(on, &[device], (140.0, 617.5), &a, |_| none)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let lowest = doc
@@ -542,13 +542,9 @@ pub(crate) mod tests {
         std::fs::remove_file(&file).unwrap();
         s.status.clear();
         let cuboid = s
-            .place_devices_3d(
-                on,
-                &[device],
-                (50.0, 50.0),
-                &Default::default(),
-                (40.0, 60.0, 50.0),
-            )
+            .place_devices_3d(on, &[device], (50.0, 50.0), &Default::default(), |_| {
+                (40.0, 60.0, 50.0)
+            })
             .unwrap();
         assert!(s.status.contains("Relay"), "{}", s.status);
         let doc = &s.session().unwrap().doc;

@@ -52,13 +52,37 @@ fn number(o: &Object, key: &str) -> Option<f64> {
 /// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
 /// asks for them.
 pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    let part = p3::part_of(doc, doc.get(f)?)?;
-    let dims = (
-        number(part, crate::part_data::WIDTH_KEY)?,
-        number(part, crate::part_data::HEIGHT_KEY)?,
-        number(part, PART_DEPTH_KEY)?,
-    );
-    (dims.0 > 0.0 && dims.1 > 0.0 && dims.2 > 0.0).then_some(dims)
+    let [w, h, d] = known_dimensions(doc, f);
+    Some((w?, h?, d?))
+}
+
+/// Which of width, height and depth function `f`'s first part has: what the Dimensions
+/// dialog is filled with (P3D-018).
+pub fn known_dimensions(doc: &Document, f: ObjectId) -> [Option<f64>; 3] {
+    let part = doc.get(f).and_then(|o| p3::part_of(doc, o));
+    [
+        crate::part_data::WIDTH_KEY,
+        crate::part_data::HEIGHT_KEY,
+        PART_DEPTH_KEY,
+    ]
+    .map(|k| number(part?, k).filter(|v| *v > 0.0))
+}
+
+/// The mechanical devices whose missing dimensions are asked for.
+const ASKED_MECHANICS: [&str; 5] = [
+    "mechanics/current_distribution/busbar/adapter/adapter",
+    "mechanics/current_distribution/busbar/adapter/connection_adapter",
+    "mechanics/current_distribution/busbar/adapter/device_adapter",
+    "mechanics/system_accessories/system_accessories/general/cable_gland",
+    "mechanics/system_accessories/system_accessories/general/enclosure_component",
+];
+
+/// Whether the Dimensions dialog asks for the size of a device with function definition
+/// `definition` whose part has none (P3D-018): not for other mechanics, nor for process
+/// engineering.
+pub fn asks_dimensions(definition: &str) -> bool {
+    !(definition.starts_with("mechanics/") || definition.starts_with("process_engineering/"))
+        || ASKED_MECHANICS.contains(&definition)
 }
 
 /// The cuboid of a device `w` × `h` × `d` (X width, Y height, Z depth off its surface) with
@@ -1145,6 +1169,11 @@ mod tests {
             None,
             "the Dimensions dialog asks"
         );
+        // Not for every part: each definition named is one there is.
+        let known = crate::function_definitions::library();
+        assert!(ASKED_MECHANICS.iter().all(|k| known.get(k).is_some()));
+        let panel = "mechanics/system_accessories/housings/mounting_panel/mounting_panel";
+        assert!(asks_dimensions(crate::panel_layout::PLACEMENT) && !asks_dimensions(panel));
         let devices: Vec<ToPlace> = fs
             .iter()
             .map(|f| ToPlace {

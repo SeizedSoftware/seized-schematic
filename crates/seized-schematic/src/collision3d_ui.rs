@@ -104,7 +104,7 @@ impl AppState {
             for id in ids {
                 let none = Default::default();
                 let mut to =
-                    crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, (0.0, 0.0, 0.0));
+                    crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, |_| (0.0, 0.0, 0.0));
                 // It keeps the drilling pattern chosen for it.
                 to.pattern = None;
                 match seized_core::devices3d::update_placement(&copy, *id, &to, store) {
@@ -257,7 +257,9 @@ mod tests {
             .commit_system("f", vec![seized_core::command::Change::Insert(f)])
             .unwrap();
         let place = |s: &mut crate::state::AppState, at| {
-            s.place_devices_3d(surface, &[k3], at, &Default::default(), (40.0, 80.0, 60.0))
+            s.place_devices_3d(surface, &[k3], at, &Default::default(), |_| {
+                (40.0, 80.0, 60.0)
+            })
         };
         // 180…220 overlaps the area's left edge at 200.
         let e = place(&mut s, (180.0, 250.0)).unwrap_err();

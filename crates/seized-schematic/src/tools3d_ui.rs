@@ -302,6 +302,9 @@ pub struct Tools3d {
     /// asking (P3D-041).
     pub updating: Option<Vec<ObjectId>>,
     pub update_unasked: bool,
+    /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
+    pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+    pub asking: Option<crate::devices3d_ui::AskDimensions>,
     /// Where the connections of the devices in hand end on those placed already, by device
     /// (P3D-006), and whether they are not to be shown.
     ends: std::collections::HashMap<ObjectId, Vec<Vec3>>,
@@ -932,6 +935,11 @@ impl AppState {
         let handle = moves
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
             .flatten();
+        self.cancel_tool3d();
+        self.tools3d.sizes.clear();
+        if self.ask_dimensions(&devices, None) {
+            return Ok(());
+        }
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
             r.aids = aids;
@@ -970,6 +978,22 @@ impl AppState {
         });
     }
 
+    /// Goes on placing `devices` once their `sizes` are typed: with the next click, or at
+    /// `dropped`.
+    pub(crate) fn place_sized_3d(
+        &mut self,
+        devices: Vec<ObjectId>,
+        sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+        dropped: Option<Pick>,
+    ) {
+        self.tools3d.sizes = sizes;
+        let held = dropped.map_or(Held::Not, |_| Held::Dropped);
+        self.run_tool3d(Command::Devices, Vec::new(), devices, held);
+        if let Some(p) = dropped {
+            self.tool3d_pick(p);
+        }
+    }
+
     /// Moves or duplicates what the running command holds by the offset from where it is,
     /// without a click (P3D-013: with reference to the original position).
     fn move_by_offset_3d(&mut self) -> Result<(), String> {
@@ -998,6 +1022,7 @@ impl AppState {
 
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
+        self.tools3d.asking = None;
         self.tools3d.coinciding = None;
         self.tools3d.typed.clear();
     }
@@ -1123,6 +1148,10 @@ impl AppState {
         let Some(mut r) = self.tools3d.running.take() else {
             return;
         };
+        // Dragged into the view, their size could not be asked for before.
+        if r.held == Held::Dropped && self.ask_dimensions(&r.devices, Some(p)) {
+            return;
+        }
         r.picks.push(p);
         if r.command.moves_sides() {
             // A side dragged is put down, the command goes on.
@@ -1407,13 +1436,12 @@ impl AppState {
             .iter()
             .take(n)
             .map(|f| {
-                let fallback = self.place_ui.dimensions;
                 crate::devices3d_ui::to_place(
                     doc,
                     *f,
                     &self.tools3d.bodies,
                     &self.tools3d.patterns,
-                    fallback,
+                    |f| self.fallback_size(doc, f),
                 )
             })
             .collect()
@@ -1465,13 +1493,12 @@ impl AppState {
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let functions: Vec<ObjectId> = self
-                    .next_devices(doc, r)
-                    .iter()
-                    .map(|d| d.function)
-                    .collect();
+                let next = self.next_devices(doc, r);
+                let functions: Vec<ObjectId> = next.iter().map(|d| d.function).collect();
+                let sizes: std::collections::HashMap<_, _> =
+                    next.iter().map(|d| (d.function, d.size)).collect();
                 let a = self.arrangement_on(doc, r, surface, last.aid);
-                self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
+                self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
                 self.mounting_nav
                     .selected
                     .retain(|id| !functions.contains(id));
@@ -2325,6 +2352,7 @@ impl AppState {
         if devices.is_empty() {
             return;
         }
+        self.tools3d.sizes.clear();
         self.run_tool3d(Command::Devices, Vec::new(), devices, Held::Dropped);
     }
 

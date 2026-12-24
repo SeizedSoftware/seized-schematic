@@ -587,6 +587,18 @@ fn a_device_dragged_from_the_navigator_is_placed_where_it_is_dropped() {
     );
     assert_eq!(count(&h), before);
     drag(&mut h, row, on_panel, egui::Modifiers::NONE);
+    // P3D-018: its size is asked for where it was dropped; Cancel leaves it out.
+    assert_eq!(
+        (count(&h), h.state().state.tools3d.running.is_none()),
+        (before, true)
+    );
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run_steps(3);
+    assert_eq!(count(&h), before);
+    drag(&mut h, row, on_panel, egui::Modifiers::NONE);
+    option(&mut h, "Width", 120.0);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
     assert_eq!(h.state().state.tools3d.running, None);
     let space = h.state().state.view3d.layout_space.unwrap();
@@ -596,6 +608,12 @@ fn a_device_dragged_from_the_navigator_is_placed_where_it_is_dropped() {
         (at.0 - 200.0).abs() < 6.0 && (at.1 - 300.0).abs() < 6.0,
         "{at:?}"
     );
+    let bounds = h
+        .state()
+        .state
+        .item_bounds(doc(&h), doc(&h).get(id).unwrap());
+    let (lo, hi) = bounds.unwrap();
+    assert!((hi.x - lo.x - 120.0).abs() < 1e-6);
 }
 
 #[test]
@@ -791,6 +809,8 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.get_by_role_and_label(Role::Button, "Place devices")
         .click();
     h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     click_on(&mut h, panel, (200.0, 300.0));
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -827,6 +847,8 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
         .unwrap();
     h.get_by_role_and_label(Role::Button, "Place devices")
         .click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
     h.run_steps(3);
     let there = on(&h, panel, (500.0, 300.0));
     point(&mut h, there);
@@ -911,6 +933,9 @@ fn a_new_device_is_chosen_from_the_parts_and_placed_with_a_click() {
     h.get_by_role_and_label(Role::Button, "OK").click();
     h.run_steps(6);
     assert!(h.state().state.dialog.is_none());
+    // P3D-018: the size of a device whose part has none.
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     click_on(&mut h, panel, (200.0, 300.0));
     assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
 }
@@ -1239,7 +1264,7 @@ fn devices_are_lined_up_against_the_end_of_their_rail() {
         ..Default::default()
     };
     let size = (30.0, 80.0, 60.0);
-    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, size)
+    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, |_| size)
         .unwrap();
     h.run_steps(3);
     let placed: Vec<ObjectId> = doc(&h)
@@ -1419,6 +1444,9 @@ fn a_device_goes_to_a_grid_a_mounting_point_or_the_surface_as_chosen() {
     let s = &mut h.state_mut().state;
     s.tools3d.arrangement.mode = PlacingMode::Individual;
     s.place_generated_3d(&ids).unwrap();
+    h.run_steps(3);
+    // P3D-018: the size of a device whose part has none.
+    h.get_by_role_and_label(Role::Button, "OK").click();
     h.run_steps(3);
     let title = "Several elements lie here";
     let newest = |h: &Checked| {

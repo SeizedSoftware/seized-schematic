@@ -36,3 +36,5 @@
 "No device with a part is selected" = "Kein Betriebsmittel mit Artikel ist ausgewählt"
 "Updating of part placement not possible" = "Aktualisieren der Artikelplatzierung nicht möglich"
 "Connection preview" = "Verbindungsvorschau"
+"Device dimensions" = "Abmessungen der Betriebsmittel"
+"The parts of these devices have no complete dimensions." = "Die Artikel dieser Betriebsmittel haben keine vollständigen Abmessungen."
