@@ -329,7 +329,9 @@ impl Level {
                 vec![Level::Page, Level::Project]
             }
             crate::segment_graphics::CLASS => vec![Level::Page, Level::Project],
-            c if c == crate::segments::CLASS => vec![Level::Project],
+            c if c == crate::segments::CLASS || c == crate::layout_space::CLASS => {
+                vec![Level::Project]
+            }
             class::PAGE => std::iter::once(Level::Project)
                 .chain(structure(&PAGE_BLOCKS))
                 .collect(),

@@ -195,6 +195,7 @@ impl Access {
             url: url.to_string(),
             form: None,
             authorization: Some(format!("Bearer {}", self.token)),
+            ..Request::default()
         })
         .map_err(Failed::Other)?;
         match status {

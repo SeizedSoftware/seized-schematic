@@ -100,7 +100,11 @@ impl AppState {
 
     /// Runs `f` with a 3D view of its own on `space`, nothing selected, and gives the user's
     /// back.
-    fn in_own_view3d<T>(&mut self, space: ObjectId, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn in_own_view3d<T>(
+        &mut self,
+        space: ObjectId,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let mut own = Viewport3d::default();
         own.open(space);
         let view = std::mem::replace(&mut self.view3d, own);

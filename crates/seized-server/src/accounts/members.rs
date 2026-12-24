@@ -198,7 +198,7 @@ pub(crate) fn remove(c: &Connection, account: &str) -> Result<(), ApiError> {
     ] {
         c.execute(sql, params![account]).map_err(internal)?;
     }
-    Ok(())
+    crate::assistant::delete_where(c, "account", account)
 }
 
 /// The invitations for confirmed address `email`.

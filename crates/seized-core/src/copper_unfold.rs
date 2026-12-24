@@ -136,11 +136,11 @@ pub fn generate(
     let fw = frame.max.x - frame.min.x;
     let fh = frame.max.y - frame.min.y;
     let n = mv::scale_for(s, (width, height), (fw, fh));
+    let mut changes = vec![mv::drawn_at(id, n)];
     let mid = (
         (frame.min.x + frame.max.x) / 2.0 + offset.0,
         (frame.min.y + frame.max.y) / 2.0 + offset.1,
     );
-    let mut changes = Vec::new();
     let mut tag = |mut c: Change, part: &str| {
         if let Change::Insert(o) = &mut c {
             o.props

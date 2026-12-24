@@ -2,7 +2,7 @@
 // the address after `#`.
 "use strict";
 
-const { T, L, h, json, attempt, toast, task, date } = Shell;
+const { T, L, h, json, attempt, toast, task, date, field, check, choice, button, form, dialog, sure } = Shell;
 const main = document.getElementById("main");
 
 let entrance = { providers: [], open: false, contact: "" };
@@ -22,76 +22,6 @@ function go(to) {
   return undefined;
 }
 
-function field(label, props, ...options) {
-  const input = h(options.length ? "select" : "input", props, ...options);
-  return h("label", {}, label, input);
-}
-
-function check(label, props, note) {
-  return h("label", { className: "check" }, h("input", { type: "checkbox", ...props }),
-    h("span", {}, label, note && h("small", {}, h("br"), note)));
-}
-
-function choice(value, label, selected) {
-  return h("option", { value, selected }, label);
-}
-
-function button(label, onclick, className) {
-  return h("button", { type: "button", onclick, className }, label);
-}
-
-/** A form whose button waits for `run`, which gets the fields by name; its failure shows above. */
-function form(props, submit, run, ...children) {
-  const error = h("p", { className: "error", role: "alert" });
-  const send = h("button", { className: "main" }, submit);
-  const f = h("form", props, error, ...children, h("div", { className: "actions" }, send));
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    error.textContent = "";
-    send.disabled = true;
-    try {
-      await run(Object.fromEntries(new FormData(f)), f);
-    } catch (x) {
-      error.textContent = x.message;
-    } finally {
-      send.disabled = false;
-    }
-  });
-  return f;
-}
-
-/**
- * Opens a dialog; `fill` gets its close function. Resolves with what it is closed with. One
- * with something that shows only once has no way to cancel it.
- */
-function dialog(title, fill, only) {
-  return new Promise((resolve) => {
-    const d = h("dialog", { "aria-label": title });
-    const close = (value) => {
-      d.close();
-      d.remove();
-      resolve(value);
-    };
-    d.append(h("h2", {}, title), ...[fill(close)].flat(Infinity).filter(Boolean));
-    if (!only) {
-      const actions = d.querySelector(".actions") || d.appendChild(h("div", { className: "actions" }));
-      actions.append(button(T("Cancel"), () => close(null)));
-    }
-    d.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      if (!only) close(null);
-    });
-    document.body.append(d);
-    d.showModal();
-  });
-}
-
-/** Asks before something that is not undone. */
-function sure(title, text, yes) {
-  return dialog(title, (close) => [h("p", {}, text),
-    h("div", { className: "actions" }, button(yes, () => close(true), "main danger"))]);
-}
-
 function same(a, b) {
   if (a !== b) throw new Error(T("The two entries differ"));
 }
@@ -106,7 +36,8 @@ const code = (label) => field(label, { name: "code", required: true, autocomplet
 
 async function external(provider, purpose) {
   const { url } = await json("POST", "/identity/external",
-    { provider, purpose, invitation: pending.get("invitation") });
+    { provider, purpose, invitation: pending.get("invitation"),
+      single: purpose === "SignIn" && pending.get("single") === "yes" });
   location.assign(url);
 }
 
@@ -1130,7 +1061,11 @@ async function draw() {
   const s = Shell.session();
   try {
     if (!s) {
-      if (page === "connect") pending.set("connect", "yes");
+      if (page === "connect") {
+        pending.set("connect", "yes");
+        // The program's network settings say whether to ask which account.
+        pending.set("single", section === "single" ? "yes" : "no");
+      }
       const pages = { register: registerPage, reset: resetPage };
       return (pages[page] || signInPage)();
     }

@@ -49,10 +49,11 @@ edit.linked_segment edit.mirror edit.move edit.multi_level_terminals edit.number
 edit.number_terminals edit.open_hyperlink edit.optimize_distributed edit.paste edit.piping_route
 edit.placeholder_assign_set edit.plug edit.properties edit.properties_global edit.protection
 edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results edit.stretch
-edit.terminal_strip file.export_3d file.export_design_space file.export_production_planning
-harness.add_to_cable_unit harness.attach harness.attach_accessory harness.attach_graphical
-harness.cable_drawing_create harness.display_configurations harness.draw_bundle harness.draw_twist
-harness.draw_wire harness.hub harness.library_window harness.merge_bundles harness.merge_points
+edit.terminal_strip file.export_3d file.export_3d_pdf file.export_design_space
+file.export_production_planning harness.add_to_cable_unit harness.attach harness.attach_accessory
+harness.attach_graphical harness.cable_drawing_create harness.display_configurations
+harness.draw_bundle harness.draw_twist harness.draw_wire harness.hub harness.library_window
+harness.merge_bundles harness.merge_points
 harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
 harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
 harness.project_wizard harness.prototype_cable harness.prototype_capacitor
@@ -129,10 +130,11 @@ view3d.field_size view3d.fit view3d.front view3d.handle view3d.home view3d.inser
 view3d.left view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid
 view3d.mounting_line view3d.mounting_point view3d.mounting_rail view3d.mounting_surface
 view3d.move view3d.ne view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors
-view3d.only_mounting_panels view3d.panel view3d.parallel_line view3d.place_devices
-view3d.placement_area view3d.rear view3d.restricted_area view3d.right view3d.rotate
-view3d.rotate_mode view3d.routing_path view3d.routing_path_properties view3d.saved_view_1
-view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
+view3d.only_mounting_panels view3d.panel view3d.parallel_line view3d.place_centred
+view3d.place_devices view3d.placement_area view3d.rear view3d.restricted_area view3d.right
+view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
+view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3
+view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
 view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
 view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail view3d.wire_duct view3d.wiring_comb

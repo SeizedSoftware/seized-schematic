@@ -11,12 +11,14 @@ use krilla::geom::{PathBuilder, Point as KPoint, Rect as KRect, Size, Transform}
 use krilla::paint::{Fill, FillRule, LineCap, LineJoin, Stroke};
 use krilla::surface::Surface as KSurface;
 use krilla::text::TextDirection;
+use seized_geom::view3d::{Camera, Vec3, View};
 use seized_geom::{Point, pt};
 
 use crate::output::{
     Affine, Colors, DrawOptions, Loaded, OutputFont, Page, Resources, draw_page, runs_of,
 };
 use crate::paint::{Rgba, Surface, TextRun};
+use crate::u3d::Body;
 
 /// Points per millimetre.
 const PT: f64 = 72.0 / 25.4;
@@ -99,6 +101,20 @@ pub struct Options {
     pub jump_zoom_mm: Option<f64>,
     /// Bookmarks besides the pages' own, added after them (ADR-0102: the device tree).
     pub tree: Vec<Bookmark>,
+    /// 3D models, each on a page of its own after the others (PAGE-045). None in PDF/A,
+    /// which allows no 3D content (PAGE-047).
+    pub models: Vec<Model>,
+}
+
+/// A 3D model of a PDF (ADR-0249): a page with its picture, which every viewer shows, and
+/// over it the model itself, which a viewer with 3D support starts at a click.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    pub title: String,
+    pub bookmark: Vec<String>,
+    pub bodies: Vec<Body>,
+    /// Where it is seen from at first.
+    pub view: View,
 }
 
 /// An extra bookmark: its path, the page it opens and the point (page mm) it shows.
@@ -164,6 +180,19 @@ impl Xref {
         let at = *self.offsets.get(n)?;
         let body = find(pdf, b"obj", at)? + 3;
         Some(pdf.get(body..find(pdf, b"endobj", body)?)?.trim_ascii())
+    }
+
+    /// The numbers of the page objects, in page order. krilla lists them all in one node.
+    fn pages(&self, pdf: &[u8]) -> Option<Vec<usize>> {
+        let tree = (1..self.offsets.len())
+            .filter_map(|n| self.object(pdf, n))
+            .find(|o| find(o, b"/Type/Pages", 0).is_some())?;
+        let kids = find(tree, b"/Kids[", 0)? + 6;
+        text(&tree[kids..find(tree, b"]", kids)?])
+            .split('R')
+            .filter(|r| !r.trim().is_empty())
+            .map(|r| number(r.split_whitespace().next()?.as_bytes()))
+            .collect()
     }
 
     /// The link annotations that jump inside the document, in file order: their number and
@@ -314,32 +343,22 @@ fn add_page_map(pdf: &[u8], map: &str) -> Option<Vec<u8>> {
 /// goes there by a GoTo action followed by JavaScript that shows the frame for a moment
 /// (viewers without JavaScript just jump); the link's highlight mode inverts its area while
 /// pressed. `frames` are the targets' rectangles in PDF points, one per jump link in file
-/// order. Written as an incremental update; `None` (the file left as it is) when the file
-/// is not laid out as expected.
-fn frame_jumps(pdf: &[u8], frames: &[(Point, Point)]) -> Option<Vec<u8>> {
-    let x = Xref::read(pdf)?;
+/// order. `None` when the file is not laid out as expected.
+fn frame_jumps(pdf: &[u8], x: &Xref, frames: &[(Point, Point)]) -> Option<Update> {
     let links = x.jump_links(pdf);
     if links.len() != frames.len() {
         return None;
     }
-    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    let mut next = x.offsets.len();
-    // Objects written anew: number and body.
-    let mut objects: Vec<(usize, String)> = Vec::new();
+    let mut update = Update::of(x);
     let mut page_frames: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
     for (k, ((link, dest), (lo, hi))) in links.iter().zip(frames).enumerate() {
         let target = text(x.object(pdf, *dest)?);
         let page: usize = number(target.trim_start_matches('[').split(' ').next()?.as_bytes())?;
         let name = format!("seized_jump_{k}");
-        let frame = next;
-        next += 1;
-        objects.push((
-            frame,
-            format!(
-                "<</Type/Annot/Subtype/Square/Rect[{:.3} {:.3} {:.3} {:.3}]/C[1 0 0]\
-                 /BS<</W 2>>/F 2/NM({name})/P {page} 0 R>>",
-                lo.x, lo.y, hi.x, hi.y
-            ),
+        let frame = update.add(format!(
+            "<</Type/Annot/Subtype/Square/Rect[{:.3} {:.3} {:.3} {:.3}]/C[1 0 0]\
+             /BS<</W 2>>/F 2/NM({name})/P {page} 0 R>>",
+            lo.x, lo.y, hi.x, hi.y
         ));
         page_frames.entry(page).or_default().push(frame);
         let js = format!(
@@ -352,53 +371,193 @@ fn frame_jumps(pdf: &[u8], frames: &[(Point, Point)]) -> Option<Vec<u8>> {
             &format!("/H/I/A<</S/GoTo/D {dest} 0 R/Next<</S/JavaScript/JS({js})>>>>"),
             1,
         );
-        objects.push((*link, body));
+        update.objects.push((*link, body.into_bytes()));
     }
     for (page, added) in page_frames {
+        update.annotate(pdf, x, page, &added)?;
+    }
+    Some(update)
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// `s` as a PDF text string.
+fn text_string(s: &str) -> String {
+    let units: String = s.encode_utf16().map(|u| format!("{u:04X}")).collect();
+    format!("<FEFF{units}>")
+}
+
+/// Puts `models` over their pictures: a 3D annotation on each of the last pages, over its
+/// rectangle of `places` (PDF points, y up). A click starts the model; until then, and in a
+/// viewer without 3D support, the page's picture shows through the annotation's empty
+/// appearance. `None` when the file is not laid out as expected.
+fn place_models(
+    pdf: &[u8],
+    x: &Xref,
+    models: &[Model],
+    places: &[(Point, Point)],
+    update: &mut Update,
+) -> Option<()> {
+    let pages = x.pages(pdf)?;
+    let first = pages.len().checked_sub(models.len())?;
+    for ((m, (lo, hi)), page) in models.iter().zip(places).zip(&pages[first..]) {
+        let file = crate::u3d::write(&m.bodies);
+        let file = deflated(&file)?;
+        let title = text_string(&m.title);
+        let mut stream = format!(
+            "<</Type/3D/Subtype/U3D/VA[{}]/DV 0/Filter/FlateDecode/Length {}>>\nstream\n",
+            model_view(m, &title),
+            file.len()
+        )
+        .into_bytes();
+        stream.extend_from_slice(&file);
+        stream.extend_from_slice(b"\nendstream");
+        let stream = update.add(stream);
+        let empty = update.add(format!(
+            "<</Type/XObject/Subtype/Form/BBox[0 0 {:.3} {:.3}]/Length 0>>\nstream\n\nendstream",
+            hi.x - lo.x,
+            hi.y - lo.y
+        ));
+        let annotation = update.add(format!(
+            "<</Type/Annot/Subtype/3D/Rect[{:.3} {:.3} {:.3} {:.3}]/F 4/P {page} 0 R\
+             /Contents{title}/3DD {stream} 0 R/3DA<</A/XA/D/PC/TB true/NP false>>\
+             /AP<</N {empty} 0 R>>>>",
+            lo.x, lo.y, hi.x, hi.y
+        ));
+        update.annotate(pdf, x, *page, &[annotation])?;
+    }
+    Some(())
+}
+
+fn deflated(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(data).ok()?;
+    z.finish().ok()
+}
+
+/// The view a model opens in: from its direction, all of it in the picture.
+fn model_view(m: &Model, title: &str) -> String {
+    const FIELD_OF_VIEW: f64 = 30.0;
+    let camera = Camera {
+        view: m.view,
+        ..Camera::default()
+    };
+    let (lo, hi) = m.bounds();
+    let distance = ((hi - lo).length() / 2.0).max(1.0) / (FIELD_OF_VIEW / 2.0).to_radians().sin();
+    let (right, up, forward) = camera.basis();
+    // The camera looks along its Z axis with Y up, so its X axis points to the left.
+    let eye = (lo + hi) * 0.5 - forward * distance;
+    let c2w: Vec<String> = [-right, up, forward, eye]
+        .iter()
+        .flat_map(|v| [v.x, v.y, v.z])
+        .map(|v| format!("{v:.6}"))
+        .collect();
+    format!(
+        "<</Type/3DView/XN{title}/IN(Default)/MS/M/C2W[{}]/CO {distance:.3}\
+         /P<</Subtype/P/FOV {FIELD_OF_VIEW}/PS/Min>>/LS<</Type/3DLightingScheme/Subtype/CAD>>\
+         /BG<</Type/3DBG/Subtype/SC/CS/DeviceRGB/C[1 1 1]>>>>",
+        c2w.join(" ")
+    )
+}
+
+impl Model {
+    /// The box around it.
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let boxes = self.bodies.iter().filter_map(|b| b.shape.bounds());
+        seized_geom::drawn::around(boxes.flat_map(|(lo, hi)| [lo, hi])).unwrap_or_default()
+    }
+
+    /// Its picture on white, `size` pixels.
+    fn picture(&self, size: (u32, u32)) -> image::RgbaImage {
+        let mut camera = Camera {
+            view: self.view,
+            ..Camera::default()
+        };
+        let (lo, hi) = self.bounds();
+        camera.fit(lo, hi, (f64::from(size.0), f64::from(size.1)));
+        let shapes: Vec<_> = self.bodies.iter().map(|b| b.shape.clone()).collect();
+        crate::raster3d::render(&[], &shapes, &camera, size, [[1.0; 4]; 2])
+    }
+}
+
+/// What an incremental update adds to a file, or writes anew: each object's number and body.
+struct Update {
+    next: usize,
+    objects: Vec<(usize, Vec<u8>)>,
+}
+
+impl Update {
+    fn of(x: &Xref) -> Update {
+        Update {
+            next: x.offsets.len(),
+            objects: Vec::new(),
+        }
+    }
+
+    /// Adds an object; its number.
+    fn add(&mut self, body: impl Into<Vec<u8>>) -> usize {
+        self.objects.push((self.next, body.into()));
+        self.next += 1;
+        self.next - 1
+    }
+
+    /// Puts the annotations `added` on page object `page`. `None` when the page lists its
+    /// annotations elsewhere, which krilla does not.
+    fn annotate(&mut self, pdf: &[u8], x: &Xref, page: usize, added: &[usize]) -> Option<()> {
         let refs: String = added.iter().map(|n| format!(" {n} 0 R")).collect();
         let body = text(x.object(pdf, page)?);
         let body = if let Some(at) = body.find("/Annots[") {
             format!("{}{refs} {}", &body[..at + 8], &body[at + 8..])
         } else if body.contains("/Annots") {
-            // An indirect annotation array: not what krilla writes.
             return None;
         } else {
             body.replacen("<<", &format!("<</Annots[{}]", refs.trim_start()), 1)
         };
-        objects.push((page, body));
+        self.objects.push((page, body.into_bytes()));
+        Some(())
     }
-    // The update: the objects, their cross-reference section and a trailer pointing back.
-    let trailer = text(pdf.get(find(pdf, b"trailer", x.table)? + 7..x.start)?);
-    let size = find(trailer.as_bytes(), b"/Size ", 0)?;
-    let size_end = size
-        + 6
-        + trailer[size + 6..]
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(trailer.len() - size - 6);
-    let trailer = format!(
-        "{}/Size {next}/Prev {}{}",
-        trailer[..size].trim(),
-        x.table,
-        trailer[size_end..].trim_end()
-    );
-    let mut out = pdf.to_vec();
-    if !out.ends_with(b"\n") {
-        out.push(b'\n');
+
+    /// `pdf` with the update after it: the objects, their cross-reference section and a
+    /// trailer pointing back.
+    fn write(mut self, pdf: &[u8], x: &Xref) -> Option<Vec<u8>> {
+        let trailer = text(pdf.get(find(pdf, b"trailer", x.table)? + 7..x.start)?);
+        let size = find(trailer.as_bytes(), b"/Size ", 0)?;
+        let size_end = size
+            + 6
+            + trailer[size + 6..]
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(trailer.len() - size - 6);
+        let trailer = format!(
+            "{}/Size {}/Prev {}{}",
+            trailer[..size].trim(),
+            self.next,
+            x.table,
+            trailer[size_end..].trim_end()
+        );
+        let mut out = pdf.to_vec();
+        if !out.ends_with(b"\n") {
+            out.push(b'\n');
+        }
+        self.objects.sort_by_key(|(n, _)| *n);
+        let mut entries = Vec::new();
+        for (n, body) in &self.objects {
+            entries.push((*n, out.len()));
+            out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
+            out.extend_from_slice(body);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let table = out.len();
+        // The free list's head first, as readers expect each section to start at 0.
+        out.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
+        for (n, at) in entries {
+            out.extend_from_slice(format!("{n} 1\n{at:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n{trailer}\nstartxref\n{table}\n%%EOF").as_bytes());
+        Some(out)
     }
-    objects.sort_by_key(|(n, _)| *n);
-    let mut entries = Vec::new();
-    for (n, body) in &objects {
-        entries.push((*n, out.len()));
-        out.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
-    }
-    let table = out.len();
-    // The free list's head first, as readers expect each section to start at 0.
-    out.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
-    for (n, at) in entries {
-        out.extend_from_slice(format!("{n} 1\n{at:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(format!("trailer\n{trailer}\nstartxref\n{table}\n%%EOF").as_bytes());
-    Some(out)
 }
 
 fn krilla_transform(m: Affine) -> Transform {
@@ -781,7 +940,65 @@ pub fn instructions<R: Resources>(
     doc.finish().map_err(|e| format!("{e:?}"))
 }
 
-/// Builds the PDF of `pages`.
+/// Draws the page of model `m`: its title and below it its picture. Where the picture is, in
+/// PDF points, y up.
+fn model_page<R: Resources>(
+    doc: &mut Document,
+    m: &Model,
+    o: &Options,
+    res: &mut R,
+    builtin: &[Arc<Loaded>],
+) -> Result<(Point, Point), String> {
+    const TITLE: f64 = 6.0;
+    /// Picture pixels per millimetre: sharp on a screen at full size.
+    const SHARP: f64 = 8.0;
+    let (w, h) = match o.size {
+        OutputSize::Original => (A4.1, A4.0),
+        OutputSize::Fit { width, height, .. } | OutputSize::Exact { width, height, .. } => {
+            (width, height)
+        }
+    };
+    let settings = krilla::page::PageSettings::from_wh((w * PT) as f32, (h * PT) as f32)
+        .ok_or("the page has no size")?;
+    let margin = MARGIN.min(w / 10.0).min(h / 10.0);
+    let lo = pt(margin, margin);
+    let hi = pt(w - margin, h - margin - 2.0 * TITLE);
+    let pixels = |mm: f64| (mm * SHARP).clamp(1.0, 4000.0) as u32;
+    let picture = m.picture((pixels(hi.x - lo.x), pixels(hi.y - lo.y)));
+    let (pw, ph) = picture.dimensions();
+    let picture = krilla::image::Image::from_rgba8(picture.into_raw(), pw, ph);
+    let mut images = HashMap::from([(String::new(), Some(picture))]);
+    let mut p = doc.start_page_with(settings);
+    let mut surface = p.surface();
+    // Page mm, y up, onto PDF points, y down from the top.
+    let base = Affine([PT, 0.0, 0.0, -PT, 0.0, h * PT]);
+    surface.push_transform(&krilla_transform(base));
+    let mut s = PdfSurface {
+        surface: &mut surface,
+        res,
+        colors: o.colors,
+        builtin,
+        images: &mut images,
+        opaque: true,
+    };
+    s.text(&TextRun {
+        text: &m.title,
+        top_left: pt(margin, h - margin),
+        angle: 0.0,
+        em: TITLE,
+        font: None,
+        color: [0, 0, 0, 255],
+        italic: false,
+        underline: false,
+    });
+    s.image([lo, pt(hi.x, lo.y), hi, pt(lo.x, hi.y)], "");
+    surface.pop();
+    surface.finish();
+    p.finish();
+    Ok((pt(lo.x * PT, lo.y * PT), pt(hi.x * PT, hi.y * PT)))
+}
+
+/// Builds the PDF of `pages`, then `o.models`.
 pub fn export<R: Resources>(
     pages: &[Page<'_>],
     o: &Options,
@@ -945,6 +1162,12 @@ pub fn export<R: Resources>(
         let at = places[k].1.apply(b.at);
         outline.add(&b.path, k, KPoint::from_xy(at.x as f32, at.y as f32));
     }
+    let models = if o.pdfa { &[][..] } else { &o.models[..] };
+    let mut model_places = Vec::new();
+    for (k, m) in models.iter().enumerate() {
+        model_places.push(model_page(&mut doc, m, o, res, &builtin)?);
+        outline.add(&m.bookmark, pages.len() + k, KPoint::from_xy(0.0, 0.0));
+    }
     doc.set_outline(outline.build());
     let (y, mo, d, h, mi, s) = seized_core::datetime::utc(o.created);
     let date = krilla::metadata::DateTime::new(y.clamp(0, 9999) as u16)
@@ -985,10 +1208,18 @@ pub fn export<R: Resources>(
     // PAGE-043: no red frames in PDF/A, which allows no JavaScript, nor in a file that may
     // not be changed: showing one changes its annotation.
     let read_only = o.read_only && !o.pdfa;
-    let pdf = if o.pdfa || read_only || frames.is_empty() {
-        pdf
+    let framed = !o.pdfa && !read_only && !frames.is_empty();
+    let pdf = if framed || !models.is_empty() {
+        let laid_out = "the PDF is not laid out as expected";
+        let x = Xref::read(&pdf).ok_or(laid_out)?;
+        let mut update = framed
+            .then(|| frame_jumps(&pdf, &x, &frames))
+            .flatten()
+            .unwrap_or_else(|| Update::of(&x));
+        place_models(&pdf, &x, models, &model_places, &mut update).ok_or(laid_out)?;
+        update.write(&pdf, &x).ok_or(laid_out)?
     } else {
-        frame_jumps(&pdf, &frames).unwrap_or(pdf)
+        pdf
     };
     if read_only || o.quick_web {
         return crate::pdf_finish::finish(&pdf, read_only, o.quick_web);
@@ -1372,6 +1603,7 @@ mod tests {
             created: 1_793_000_000,
             jump_zoom_mm: None,
             tree: Vec::new(),
+            models: Vec::new(),
         };
         let pdf = export(&pages, &options, &mut Test).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
@@ -1514,6 +1746,118 @@ mod tests {
         assert_eq!(red.rgb[..], [255, 127, 127, 255, 255, 255]);
     }
 
+    #[test]
+    fn a_model_is_shown_and_starts_on_its_own_page() {
+        // PAGE-045: a model's page shows its picture in every viewer and holds the model.
+        let (lo, hi) = (
+            Vec3::default(),
+            seized_geom::view3d::v3(600.0, 200.0, 800.0),
+        );
+        let cabinet = seized_geom::view3d::Mesh::cuboid(lo, hi, [0.2, 0.5, 0.8, 1.0]);
+        let options = Options {
+            title: "Plant".into(),
+            colors: Colors::COLOR,
+            size: OutputSize::Original,
+            margins: None,
+            pdfa: false,
+            read_only: false,
+            quick_web: false,
+            draw: DrawOptions {
+                qr_shift_jis: false,
+                text_box_mm: None,
+            },
+            created: 0,
+            jump_zoom_mm: None,
+            tree: Vec::new(),
+            models: ["Cabinet", "Schrank ü"]
+                .map(|title| Model {
+                    title: title.into(),
+                    bookmark: vec!["3D models".into(), title.into()],
+                    bodies: vec![Body::of_mesh("-U1".into(), &cabinet)],
+                    view: seized_geom::view3d::Viewpoint::SouthWest.view(),
+                })
+                .to_vec(),
+        };
+        let pdf = export(&[], &options, &mut Test).unwrap();
+        let live = objects(&pdf);
+        let of = |mark: &[u8]| -> Vec<&Vec<u8>> {
+            live.values().filter(|o| count(o, mark) > 0).collect()
+        };
+        let annotations = of(b"/Subtype/3D/");
+        assert_eq!(annotations.len(), 2);
+        assert_eq!(count(annotations[1], b"<FEFF"), 1, "the title");
+        for page in of(b"/Type/Page/") {
+            assert_eq!(count(page, b"/Annots["), 1);
+        }
+        assert_eq!(of(b"/Subtype/Image").len(), 1, "the same picture once");
+        for models in [
+            options.clone(),
+            // Laid out anew, the file still holds them.
+            Options {
+                quick_web: true,
+                ..options.clone()
+            },
+        ] {
+            let pdf = export(&[], &models, &mut Test).unwrap();
+            let doc = lopdf::Document::load_mem(&pdf).unwrap();
+            let files: Vec<Vec<u8>> = doc
+                .objects
+                .values()
+                .filter_map(|o| o.as_stream().ok())
+                .filter(|s| {
+                    let kind = s.dict.get(b"Subtype").and_then(|t| t.as_name());
+                    kind.is_ok_and(|k| k == b"U3D")
+                })
+                .map(|s| s.decompressed_content().unwrap())
+                .collect();
+            assert_eq!(files.len(), 2);
+            assert!(
+                files
+                    .iter()
+                    .all(|f| *f == crate::u3d::write(&options.models[0].bodies))
+            );
+        }
+        // PAGE-047: PDF/A allows no 3D content.
+        let page_less = export(
+            &[],
+            &Options {
+                pdfa: true,
+                ..options
+            },
+            &mut Test,
+        );
+        assert!(page_less.is_err() || count(&page_less.unwrap(), b"/U3D") == 0);
+    }
+
+    /// The camera a view describes, against the picture's own: the model's middle lies in
+    /// front of it and the axes make a rotation, not a mirror.
+    #[test]
+    fn a_models_view_looks_at_it() {
+        use seized_geom::view3d::{Mesh, Viewpoint, v3};
+        let cabinet = Mesh::cuboid(v3(100.0, 0.0, 0.0), v3(700.0, 200.0, 800.0), [1.0; 4]);
+        let m = Model {
+            title: String::new(),
+            bookmark: Vec::new(),
+            bodies: vec![Body::of_mesh(String::new(), &cabinet)],
+            view: Viewpoint::Front.view(),
+        };
+        let text = model_view(&m, "()");
+        let numbers: Vec<f64> = text
+            .split("/C2W[")
+            .nth(1)
+            .and_then(|t| t.split(']').next())
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let at = |k: usize| v3(numbers[k], numbers[k + 1], numbers[k + 2]);
+        let (x, y, z, eye) = (at(0), at(3), at(6), at(9));
+        assert!((x.cross(y) - z).length() < 1e-5, "{text}");
+        let to_middle = v3(400.0, 100.0, 400.0) - eye;
+        assert!((to_middle.normalized() - z).length() < 1e-5);
+        assert!((y - v3(0.0, 0.0, 1.0)).length() < 1e-5, "upright");
+    }
+
     /// The objects of a PDF as its cross-reference sections give them, the latest update
     /// first: number and body. Asserts every entry points at its object.
     fn objects(pdf: &[u8]) -> std::collections::BTreeMap<usize, Vec<u8>> {
@@ -1648,6 +1992,7 @@ mod tests {
             created: 0,
             jump_zoom_mm: None,
             tree: Vec::new(),
+            models: Vec::new(),
         };
         let strokes = |content: &PageContent| {
             let page = Page {

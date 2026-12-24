@@ -38,6 +38,7 @@ pub mod raster3d;
 pub mod scene;
 pub mod step;
 pub mod svg;
+pub mod u3d;
 pub mod wirefab;
 pub mod workbook_names;
 pub mod workbook_template;

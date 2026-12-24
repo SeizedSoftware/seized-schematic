@@ -50,6 +50,15 @@ pub struct DeviceBody {
     pub(crate) models: Vec<(String, Arc<Model>)>,
 }
 
+impl DeviceBody {
+    pub(crate) fn drawing(&self) -> seized_core::catalogue3d::Drawing<'_> {
+        seized_core::catalogue3d::Drawing {
+            body: &self.body,
+            size: self.size,
+        }
+    }
+}
+
 /// A 3D macro variant as stored: its letter, its objects and the models they name.
 pub(crate) struct Stored {
     pub letter: char,

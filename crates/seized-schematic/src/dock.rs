@@ -106,7 +106,7 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
 
     /// One tab of every title: the windows rights are given on (PART-043).
-    pub const PANELS: [Tab; 43] = [
+    pub const PANELS: [Tab; 44] = [
         Tab::Pages,
         Tab::Properties,
         Tab::Editor,

@@ -20,6 +20,7 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::copper_commands3d_ui::{self as cc, Copper, CopperTools};
 use crate::i18n::I18n;
+use crate::mechanics3d_ui::{Corner, FromPart, part_option};
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
     aid_marks, box_marks, line, on_grid, surface_marks,
@@ -34,6 +35,7 @@ pub enum Command {
     Devices,
     Length(LengthKind),
     AdoptLength,
+    PlaceCentred,
     Enclosure,
     Panel,
     Busbars,
@@ -147,6 +149,10 @@ impl Command {
             Command::AdoptLength => &[
                 (LengthItem, "Pick a rail or duct whose length to adopt"),
                 (Surface, "Pick where the new one goes"),
+            ],
+            Command::PlaceCentred => &[
+                (LengthItem, "Pick a rail or duct whose length to adopt"),
+                (LengthItem, "Pick the rail or duct on the other side"),
             ],
             Command::Enclosure | Command::Panel => &[(Ground, "Pick where it stands")],
             Command::Busbars => &[(Surface, "Pick the start point")],
@@ -372,6 +378,8 @@ pub struct Tools3d {
     pub offset: (f64, f64, f64),
     /// The designation of the next connection point; empty: the next free one.
     pub designation: String,
+    /// The part selection for what is placed next.
+    pub part_chooser: Option<(FromPart, Box<crate::parts_editor::PartsEditor>)>,
     /// The input box with the value typed for the current step, and where the mouse was last.
     pub input: Option<crate::coord_input::InputBox>,
     input_at: Option<egui::Pos2>,
@@ -478,6 +486,13 @@ const COMMANDS: &[Entry] = &[
         "Place a rail or duct as long as another one, beside it",
         None,
         Command::AdoptLength,
+    ),
+    (
+        "view3d.place_centred",
+        "Place centred",
+        "Place a rail or duct as long as another one, half way between that one and a second",
+        None,
+        Command::PlaceCentred,
     ),
     (
         "view3d.enclosure",
@@ -941,6 +956,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.user_rail",
             "view3d.wiring_comb",
             "view3d.adopt_length",
+            "view3d.place_centred",
             "view3d.enclosure",
             "view3d.panel",
             "view3d.busbars",
@@ -1889,11 +1905,18 @@ impl AppState {
         axes.then_inner(&lg::about_z(self.tools3d.point_angle))
     }
 
-    /// What a panel or enclosure put down at `p` belongs to, and where it stands there: the
-    /// item of the mounting surface picked, else layout space `space`.
-    fn standing_at(&self, space: ObjectId, p: &Pick) -> Result<(ObjectId, Rigid), String> {
+    /// What a panel or enclosure `size` wide and deep or high, put down at `p` by the corner
+    /// chosen, belongs to, and where it stands there: the item of the mounting surface
+    /// picked, else layout space `space`.
+    fn standing_at(
+        &self,
+        space: ObjectId,
+        p: &Pick,
+        size: (f64, f64),
+    ) -> Result<(ObjectId, Rigid), String> {
+        let (cx, cy) = self.logic_ui.mechanics.corner.of(size);
         let at = |v: Vec3| Rigid {
-            translation: v,
+            translation: v - v3(cx, cy, 0.0),
             rotation: Quat::IDENTITY,
         };
         let Some((surface, (x, y))) = p.surface else {
@@ -1952,15 +1975,18 @@ impl AppState {
                 let width = m3::profile_of(o).0;
                 self.adopt_length(item, y - width / 2.0)?;
             }
+            Command::PlaceCentred => {
+                self.place_centred(item_of(&first)?, item_of(&last)?)?;
+            }
             Command::Enclosure => {
-                let m = &self.logic_ui.mechanics;
-                let (size, kind) = (m.enclosure, m.enclosure_type());
-                let (parent, t) = self.standing_at(space, &last)?;
-                self.place_enclosure_at(parent, &t, size, kind)?;
+                let (w, d, _) = self.logic_ui.mechanics.enclosure;
+                let (parent, t) = self.standing_at(space, &last, (w, d))?;
+                self.place_chosen_enclosure(parent, &t)?;
             }
             Command::Panel => {
-                let (parent, t) = self.standing_at(space, &last)?;
-                self.place_free_panel_at(parent, &t, self.logic_ui.mechanics.panel)?;
+                let size = self.logic_ui.mechanics.panel;
+                let (parent, t) = self.standing_at(space, &last, (size.0, size.1))?;
+                self.place_free_panel_at(parent, &t, size)?;
             }
             Command::Busbars => {
                 let (surface, at) = on(&last)?;
@@ -2221,6 +2247,22 @@ impl AppState {
                     PREVIEW_COLOR,
                 ));
             }
+            (Command::PlaceCentred, _, _) => {
+                let item = |p: &Pick| p.item.and_then(|id| doc.get(id));
+                let Some((a, b)) = first.and_then(item).zip(item(p)) else {
+                    return out;
+                };
+                let Ok(across) = m3::half_way(doc, a, b) else {
+                    return out;
+                };
+                let (width, height) = m3::profile_of(a);
+                out.extend(box_marks(
+                    &p3::world(doc, a),
+                    v3(0.0, across, 0.0),
+                    v3(m3::length_of(a), across + width, height),
+                    PREVIEW_COLOR,
+                ));
+            }
             (Command::Enclosure, _, _) => {
                 let (w, d, h) = self.logic_ui.mechanics.enclosure;
                 out.extend(self.standing_marks(doc, p, v3(w, d, h)));
@@ -2454,7 +2496,7 @@ impl AppState {
     /// A box of `size` standing at `at` in the layout space.
     fn standing_marks(&self, doc: &Document, p: &Pick, size: Vec3) -> Vec<Mark3d> {
         let space = self.view3d.layout_space;
-        let Some(Ok((parent, t))) = space.map(|s| self.standing_at(s, p)) else {
+        let Some(Ok((parent, t))) = space.map(|s| self.standing_at(s, p, (size.x, size.y))) else {
             return Vec::new();
         };
         let above = doc.get(parent).filter(|o| p3::is_item(o));
@@ -3204,6 +3246,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
     wc::windows(state, ui.ctx());
+    crate::mechanics3d_ui::part_window(state, ui.ctx());
     state.measure_window(ui.ctx(), resp.rect);
     context_menu(state, &resp, &i);
 }
@@ -3450,6 +3493,22 @@ fn outline_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, kind: Lengt
     }
 }
 
+/// The corner under the mouse of what stands there, named by `label`.
+fn corner_option(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    corner: &mut Corner,
+    label: impl Fn(Corner) -> &'static str,
+) {
+    egui::ComboBox::from_label(i.tr("Handle"))
+        .selected_text(i.tr(label(*corner)))
+        .show_ui(ui, |ui| {
+            for c in Corner::ALL {
+                ui.selectable_value(corner, c, i.tr(label(c)));
+            }
+        });
+}
+
 /// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
 fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.checkbox(
@@ -3625,9 +3684,10 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             if crate::mechanics3d_ui::MechanicsUi::takes_outline(kind) {
                 outline_option(state, ui, i, kind);
             }
+            let from_part = part_option(state, ui, i, FromPart::Length(kind));
             let m = &mut state.logic_ui.mechanics;
             let mut p = m.profile_of(kind);
-            let drawn = m.outline_of(kind).is_some();
+            let drawn = from_part || m.outline_of(kind).is_some();
             ui.label(i.tr("Profile"));
             for v in [&mut p.0, &mut p.1] {
                 ui.add_enabled(!drawn, egui::DragValue::new(v).range(1.0..=500.0));
@@ -3643,20 +3703,25 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
         Command::Enclosure => {
+            let typed = !part_option(state, ui, i, FromPart::Enclosure);
             let m = &mut state.logic_ui.mechanics;
             ui.label(i.tr("W × D × H"));
             for v in [&mut m.enclosure.0, &mut m.enclosure.1, &mut m.enclosure.2] {
-                ui.add(egui::DragValue::new(v).range(60.0..=10_000.0));
+                ui.add_enabled(typed, egui::DragValue::new(v).range(60.0..=10_000.0));
             }
-            ui.checkbox(&mut m.component_type, i.tr("Component-type enclosure"));
+            let label = i.tr("Component-type enclosure");
+            ui.add_enabled(typed, egui::Checkbox::new(&mut m.component_type, label));
+            corner_option(ui, i, &mut m.corner, |c| c.labels().0);
             hierarchy_option(state, ui, i);
         }
         Command::Panel => {
+            let typed = !part_option(state, ui, i, FromPart::Panel);
             let m = &mut state.logic_ui.mechanics;
             ui.label(i.tr("W × H × D"));
             for v in [&mut m.panel.0, &mut m.panel.1, &mut m.panel.2] {
-                ui.add(egui::DragValue::new(v).range(0.5..=10_000.0));
+                ui.add_enabled(typed, egui::DragValue::new(v).range(0.5..=10_000.0));
             }
+            corner_option(ui, i, &mut m.corner, |c| c.labels().1);
             hierarchy_option(state, ui, i);
         }
         Command::Busbars => {
@@ -4044,6 +4109,9 @@ impl AppState {
             let h = &mut self.logic_ui.mechanics.length_handle;
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];
+        } else if matches!(r.command, Command::Enclosure | Command::Panel) {
+            let corner = &mut self.logic_ui.mechanics.corner;
+            *corner = corner.next();
         } else if let c @ (Command::Cutout | Command::CutoutPattern) = r.command {
             self.cutout_ui.next_handle(c == Command::CutoutPattern);
         } else {

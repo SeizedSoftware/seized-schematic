@@ -9,6 +9,7 @@
 }
 .shell { display: flex; align-items: center; gap: 6px; margin-left: auto; font: 14px/1.4 system-ui, sans-serif; }
 .shell > a { color: #fff; }
+.shell .icon { text-decoration: none; }
 .shell .icon, .shell .person { background: none; border: 0; color: #fff; cursor: pointer; font: inherit;
         border-radius: 6px; padding: 4px 8px; }
 .shell .icon:hover, .shell .person:hover { background: #ffffff22; }

@@ -1285,6 +1285,7 @@ pub(crate) async fn cancel(
     UrlPath(id): UrlPath<String>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let j = job(c, Some(&who.organization), &id)?;
         match j.state {
             JobState::Queued => {
@@ -1326,6 +1327,7 @@ pub(crate) async fn set_note(
     axum::Json(note): axum::Json<String>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         job(c, Some(&who.organization), &id)?;
         if note.chars().count() > MAX_NOTE {
             return Err(bad(format!("A note has at most {MAX_NOTE} characters")));

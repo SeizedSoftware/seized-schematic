@@ -6,6 +6,7 @@ mod actions;
 mod addons;
 mod app;
 mod arrangement_ui;
+mod assistant_ui;
 mod autoconnect;
 mod automated_ui;
 mod automation;
@@ -30,6 +31,8 @@ mod clipboard;
 mod cloud_library;
 mod cloud_master_data;
 mod cloud_parts;
+mod cloud_services;
+mod cloud_sign_in;
 mod cloud_storage;
 mod cloud_ui;
 mod cmdline;
@@ -230,6 +233,7 @@ mod identifier_ui;
 mod image_export_ui;
 mod image_ui;
 mod import3d_ui;
+mod improvement;
 mod info_page;
 mod insert_center;
 mod interconnect_ui;
@@ -296,6 +300,7 @@ mod nav_commands;
 mod nav_list;
 mod navigator;
 mod net_ui;
+mod network_ui;
 mod numbering_ui;
 mod options_nav;
 mod options_ui;
@@ -321,6 +326,7 @@ mod parts_tab;
 mod parts_ui;
 mod parts_use;
 mod pdf_device_ui;
+mod pdf_files_ui;
 mod pdf_ui;
 mod pick3d_ui;
 mod picker;
@@ -514,6 +520,9 @@ pub fn run() {
     {
         eprintln!("{APP_NAME}: crash reports are off: {e}");
     }
+    if let Err(e) = use_network_settings(&cmd.startup) {
+        eprintln!("{APP_NAME}: network settings: {e}");
+    }
     // ADR-0286: `--synchronizer DIR` keeps harness libraries in step with their master data in
     // the background, by the settings in configuration directory DIR.
     if let Some("--synchronizer") = args.first().map(String::as_str) {
@@ -615,6 +624,24 @@ pub fn run() {
     if let Err(e) = remote::note_installation() {
         eprintln!("{APP_NAME}: this installation is not noted for remote control: {e}");
     }
+    if cmd.network_settings {
+        let state = state::AppState::new(cmdline::environment(&cmd), &cmd.startup);
+        let tool = network_ui::Standalone::new(&state);
+        let title = format!("{APP_NAME}: {}", state.i18n.tr("Network settings"));
+        let viewport = eframe::egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_app_id("seized-schematic")
+            .with_inner_size([680.0, 460.0]);
+        let options = eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        };
+        if let Err(e) = platform::run_window(options, Box::new(|_| Ok(Box::new(tool)))) {
+            crash::end();
+            platform::fail(&format!("The window could not be opened: {e}"));
+        }
+        exit(0);
+    }
     if cmd.auto {
         // AUTO-008: run the action and exit, without a window. Failures are printed as
         // well, since nobody sees the system messages.
@@ -696,6 +723,16 @@ pub fn run() {
             std::process::exit(101);
         }
     }
+}
+
+/// Makes every request to the network as the user set it up (SYS-016), for the program and
+/// the command line. With settings that cannot be read it goes on as without any.
+pub fn use_network_settings(startup: &seized_core::startup::Startup) -> Result<(), String> {
+    use seized_cloud::network;
+    let config = state::config_dirs(startup).root;
+    let read = network::Settings::load(&config);
+    network::apply(read.clone().unwrap_or_default(), &config);
+    read.map(drop)
 }
 
 /// Ends the program in order, so that nothing is left to report (ADR-0310).

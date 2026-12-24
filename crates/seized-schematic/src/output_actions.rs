@@ -395,9 +395,9 @@ impl AppState {
         let names: Vec<&str> = numbered(c, "TEMPLATE");
         let templates = if names.is_empty() {
             let of_kind: Vec<_> = all
-                .into_values()
-                .map(|s| s.value)
-                .filter(|t| t.kind == kind)
+                .into_iter()
+                .map(|(n, s)| (n, s.value))
+                .filter(|(_, t)| t.kind == kind)
                 .collect();
             if of_kind.is_empty() {
                 return Err(failed(
@@ -409,14 +409,14 @@ impl AppState {
             names
                 .into_iter()
                 .map(|n| match all.remove(n).map(|s| s.value) {
-                    Some(t) if t.kind == kind => Ok(t),
+                    Some(t) if t.kind == kind => Ok((n.to_string(), t)),
                     Some(_) => Err(invalid(format!("Template {n} makes another kind of view"))),
                     None => Err(failed(format!("There is no template {n}"))),
                 })
                 .collect::<Result<_, _>>()?
         };
-        for t in &templates {
-            self.generate_view_pages(t, replace).map_err(failed)?;
+        for (name, t) in &templates {
+            self.generate_view_pages(name, t, replace).map_err(failed)?;
         }
         Ok(())
     }
@@ -1280,21 +1280,37 @@ mod tests {
     fn reports_creates_replaces_and_updates_model_views() {
         // AUTO-038, API-044: the CREATE types build view pages from the templates of their
         // kind, REPLACEEXISTING changes those views, UPDATEMODELVIEWPAGES updates pages.
-        use seized_core::model_view as mv;
+        use seized_core::{model_view as mv, view_template as vt};
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
         s.create_project(tmp.path(), "P").unwrap();
         let space = s.new_layout_space().unwrap();
         s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let surface = crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0;
+        s.place_built("rail", |doc, store| {
+            use seized_core::{copper as cu, copper_rail as cr};
+            let path = [(0.0, 0.0), (200.0, 0.0), (200.0, 120.0)];
+            let rail = cr::Rail::in_plane(&path, cr::Style::Flat, 10.0, (30.0, 5.0), 0.0);
+            let how = cu::Placing::default();
+            cu::place(
+                doc,
+                doc.get(surface).unwrap(),
+                (100.0, 40.0),
+                &rail,
+                how,
+                store,
+            )
+        })
+        .unwrap();
         for (name, kind) in [
             ("Views", mv::Kind::ModelView),
             ("Holes", mv::Kind::DrillingView),
             ("Copper", mv::Kind::CopperUnfold),
         ] {
-            let t = mv::Template {
+            let t = vt::Template {
                 kind,
-                filter: "mounting_panel".into(),
-                ..mv::Template::default()
+                filter: (kind != mv::Kind::CopperUnfold).then(crate::model_view_ui::tests::panels),
+                ..vt::Template::default()
             };
             s.save_model_view_template(name, &t).unwrap();
         }
@@ -1353,7 +1369,6 @@ mod tests {
         run(&mut s, &[("TYPE", "CREATEMODELVIEWS")]).unwrap();
         assert_eq!(kinds(&s).len(), 4);
         // A panel more in the space: the page's view is out of date until updated.
-        let surface = crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0;
         s.place_length_item(
             surface,
             seized_core::mechanics3d::LengthKind::MountingRail,
