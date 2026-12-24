@@ -330,6 +330,92 @@ pub fn fields(doc: &Document, items: &[ObjectId], zero: Zero) -> List {
     list
 }
 
+/// The items mounted on a field, looked at from above it.
+struct Mounted<'a> {
+    items: Vec<&'a Object>,
+    models: Vec<(
+        std::sync::Arc<seized_geom::model3d::Model>,
+        seized_geom::model3d::Rigid,
+    )>,
+    basis: seized_geom::projection::Basis,
+    /// The field's corner on the view plane.
+    zero: (f64, f64),
+}
+
+impl<'a> Mounted<'a> {
+    fn on(
+        doc: &'a Document,
+        field: &Field,
+        models: &crate::model_view::Models<'_>,
+    ) -> Option<Mounted<'a>> {
+        let surface = field.surface.and_then(|id| doc.get(id))?;
+        let w = lg::world(doc, surface);
+        let basis = seized_geom::projection::Basis::facing(
+            w.apply_direction(v3(0.0, 0.0, 1.0)),
+            w.apply_direction(v3(1.0, 0.0, 0.0)),
+        );
+        let (x, y, _) = basis.project(w.apply(v3(field.origin.0, field.origin.1, 0.0)));
+        let (items, models) = crate::collision3d::items_on(doc, surface)
+            .into_iter()
+            .flat_map(|id| doc.subtree(id))
+            .filter_map(|id| doc.get(id))
+            .filter(|o| p3::is_item(o) && !crate::devices3d::hidden(doc, o))
+            .filter_map(|o| {
+                let model = crate::model_view::model_of(doc, o, models)?;
+                Some((o, (model, p3::world(doc, o))))
+            })
+            .unzip();
+        Some(Mounted {
+            items,
+            models,
+            basis,
+            zero: (x, y),
+        })
+    }
+
+    fn instances(&self) -> Vec<seized_geom::projection::Instance<'_>> {
+        self.models
+            .iter()
+            .enumerate()
+            .map(
+                |(tag, (model, transform))| seized_geom::projection::Instance {
+                    model,
+                    transform: *transform,
+                    tag,
+                },
+            )
+            .collect()
+    }
+
+    /// A point of the view plane in field coordinates.
+    fn place(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        (x - self.zero.0, y - self.zero.1)
+    }
+}
+
+/// The items mounted on `field` with the rectangle round each in field coordinates.
+pub fn mounted<'a>(
+    doc: &'a Document,
+    field: &Field,
+    models: &crate::model_view::Models<'_>,
+) -> Vec<(&'a Object, seized_geom::Rect)> {
+    let Some(m) = Mounted::on(doc, field, models) else {
+        return Vec::new();
+    };
+    m.instances()
+        .iter()
+        .filter_map(|i| {
+            let (lo, hi) = seized_geom::projection::bounds(std::slice::from_ref(i), &m.basis)?;
+            let corner = |p| {
+                let (x, y) = m.place(p);
+                seized_geom::pt(x, y)
+            };
+            let r = seized_geom::Rect::from_corners(corner(lo), corner(hi));
+            Some((m.items[i.tag], r))
+        })
+        .collect()
+}
+
 /// How the items mounted on `field` look from above it (MFG-014, MFG-017): their visible
 /// edges as lines in field coordinates, `cell` the finest detail in mm; or with `edges` off
 /// a rectangle round each.
@@ -340,56 +426,24 @@ pub fn silhouettes(
     cell: f64,
     edges: bool,
 ) -> Vec<((f64, f64), (f64, f64))> {
-    use seized_geom::projection::{self as pj, Basis, Instance};
-    let Some(surface) = field.surface.and_then(|id| doc.get(id)) else {
-        return Vec::new();
-    };
-    let w = lg::world(doc, surface);
-    let basis = Basis::facing(
-        w.apply_direction(v3(0.0, 0.0, 1.0)),
-        w.apply_direction(v3(1.0, 0.0, 0.0)),
-    );
-    let zero = basis.project(w.apply(v3(field.origin.0, field.origin.1, 0.0)));
-    let place = |(x, y): (f64, f64)| (x - zero.0, y - zero.1);
-    let items: Vec<&Object> = crate::collision3d::items_on(doc, surface)
-        .into_iter()
-        .flat_map(|id| doc.subtree(id))
-        .filter_map(|id| doc.get(id))
-        .filter(|o| p3::is_item(o) && !crate::devices3d::hidden(doc, o))
-        .collect();
-    let drawn: Vec<_> = items
-        .iter()
-        .filter_map(|o| {
-            Some((
-                crate::model_view::model_of(doc, o, models)?,
-                p3::world(doc, o),
-            ))
-        })
-        .collect();
-    let instances: Vec<Instance<'_>> = drawn
-        .iter()
-        .enumerate()
-        .map(|(tag, (model, transform))| Instance {
-            model,
-            transform: *transform,
-            tag,
-        })
-        .collect();
-    if edges {
-        let runs = pj::project(&instances, &basis, cell).runs.into_iter();
-        return runs
-            .filter(|r| r.visible && (r.a.0 - r.b.0).hypot(r.a.1 - r.b.1) > 1e-6)
-            .map(|r| (place(r.a), place(r.b)))
+    if !edges {
+        return mounted(doc, field, models)
+            .into_iter()
+            .flat_map(|(_, r)| {
+                let (lo, hi) = (r.min, r.max);
+                let c = [(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)];
+                [0, 1, 2, 3].map(|k| (c[k], c[(k + 1) % 4]))
+            })
             .collect();
     }
-    let boxes = instances
-        .iter()
-        .filter_map(|i| pj::bounds(std::slice::from_ref(i), &basis));
-    boxes
-        .flat_map(|(lo, hi)| {
-            let c = [lo, (hi.0, lo.1), hi, (lo.0, hi.1)].map(place);
-            [0, 1, 2, 3].map(|k| (c[k], c[(k + 1) % 4]))
-        })
+    let Some(m) = Mounted::on(doc, field, models) else {
+        return Vec::new();
+    };
+    seized_geom::projection::project(&m.instances(), &m.basis, cell)
+        .runs
+        .into_iter()
+        .filter(|r| r.visible && (r.a.0 - r.b.0).hypot(r.a.1 - r.b.1) > 1e-6)
+        .map(|r| (m.place(r.a), m.place(r.b)))
         .collect()
 }
 

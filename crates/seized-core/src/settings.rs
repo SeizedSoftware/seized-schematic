@@ -732,6 +732,34 @@ impl SettingsRegistry {
                 "Model view templates",
                 "Named templates generating pages with model views of filtered basic items",
             ),
+            // P3D-057: the schemes of model views.
+            def(
+                crate::view_schemes::LABELING_SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Item labeling schemes",
+                "Which properties label the items of a model view, by function definition",
+            ),
+            def(
+                crate::view_dimensions::SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Automatic dimensioning schemes",
+                "What a model view dimensions by itself, and where the dimensions stand",
+            ),
+            def(
+                crate::view_schemes::SELECTION_SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Item selection schemes",
+                "Which kinds of item a model view shows",
+            ),
             // GED-048: the model view colours (ADR-0124).
             def(
                 crate::model_view::LINE_COLOR_SETTING,

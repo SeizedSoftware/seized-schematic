@@ -3013,6 +3013,42 @@ Mirror: Mirror the selected elements about an axis through two points; Ctrl copi
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.model_view_center`
+
+Center contents: Put the selected model view's content in the middle of its frame
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_move`
+
+Move contents: Place the selected model view's content in its frame with a click
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_properties`
+
+Model view properties…: Show and change the properties of the selected model view
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_reset_texts`
+
+Reset moved property text: Put the moved property texts of the selected items of a model view back
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_update`
+
+Update model view: Draw the selected model view anew from its layout space
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_visibility`
+
+Show/hide 3D objects…: Choose which 3D objects the selected model view shows
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `edit.move`
 
 Move: Move the selected elements: base point, target; Ctrl copies
@@ -3989,6 +4025,12 @@ Busbar (bending): Place a bent copper busbar from a busbar part and a form on a 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.copper_unfold`
+
+Copper unfold: Draw the frame of a copper unfold: busbars laid flat with their bending lines
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.cut_out_legends`
 
 Place cut-out legends: Place the cut-out legend of each drilling view of the page, one after the other
@@ -4040,6 +4082,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.drilling_pattern_frame_polygon`
 
 Drilling pattern frame (polygon): Draw a drilling pattern frame point by point; Space completes it (macro projects)
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.drilling_view`
+
+2D drilling view: Draw the frame of a 2D drilling view: holes, cut-outs and outlines of a layout space's items
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4208,6 +4256,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.macro_box_polygon`
 
 Macro box (polygon): Draw a macro box point by point; Space completes it (macro projects)
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.model_view`
+
+Model view: Draw the frame of a model view: a view of a layout space's 3D items
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5901,6 +5955,12 @@ Connection numbering…: Schemes of filter, placement, format groups and display
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `tools.copper_unfolds`
+
+Copper unfolds…: List, update, freeze and number the project's copper unfolds, and generate pages of them
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.delete_automatic_cables`
 
 Delete automatically generated cables: Remove generated cable definition lines and points of the selection's pages (Shift: of the project)
@@ -5916,6 +5976,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `tools.dictionary`
 
 Dictionary…: Create, open and edit the dictionary used for translation
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.drilling_views`
+
+2D drilling views…: List, update, freeze and number the project's 2D drilling views, and generate pages of them
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5963,7 +6029,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `tools.model_views`
 
-Model views…: List, update, freeze, number and insert the project's model views
+Model views…: List, update, freeze and number the project's model views, and generate pages of them
 
 Channels: menus, command line, scripts, ribbon customization.
 

@@ -268,12 +268,28 @@ The properties of the device list the points under **Connection point pattern**.
 **Generate connection point pattern**, in the context menu of the item in the navigator, writes the points into the parts database as a new pattern. Rename it there and assign it to parts.
 
 <a id="model-views"></a>
-<!-- help: Model views -->
+<!-- help: #model_views; #model_view_dialog; #model_view_objects; #model_view_schemes -->
 ### Make drawings from the 3D layout
 
-1. On a page, insert a model view and draw its frame.
-2. Choose the layout space, the viewpoint, the scale and the dimensioning.
-3. {cmd:tools.model_views} lists all views. **Update** redraws those that are out of date.
+1. On a page, choose {cmd:insert.model_view} and click two corners of its frame. {cmd:insert.drilling_view} and {cmd:insert.copper_unfold} make the other kinds of view the same way.
+2. On the tab **View**, choose the layout space, the viewpoint, the style and the scale. Without **Basic items** the view shows the whole layout space. The button beside them opens the list of its 3D objects: what you select there is drawn with everything mounted on it.
+3. **Item labeling** says which items get texts, and which properties those show. **Display** arranges the properties of this view, **Rectangle** sets the frame in numbers, and **Format** gives it a line.
+4. Choose **OK**. The view is drawn.
+
+To change a view, double-click its frame. With a view selected, these commands help:
+
+* {cmd:edit.model_view_visibility} hides single 3D objects in this view only. In the tree a tick counts for an object and all below it, in the list for the object alone.
+* {cmd:edit.model_view_update} draws the view again after the layout changed. The program marks views that are out of date.
+* {cmd:edit.model_view_center} and {cmd:edit.model_view_move} place the picture in its frame.
+* Drag a text of the view to move it, with Shift in finer steps. It stays there when the view is updated. {cmd:edit.model_view_reset_texts} puts it back.
+
+A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a kind of 3D object, a function definition, or both. The first row that fits an object counts, so put the special ones above the general ones. **From layout space** takes the texts the layout space shows.
+
+A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours.
+
+{cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
+
+{cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
 
 Auxiliary lines of the layout space appear dashed. A view of single items shows only the lines beside them.
 

@@ -257,9 +257,25 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 <a id="model-views"></a>
 ### Zeichnungen aus dem 3D-Aufbau machen
 
-1. Fügen Sie auf einer Seite eine Modellansicht ein und ziehen Sie ihren Rahmen auf.
-2. Wählen Sie Bauraum, Blickrichtung, Maßstab und Bemaßung.
-3. {cmd:tools.model_views} listet alle Ansichten auf. **Aktualisieren** zeichnet veraltete neu.
+1. Wählen Sie auf einer Seite {cmd:insert.model_view} und klicken Sie zwei Ecken des Rahmens an. {cmd:insert.drilling_view} und {cmd:insert.copper_unfold} erzeugen die anderen Arten von Ansichten auf dieselbe Weise.
+2. Wählen Sie auf der Registerkarte **Ansicht** den Bauraum, die Blickrichtung, den Stil und den Maßstab. Ohne **Basisobjekte** zeigt die Ansicht den ganzen Bauraum. Die Schaltfläche daneben öffnet die Liste seiner 3D-Objekte: Was Sie dort auswählen, wird mit allem gezeichnet, was darauf montiert ist.
+3. **Objektbeschriftung** legt fest, welche Objekte Texte erhalten und welche Eigenschaften diese zeigen. **Darstellung** ordnet die Eigenschaften dieser Ansicht an, **Rechteck** stellt den Rahmen in Zahlen ein, und **Format** gibt ihm eine Linie.
+4. Wählen Sie **OK**. Die Ansicht wird gezeichnet.
+
+Um eine Ansicht zu ändern, doppelklicken Sie auf ihren Rahmen. Bei ausgewählter Ansicht helfen diese Befehle:
+
+* {cmd:edit.model_view_visibility} blendet einzelne 3D-Objekte nur in dieser Ansicht aus. Im Baum gilt ein Häkchen für ein Objekt und alles darunter, in der Liste nur für das Objekt.
+* {cmd:edit.model_view_update} zeichnet die Ansicht neu, nachdem sich der Aufbau geändert hat. Das Programm kennzeichnet veraltete Ansichten.
+* {cmd:edit.model_view_center} und {cmd:edit.model_view_move} platzieren das Bild in seinem Rahmen.
+* Ziehen Sie einen Text der Ansicht, um ihn zu verschieben, mit Umschalt in feineren Schritten. Beim Aktualisieren der Ansicht bleibt er dort. {cmd:edit.model_view_reset_texts} setzt ihn zurück.
+
+Ein Schema für **Objektbeschriftung** oder **Auswahlschema** enthält Zeilen. Jede gilt für eine Art von 3D-Objekt, eine Funktionsdefinition oder beides. Es zählt die erste Zeile, die zu einem Objekt passt; stellen Sie die besonderen also über die allgemeinen. **Aus Bauraum** übernimmt die Texte, die der Bauraum zeigt.
+
+Ein Schema für **Automatische Bemaßung** sagt, was die Ansicht selbst bemaßt. Die Registerkarte **Elemente** nennt die Objekte, bis zu einer Hierarchieebene. Tragschienen und Sammelschienen bekommen ihre Länge. Von anderen Objekten in einer Reihe wird das erste bemaßt, und nach einer Lücke wieder das erste. Die Registerkarte **Bemaßung** legt fest, wo das Messen beginnt und auf welcher Seite die Maße stehen. **Ausbrüche bemaßen** nimmt die Ausbrüche der Montageflächen dazu. Ein Maß stimmt nur, wo die Ansicht gerade auf die Montagefläche blickt. Tut sie das nicht, sagt das Programm es: Schalten Sie dann **Blickrichtung auf Montagefläche anwenden** ein. Aktualisieren erneuert die automatischen Maße einer Ansicht und lässt Ihre stehen.
+
+{cmd:tools.model_views}, {cmd:tools.drilling_views} und {cmd:tools.copper_unfolds} listen die Ansichten jeder Art nach Bauraum auf. Dort aktualisieren und nummerieren Sie sie, frieren sie ein, löschen sie oder erzeugen Seiten aus Vorlagen. Eine eingefrorene Ansicht behält ihr Bild, was auch immer mit dem Aufbau geschieht.
+
+{cmd:edit.go_to_all_representations} an einem Gerät listet auch die Ansichten auf, die es zeigen, und hebt dort seine Linien hervor.
 
 Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte zeigt nur die Linien neben ihnen.
 
