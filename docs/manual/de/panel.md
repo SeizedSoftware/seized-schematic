@@ -243,19 +243,35 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 <a id="busbars"></a>
 ### Kupferschienen biegen
 
-1. {cmd:insert.copper_busbar} platziert eine Schiene aus einem Artikel und einer Form.
-2. {cmd:edit.copper_rail} ändert Länge, Winkel und Biegungen und stapelt mehrere Schienen zu einem Paket.
-3. {cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge.
+1. Zeichnen Sie die Form im Kontureditor ({cmd:master.new_outline}, Typ **Form (Kupfer)**): Linien ab dem Nullpunkt, eine nach der anderen.
+2. Wählen Sie {cmd:insert.copper_busbar}. Geben Sie Artikel, Form und Biegeradius an. **Flachkant biegen** geht über die breite Seite, **Hochkant biegen** über die schmale. Enthält das 3D-Makro des Artikels eine gebogene Schiene, kommen Form und Radius aus dem Makro.
+3. Klicken Sie auf die Stelle der Schiene. N legt sie in ein neues Kupferbündel; auf einer Schiene kommt sie in deren Bündel. **Um 180° gedreht hinter der Fläche** in der Zeile über der Ansicht setzt sie auf die Rückseite.
+
+Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**.
+
+Um eine Schiene zu formen, wählen Sie einen dieser Befehle und klicken auf einen Griff. Statt des letzten Klicks können Sie einen Wert eingeben.
+
+* {cmd:view3d.copper_length} verschiebt ein Ende.
+* {cmd:view3d.copper_angle} dreht alles hinter einer Biegung. Ein Winkel von 0 entfernt die Biegung.
+* {cmd:view3d.copper_positions} verschiebt eine Biegung oder einen Schenkel entlang der Pfeile. Beide Enden bleiben.
+* {cmd:view3d.copper_new_position} fügt eine Biegung ein: Klicken Sie auf das Ende, das bleibt, dann auf die Stelle. Eine breite Seite ergibt eine flache Biegung, eine schmale eine hochkante.
+
+{cmd:edit.copper_rail} zeigt das Kupferbündel, den Radius jeder Biegung und die gestreckte Länge. **Vorgefertigt** schützt die Form.
+
+Eine Schiene auf einer anderen übernimmt deren Ausbrüche. Wenn Sie das automatische Aktualisieren in den Einstellungen ausschalten, nutzen Sie nach einer Änderung {cmd:view3d.copper_cut_outs}. Klicken Sie auf eine Schiene und dann auf einen Schenkel einer anderen, um Ausbrüche von Hand weiterzugeben.
+
+{cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge. Klicken Sie in der Tabelle auf einen Radius oder Winkel, um ihn zu ändern oder zu löschen.
 
 <a id="thermal"></a>
 ### Wärme und Gewicht berechnen
 
-* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank oder einzelnen Geräten die Nummer ihres Felds.
+* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank, der Montageplatte oder einzelnen Geräten in ihren Eigenschaften die Nummer ihres Felds. Der Dialog listet die Felder auf. **Alle Felder des Projekts anzeigen** zeigt auch die der anderen Bauräume. Temperaturen und Aufstellung des Gehäuses können Sie dort eingeben.
 * {cmd:tools.power_distribution_check} meldet Felder, in denen eine Hälfte viel mehr Wärme bekommt als die andere.
 * {cmd:view.power_density_3d} färbt die Geräte nach der Wärme je Fläche.
+* {cmd:view.airflow_3d} zeichnet, wo Geräte kalte Luft ansaugen (blau) und warme ausblasen (rot). Bei einem Klimagerät ist es umgekehrt. {cmd:view.cooled_area_3d} zeigt, wie weit seine kalte Luft reicht. {cmd:view.airflow_area_3d} zeigt die freizuhaltenden Bereiche.
 * {cmd:tools.enclosure_weight} addiert das Gewicht.
 
-Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
+Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit. Eine Baugruppe ohne Gewicht hat das ihrer Komponenten. Die Luftströmung kommt aus den Eigenschaften der Platzierung unter **Klimatisierung**: die Winkel (0 ist gerade von der Montagefläche weg, 90 nach oben), die Reichweite und der freizuhaltende Bereich. Das 3D-Makro eines Artikels kann sie mitbringen.
 
 <a id="cut-outs"></a>
 ### Bohrungen und Ausbrüche platzieren

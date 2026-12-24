@@ -50,8 +50,7 @@ The catalogue already has the keys:
   * the larger two extents of its stored bounds, in dm²;
   * shown in five classes: up to 1, 2.5, 5 and 10 W/dm², and above.
 * **The 3D view's *Power dissipation density* view** colours the placements by class.
-* **The airflow, air-conditioned area and reserved area views need the climate makers' extended part data. They are not
-  built.**
+* **The airflow, air-conditioned area and reserved area views:** see the amendment of 2026-12-24.
 
 ### Total weight (MFG-045)
 
@@ -89,3 +88,21 @@ The catalogue already has the keys:
 The enclosure machining file named CAEX 3.0 without being valid in it, and its elements referred to classes that existed
 nowhere. It is now CAEX 2.15 like the PLC files (ADR-0268), with the same header, and carries the library
 `SeizedSchematicMachining` with the classes. The layout is still ours.
+
+## Amended 2026-12-24: airflow, inputs, weights of assemblies (T14.13)
+
+* **The airflow views draw what the placement's properties say**: the angle air is drawn in from and blown out to, how
+  far it reaches, and the box to keep free. A climate control unit's part brings them with its 3D macro; a maker's data
+  needs no format of its own.
+  * An angle turns in the plane across the placement's width: 0° is straight away from the mounting surface, 90° up.
+  * A placement with a reach is a climate control unit: it draws in warm air and blows out cold air. Every other one
+    does the opposite.
+  * An accessory mounted on it that has an angle of its own, such as an air duct, takes over that side of the airflow.
+  * Openings have no property. Cold air is drawn at the lower half of the placement, warm air at the upper half.
+* **The calculation has a dialog** with the project's voltage, frequency and simultaneity factor and, per field, the
+  temperatures and the installation situation. It shows the fields of the open layout space, or of the project. Voltage,
+  temperatures and situation do not enter the formula: they are for whoever lays out the cooling.
+* **The busbar formula is confirmed**: it is the linear law R(θ) = R₂₀ · (1 + α₂₀ · (θ − 20 °C)) at 65 °C.
+* **A placement weighs what all its parts weigh**, times their quantity. An assembly without a weight has the weight of
+  its components, supplemental parts too.
+* **Enclosures placed before their size was kept** get it from their model when the weights are calculated.

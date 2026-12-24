@@ -1,7 +1,7 @@
 # ADR-0127: Copper busbars
 
 **Status:** accepted (2026-11-20) · **Spec:** MFG-021…MFG-027 (T8.26) · **Builds on:** ADR-0125 (outlines),
-ADR-0128 (device logic), ADR-0138 (cut-outs), ADR-0119 (items)
+ADR-0128 (device logic), ADR-0138 (cut-outs), ADR-0119 (items) · **Changed by:** ADR-0252
 
 ## Context
 

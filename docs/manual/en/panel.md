@@ -254,23 +254,39 @@ The properties of the device list the points under **Connection point pattern**.
 3. {cmd:tools.model_views} lists all views. **Update** redraws those that are out of date.
 
 <a id="busbars"></a>
-<!-- help: Busbar (bending); Copper rail; Bending tables -->
+<!-- help: Busbar (bending); Copper rail; Bending tables; #copper_part -->
 ### Bend copper busbars
 
-1. {cmd:insert.copper_busbar} places a busbar from a part and a form.
-2. {cmd:edit.copper_rail} changes length, angles and bends, and stacks several bars into a bundle.
-3. {cmd:settings.bending_tables} holds how much length a bend uses, per thickness and radius. The unfolded length comes from it.
+1. Draw the form in the outline editor ({cmd:master.new_outline}, type **Form (copper)**): lines from the origin on, one after the other.
+2. Choose {cmd:insert.copper_busbar}. Give the part, the form and the bending radius. **Flat bending** bends over the wide side, **Edgewise bending** over the narrow side. If the part's 3D macro has a bent busbar in it, the macro gives the form and the radius.
+3. Click where the busbar goes. N puts it into a new copper bundle; on a busbar it joins the bundle of that one. **Turned by 180° behind the surface** in the line above the view puts it on the back.
+
+A click selects the whole copper bundle, with Shift one busbar. The layout space navigator lists the bundles under **Copper bundles**.
+
+To shape a busbar, choose one of these and click a grip. You can type a value instead of the last click.
+
+* {cmd:view3d.copper_length} moves an end.
+* {cmd:view3d.copper_angle} turns everything beyond a bend. An angle of 0 takes the bend out.
+* {cmd:view3d.copper_positions} moves a bend or a leg along its arrows. Both ends stay.
+* {cmd:view3d.copper_new_position} adds a bend: click the end that stays, then the place. A wide side gives a flat bend, a narrow side an edgewise one.
+
+{cmd:edit.copper_rail} shows the copper bundle, the radius of each bend and the unfolded length. **Prefabricated** protects the shape.
+
+A busbar placed on another one takes over its cut-outs. If you switch off the automatic update in the settings, use {cmd:view3d.copper_cut_outs} after a change. Click a busbar and then a leg of another one to give cut-outs on by hand.
+
+{cmd:settings.bending_tables} holds how much length a bend uses, per thickness and radius. The unfolded length comes from it. Click a radius or an angle in the table to change or delete it.
 
 <a id="thermal"></a>
-<!-- help: #thermal_results -->
+<!-- help: #thermal_results; Calculate total power dissipation -->
 ### Calculate heat and weight
 
-* {cmd:tools.power_dissipation} adds up the power dissipation of the placed parts for each air-conditioning field. Give the enclosure, or single devices, the number of their field first.
+* {cmd:tools.power_dissipation} adds up the power dissipation of the placed parts for each air-conditioning field. Give the enclosure or mounting panel, or single devices, the number of their field in their properties first. The dialog lists the fields. **Display all fields in the project** adds those of the other layout spaces. You can enter the temperatures and how the housing stands there.
 * {cmd:tools.power_distribution_check} reports fields where one half gets much more heat than the other.
 * {cmd:view.power_density_3d} colours the devices by the heat for their area.
+* {cmd:view.airflow_3d} draws where devices take in cold air (blue) and blow out warm air (red). For a climate control unit it is the other way round. {cmd:view.cooled_area_3d} shows how far its cold air reaches. {cmd:view.airflow_area_3d} shows the areas to keep free.
 * {cmd:tools.enclosure_weight} adds up the weight.
 
-The values come from the parts. A part without a value counts as nothing.
+The values come from the parts. A part without a value counts as nothing. An assembly without a weight has that of its components. The airflow comes from the placement's properties under **Thermal design**: the angles (0 is straight away from the mounting surface, 90 is up), the reach and the area to keep free. The 3D macro of a part can bring them.
 
 <a id="cut-outs"></a>
 <!-- help: Cut-out; Locked area -->

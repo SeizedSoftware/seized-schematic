@@ -23,7 +23,6 @@ ECC-024 (form UI as XML description; see ECU), T14.26 · P3D-059 (viewer mode, l
 | HDOC-023 | Flags "unconnected wires" / "unconnected pins" may be swapped | T14.24 |
 | PART-030, PART-036 | The VDMA 66413 import: the spec names the format and its mapping dialog but not the file's structure (elements, identifiers, value names); the import needs the published schema or a sample file before it can be written | T14.35 |
 | ECM | 3D placement rotation direction differs between surfaces and macros/grid; import name conflict (index vs. overwrite) | T14.26 |
-| MFG (busbar losses) | Formula reconstructed from stated inputs: R = (1/(σ·A))·(1+α·45 K), P = I²·R·l | T14.13 |
 | ECU | `freezeLeft`/`freezeRight` could be read as boolean or as counts (spec: integers) | T14.26 |
 | CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 | SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |

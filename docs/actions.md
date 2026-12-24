@@ -10,7 +10,8 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `PROJECTNAME` | The project; the open one when empty | yes |  |  |
+| `PROJECTNAME` | The project by file or name; one that is not open is opened and closed again | yes |  |  |
+| `DATABASEID` | The id of an open project, where PROJECTNAME is empty | yes |  |  |
 | `CABINET` | One enclosure's id: its total is returned as TotalWeight and not stored | yes |  |  |
 
 ## `CleanWorkspace`
@@ -2687,7 +2688,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.copper_rail`
 
-Copper rail…: Change the selected bent busbar's length, angles and bends, or its copper bundle
+Copper rail…: The selected bent busbar's copper bundle, flags and bending radii
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3814,6 +3815,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.copper_busbar`
 
 Busbar (bending): Place a bent copper busbar from a busbar part and a form on a mounting surface
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.cut_out_legends`
+
+Place cut-out legends: Place the cut-out legend of each drilling view of the page, one after the other
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5810,7 +5817,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `tools.power_dissipation`
 
-Calculate total power dissipation: Calculate each placement's power dissipation and the total of every air-conditioning field
+Calculate total power dissipation: Calculate each placement's power dissipation and the total of the air-conditioning fields chosen
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5930,6 +5937,18 @@ Channels: menus, command line, scripts.
 | `PAGENAME` | TRANSLATEPAGES: a page; PAGENAME1, … for several | yes |  |  |
 | `USEPAGEFILTER` | TRANSLATEPAGES: the pages the page filter lets through | yes | 0 | 0, 1 |
 
+## `view.airflow_3d`
+
+Airflow directions: Show where the placements of the open layout space draw in and blow out air
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.airflow_area_3d`
+
+Areas reserved for airflow: Show the areas to keep free for the airflow
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.back`
 
 Back: Show the previous view or page
@@ -5959,6 +5978,12 @@ Channels: menus, command line, scripts.
 Connection point designations: Show the connection points of 3D placements as red cuboids with their designations, the placements see-through
 
 Channels: menus, command line, scripts.
+
+## `view.cooled_area_3d`
+
+Air-conditioned areas: Show how far the climate control units' cold air reaches
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view.coordinate_input`
 
@@ -6354,6 +6379,36 @@ New control point: Add a control point to a curve
 
 Channels: menus, command line, scripts.
 
+## `view3d.copper_angle`
+
+Change busbar angle: Turn the legs of a bent busbar about one of its bends
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_cut_outs`
+
+Update multiple cut-outs: Work out again which cut-outs busbars take over, and give those of a busbar to others
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_length`
+
+Change busbar length: Pick an end of a bent busbar and where it goes, or type how much longer it gets
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_new_position`
+
+New busbar bending position: Bend a busbar at the place picked: over a wide side flat, over a narrow side edgewise
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_positions`
+
+Change busbar bending positions: Move a bend or a leg of a busbar along its arrows; both ends stay where they are
+
+Channels: menus, command line, scripts.
+
 ## `view3d.curve`
 
 Curve: Draw a curve by its control points; the space bar ends it
@@ -6567,6 +6622,12 @@ Channels: menus, command line, scripts. Shortcut: A (in the 3D view).
 ## `view3d.nw`
 
 NW isometric: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.only_copper`
+
+Only copper: Show only the copper busbars with what is mounted on them
 
 Channels: menus, command line, scripts.
 
