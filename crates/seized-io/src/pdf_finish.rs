@@ -79,7 +79,9 @@ struct Parts {
     pages: Vec<Vec<ObjectId>>,
     /// Objects several pages use, the first not among them.
     shared: Vec<ObjectId>,
-    /// Everything else: the page tree, bookmarks, document information.
+    /// The bookmarks with what they use, their root first.
+    outlines: Vec<ObjectId>,
+    /// Everything else: the page tree, document information.
     rest: Vec<ObjectId>,
     /// Per page after the first: the objects of the first page's part and the shared ones
     /// it uses.
@@ -154,7 +156,24 @@ fn parts(doc: &Document) -> Result<Parts, String> {
             .into_iter()
             .filter(|id| *id != root),
     );
-    let taken: BTreeSet<ObjectId> = opening.iter().copied().collect();
+    let reached_by = |d: &Dictionary, keys: &dyn Fn(&[u8]) -> bool| {
+        let mut from = Vec::new();
+        for (_, o) in d.iter().filter(|(k, _)| keys(k)) {
+            references(o, &mut from);
+        }
+        reached(doc, from, &is_page)
+    };
+    let mut taken: BTreeSet<ObjectId> = opening.iter().copied().collect();
+    let outlines: Vec<ObjectId> = reached_by(catalog, &|k| k == b"Outlines")
+        .into_iter()
+        .filter(|id| !taken.contains(id))
+        .collect();
+    taken.extend(&outlines);
+    // What the document uses besides its pages belongs to none of them.
+    let elsewhere: BTreeSet<ObjectId> = reached_by(catalog, &|k| k != b"Outlines")
+        .into_iter()
+        .chain(reached_by(&doc.trailer, &|k| k != b"Root"))
+        .collect();
     // What each page uses besides itself and what opening the document loaded.
     let mut used: Vec<Vec<ObjectId>> = Vec::with_capacity(pages.len());
     for p in &pages {
@@ -180,6 +199,7 @@ fn parts(doc: &Document) -> Result<Parts, String> {
     };
     let mut out = Parts {
         opening,
+        outlines,
         first_page: std::iter::once(*first)
             .chain(first_used.iter().copied())
             .collect(),
@@ -197,6 +217,7 @@ fn parts(doc: &Document) -> Result<Parts, String> {
             }
         }
         out.uses.push(common.into_iter().collect());
+        let own = own.into_iter().filter(|id| !elsewhere.contains(id));
         out.pages.push(std::iter::once(*p).chain(own).collect());
     }
     let placed: BTreeSet<ObjectId> = out
@@ -205,6 +226,7 @@ fn parts(doc: &Document) -> Result<Parts, String> {
         .chain(&out.first_page)
         .chain(out.pages.iter().flatten())
         .chain(&out.shared)
+        .chain(&out.outlines)
         .copied()
         .collect();
     out.rest = doc
@@ -311,6 +333,7 @@ fn linearised(doc: &Document, protection: Option<&EncryptionState>) -> Result<Ve
         .iter()
         .flatten()
         .chain(&p.shared)
+        .chain(&p.outlines)
         .chain(&p.rest)
         .copied()
         .collect();
@@ -340,6 +363,7 @@ fn linearised(doc: &Document, protection: Option<&EncryptionState>) -> Result<Ve
         .map(|ids| write(ids))
         .collect::<Result<Vec<_>, _>>()?;
     let shared = write(&p.shared)?;
+    let outlines = write(&p.outlines)?;
     let rest = write(&p.rest)?;
 
     let mut trailer = Dictionary::new();
@@ -404,7 +428,14 @@ fn linearised(doc: &Document, protection: Option<&EncryptionState>) -> Result<Ve
         .iter()
         .map(|ids| ids.iter().filter_map(|id| new.get(id).copied()).collect())
         .collect();
-    let mut hint = hint_stream(&uses, hint_at as u64, &first_page, &pages, &shared);
+    let mut hint = hint_stream(
+        &uses,
+        hint_at as u64,
+        &first_page,
+        &pages,
+        &shared,
+        &outlines,
+    );
     if let Some(state) = protection {
         lopdf::encryption::encrypt_object(state, (hints, 0), &mut hint)
             .map_err(|e| e.to_string())?;
@@ -423,7 +454,13 @@ fn linearised(doc: &Document, protection: Option<&EncryptionState>) -> Result<Ve
             at += b.len();
         }
     }
-    for (n, b) in pages.iter().flatten().chain(&shared).chain(&rest) {
+    for (n, b) in pages
+        .iter()
+        .flatten()
+        .chain(&shared)
+        .chain(&outlines)
+        .chain(&rest)
+    {
         offsets[*n as usize] = first_end + second_half.len();
         second_half.extend_from_slice(b);
     }
@@ -471,7 +508,7 @@ fn linearised(doc: &Document, protection: Option<&EncryptionState>) -> Result<Ve
 }
 
 /// The primary hint stream (Annex F.4): where each page lies, which shared objects it needs
-/// (`uses`, per page after the first) and where those lie. `at` is where the first page
+/// (`uses`, per page after the first), and where those and the bookmarks lie. `at` is where the first page
 /// would start without the stream.
 fn hint_stream(
     uses: &[Vec<u32>],
@@ -479,6 +516,7 @@ fn hint_stream(
     first_page: &[Written],
     pages: &[Vec<Written>],
     shared: &[Written],
+    outlines: &[Written],
 ) -> Object {
     let counts: Vec<u64> = std::iter::once(first_page.len())
         .chain(pages.iter().map(Vec::len))
@@ -546,10 +584,16 @@ fn hint_stream(
     // No group has a signature, and each is one object.
     b.column(groups.iter().map(|_| 0), 1);
 
-    Object::Stream(Stream::new(
-        dictionary! { "S" => shared_table as i64 },
-        b.bytes,
-    ))
+    let mut dict = dictionary! { "S" => shared_table as i64 };
+    if let Some((first, _)) = outlines.first() {
+        dict.set("O", b.bytes.len() as i64);
+        b.put(u64::from(*first), 32);
+        b.put(shared_at + length(shared), 32);
+        b.put(outlines.len() as u64, 32);
+        b.put(length(outlines), 32);
+    }
+
+    Object::Stream(Stream::new(dict, b.bytes))
 }
 
 #[cfg(test)]
@@ -588,9 +632,30 @@ mod tests {
             .collect();
         doc.objects.insert(
             tree,
-            dictionary! { "Type" => "Pages", "Count" => 3, "Kids" => kids }.into(),
+            dictionary! { "Type" => "Pages", "Count" => 3, "Kids" => kids.clone() }.into(),
         );
-        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        // A bookmark to the second page, its place an object of its own that the first page's
+        // link uses too.
+        let place = doc.add_object(vec![kids[1].clone(), "Fit".into()]);
+        let link = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link", "Dest" => place,
+            "Rect" => vec![0.into(), 0.into(), 9.into(), 9.into()],
+        });
+        if let Ok(Object::Dictionary(d)) = doc.get_object_mut(kids[0].as_reference().unwrap()) {
+            d.set("Annots", vec![link.into()]);
+        }
+        let outlines = doc.new_object_id();
+        let entry = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("Two"), "Parent" => outlines, "Dest" => place,
+        });
+        doc.objects.insert(
+            outlines,
+            dictionary! { "Type" => "Outlines", "First" => entry, "Last" => entry, "Count" => 1 }
+                .into(),
+        );
+        let root = doc.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => tree, "Outlines" => outlines,
+        });
         doc.trailer.set("Root", root);
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
@@ -618,6 +683,31 @@ mod tests {
             !out.windows(6).any(|w| w == b"Page 1"),
             "the text is encrypted"
         );
+    }
+
+    #[test]
+    fn bookmarks_lie_together_and_belong_to_no_page() {
+        // Annex F.4.5; qpdf checks the numbers of the hint tables (tools/validate).
+        let doc = Document::load_mem(&sample()).unwrap();
+        let p = parts(&doc).unwrap();
+        assert_eq!(p.outlines.len(), 3, "the root, the bookmark and its place");
+        assert!(!p.first_page.contains(&p.outlines[2]));
+        let out = finish(&sample(), false, true).unwrap();
+        let read = Document::load_mem(&out).unwrap();
+        let hints = read
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .find(|s| s.dict.has(b"S"))
+            .unwrap();
+        let at = hints.dict.get(b"O").and_then(Object::as_i64).unwrap() as usize;
+        let table: Vec<u32> = hints.content[at..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_be_bytes(*b))
+            .collect();
+        assert_eq!((table.len(), table[2]), (4, 3), "{table:?}");
     }
 
     #[test]

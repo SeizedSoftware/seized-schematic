@@ -142,3 +142,10 @@ there is no virtual machine whose memory a launcher sizes.
   on a switch and the limit on open editors, because neither is a reason to ask or to lose work.
 * **An import reads the file first.** The names come from the file, ticked or not as the preference says; importing
   without looking takes everything, as before.
+* **A shortcut may be two keys, one after the other** (`Alt+E Alt+M`). The first key waits: the status bar says so, and
+  a second key without a command, Escape or a click ends the wait. It waits only while a command behind it can run. A
+  key of its own and the first key of a sequence in the same context are a conflict like two equal keys: the single
+  key runs, and the sequences behind it are listed. The configurator's sequences are delivered as defaults: Alt+E,
+  then M, P or U, creates a component, parameter or unit; Alt+Shift+Q, then a letter, shows a view.
+* **Modifier keys are no keys.** The window reports Alt or Ctrl as a press of its own before the key it is held for;
+  shortcuts and their recorder skip those.

@@ -61,6 +61,7 @@ mod config_server_ui;
 mod config_text_ui;
 mod config_tools_ui;
 mod config_tutorial;
+mod config_tutorial_macros;
 #[cfg(test)]
 mod config_workbench_tests;
 mod config_workbench_ui;

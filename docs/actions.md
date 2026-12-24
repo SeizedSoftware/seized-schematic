@@ -1885,6 +1885,66 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `Id` | The configuration object's id, as the model shows it | no |  |  |
 
+## `configurator.new_component`
+
+New component: Create a mechatronic component in the selected library or unit and open its editor
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+M.
+
+## `configurator.new_parameter`
+
+New parameter: Create a parameter in the selected library or unit
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+P.
+
+## `configurator.new_unit`
+
+New unit: Create a unit in the selected library or unit
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+U.
+
+## `configurator.show_analysis`
+
+Analysis: Show the configurator's analysis
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q A.
+
+## `configurator.show_libraries`
+
+Library catalog: Show the configurator's library catalog
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q B.
+
+## `configurator.show_log`
+
+Message log: Show the configurator's messages and errors
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q L.
+
+## `configurator.show_projects`
+
+Project catalog: Show the configurator's project catalog
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q P.
+
+## `configurator.show_properties`
+
+Configurator properties: Show the values and variables of what is selected in the configurator
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q V.
+
+## `configurator.show_search`
+
+Configurator search: Show the configurator's search
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q S.
+
+## `configurator.show_team_work`
+
+Team work: Show the configurator's import, export and comparison
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q T.
+
 ## `configurator.workbench`
 
 Configurator: Open the configurator workbench with its model
@@ -6047,7 +6107,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.delete`
 
-Delete: Delete the selected 3D items with all mounted on them, and auxiliary lines
+Delete: Delete the selected 3D items with all mounted on them, auxiliary lines and mounting aids
 
 Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
 
@@ -6120,6 +6180,12 @@ Channels: menus, command line, scripts.
 ## `view3d.line_up_bottom`
 
 Line up to the bottom: Close the gaps between the selected items towards the bottom one
+
+Channels: menus, command line, scripts.
+
+## `view3d.line_up_end`
+
+Line up against a rail end: Close up the selected items at one end of their rail
 
 Channels: menus, command line, scripts.
 
@@ -6269,7 +6335,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.rotate_90`
 
-Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
+Rotate by 90°: Turn the selected items, or the devices or the point in hand, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
 

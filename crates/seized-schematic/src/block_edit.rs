@@ -4,6 +4,7 @@
 //! over them unifies them.
 
 use eframe::egui;
+use seized_core::logic3d as lg;
 use seized_core::object::ObjectId;
 
 use crate::i18n::I18n;
@@ -18,6 +19,8 @@ pub struct BlockEditDialog {
     pub object_type: Option<String>,
     pub mode: Mode,
     pub find: String,
+    /// The Logic tab of a handle is shown (P3D-028).
+    pub logic: bool,
 }
 
 /// The object selection before the properties of a selection holding bus ports and PLC
@@ -90,6 +93,7 @@ impl AppState {
                 object_type: None,
                 mode: Mode::Filled,
                 find: String::new(),
+                logic: false,
             }));
         }
         Ok(())
@@ -179,6 +183,7 @@ impl AppState {
                     object_type: None,
                     mode: Mode::Filled,
                     find: String::new(),
+                    logic: false,
                 }));
             }
         }
@@ -224,6 +229,24 @@ pub fn dialog_ui(
     if d.ids.is_empty() {
         return true;
     }
+    if let [id] = d.ids[..]
+        && sess.doc.get(id).and_then(lg::kind) == Some(lg::Kind::Handle)
+    {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut d.logic, false, i.tr("Properties"));
+            ui.selectable_value(&mut d.logic, true, i.tr("Handle logic"));
+        });
+        ui.separator();
+        if d.logic {
+            crate::logic3d_ui::handle_logic_ui(state, ui, i, id);
+            ui.separator();
+            return ui.button(i.tr("Close")).clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        }
+    }
+    let Some(sess) = state.session() else {
+        return true;
+    };
     let types = property_panel::object_types(&sess.doc, &d.ids);
     let chosen = property_panel::chosen_type(&types, d.object_type.as_deref());
     if let Some(k) = property_panel::type_picker(ui, i, "block_edit_type", &types, &chosen) {

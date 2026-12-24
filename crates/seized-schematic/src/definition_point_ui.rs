@@ -1150,7 +1150,7 @@ pub fn tables_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Tabl
                     .show(ui, |ui| {
                         let code_header = ui.strong(i.tr("Colour code"));
                         let name_header = ui.strong(i.tr("Colour name"));
-                        let color_header = ui.strong(i.tr("Display colour"));
+                        ui.strong(i.tr("Display colour"));
                         ui.label("");
                         ui.end_row();
                         for (k, r) in d.colors.iter_mut().enumerate() {
@@ -1164,14 +1164,8 @@ pub fn tables_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Tabl
                             {
                                 r.name.set(lang.clone(), name);
                             }
-                            let mut c = i64::from(r.display);
-                            if ui
-                                .add(egui::DragValue::new(&mut c).range(0..=255))
-                                .labelled_by(color_header.id)
-                                .changed()
-                            {
-                                r.display = c.clamp(0, 255) as u8;
-                            }
+                            let name = format!("{} {}", i.tr("Display colour"), r.code);
+                            crate::color_ui::palette_button(ui, i, &mut r.display, &name);
                             if ui.button(i.tr("Delete")).clicked() {
                                 remove = Some(k);
                             }
