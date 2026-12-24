@@ -26,9 +26,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
-/// Page content by page, keyed by document revision, settings revision and edited
-/// background.
-type ContentKey = (u64, u64, bool);
+/// Page content by page, keyed by document revision, settings revision, edited background and
+/// what a harness drawing shows for now.
+type ContentKey = (
+    u64,
+    u64,
+    bool,
+    crate::harness_board_visibility_ui::BoardView,
+);
 type ContentCache =
     std::collections::HashMap<ObjectId, (ContentKey, Rc<seized_io::scene::PageContent>)>;
 
@@ -770,6 +775,8 @@ pub struct AppState {
     /// Bend path segment (HWS-032).
     pub harness_bend: Option<crate::harness_bend_ui::Bend>,
     /// Reconnect in progress (HPRJ-073).
+    /// The name of the cutting plane that waits for the surface it goes through (HPRJ-069).
+    pub harness_cutting_pick: Option<String>,
     pub harness_reconnect: Option<crate::harness_reconnect_ui::Reconnect>,
     /// Add to cable unit waiting for its objects (HWS-033).
     pub harness_cable_unit: Option<crate::harness_cable_units_ui::Adding>,
@@ -824,6 +831,7 @@ pub struct AppState {
     pub board_options: crate::harness_board_tools::BoardOptions,
     /// The Nailboard window's tree, its selection's properties and its views.
     pub board_tree: crate::harness_board_tree_ui::TreeView,
+    pub board_view: crate::harness_board_visibility_ui::BoardView,
     pub board_sources: crate::harness_nailboard_ui::SourcesView,
     pub board_props: crate::harness_board_props_ui::PropsView,
     /// The hatch being edited for the open drawing alone (HDOC-045).
@@ -1571,6 +1579,7 @@ impl AppState {
             harness_pictures: Default::default(),
             harness_background_placing: None,
             harness_bend: None,
+            harness_cutting_pick: None,
             harness_reconnect: None,
             harness_prototype: None,
             harness_mismatch: None,
@@ -1602,6 +1611,7 @@ impl AppState {
             translation_editor: None,
             board_options: Default::default(),
             board_tree: Default::default(),
+            board_view: Default::default(),
             board_sources: Default::default(),
             board_props: Default::default(),
             board_styles: Default::default(),

@@ -153,6 +153,7 @@ mod harness_board_tools;
 mod harness_board_tree_ui;
 mod harness_board_ui;
 mod harness_board_views_ui;
+mod harness_board_visibility_ui;
 mod harness_bom_ui;
 mod harness_bookmarks_ui;
 mod harness_boxes_ui;

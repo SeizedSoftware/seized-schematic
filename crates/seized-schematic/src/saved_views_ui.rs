@@ -13,6 +13,7 @@ use seized_core::view3d_settings as vs;
 use crate::harness_library_ui::Ask;
 use crate::render3d::{Frame3d, Scene};
 use crate::state::AppState;
+use crate::widgets;
 
 impl AppState {
     /// Add current view (P3D-010): the open layout space's camera and hidden items onto
@@ -183,10 +184,10 @@ pub fn section(
         .show(ui, |ui| tiles(state, ui, i, document, asks));
 }
 
-/// The ten tiles of `space`, a layout space (P3D-010) or a harness document (HPRJ-066), with a
+/// The tiles of `space`, a layout space (P3D-010) or a harness document (HPRJ-066), with a
 /// picture of their view. A click selects one, a double click uses its view or adds the
 /// current one to an empty tile; below stand the commands of the one selected. Replacing and
-/// deleting a view ask first.
+/// deleting a view ask first. A harness document's views are also added after the last.
 fn tiles(
     state: &AppState,
     ui: &mut egui::Ui,
@@ -197,10 +198,25 @@ fn tiles(
     let Ok(doc) = state.project_doc() else { return };
     let harness = state.open_harness_document_id() == Some(space);
     ui.horizontal_wrapped(|ui| {
-        for n in 1..=sv::TILES {
+        for n in sv::tiles(doc, space) {
             tile(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
         }
     });
+    if harness
+        && let Some(free) = sv::free_tile(doc, space)
+        && ui
+            .add_enabled(
+                state.can_edit(),
+                egui::Button::new(i.tr("Add view")).small(),
+            )
+            .clicked()
+    {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.view3d.view_tile = free;
+            s.view3d.confirm_view = None;
+            s.save_layout_view(free)
+        }));
+    }
     let n = state.view3d.view_tile;
     ui.horizontal_wrapped(|ui| {
         commands(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
@@ -268,6 +284,11 @@ fn tile(
         visuals.widgets.noninteractive.bg_stroke
     };
     painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+    let resp = match v.map(|v| v.text(sv::DESCRIPTION_KEY)) {
+        Some(d) if !d.is_empty() => resp.on_hover_text(d),
+        _ => resp,
+    };
+    resp.context_menu(|ui| tile_menu(state, ui, i, n, v.is_some(), asks));
     if !resp.clicked() {
         return;
     }
@@ -282,6 +303,36 @@ fn tile(
             _ => Ok(()),
         }
     }));
+}
+
+/// The menu of tile `n`, which `holds` a view or is empty.
+fn tile_menu(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    n: i64,
+    holds: bool,
+    asks: &mut Vec<Ask>,
+) {
+    let edit = state.can_edit();
+    let mut item = |ui: &mut egui::Ui, on: bool, label: &str, ask: Ask| {
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.view3d.view_tile = n;
+                ask(s)
+            }));
+            ui.close();
+        }
+    };
+    let used = Box::new(move |s: &mut AppState| s.use_layout_view(n));
+    item(ui, holds, "Use view", used);
+    let replaced: Ask = if holds {
+        ask_first(n, false)
+    } else {
+        Box::new(move |s: &mut AppState| s.save_layout_view(n))
+    };
+    item(ui, edit, "Replace with current view", replaced);
+    item(ui, edit && holds, "Delete view", ask_first(n, true));
 }
 
 /// What view `v` shows, at the size of its tile.
@@ -326,7 +377,7 @@ fn commands(
 ) {
     let edit = state.can_edit();
     if let Some((_, delete)) = state.view3d.confirm_view.filter(|(tile, _)| *tile == n) {
-        confirm(ui, i, n, delete, asks);
+        confirm(ui, i, n, delete, v, asks);
         return;
     }
     let add = ui.add_enabled(edit, egui::Button::new(i.tr("Add current view")).small());
@@ -339,7 +390,9 @@ fn commands(
     if add.clicked() {
         asks.push(ask_first(n, false));
     }
-    name_field(ui, edit, v, n, asks);
+    for (key, label) in [(sv::NAME_KEY, "Name"), (sv::DESCRIPTION_KEY, "Description")] {
+        text_field(ui, i, edit, v, n, (key, label), asks);
+    }
     if ui.small_button(i.tr("Use view")).clicked() {
         asks.push(Box::new(move |s: &mut AppState| s.use_layout_view(n)));
     }
@@ -393,24 +446,52 @@ fn ask_first(n: i64, delete: bool) -> Ask {
     })
 }
 
-fn confirm(ui: &mut egui::Ui, i: &crate::i18n::I18n, n: i64, delete: bool, asks: &mut Vec<Ask>) {
+/// The question before tile `n`'s view `v` goes; one that is replaced can be named anew.
+fn confirm(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    n: i64,
+    delete: bool,
+    v: Option<&Object>,
+    asks: &mut Vec<Ask>,
+) {
     let (question, yes) = if delete {
         ("Delete this view?", "Delete")
     } else {
         ("Replace this view by the current one?", "Replace")
     };
     ui.label(i.tr(question));
-    if ui.small_button(i.tr(yes)).clicked() {
+    let old = v.map_or("", |v| v.text(sv::NAME_KEY)).to_string();
+    let typed = egui::Id::unique(("view_new_name", v.map(|v| v.id)));
+    let mut name = ui
+        .data(|d| d.get_temp::<String>(typed))
+        .unwrap_or_else(|| old.clone());
+    if !delete {
+        let label = i.tr("New name");
+        let field = ui.add(widgets::text_field(&mut name, 80.0));
+        if field.accessible_name(label).changed() {
+            ui.data_mut(|d| d.insert_temp(typed, name.clone()));
+        }
+    }
+    let go = ui.small_button(i.tr(yes)).clicked();
+    let stop = ui.small_button(i.tr("Cancel")).clicked();
+    if go || stop {
+        ui.data_mut(|d| d.remove::<String>(typed));
+    }
+    if go {
         asks.push(Box::new(move |s: &mut AppState| {
             s.view3d.confirm_view = None;
             if delete {
-                s.delete_layout_view(n)
-            } else {
-                s.save_layout_view(n)
+                return s.delete_layout_view(n);
             }
+            s.save_layout_view(n)?;
+            if name == old {
+                return Ok(());
+            }
+            s.set_layout_view(n, sv::NAME_KEY, Value::Text(name))
         }));
     }
-    if ui.small_button(i.tr("Cancel")).clicked() {
+    if stop {
         asks.push(Box::new(|s: &mut AppState| {
             s.view3d.confirm_view = None;
             Ok(())
@@ -418,26 +499,26 @@ fn confirm(ui: &mut egui::Ui, i: &crate::i18n::I18n, n: i64, delete: bool, asks:
     }
 }
 
-/// The name of view `v`: stored when the field is left, kept as typed until then.
-fn name_field(ui: &mut egui::Ui, edit: bool, v: &Object, n: i64, asks: &mut Vec<Ask>) {
-    let id = egui::Id::unique(("view_name", v.id));
-    let stored = v.text(sv::NAME_KEY);
-    let mut name = ui
-        .data(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| stored.to_string());
-    let field = ui.add_enabled(
-        edit,
-        egui::TextEdit::singleline(&mut name).desired_width(80.0),
-    );
-    if field.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(id));
-        if name != stored && !ui.input(|x| x.key_pressed(egui::Key::Escape)) {
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.set_layout_view(n, sv::NAME_KEY, Value::Text(name))
-            }));
-        }
-    } else if field.changed() {
-        ui.data_mut(|d| d.insert_temp(id, name));
+/// Text `key` of view `v`, named `label`: stored when the field is left, kept as typed until
+/// then.
+fn text_field(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    edit: bool,
+    v: &Object,
+    n: i64,
+    (key, label): (&'static str, &str),
+    asks: &mut Vec<Ask>,
+) {
+    let mut text = v.text(key).to_string();
+    let label = i.tr(label);
+    if widgets::kept(ui, ("view", v.id, key), &mut text, |ui, t| {
+        ui.add_enabled(edit, widgets::text_field(t, 80.0).hint_text(label))
+            .accessible_name(label)
+    }) {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_layout_view(n, key, Value::Text(text))
+        }));
     }
 }
 

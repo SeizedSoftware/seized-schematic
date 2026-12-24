@@ -606,10 +606,23 @@ pub fn uprights(polyline: &[Vec3], up: Vec3) -> Vec<(Vec3, Vec3)> {
         .collect()
 }
 
+/// Closed `contour` without the points that lie on the line between their neighbours: a flat
+/// face made of many triangles is cut into as many pieces.
+fn straightened(contour: Vec<crate::Point>) -> Vec<crate::Point> {
+    let n = contour.len();
+    let keep = |k: usize| {
+        let (a, b, c) = (contour[(k + n - 1) % n], contour[k], contour[(k + 1) % n]);
+        let (d, e) = (b - a, c - b);
+        d.cross(e).abs() > 1e-9 * d.length() * e.length() || d.dot(e) < 0.0
+    };
+    (0..n).filter(|k| keep(*k)).map(|k| contour[k]).collect()
+}
+
 impl Mesh {
     /// The part of the mesh on the near side of a cutting plane (HPRJ-069): where
     /// `normal · p <= offset`. Triangles across the plane are cut along it; vertex colours
-    /// are interpolated with the positions. The cut leaves the mesh open.
+    /// are interpolated with the positions. The cut leaves the mesh open; [`Mesh::cap`]
+    /// closes it.
     pub fn clipped(&self, normal: Vec3, offset: f64) -> Mesh {
         let side = |p: Vec3| normal.dot(p) - offset;
         let coloured = self.vertex_colors.len() == self.positions.len();
@@ -661,6 +674,90 @@ impl Mesh {
             for k in 1..kept.len() as u32 - 1 {
                 out.triangles.push([base, base + k, base + k + 1]);
             }
+        }
+        out
+    }
+
+    /// What closes [`Mesh::clipped`] by the same plane: the mesh's section with it, facing
+    /// away from the part that is kept. A section that does not close, of a mesh that is
+    /// open itself, stays open.
+    pub fn cap(&self, normal: Vec3, offset: f64) -> Mesh {
+        /// Cut points closer than this, mm, are one.
+        const WELD: f64 = 1e-4;
+        type Key = [i64; 3];
+        let side = |p: Vec3| normal.dot(p) - offset;
+        let key = |p: Vec3| [p.x, p.y, p.z].map(|c| (c / WELD).round() as i64);
+        let mut points: std::collections::BTreeMap<Key, Vec3> = Default::default();
+        // The section's edges. One met twice lies between two triangles in the plane.
+        let mut edges: std::collections::BTreeSet<(Key, Key)> = Default::default();
+        for t in &self.triangles {
+            let p = t.map(|k| self.positions[k as usize]);
+            let mut ends = Vec::with_capacity(2);
+            for k in 0..3 {
+                let (a, b) = (p[k], p[(k + 1) % 3]);
+                let (da, db) = (side(a), side(b));
+                if (da <= 0.0) != (db <= 0.0) {
+                    let at = a + (b - a) * (da / (da - db));
+                    points.entry(key(at)).or_insert(at);
+                    ends.push(key(at));
+                }
+            }
+            if let [a, b] = ends[..]
+                && a != b
+            {
+                let edge = (a.min(b), a.max(b));
+                if !edges.remove(&edge) {
+                    edges.insert(edge);
+                }
+            }
+        }
+        let mut next: std::collections::BTreeMap<Key, Vec<Key>> = Default::default();
+        for (a, b) in edges {
+            next.entry(a).or_default().push(b);
+            next.entry(b).or_default().push(a);
+        }
+        let n = normal.normalized();
+        let u = n
+            .cross(if n.z.abs() < 0.9 {
+                v3(0.0, 0.0, 1.0)
+            } else {
+                v3(1.0, 0.0, 0.0)
+            })
+            .normalized();
+        let v = n.cross(u);
+        let mut contours = Vec::new();
+        while let Some(start) = next.iter().find(|(_, to)| !to.is_empty()).map(|(k, _)| *k) {
+            let (mut at, mut round) = (start, Vec::new());
+            while let Some(to) = next.get_mut(&at).and_then(Vec::pop) {
+                if let Some(back) = next.get_mut(&to)
+                    && let Some(k) = back.iter().position(|x| *x == at)
+                {
+                    back.swap_remove(k);
+                }
+                let p = points[&at];
+                round.push(crate::pt(p.dot(u), p.dot(v)));
+                at = to;
+            }
+            if at == start {
+                contours.push(straightened(round));
+            }
+        }
+        contours.retain(|c| c.len() > 2);
+        let mut out = Mesh {
+            positions: Vec::new(),
+            triangles: Vec::new(),
+            color: self.color,
+            vertex_colors: Vec::new(),
+            surface: None,
+        };
+        for (outer, holes) in crate::fill::regions(&contours) {
+            let walk = crate::fill::with_holes(outer, &holes);
+            let base = out.positions.len() as u32;
+            let lift = |p: &crate::Point| u * p.x + v * p.y + n * (offset / normal.length());
+            out.positions.extend(walk.iter().map(lift));
+            let flat = crate::fill::triangulate(&walk);
+            out.triangles
+                .extend(flat.iter().map(|t| t.map(|k| base + k as u32)));
         }
         out
     }
@@ -1068,6 +1165,39 @@ mod tests {
             m.triangles.len()
         );
         assert!(m.clipped(v3(1.0, 0.0, 0.0), -1.0).triangles.is_empty());
+    }
+
+    #[test]
+    fn a_cut_is_closed_by_the_section_with_its_holes() {
+        // HPRJ-069: a square tube 10 x 10 with a 6 x 6 bore, cut across.
+        use crate::pt;
+        let square = |r: f64| vec![pt(-r, -r), pt(r, -r), pt(r, r), pt(-r, r)];
+        let tube = crate::model3d::Model::extrusion(&[square(5.0), square(3.0)], 40.0);
+        let tube = Mesh {
+            positions: tube.positions,
+            triangles: tube.triangles,
+            color: [1.0; 4],
+            vertex_colors: Vec::new(),
+            surface: None,
+        };
+        let area = |m: &Mesh, n: Vec3| -> f64 {
+            let corner = |k: u32| m.positions[k as usize];
+            m.triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(corner);
+                    (b - a).cross(c - a).dot(n) / 2.0
+                })
+                .sum()
+        };
+        let x = v3(1.0, 0.0, 0.0);
+        let cap = tube.cap(x, 12.5);
+        assert!((area(&cap, x) - 64.0).abs() < 1e-6, "{}", area(&cap, x));
+        assert!(cap.positions.iter().all(|p| (p.x - 12.5).abs() < 1e-9));
+        // Along the tube two walls are left, and beside it nothing.
+        let y = v3(0.0, 2.0, 0.0);
+        assert!((area(&tube.cap(y, 0.0), v3(0.0, 1.0, 0.0)) - 160.0).abs() < 1e-6);
+        assert!(tube.cap(x, 50.0).triangles.is_empty());
     }
 
     #[test]

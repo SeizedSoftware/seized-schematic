@@ -276,35 +276,7 @@ impl Model {
         /// Facets of an arc turn less than this at their joins.
         const SHARP: f64 = 15.0;
         let mut m = Model::default();
-        let inside = |p: Point, c: &[Point]| {
-            let mut inside = false;
-            for i in 0..c.len() {
-                let (a, b) = (c[i], c[(i + 1) % c.len()]);
-                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
-                {
-                    inside = !inside;
-                }
-            }
-            inside
-        };
-        let depth: Vec<usize> = contours
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let around = |(j, o): (usize, &Vec<Point>)| j != i && inside(c[0], o);
-                contours.iter().enumerate().filter(|o| around(*o)).count()
-            })
-            .collect();
-        for (i, outer) in contours.iter().enumerate() {
-            if depth[i] % 2 == 1 {
-                continue;
-            }
-            let holes: Vec<Vec<Point>> = contours
-                .iter()
-                .enumerate()
-                .filter(|(j, h)| depth[*j] == depth[i] + 1 && inside(h[0], outer))
-                .map(|(_, h)| h.clone())
-                .collect();
+        for (outer, holes) in crate::fill::regions(contours) {
             let walk = crate::fill::with_holes(outer, &holes);
             let flat = crate::fill::triangulate(&walk);
             for x in [0.0, length] {

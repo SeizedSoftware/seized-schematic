@@ -83,6 +83,46 @@ pub fn triangulate(polygon: &[Point]) -> Vec<[usize; 3]> {
     out
 }
 
+/// What closed `contours` enclose: each outer one with the holes right inside it. Contours
+/// inside a hole are solid again.
+pub fn regions(contours: &[Vec<Point>]) -> Vec<(&Vec<Point>, Vec<Vec<Point>>)> {
+    let depth: Vec<usize> = contours
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let around = |(j, o): (usize, &Vec<Point>)| j != i && inside(c[0], o);
+            contours.iter().enumerate().filter(|o| around(*o)).count()
+        })
+        .collect();
+    let solid = contours
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| depth[*i].is_multiple_of(2));
+    solid
+        .map(|(i, outer)| {
+            let holes = contours
+                .iter()
+                .enumerate()
+                .filter(|(j, h)| depth[*j] == depth[i] + 1 && inside(h[0], outer))
+                .map(|(_, h)| h.clone())
+                .collect();
+            (outer, holes)
+        })
+        .collect()
+}
+
+/// Whether `p` lies inside the closed polygon `c` (even-odd rule).
+fn inside(p: Point, c: &[Point]) -> bool {
+    let mut inside = false;
+    for i in 0..c.len() {
+        let (a, b) = (c[i], c[(i + 1) % c.len()]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 /// Polygon `outer` with `holes` cut into it as one closed walk: each hole joined to it by a
 /// line there and back where nothing lies between, so that [`triangulate`] covers what is
 /// left. The holes lie inside `outer` and apart from each other.

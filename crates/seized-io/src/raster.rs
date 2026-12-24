@@ -537,6 +537,7 @@ mod tests {
                 project: None,
                 display: &display,
                 show_invisible: false,
+                hidden_color: None,
                 empty_text: None,
                 edit_background: false,
             },

@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use seized_core::object::ObjectId;
+use seized_core::options::FADED_COLOR_SETTING;
 use seized_io::scene::{PageContent, SceneOptions};
 
 use crate::state::AppState;
@@ -24,6 +25,7 @@ impl AppState {
             doc.revision(),
             self.settings.revision(),
             self.edit_background,
+            self.board_view.clone(),
         );
         let mut cache = self.content_cache.borrow_mut();
         if let Some((k, c)) = cache.get(&page)
@@ -33,7 +35,7 @@ impl AppState {
         }
         let display = self.display_format();
         let placeholder = self.i18n.tr("(empty text)");
-        let content = Rc::new(seized_io::scene::content_of(
+        let mut content = seized_io::scene::content_of(
             doc,
             page,
             &SceneOptions {
@@ -42,10 +44,15 @@ impl AppState {
                 project: self.project.as_ref().map(|p| p.root),
                 display: &display,
                 show_invisible,
+                hidden_color: self
+                    .board_reveals(page)
+                    .then(|| self.settings.int(FADED_COLOR_SETTING).clamp(0, 255) as u8),
                 empty_text: show_empty.then_some(placeholder),
                 edit_background: self.edit_background,
             },
-        )?);
+        )?;
+        self.isolate_on_page(doc, page, &mut content);
+        let content = Rc::new(content);
         // Pages of a document all change revision together: keep the cache to this one.
         cache.retain(|_, (k, _)| *k == key);
         cache.insert(page, (key, content.clone()));

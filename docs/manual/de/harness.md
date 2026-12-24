@@ -129,6 +129,17 @@ Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es ha
 
 An einem einfach gefalteten Punkt eines Flachbandkabels zeigen zwei Arme, wie das Kabel ankommt und abgeht, mit dem Winkel dazwischen. Ziehen Sie an einem, dreht sich diese Seite des Kabels, mit Strg in Schritten.
 
+<a id="harness-look"></a>
+### Suchen, messen und hineinsehen
+
+* **Suchen und Ansicht** im Dokumentbereich durchsucht das Dokument. Wählen Sie eine Art von Objekten und was verglichen wird, und geben Sie den Wert ein. Ein Klick auf einen Spaltenkopf sortiert die Ergebnisse. Ein Klick wählt das Objekt aus, ein Doppelklick zoomt darauf, und die rechte Maustaste öffnet seine Befehle.
+* {cmd:harness.measure}: Wählen Sie **Linearer Abstand** oder **Fortgesetzter Abstand** und klicken Sie die Punkte an. Die rechte Maustaste beendet eine Kette, und das Fenster zeigt die Summe. Entf nimmt die Messung weg, der nächste Befehl ebenso. Auf der Seite einer Zeichnung gehen die Punkte auf die Kontrollpunkte in ihrer Nähe.
+* **Schnittebenen** schneiden die Modelle auf, die es erlauben. Geben Sie einer neuen Ebene einen Namen und klicken Sie auf **Fläche wählen** und eine Fläche des Modells, oder geben Sie ihre Richtung ein. Der Schieber bewegt die Ebene.
+* **Ansichten** merken sich, wie Sie das Dokument sehen. **Ansicht hinzufügen** behält die jetzige. Die rechte Maustaste auf einer Ansicht ersetzt, benutzt oder löscht sie.
+* {cmd:harness.show_auxiliary} zeigt oder verbirgt, was beim Platzieren hilft: Hilfsobjekte, Anmerkungen und die Koordinatensysteme, Griffe und Montagepunkte der Teile.
+
+Der Teile-Navigator nennt unter **Platzierungsverlauf**, was Sie seit dem Öffnen des Dokuments platziert haben, und unter **Lesezeichen** die Teile, die Sie oft brauchen. Ein Doppelklick platziert das Teil, wie es seine Art verlangt: Ein Draht oder ein Kabel wird gezeichnet, eine Dichtung oder ein Etikett angebracht. Lesezeichen gehören Ihnen und gelten in jedem Projekt, mit welcher Bibliothek es auch arbeitet. **Lesezeichen setzen** nimmt sie aus der geöffneten Bibliothek, mit Strg mehrere auf einmal.
+
 <a id="harness-attach"></a>
 ### Teile anbringen und Schutz verlegen
 
@@ -274,7 +285,7 @@ Das Nagelbrettfenster steht neben einem geöffneten Nagelbrett oder einer Kabelz
 
 Um zwei Nagelbretter zu vergleichen, wählen Sie eines in der Struktur des Projekts und klicken Sie auf **Vergleichen…**. Wählen Sie das zweite Nagelbrett, die Arten der Objekte und die Eigenschaften. Die Ergebnisse stehen unter **Vergleichen** im Nagelbrettfenster. Ein Doppelklick auf ein Ergebnis führt zum Objekt, auf dem zweiten Nagelbrett, wenn nur dieses es hat. Ein Objekt, das nur einen anderen Namen bekommen hat, erscheint als ein Ergebnis, **Name**.
 
-Drücken Sie H, um die ausgewählten Objekte auszublenden.
+Drücken Sie H, um die ausgewählten Objekte auszublenden. **Isolieren** zeigt nur, was Sie ausgewählt haben, und Befehle erreichen nichts anderes, bis Sie es ausschalten. Mit **Interaktive Sichtbarkeit** zeigt die Seite ausgeblendete Objekte blass: Ein Klick zeigt eines wieder, die rechte Maustaste blendet eines aus. Unter **Suchen** finden Sie Objekte wie in einem 3D-Dokument.
 
 <a id="nailboard-sheet"></a>
 ### Rahmen und Schriftfeld hinzufügen und drucken

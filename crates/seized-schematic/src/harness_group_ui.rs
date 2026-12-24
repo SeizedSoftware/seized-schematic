@@ -178,6 +178,14 @@ pub fn keys(state: &mut AppState, ctx: &egui::Context) {
     if ctx.egui_wants_keyboard_input() || !ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
         return;
     }
+    // HPRJ-087: Delete takes the measurement away.
+    if state
+        .harness_panel
+        .as_ref()
+        .is_some_and(|p| p.measure.active)
+    {
+        return;
+    }
     let harness = state.selection3d.first().copied().filter(|id| {
         state
             .session()

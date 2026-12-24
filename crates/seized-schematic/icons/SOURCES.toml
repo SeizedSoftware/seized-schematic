@@ -71,6 +71,7 @@
 "harness.copy_shape" = { kind = "own", from = "the course of a path taken along" }
 "harness.import_drawing" = { kind = "own", from = "a drawing sheet with lines" }
 "harness.import_image" = { kind = "own", from = "a picture of hills under the sun" }
+"harness.measure" = { kind = "own", from = "an arrow between two lines, the way between them" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
 "harness.paste_shape" = { kind = "own", from = "the course of one path repeated on another" }

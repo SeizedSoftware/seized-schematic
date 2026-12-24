@@ -71,6 +71,8 @@ pub struct TreeView {
     band: Option<egui::Rect>,
     /// The elements of the row under the mouse, highlighted on the page.
     pub pointed: Vec<ObjectId>,
+    /// The global search (HPRJ-031).
+    pub search: crate::harness_search_ui::Search,
 }
 
 impl AppState {
@@ -231,6 +233,13 @@ pub fn section(
             asks.push(Box::new(move |_: &mut AppState| Err(e)));
         }
     }
+    crate::harness_board_visibility_ui::switches(state, ui, i, board.id, asks);
+    egui::CollapsingHeader::new(i.tr("Search"))
+        .id_salt("harness_board_search")
+        .show(ui, |ui| {
+            use crate::harness_board_visibility_ui::search;
+            search(state, ui, i, board.id, &mut tv.search, asks);
+        });
     let filter = tv.filter.as_ref().filter(|_| tv.show_filter);
     let groups = filtered(doc, i, all, filter);
     keys(ui, &groups, selected, &mut tv.collapsed);
@@ -458,7 +467,7 @@ fn row(
         } else {
             r.elements.clone()
         };
-        menu(ui, v, &es, asks);
+        menu(ui, i, board, &v.colors, &es, asks);
         if ui.button(i.tr("Expand all")).clicked() {
             tv.collapsed.clear();
             ui.close();
@@ -561,9 +570,27 @@ fn item(
     }
 }
 
+/// The menu of the found elements `es` of drawing `board` (HPRJ-031).
+pub(crate) fn element_menu(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    board: ObjectId,
+    es: &[ObjectId],
+    asks: &mut Vec<Ask>,
+) {
+    let colors = state.project_doc().map(vis::colors).unwrap_or_default();
+    menu(ui, &state.i18n, board, &colors, es, asks);
+}
+
 /// The commands on elements `es` (HDOC-004).
-fn menu(ui: &mut egui::Ui, v: &Shown<'_>, es: &[ObjectId], asks: &mut Vec<Ask>) {
-    let (i, board) = (v.i, v.board);
+fn menu(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    board: ObjectId,
+    colors: &[(String, [u8; 3])],
+    es: &[ObjectId],
+    asks: &mut Vec<Ask>,
+) {
     let of = || es.to_vec();
     let ids = of();
     item(ui, i, "Zoom to", asks, move |s| {
@@ -587,7 +614,7 @@ fn menu(ui: &mut egui::Ui, v: &Shown<'_>, es: &[ObjectId], asks: &mut Vec<Ask>) 
         s.board_clear_state(board, hd::HIDDEN_KEY)
     });
     ui.menu_button(i.tr("Highlight permanently"), |ui| {
-        if let Some(c) = color_items(ui, i, &v.colors, None) {
+        if let Some(c) = color_items(ui, i, colors, None) {
             let ids = of();
             asks.push(Box::new(move |s: &mut AppState| {
                 s.highlight_board(&ids, c.as_deref())

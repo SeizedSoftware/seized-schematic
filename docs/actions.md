@@ -3858,6 +3858,12 @@ Manual route: Route the selected path through the segments clicked next
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+M (in the 3D view of a harness document).
 
+## `harness.measure`
+
+Measure distance: Measure between points of the open harness 3D document or drawing
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.merge_bundles`
 
 Merge bundles: Make one bundle of the two that meet at the point clicked
@@ -4113,7 +4119,7 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+H (i
 
 ## `harness.show_auxiliary`
 
-Show auxiliary objects: Show or hide the auxiliary objects and annotations
+Show auxiliary objects: Show or hide auxiliary objects, annotations and the coordinate systems of parts
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: V (in the 3D view of a harness document).
 

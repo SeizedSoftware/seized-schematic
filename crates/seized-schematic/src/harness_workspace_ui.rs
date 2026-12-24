@@ -236,6 +236,7 @@ impl AppState {
 
 /// The document panel (HPRJ-024 … HPRJ-026, HPRJ-034) and the Alt+click list (HPRJ-080).
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    state.keep_to_isolated();
     // An armed part navigator takes the click for placing (HPRJ-062).
     if !state.take_harness_reconnect_click()
         && !state.take_harness_bend_click()
@@ -245,6 +246,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         && !state.take_harness_point_click()
         && !state.take_harness_align_click()
         && !state.take_harness_aid_click()
+        && !state.take_harness_cutting_click()
         && !state.take_harness_measure_click()
         && !state.take_harness_place_click()
         && !state.take_hub_place_click()
@@ -328,7 +330,6 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 &mut p.instructions,
                 &mut asks,
             );
-            crate::harness_measure_ui::section(ui, &i, &mut p.measure);
             crate::harness_connections_ui::section(state, ui, &i, &mut asks);
             crate::harness_organizers_ui::section(state, ui, &i, &mut asks);
             crate::harness_accessories_ui::section(state, ui, &i, &mut asks);

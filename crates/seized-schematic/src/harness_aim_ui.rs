@@ -375,8 +375,8 @@ impl AppState {
             return a.first();
         }
         let m = &self.harness_panel.as_ref()?.measure;
-        (m.active && !m.done)
-            .then(|| m.points.last().copied())
+        (m.active && !m.links.done)
+            .then(|| m.links.points.last().copied())
             .flatten()
     }
 
@@ -401,8 +401,8 @@ impl AppState {
             .map(|p| &p.measure)
             .filter(|m| m.active);
         if let Some(m) = measured {
-            let mut points = m.points.clone();
-            if !m.done && !points.is_empty() {
+            let mut points = m.links.points.clone();
+            if !m.links.done && !points.is_empty() {
                 points.extend(aim.map(|a| a.at));
             }
             if points.len() > 1 {

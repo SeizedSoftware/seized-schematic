@@ -633,6 +633,28 @@ fn editor_input(
     {
         result = state.hide_selected_on_board(page);
     }
+    // HPRJ-065: interactive visibility takes the clicks and Esc.
+    if current && !running && state.board_reveals(page) {
+        let hit = || {
+            let p = view.cursor_mm?;
+            Some(state.page_content(page)?.hit(geom(p), tol)?.id)
+        };
+        if response.clicked()
+            && let Some(e) = hit()
+        {
+            result = state.reveal_on_board(page, e, true);
+        } else if response.secondary_clicked()
+            && let Some(e) = hit()
+        {
+            result = state.reveal_on_board(page, e, false);
+        } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            state.board_view.interactive = false;
+        }
+        if let Err(e) = result {
+            state.status = state.i18n.tr(&e).to_string();
+        }
+        return;
+    }
     if response.clicked() {
         view.has_keys = true;
         match view.cursor_mm {
@@ -1042,7 +1064,9 @@ fn editor_input(
     } else {
         state.multi_connect = None;
     }
-    if running {
+    // HPRJ-087: the right button ends a chain of measurements; its menu comes after.
+    let ends = response.secondary_clicked() && state.board_links().is_some_and(|l| l.end());
+    if running && !ends {
         let i = state.i18n.clone();
         let polyline = matches!(state.tools.active, crate::tools::Tool::Polyline { .. });
         response.context_menu(|ui| {
@@ -1121,6 +1145,12 @@ fn editor_input(
             } else {
                 state.complete_tool()
             };
+        }
+        if state.board_links().is_some()
+            && key(egui::Key::Delete)
+            && let Some(l) = state.board_links()
+        {
+            l.clear();
         }
         // FUN-027: N passes to the device's next function.
         if running && key(egui::Key::N) {

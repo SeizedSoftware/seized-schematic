@@ -17,6 +17,7 @@ pub const CLASS: &str = "layout_view3d";
 /// The tile, 1…10.
 pub const TILE_KEY: &str = "layout_view3d_tile";
 pub const NAME_KEY: &str = "layout_view3d_name";
+pub const DESCRIPTION_KEY: &str = "layout_view3d_description";
 /// Target x, y, z, azimuth, elevation, roll and scale, comma-separated.
 pub const CAMERA_KEY: &str = "layout_view3d_camera";
 /// The ids of the items hidden when the view was saved, comma-separated.
@@ -28,7 +29,8 @@ pub const USE_VISIBILITY_KEY: &str = "layout_view3d_use_visibility";
 pub const HIGHLIGHTED_ITEMS_KEY: &str = "layout_view3d_highlighted";
 pub const USE_HIGHLIGHT_KEY: &str = "layout_view3d_use_highlight";
 pub const USE_CUTTING_KEY: &str = "layout_view3d_use_cutting";
-/// The tiles F2 to F9 apply (HPRJ-066).
+/// The tiles F2 to F9 apply (HPRJ-066): a harness document always has them, and as many more
+/// as views were added.
 pub const KEYED_TILES: i64 = 8;
 
 /// The tiles of a layout space (P3D-010).
@@ -51,6 +53,29 @@ pub fn tile(o: &Object) -> i64 {
 /// The view on tile `n` of layout space `space`.
 pub fn on_tile(doc: &Document, space: ObjectId, n: i64) -> Option<&Object> {
     views(doc, space).into_iter().find(|o| tile(o) == n)
+}
+
+/// The tiles of `space`: ten of a layout space, of a harness document those with a key and
+/// each other one that holds a view.
+pub fn tiles(doc: &Document, space: ObjectId) -> Vec<i64> {
+    if !is_harness(doc, space) {
+        return (1..=TILES).collect();
+    }
+    let more = views(doc, space).into_iter().map(tile);
+    (1..=KEYED_TILES)
+        .chain(more.filter(|n| *n > KEYED_TILES))
+        .collect()
+}
+
+/// The tile Add current view takes (HPRJ-066): the first empty one, in a harness document
+/// else a new one after the last.
+pub fn free_tile(doc: &Document, space: ObjectId) -> Option<i64> {
+    let all = tiles(doc, space);
+    let empty = all.iter().find(|n| on_tile(doc, space, **n).is_none());
+    let next = || Some(all.last()? + 1);
+    empty
+        .copied()
+        .or_else(|| next().filter(|_| is_harness(doc, space)))
 }
 
 fn flag(o: &Object, key: &str) -> bool {
@@ -191,7 +216,7 @@ pub fn save(
     n: i64,
     cam: &Camera,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    if !(1..=TILES).contains(&n) {
+    if n < 1 || (n > TILES && !is_harness(doc, space)) {
         return Err(format!("Choose a tile from 1 to {TILES}"));
     }
     let camera = camera_text(cam);

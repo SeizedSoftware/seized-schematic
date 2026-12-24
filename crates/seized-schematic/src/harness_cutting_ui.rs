@@ -1,13 +1,16 @@
-//! Cutting planes in the 3D document panel (T10.82; spec HPRJ-069): the switch, a slider and
-//! Remove per plane, Add by direction, the default planes again, and Shift+C over the 3D view.
+//! Cutting planes in the 3D document panel (T10.82; spec HPRJ-069): the switch, the name, a
+//! slider and Remove per plane, Add by a surface that is clicked or by direction, the default
+//! planes again, and Shift+C over the 3D view.
 
 use eframe::egui;
 use seized_core::harness_cutting::{self as hc, Plane};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
+use seized_geom::design;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::widgets;
 
 /// What is typed for a new plane.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,6 +42,50 @@ impl AppState {
                 Value::Bool(on),
             )],
         )
+    }
+
+    /// Takes the 3D view's click for a new cutting plane: it goes through the surface that is
+    /// clicked, along it. `true` when taken.
+    pub(crate) fn take_harness_cutting_click(&mut self) -> bool {
+        if self.harness_cutting_pick.is_none() || self.open_harness_document_id().is_none() {
+            return false;
+        }
+        let Some(c) = self.view3d.clicked.take() else {
+            return false;
+        };
+        let r = self.add_cutting_plane_at(&c);
+        if r.is_ok() {
+            self.harness_cutting_pick = None;
+        }
+        self.harness_report(r);
+        true
+    }
+
+    fn add_cutting_plane_at(&mut self, c: &crate::viewport3d::Click) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        let name = self.harness_cutting_pick.clone().unwrap_or_default();
+        let shapes = self.harness_shapes().ok_or("No surface there")?;
+        let face = shapes
+            .all
+            .iter()
+            .filter_map(|s| {
+                design::surface(c.origin, c.dir, std::slice::from_ref(&s.mesh)).map(|(_, f)| f)
+            })
+            .min_by(|a, b| {
+                let far = |f: &design::Face| (f.point - c.origin).dot(c.dir);
+                far(a).total_cmp(&far(b))
+            })
+            .ok_or("No surface there")?;
+        let (lo, hi) = self
+            .harness_cutting_box(document)
+            .ok_or("No surface there")?;
+        let o = self.project_doc()?.get(document).ok_or("No document")?;
+        let n = face.normal;
+        let mut planes = hc::add(&hc::planes(o, hc::PLANES_KEY), &name, [n.x, n.y, n.z])?;
+        if let Some(p) = planes.last_mut() {
+            p.at = hc::slider_at(p, lo, hi, face.point);
+        }
+        self.set_cutting_planes(document, &planes)
     }
 
     /// Shift+C (HPRJ-069): the open document's cutting planes on or off.
@@ -74,7 +121,16 @@ pub fn section(
             ui.weak(i.tr("Only objects that allow cutting are cut."));
             for (k, p) in planes.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(&p.name);
+                    let mut name = p.name.clone();
+                    let field = i.tr("Name of the cutting plane");
+                    if widgets::kept(ui, ("cutting_plane", document, k), &mut name, |ui, t| {
+                        ui.add(widgets::text_field(t, 70.0)).accessible_name(field)
+                    }) {
+                        let planes = planes.clone();
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_cutting_planes(document, &hc::rename(&planes, k, &name)?)
+                        }));
+                    }
                     let mut at = p.at;
                     let r = ui.add(egui::Slider::new(&mut at, -1.0..=1.0));
                     if r.drag_stopped() || (r.changed() && !r.dragged()) {
@@ -112,6 +168,16 @@ pub fn section(
                     }));
                 }
             });
+            let waits = state.harness_cutting_pick.is_some();
+            let pick = egui::Button::selectable(waits, i.tr("Pick a surface"));
+            if ui.add(pick).clicked() {
+                let name = d.name.clone();
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.harness_clicks_anew();
+                    s.harness_cutting_pick = (!waits).then_some(name);
+                    Ok(())
+                }));
+            }
             if ui.button(i.tr("Default cutting planes")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.set_cutting_planes(document, &hc::defaults())

@@ -117,6 +117,11 @@ fn around(points: impl Iterator<Item = Vec3>) -> Option<(Vec3, Vec3)> {
     })
 }
 
+/// The box around `placed`.
+fn extent(placed: &[(bool, ObjectId, Mesh)]) -> Option<(Vec3, Vec3)> {
+    around(placed.iter().flat_map(|p| p.2.positions.iter().copied()))
+}
+
 /// The scene last given to the view.
 #[derive(Debug, Default)]
 pub struct Scene {
@@ -305,6 +310,44 @@ impl AppState {
         painter: &crate::style_ui::Painter,
     ) -> Vec<Drawn> {
         use seized_core::harness_cutting as hc;
+        let placed = self.harness_placed(doc, document, looks, painter);
+        let planes = doc
+            .get(document)
+            .filter(|d| hc::is_on(d))
+            .map(|d| hc::planes(d, hc::PLANES_KEY));
+        let bounds = extent(&placed);
+        placed
+            .into_iter()
+            .flat_map(|(allow, id, m)| {
+                let parts = match (&planes, bounds) {
+                    (Some(planes), Some((lo, hi))) if allow => hc::cut(&m, planes, lo, hi),
+                    _ => vec![m],
+                };
+                parts.into_iter().map(move |mesh| Drawn {
+                    tag: "harness",
+                    id: Some(id),
+                    mesh,
+                })
+            })
+            .collect()
+    }
+
+    /// The box the sliders of the cutting planes span: the whole scene, uncut (HPRJ-069).
+    pub(crate) fn harness_cutting_box(&self, document: ObjectId) -> Option<(Vec3, Vec3)> {
+        let doc = self.project_doc().ok()?;
+        let painter = crate::style_ui::Painter::new(doc);
+        let looks = self.harness_looks(document);
+        extent(&self.harness_placed(doc, document, &looks, &painter))
+    }
+
+    /// The placements' meshes as they are, each with whether it allows cutting.
+    fn harness_placed(
+        &self,
+        doc: &Document,
+        document: ObjectId,
+        looks: &Looks,
+        painter: &crate::style_ui::Painter,
+    ) -> Vec<(bool, ObjectId, Mesh)> {
         use seized_core::part_reference::stored;
         let mut placed: Vec<(bool, ObjectId, Mesh)> = Vec::new();
         for o in doc
@@ -334,22 +377,6 @@ impl AppState {
                 placed.push((hx::allow_cutting(o), o.id, m));
             }
         }
-        let planes = doc
-            .get(document)
-            .filter(|d| hc::is_on(d))
-            .map(|d| hc::planes(d, hc::PLANES_KEY));
-        // The sliders span the whole scene.
-        let bounds = around(placed.iter().flat_map(|p| p.2.positions.iter().copied()));
         placed
-            .into_iter()
-            .map(|(allow, id, m)| Drawn {
-                tag: "harness",
-                id: Some(id),
-                mesh: match (&planes, bounds) {
-                    (Some(planes), Some((lo, hi))) if allow => hc::cut(&m, planes, lo, hi),
-                    _ => m,
-                },
-            })
-            .collect()
     }
 }

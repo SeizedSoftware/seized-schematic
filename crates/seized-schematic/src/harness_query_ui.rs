@@ -115,43 +115,22 @@ impl AppState {
         let Ok(doc) = self.project_doc() else {
             return out;
         };
+        use seized_core::harness_search as hs;
+        let found = |all| {
+            let mut hits = hs::search(doc, all, None, hs::Field::AnyProperty, t);
+            hs::sort(&mut hits, hs::Order::Name, false);
+            hits.into_iter().take(MOST)
+        };
+        let label = |h: &hs::Hit| format!("{} {}", h.name, h.number).trim().to_string();
         if let Some(document) = self.open_harness_document_id() {
-            use seized_core::harness_search as hs;
-            let found = hs::search(
-                doc,
-                document,
-                &[],
-                hs::Field::AnyProperty,
-                t,
-                hs::Order::Name,
-            );
-            out.extend(found.into_iter().take(MOST).filter_map(|id| {
-                let o = doc.get(id)?;
-                let name = o.text(seized_core::harness_doc::NAME_KEY);
-                let part = o.text(seized_core::harness_doc::PART_KEY);
-                Some((
-                    format!("{name} {part}").trim().into(),
-                    FoundItem::Placed(id),
-                ))
-            }));
+            let hits = found(hs::of_document(doc, document));
+            out.extend(hits.map(|h| (label(&h), FoundItem::Placed(h.object))));
         }
         if let Some(board) = self.harness_nailboard
             && let Some(o) = doc.get(board)
         {
-            let low = t.to_lowercase();
-            let rows = seized_core::harness_board::tree(doc, o)
-                .into_iter()
-                .flat_map(|g| g.rows)
-                .filter(|r| {
-                    r.label.to_lowercase().contains(&low)
-                        || r.source.and_then(|s| doc.get(s)).is_some_and(|s| {
-                            s.text(seized_core::harness_doc::PART_KEY)
-                                .to_lowercase()
-                                .contains(&low)
-                        })
-                })
-                .take(MOST);
-            out.extend(rows.map(|r| (r.label, FoundItem::Drawn(board, r.elements))));
+            let hits = found(hs::of_drawing(doc, o));
+            out.extend(hits.map(|h| (label(&h), FoundItem::Drawn(board, h.ids))));
         }
         out
     }
