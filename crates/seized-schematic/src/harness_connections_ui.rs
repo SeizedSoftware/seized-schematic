@@ -8,7 +8,7 @@ use eframe::egui;
 use seized_core::harness_connections::{self as hc, Connections, WireEnd};
 use seized_core::harness_doc as hd;
 use seized_core::harness_paths::{self as hpa, End, EndSide};
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
@@ -367,6 +367,51 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+/// Connect and Disconnect for end `side` of conductive shield `o` (HPRT-021): with a grouped
+/// pin, onto one of its virtual pins and back off it.
+fn shield_end(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    o: &Object,
+    side: EndSide,
+    asks: &mut Vec<Ask>,
+) {
+    let End::Pin { placement, pin } = hpa::end(o, side) else {
+        return;
+    };
+    let Ok(c) = state.harness_connections(placement) else {
+        return;
+    };
+    let id = o.id;
+    ui.horizontal(|ui| {
+        ui.label(match side {
+            EndSide::A => i.tr("Start"),
+            EndSide::B => i.tr("End"),
+        });
+        if let Some(p) = c.pins.iter().find(|p| p.pin == pin) {
+            ui.label(&p.name);
+            if ui.button(i.tr("Disconnect")).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.disconnect_harness_wire(id, side)
+                }));
+            }
+        } else {
+            ui.menu_button(i.tr("Connect"), |ui| {
+                for p in &c.pins {
+                    if ui.button(&p.name).clicked() {
+                        let pin = p.pin;
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.connect_harness_wire(id, side, pin)
+                        }));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// The document panel's connections section (HPRJ-073, HPRJ-085): the Connections button
 /// for a selected placement with a grouped pin, Reconnect for a selected wire, and the
 /// wire's end coatings.
@@ -413,9 +458,10 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             });
         return;
     }
-    if o.class != hd::PATH_CLASS || o.text(hd::PATH_KIND_KEY) != "wire" {
+    if o.class != hd::PATH_CLASS || !seized_core::harness_cable_place::conductor(doc, o) {
         return;
     }
+    let shield = seized_core::harness_cable_place::shield(doc, o).is_some();
     // HWS-006: a latent wire of an empty cable is activated first.
     if seized_core::harness_cable_place::latent(o) {
         if ui.button(i.tr("Activate wire")).clicked() {
@@ -425,9 +471,19 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         }
         return;
     }
-    egui::CollapsingHeader::new(i.tr("Wire ends"))
+    let title = if shield {
+        i.tr("Shield ends")
+    } else {
+        i.tr("Wire ends")
+    };
+    egui::CollapsingHeader::new(title)
         .id_salt(("harness_wire_ends", id))
         .show(ui, |ui| {
+            if shield {
+                for side in [EndSide::A, EndSide::B] {
+                    shield_end(state, ui, i, o, side, asks);
+                }
+            }
             // Reconnect: the end to free, then a pin in the 3D view.
             ui.horizontal(|ui| {
                 ui.label(i.tr("Reconnect"));
@@ -491,8 +547,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }));
                 }
             }
-            // HPRJ-085: each end's coating.
-            for side in [EndSide::A, EndSide::B] {
+            // HPRJ-085: each end's coating; a shield has none.
+            for side in [EndSide::A, EndSide::B].into_iter().filter(|_| !shield) {
                 let salt = egui::Id::unique(("harness_coating", id, side == EndSide::A));
                 let current = hc::coating(o, side);
                 let mut draft: (bool, String, String) = ui

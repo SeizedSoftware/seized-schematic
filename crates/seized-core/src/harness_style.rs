@@ -401,6 +401,37 @@ pub fn hatch_of(doc: &Document, o: &Object) -> Option<Hatch> {
     find(doc, HATCH_CLASS, name).and_then(hatch)
 }
 
+/// The hatch an object has on one drawing only (HDOC-045): under the nailboard or cable
+/// drawing, naming the object, and with a hatch assigned as an object of a document has it.
+pub const DRAWING_CLASS: &str = "harness_drawing_style";
+pub const DRAWING_OF_KEY: &str = "harness_drawing_style.of";
+
+/// Object `of`'s hatch for drawing `board` alone, if it has one.
+pub fn on_drawing(doc: &Document, board: ObjectId, of: ObjectId) -> Option<&Object> {
+    let of = of.to_string();
+    doc.children(board)
+        .find(|o| o.class == DRAWING_CLASS && o.text(DRAWING_OF_KEY) == of)
+}
+
+/// The change giving object `of` a hatch of its own on drawing `board`: at first the one it
+/// has everywhere.
+pub fn add_to_drawing(doc: &Document, board: ObjectId, of: ObjectId) -> Result<Change, String> {
+    if on_drawing(doc, board, of).is_some() {
+        return Err("The object has a hatch on this drawing already".into());
+    }
+    let from = doc.get(of).ok_or("No such object")?;
+    let mut o = Object::new(DRAWING_CLASS);
+    o.parent = Some(board);
+    o.props
+        .insert_raw(DRAWING_OF_KEY, 0, Value::Text(of.to_string()));
+    for key in keys(HATCH_CLASS) {
+        if let Some(v) = from.get(key) {
+            o.props.insert_raw(key, 0, v.clone());
+        }
+    }
+    Ok(Change::Insert(o))
+}
+
 /// The keys a style of class `class` is assigned with: by its name, and as an own copy.
 fn keys(class: &str) -> [&'static str; 2] {
     if class == HATCH_CLASS {

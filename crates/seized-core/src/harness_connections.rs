@@ -86,7 +86,7 @@ fn wire_end(doc: &Document, w: &Object, side: EndSide) -> WireEnd {
 /// The wire ends of document `document` on placement `host`, with the pin each is on.
 fn ends_on(doc: &Document, document: ObjectId, host: ObjectId) -> Vec<(ObjectId, WireEnd)> {
     doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "wire")
+        .filter(|o| o.class == hd::PATH_CLASS && crate::harness_cable_place::conductor(doc, o))
         .flat_map(|w| {
             [EndSide::A, EndSide::B]
                 .into_iter()
@@ -223,11 +223,11 @@ pub fn reconnect(
     to: End,
 ) -> Result<Vec<Change>, String> {
     let w = doc.get(wire).ok_or("No such wire")?;
-    if w.text(hd::PATH_KIND_KEY) != "wire" {
-        return Err("Reconnect moves wire ends".into());
-    }
     if !crate::harness_cable_place::can_connect(doc, w) {
         return Err(NON_CONDUCTIVE.into());
+    }
+    if !crate::harness_cable_place::conductor(doc, w) {
+        return Err("Reconnect moves wire ends".into());
     }
     let side = [EndSide::A, EndSide::B]
         .into_iter()

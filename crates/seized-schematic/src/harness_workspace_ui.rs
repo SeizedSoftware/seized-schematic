@@ -495,7 +495,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     egui::Grid::new(("harness_bom_grid", document))
                         .striped(true)
                         .show(ui, |ui| {
-                            for h in ["Part number", "Variant", "Quantity"] {
+                            for h in ["Part number", "Variant", "Quantity", "Length (mm)"] {
                                 ui.strong(i.tr(h));
                             }
                             ui.end_row();
@@ -505,6 +505,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                 ui.label(&l.number);
                                 ui.label(&l.variant);
                                 ui.label(l.quantity.to_string());
+                                ui.label(l.length.map(|v| format!("{v:.1}")).unwrap_or_default());
                                 ui.end_row();
                             }
                         });

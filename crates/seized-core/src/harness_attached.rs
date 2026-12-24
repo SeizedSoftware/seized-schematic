@@ -100,6 +100,52 @@ pub fn wires_on(
         .collect()
 }
 
+/// On a placed terminal, attached or free-standing: the number of the crimp applicator chosen
+/// for it (HPRT-034); without one the first of its part's list.
+pub const APPLICATOR_KEY: &str = "harness_terminal.applicator";
+
+/// Whether `o` is a wire terminal in a document: on a pin or a wire end, or standing free.
+pub fn is_terminal(o: &Object) -> bool {
+    Kind::of(o) == Some(Kind::Terminal)
+        || (o.class == hd::PLACEMENT_CLASS && hd::item_type(o) == Some(ItemType::WireTerminal))
+}
+
+/// The crimp applicators that suit placed terminal `t`, in its part's order of priority.
+pub fn applicators<'d>(doc: &'d Document, t: &Object) -> Vec<&'d Object> {
+    if !is_terminal(t) {
+        return Vec::new();
+    }
+    let (n, v) = crate::harness_report_cells::part_of(t);
+    crate::part_reference::stored(doc, &n, &v)
+        .map(|p| crate::harness_cable::applicators(doc, p))
+        .unwrap_or_default()
+}
+
+/// The crimp applicator placed terminal `t` is crimped with (HPRT-034).
+pub fn applicator<'d>(doc: &'d Document, t: &Object) -> Option<&'d Object> {
+    let all = applicators(doc, t);
+    let chosen = t.text(APPLICATOR_KEY);
+    all.iter()
+        .find(|a| !chosen.is_empty() && a.text(crate::parts::NUMBER_KEY) == chosen)
+        .or(all.first())
+        .copied()
+}
+
+/// The change choosing crimp applicator `number` for placed terminal `t`, one of its list.
+pub fn choose_applicator(doc: &Document, t: &Object, number: &str) -> Result<Change, String> {
+    if !applicators(doc, t)
+        .iter()
+        .any(|a| a.text(crate::parts::NUMBER_KEY) == number)
+    {
+        return Err(format!("{number} is no crimp applicator of the terminal"));
+    }
+    Ok(Change::set(
+        t.id,
+        APPLICATOR_KEY,
+        Value::Text(number.into()),
+    ))
+}
+
 /// The attached parts of document `document`.
 pub fn all(doc: &Document, document: ObjectId) -> Vec<&Object> {
     doc.children(document)
