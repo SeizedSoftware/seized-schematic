@@ -53,6 +53,10 @@ as XML (RPT-031) and are project data (PRJ-013).
   down* in Output to pages. Project reports go type by type in that order: each type's live blocks are updated,
   then its active templates are generated. The table of contents is always last, so it lists the pages made
   before it.
+* **Report projects (RPT-034)** are made beside the project or over an existing one. Overwriting asks first, moves the old
+  project to the trash and refuses the project that is reported.
+* **The text for variable values (RPT-021)** is a setting of the type `Translated`: several lines in each language of the
+  project, stored as JSON. A plain text from before counts for every language.
 * **Object identifier sorting (RPT-018, PRJ-029)** is a page-sorting mode beside the output group, and like it
   combines with nothing else. Each record's object (its device) makes a block. The block's pages take that object
   as their object identifier, and of the start page's structure only the document type joins it.

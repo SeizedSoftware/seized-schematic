@@ -177,6 +177,15 @@ pub fn stored<'a>(doc: &'a Document, number: &str, variant: &str) -> Option<&'a 
     })
 }
 
+/// The project's copy of part `number`, for places that know no variants: the one without a
+/// variant, else the first.
+pub fn stored_by_number<'a>(doc: &'a Document, number: &str) -> Option<&'a Object> {
+    stored(doc, number, "").or_else(|| {
+        doc.children(store(doc)?.id)
+            .find(|o| o.class == parts::CLASS && Part(o).number() == number)
+    })
+}
+
 /// The changes copying the variants `wanted` (number, variant) from `central` into the
 /// project's store, with their function templates, accessories and positions (FUN-034,
 /// FUN-035, ADR-0071): the store is made when
@@ -307,7 +316,8 @@ pub fn copy_parts_into(
         // members), cable content tree, external numbers and 3D window, so a placed harness
         // part has its pins, content, geometry and mounting points without the library.
         let mut queue: Vec<(ObjectId, ObjectId)> = vec![(part.id, copy_id)];
-        let mut renamed: Vec<(ObjectId, ObjectId)> = Vec::new();
+        let mut renamed = std::collections::HashMap::new();
+        let first = out.len();
         while let Some((from, to)) = queue.pop() {
             for child in central.children(from).filter(|c| {
                 c.class == crate::harness_pins::PIN_CLASS
@@ -321,24 +331,9 @@ pub fn copy_parts_into(
                 for (k, slot, v) in child.props.iter() {
                     c.props.insert_raw(k, slot, v.clone());
                 }
-                renamed.push((child.id, c.id));
+                renamed.insert(child.id, c.id);
                 queue.push((child.id, c.id));
                 out.push(Change::Insert(c));
-            }
-        }
-        // HPRT-022: the wire-to-pin rows name their wire nodes by id: the copies' ids.
-        for c in out.iter_mut() {
-            if let Change::Insert(o) = c
-                && o.class == crate::harness_cable_map::MAP_CLASS
-                && let Some(new) = ObjectId::parse(o.text(crate::harness_cable_map::MAP_NODE_KEY))
-                    .and_then(|old| renamed.iter().find(|(f, _)| *f == old))
-                    .map(|(_, t)| *t)
-            {
-                o.props.insert_raw(
-                    crate::harness_cable_map::MAP_NODE_KEY,
-                    0,
-                    Value::Text(new.0.to_string()),
-                );
             }
         }
         // ADR-0160: its 2D windows whole, for nailboard symbols (HPRT-042).
@@ -349,6 +344,13 @@ pub fn copy_parts_into(
                     .into_iter()
                     .map(Change::Insert),
             );
+        }
+        // HPRT-022, HPRT-041: the wire-to-pin rows name their wire nodes by id, the 2D pins
+        // their 3D pins: the copies' ids.
+        for c in &mut out[first..] {
+            if let Change::Insert(o) = c {
+                crate::object::follow_copies(o, &renamed);
+            }
         }
         // ADR-0071: its accessories and positions, for the parts list's break-up; PART-027:
         // which drilling patterns it uses.

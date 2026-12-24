@@ -430,6 +430,8 @@ impl crate::command::Rules for Rules {
         out.extend(crate::harness_special::derive(doc, applied));
         // HPRT-027: leading items' 2D end and clip points follow their 3D window.
         out.extend(crate::harness_points2d::derive(doc, applied));
+        // HLIB-061: leaders and dimensions follow the key points they are fixed to.
+        out.extend(crate::harness_window2d::derive(doc, applied));
         // HPRT-019: a wire's AWG follows its cross-section.
         for id in touched_parts(doc, applied) {
             if let Some(o) = doc.get(id) {

@@ -187,9 +187,8 @@ pub fn surface(o: Vec3, d: Vec3, meshes: &[Mesh]) -> Option<(usize, Face)> {
         })
 }
 
-/// A mesh's feature edges (HLIB-044's edge alignment): edges whose two triangles meet at an
-/// angle, and open edges; the seams inside a flat or smooth face are left out.
-pub fn edges(m: &Mesh) -> Vec<(Vec3, Vec3)> {
+/// The edges of a mesh, each once, with the normals of the triangles that meet there.
+fn edge_normals(m: &Mesh) -> impl Iterator<Item = (Vec3, Vec3, Vec<Vec3>)> {
     // Keyed by the rounded end points, so the separate vertices a cuboid keeps per face
     // still meet.
     let key = |p: Vec3| [p.x, p.y, p.z].map(|c| (c * 1e6).round() as i64);
@@ -204,9 +203,29 @@ pub fn edges(m: &Mesh) -> Vec<(Vec3, Vec3)> {
             by_edge.entry(k).or_insert((a, b, Vec::new())).2.push(n);
         }
     }
-    by_edge
-        .into_values()
-        .filter(|(_, _, ns)| ns.len() != 2 || ns[0].dot(ns[1]) < 0.9)
+    by_edge.into_values()
+}
+
+/// Whether two triangles meet at an angle there, or only one ends there.
+fn is_feature(normals: &[Vec3]) -> bool {
+    normals.len() != 2 || normals[0].dot(normals[1]) < 0.9
+}
+
+/// A mesh's feature edges (HLIB-044's edge alignment): edges whose two triangles meet at an
+/// angle, and open edges; the seams inside a flat or smooth face are left out.
+pub fn edges(m: &Mesh) -> Vec<(Vec3, Vec3)> {
+    edge_normals(m)
+        .filter(|(_, _, ns)| is_feature(ns))
+        .map(|(a, b, _)| (a, b))
+        .collect()
+}
+
+/// The outlines of a mesh's smooth faces for one who looks against `toward`: where they turn
+/// away, like the two sides of a cylinder. No feature edge is among them.
+pub fn silhouette(m: &Mesh, toward: Vec3) -> Vec<(Vec3, Vec3)> {
+    edge_normals(m)
+        .filter(|(_, _, ns)| !is_feature(ns))
+        .filter(|(_, _, ns)| (ns[0].dot(toward) > 1e-9) != (ns[1].dot(toward) > 1e-9))
         .map(|(a, b, _)| (a, b))
         .collect()
 }
@@ -1055,6 +1074,16 @@ mod tests {
         let cyl = Primitive::Cylinder { r: 1.0, h: 2.0 }.mesh([1.0; 4]);
         // Two rims of 32 segments; the side's seams are smooth.
         assert_eq!(edges(&cyl).len(), 64);
+        // Seen from the side it has two more outlines, from above none, a cuboid never.
+        let sides = silhouette(&cyl, v3(0.3, -1.0, 0.2));
+        assert_eq!(sides.len(), 2);
+        assert!(
+            sides
+                .iter()
+                .all(|(a, b)| ((*a - *b).length() - 2.0).abs() < 1e-9)
+        );
+        assert!(silhouette(&cyl, v3(0.0, 0.0, 1.0)).is_empty());
+        assert!(silhouette(&m, v3(0.3, -1.0, 0.2)).is_empty());
     }
 
     #[test]

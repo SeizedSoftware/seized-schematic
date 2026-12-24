@@ -23,7 +23,7 @@ use crate::harness_window2d as hw;
 use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
 use crate::text::Alignment as TextAt;
-use crate::value::{Lang, MlText, Value};
+use crate::value::{Lang, Value};
 
 /// The dimension line's distance from what it measures, and between two levels, mm.
 const DIM_OFFSET: f64 = 8.0;
@@ -206,16 +206,17 @@ fn default_mark(doc: &Document, o: &Object, set: &DisplaySet) -> Vec<Shape> {
     }
 }
 
-/// What part `o` on a path is drawn as at `at`, the path running along `direction`: its
-/// default drawing, its 2D symbol, or both, as the set says. One of the two is always
-/// drawn: with both off, or no symbol to show, it is the drawing.
+/// What part `o` on a path is drawn as at `at`, the path running along `direction`: the
+/// shapes of its 2D symbol and of its default drawing, either of them or both, as the set
+/// says. One of the two is always drawn: with both off, or no symbol to show, it is the
+/// drawing.
 fn mark_shapes(
     doc: &Document,
     o: &Object,
     set: &DisplaySet,
     at: Point,
     direction: f64,
-) -> Vec<Shape> {
+) -> [Vec<Shape>; 2] {
     let kind = hl::mark_kind(o);
     let has = |s: &str| kind == "part" || set.flag(&format!("{kind}.{s}"));
     let symbol = if has("symbol") {
@@ -227,16 +228,14 @@ fn mark_shapes(
     };
     // A label's own flag carries its text, so it stays with a symbol beside it.
     let drawing = symbol.is_empty() || (kind != "part" && has("drawing") && kind == "label");
-    let mut out = symbol;
-    if drawing {
+    let drawn = drawing.then(|| {
         let t = Transform::rotate(direction, pt(0.0, 0.0)).then(Transform::translate(at));
-        out.extend(
-            default_mark(doc, o, set)
-                .into_iter()
-                .map(|s| s.transform(&t)),
-        );
-    }
-    out
+        default_mark(doc, o, set)
+            .into_iter()
+            .map(|s| s.transform(&t))
+            .collect()
+    });
+    [symbol, drawn.unwrap_or_default()]
 }
 
 /// How long part `m` is along its path on the drawing, mm.
@@ -245,6 +244,7 @@ pub(crate) fn mark_width(doc: &Document, m: ObjectId, set: &DisplaySet) -> f64 {
         .and_then(|o| {
             mark_shapes(doc, o, set, pt(0.0, 0.0), 0.0)
                 .iter()
+                .flatten()
                 .map(Shape::bounds)
                 .reduce(seized_geom::Rect::union)
         })
@@ -265,6 +265,10 @@ struct Draw<'a> {
     /// Where the notes at a node go: above the connectable object's symbol, then above each
     /// other.
     notes: BTreeMap<usize, Point>,
+    /// How the texts of symbols show numbers.
+    format: crate::value::DisplayFormat,
+    /// Where the 2D pins of the symbols drawn so far are: the placed object and its pin.
+    pins2d: BTreeMap<(ObjectId, ObjectId), Point>,
 }
 
 /// An object a decoration can stand beside: its kind, itself, where it is and half its size
@@ -306,9 +310,79 @@ impl Draw<'_> {
         role: &str,
         own: impl IntoIterator<Item = (&'static str, Value)>,
     ) {
-        let content = Value::MlText(MlText::single(Lang::new("en"), text));
+        let content = crate::text::neutral(text);
         let (_, c) = crate::text::new_text(self.page, at, [(crate::text::CONTENT_KEY, content)]);
         self.add(c, of, role, own);
+    }
+
+    /// What a formula reads that stands for `object`, whose part is `part`.
+    fn env<'e>(
+        &'e self,
+        object: Option<&'e Object>,
+        part: Option<&'e Object>,
+    ) -> crate::formula::Env<'e> {
+        formula_env(self.doc, self.board, object, part, &self.format)
+    }
+
+    /// The 2D symbol of `part`, standing for `object`, as `role`: its elements in the set's
+    /// look, over that `own`, over that what the library gave them.
+    #[allow(clippy::too_many_arguments)]
+    fn symbol(
+        &mut self,
+        part: &Object,
+        object: &Object,
+        used: hw::Use,
+        at: Point,
+        direction: f64,
+        role: &str,
+        own: &[(&'static str, Value)],
+    ) -> Option<seized_geom::Rect> {
+        // A wire symbol's formulas read the wire's part, not the symbol's.
+        let of = if role == "wire_symbol" {
+            part_of(self.doc, object)
+        } else {
+            Some(part)
+        };
+        let env = self.env(Some(object), of);
+        let pieces = hw::symbol(self.doc, part.id, used, self.page, at, direction, &env);
+        let mut area: Option<seized_geom::Rect> = None;
+        for p in pieces {
+            if let Some(s) = crate::graphics::shape_of(&p) {
+                area = Some(area.map_or(s.bounds(), |r| r.union(s.bounds())));
+            }
+            let own = own.iter().cloned();
+            let c = hdi::tagged(Change::Insert(p.clone()), object.id, role, &self.set, own);
+            let Change::Insert(mut o) = c else { continue };
+            for (k, slot, v) in p.props.iter() {
+                o.props.insert_raw(k, slot, v.clone());
+            }
+            // Drawn again on Update, the text needs no formula of its own.
+            o.props.remove(crate::formula::FORMULA_KEY, 0);
+            self.out.push(Change::Insert(o));
+        }
+        area
+    }
+
+    /// The 2D pins of `object`'s symbol (HPRT-041), in their own colours.
+    fn symbol_pins(
+        &mut self,
+        part: &Object,
+        object: &Object,
+        used: hw::Use,
+        at: Point,
+        direction: f64,
+        role: &str,
+    ) {
+        let Some(placed) = hw::placed_window(self.doc, part.id, used, at, direction) else {
+            return;
+        };
+        for (pin, o, at) in crate::harness_points2d::placed_pins(self.doc, &placed) {
+            let own = page_color(o.text(crate::harness_points2d::COLOR_KEY))
+                .map(|c| (crate::format::COLOR_KEY, Value::Int(c)));
+            let s = crate::harness_points2d::pin_shape(o, at);
+            self.shape_as(s, object.id, role, own);
+            self.pins2d.insert((object.id, pin), at);
+        }
     }
 
     /// A dimension showing `value` mm, whatever the drawn distance.
@@ -775,8 +849,8 @@ impl Draw<'_> {
         });
         if let Some(part) = part {
             let dir = self.l.direction(p.node);
-            for s in hw::symbol_shapes(self.doc, part.id, hw::Use::Nailboard, at, dir) {
-                self.shape(s, p.wire, "pin");
+            if let Some(wire) = self.doc.get(p.wire) {
+                self.symbol(part, wire, hw::Use::Nailboard, at, dir, "pin", &[]);
             }
         }
     }
@@ -788,17 +862,29 @@ impl Draw<'_> {
         let place = self.set.flag("connectable_symbol.place");
         for (pl, n, _) in self.l.symbols.clone() {
             let Some(o) = self.doc.get(pl) else { continue };
-            let shapes: Vec<Shape> = symbol_places(self.doc, self.cable, &self.l, pl)
-                .into_iter()
-                .filter(|p| place || p.boxed)
-                .flat_map(|p| p.shapes)
-                .collect();
-            let bounds = shapes
-                .iter()
-                .map(Shape::bounds)
-                .reduce(seized_geom::Rect::union);
-            for s in shapes {
-                self.shape(s, pl, "symbol");
+            let mut bounds: Option<seized_geom::Rect> = None;
+            for p in symbol_places(self.doc, self.cable, &self.l, pl) {
+                let area = match p.part.and_then(|id| self.doc.get(id)) {
+                    _ if p.boxed => {
+                        let area = p.shapes.iter().map(Shape::bounds).next();
+                        for s in p.shapes {
+                            self.shape(s, pl, "symbol");
+                        }
+                        area
+                    }
+                    Some(part) if place => {
+                        let area = self.symbol(part, o, p.used, p.at, p.direction, "symbol", &[]);
+                        if self.set.flag("connectable_symbol.pins") {
+                            self.symbol_pins(part, o, p.used, p.at, p.direction, "symbol");
+                        }
+                        area
+                    }
+                    _ => None,
+                };
+                bounds = match (bounds, area) {
+                    (Some(a), Some(b)) => Some(a.union(b)),
+                    (a, b) => a.or(b),
+                };
             }
             let Some(r) = bounds else { continue };
             let mut above = pt(r.min.x, r.max.y + 1.5);
@@ -819,7 +905,14 @@ impl Draw<'_> {
                 continue;
             }
             let (at, dir) = (self.l.point(n), self.l.direction(n));
-            for s in mark_shapes(self.doc, o, &self.set, at, dir) {
+            let [symbol, drawing] = mark_shapes(self.doc, o, &self.set, at, dir);
+            if let Some(p) = part_of(self.doc, o).filter(|_| !symbol.is_empty()) {
+                self.symbol(p, o, hw::Use::Nailboard, at, dir, kind, &[]);
+                if kind == "special" && self.set.flag("special.pins") {
+                    self.symbol_pins(p, o, hw::Use::Nailboard, at, dir, kind);
+                }
+            }
+            for s in drawing {
                 self.shape(s, m, kind);
             }
             if kind == "label" {
@@ -1014,21 +1107,46 @@ impl Draw<'_> {
         }
     }
 
-    /// The configuration's wire symbol on every wire (HDOC-013).
+    /// The configuration's wire symbol for every wire (HDOC-013, HPRT-039): in each 2D pin it
+    /// connects to, once where several wires share one; on the middle of a wire outside
+    /// bundles whose pins are not shown.
     fn wire_symbols(&mut self) {
         if !self.set.flag("wire_symbol.place") {
             return;
         }
         let number = self.set.text("wire_symbol.part");
-        let Some(part) = crate::part_reference::stored(self.doc, &number, "").map(|p| p.id) else {
+        let Some(part) = crate::part_reference::stored_by_number(self.doc, &number) else {
             return;
         };
-        for (kind, o, on) in self.carriers() {
-            let Some(at) = self.middle(&on).filter(|_| kind == "wire") else {
+        let mut shown: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut taken: BTreeSet<(ObjectId, ObjectId)> = BTreeSet::new();
+        for p in self.l.pins.clone() {
+            let (Some(object), Some(pin)) = (p.placement, p.of) else {
                 continue;
             };
-            for s in hw::symbol_shapes(self.doc, part, hw::Use::Nailboard, at, 0.0) {
-                self.shape(s, o, "wire_symbol");
+            // A wire on a member of a grouped pin is in the group's 2D pin.
+            let group = self.doc.get(pin).and_then(|o| o.parent);
+            let spot = [Some(pin), group]
+                .into_iter()
+                .flatten()
+                .map(|x| (object, x))
+                .find(|k| self.pins2d.contains_key(k));
+            let (Some(spot), Some(wire)) = (spot, self.doc.get(p.wire)) else {
+                continue;
+            };
+            shown.insert(p.wire);
+            if taken.insert(spot) {
+                let at = self.pins2d[&spot];
+                self.symbol(part, wire, hw::Use::Nailboard, at, 0.0, "wire_symbol", &[]);
+            }
+        }
+        for (kind, o, on) in self.carriers() {
+            let at = self.middle(&on);
+            let (Some(at), Some(wire)) = (at, self.doc.get(o)) else {
+                continue;
+            };
+            if kind == "wire" && !shown.contains(&o) {
+                self.symbol(part, wire, hw::Use::Nailboard, at, 0.0, "wire_symbol", &[]);
             }
         }
     }
@@ -1111,29 +1229,18 @@ impl Draw<'_> {
             return;
         }
         let set = self.set.clone();
-        let fmt = crate::value::DisplayFormat::from_settings(self.settings, Lang::new("en"));
-        let project = self
-            .doc
-            .of_class(class::PROJECT)
-            .find(|o| o.parent.is_none());
         for (kind, id, at, half) in self.decorated() {
             let Some(o) = self.doc.get(id) else { continue };
-            let env = crate::formula::Env {
-                doc: self.doc,
-                object: Some(o),
-                part: part_of(self.doc, o).or_else(|| {
-                    crate::part_reference::stored(
-                        self.doc,
-                        o.text(hpa::PART_KEY),
-                        o.text(hpa::VARIANT_KEY),
-                    )
-                }),
-                document: o.parent.and_then(|d| self.doc.get(d)),
-                project,
-                format: &fmt,
-            };
+            let part = part_of(self.doc, o).or_else(|| {
+                crate::part_reference::stored(
+                    self.doc,
+                    o.text(hpa::PART_KEY),
+                    o.text(hpa::VARIANT_KEY),
+                )
+            });
+            let decorations = set.decorate(kind, &self.env(Some(o), part));
             let mut stacked: BTreeMap<Orientation, f64> = BTreeMap::new();
-            for (d, shown) in set.decorate(kind, &env) {
+            for (d, shown) in decorations {
                 let used = stacked.entry(d.orientation).or_insert(0.0);
                 let (dx, dy) = d.orientation.direction();
                 let off = d.margin + *used;
@@ -1141,22 +1248,13 @@ impl Draw<'_> {
                 let mut height: f64 = 0.0;
                 if let Some(part) = shown
                     .symbol
-                    .then(|| crate::part_reference::stored(self.doc, &d.symbol, ""))
+                    .then(|| crate::part_reference::stored_by_number(self.doc, &d.symbol))
                     .flatten()
                 {
-                    let shapes =
-                        hw::symbol_shapes(self.doc, part.id, hw::Use::Nailboard, to, d.rotation);
-                    if let Some(r) = shapes
-                        .iter()
-                        .map(Shape::bounds)
-                        .reduce(seized_geom::Rect::union)
-                    {
-                        height = r.max.y - r.min.y;
-                    }
-                    for s in shapes {
-                        let color = (crate::format::COLOR_KEY, Value::Int(d.color));
-                        self.shape_as(s, id, "decoration", [color]);
-                    }
+                    let own = [(crate::format::COLOR_KEY, Value::Int(d.color))];
+                    let used = hw::Use::Nailboard;
+                    let area = self.symbol(part, o, used, to, d.rotation, "decoration", &own);
+                    height = area.map_or(0.0, |r| r.max.y - r.min.y);
                 }
                 if !shown.text.is_empty() {
                     height = height.max(d.size);
@@ -1180,11 +1278,82 @@ impl Draw<'_> {
     }
 }
 
+/// What the formulas of a symbol in 2D document `board` read (HDOC-017): `object`, which it
+/// stands for, and its library part `part`.
+pub fn formula_env<'e>(
+    doc: &'e Document,
+    board: &'e Object,
+    object: Option<&'e Object>,
+    part: Option<&'e Object>,
+    format: &'e crate::value::DisplayFormat,
+) -> crate::formula::Env<'e> {
+    crate::formula::Env {
+        doc,
+        object,
+        part,
+        document: Some(board),
+        project: doc.of_class(class::PROJECT).find(|o| o.parent.is_none()),
+        format,
+    }
+}
+
+/// A custom dimension point of a symbol on a drawing (HPRT-043).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolPoint {
+    /// The placed object, and the point in its part.
+    pub object: ObjectId,
+    pub point: ObjectId,
+    /// `X1: D1`.
+    pub label: String,
+    /// The object's node, how far the point counts from it, mm, and where it is drawn.
+    pub node: usize,
+    pub length: f64,
+    pub at: Point,
+}
+
+/// The custom dimension points of the symbols on `board`, laid out as `l`.
+pub fn symbol_points(doc: &Document, board: &Object, l: &Layout) -> Vec<SymbolPoint> {
+    use crate::harness_points2d as p2;
+    let cable = nb::is_cable_drawing(board);
+    let connected = l.symbols.iter().flat_map(|(o, n, _)| {
+        symbol_places(doc, cable, l, *o)
+            .into_iter()
+            .filter_map(move |p| Some((*o, *n, p.part?, (p.used, p.at, p.direction))))
+    });
+    let marks = l.marks.iter().filter_map(|(o, n)| {
+        let part = part_of(doc, doc.get(*o)?)?.id;
+        let at = (hw::Use::Nailboard, l.point(*n), l.direction(*n));
+        Some((*o, *n, part, at))
+    });
+    connected
+        .chain(marks)
+        .filter_map(|(object, node, part, (used, at, dir))| {
+            let o = doc.get(object)?;
+            let placed = hw::placed_window(doc, part, used, at, dir)?;
+            Some((o, node, p2::placed_dimension_points(doc, &placed, cable)))
+        })
+        .flat_map(|(o, node, points)| {
+            points.into_iter().map(move |(p, at)| SymbolPoint {
+                object: o.id,
+                point: p.id,
+                label: format!("{}: {}", o.text(hd::NAME_KEY), p.text(p2::NAME_KEY)),
+                node,
+                length: p2::placed_length(doc, p),
+                at,
+            })
+        })
+        .collect()
+}
+
 /// One of the symbols a connectable object is drawn by.
 pub(crate) struct SymbolPlace {
     /// The assembly's or device's part it is of, counted among its graphical ones; none for
     /// the object's own symbol.
     pub item: Option<usize>,
+    /// The library part drawn, its window and the direction the wire comes in.
+    pub part: Option<ObjectId>,
+    pub used: hw::Use,
+    pub direction: f64,
     /// Its connecting point.
     pub at: Point,
     pub shapes: Vec<Shape>,
@@ -1231,6 +1400,9 @@ pub(crate) fn symbol_places(
         }
         SymbolPlace {
             item,
+            part,
+            used,
+            direction: dir,
             at,
             shapes,
             boxed,
@@ -1348,6 +1520,8 @@ pub fn update(
         documents,
         out: removed,
         notes: BTreeMap::new(),
+        format: crate::value::DisplayFormat::from_settings(settings, Lang::new("en")),
+        pins2d: BTreeMap::new(),
     };
     d.paths();
     d.protections();
@@ -1363,13 +1537,16 @@ pub fn update(
     d.tags();
     d.gaps();
     d.decorations();
+    // HPRT-038: placed headers and symbols show what the documents say now.
+    let texts = hw::refresh_texts(doc, page, &d.env(None, None));
+    d.out.extend(texts);
     let Draw {
         set, l, mut out, ..
     } = d;
     // HDOC-032, HDOC-050: board dimensions measured again; HDOC-035: spider diagrams drawn
     // again (their old lines went with the derived content).
     out.extend(crate::harness_board_dims::refresh_dimensions(
-        doc, page, &l, &set,
+        doc, board, page, &l, &set,
     ));
     // HDOC-034: the raster drawn again (its old drawing went with the derived content).
     if let Some(r) = crate::harness_board_raster::of_board(doc, board.id) {
@@ -1515,6 +1692,203 @@ mod tests {
             dims(&s.doc, page, "auto_dimension"),
             [260.0, 357.0, 369.1, 400.0]
         );
+    }
+
+    /// Adds an object under `parent`.
+    fn put(doc: &mut Document, parent: ObjectId, class: &str, props: &[(&str, Value)]) -> ObjectId {
+        let mut o = Object::new(class);
+        o.parent = Some(parent);
+        for (k, v) in props {
+            o.props.insert_raw(k, 0, v.clone());
+        }
+        let id = o.id;
+        doc.insert(o);
+        id
+    }
+
+    #[test]
+    fn a_symbol_shows_its_texts_its_pins_and_in_them_the_wire_symbols() {
+        // HDOC-017 AC: the formatted text in a symbol; HPRT-041: its 2D pins; HPRT-039: a
+        // wire symbol in the 2D pin its wire connects to, in the colour of the wire's part.
+        use crate::command::apply_raw;
+        use crate::formula::{Formula, Scope, Step, Type};
+        use crate::harness_points2d as p2;
+        let mut s = sample::build(Document::new());
+        let six = part_of(&s.doc, s.doc.get(s.connectors[0]).unwrap())
+            .unwrap()
+            .id;
+        let store = s.doc.get(six).unwrap().parent.unwrap();
+        let window = hw::windows(&s.doc, six)[0].id;
+        let property = |scope, key: &str| Step::Property {
+            scope,
+            key: key.into(),
+            name: key.into(),
+            ty: Type::Text,
+        };
+        let name = Formula {
+            steps: vec![
+                property(Scope::Object, hd::NAME_KEY),
+                Step::Prefix("Plug ".into()),
+            ],
+        };
+        let look = [
+            (crate::formula::FORMULA_KEY, name.to_value()),
+            (crate::format::COLOR_KEY, Value::Int(6)),
+        ];
+        let (_, c) = crate::text::new_text(window, pt(2.0, 2.0), look);
+        apply_raw(&mut s.doc, vec![c]);
+        let first = crate::harness_pins::top_pins(&s.doc, six)[0].id;
+        let pin = [
+            (p2::KIND_KEY, Value::Text(p2::PIN.into())),
+            (p2::SOURCE_KEY, Value::Text(first.to_string())),
+            (p2::X_KEY, Value::Dec(6.0)),
+            (p2::Y_KEY, Value::Dec(5.0)),
+            (p2::SHAPE_KEY, Value::Text("square".into())),
+            (p2::SIZE_KEY, Value::Dec(1.25)),
+        ];
+        let pin = put(&mut s.doc, window, p2::CLASS, &pin);
+        // A wire symbol filled in its wire's colour, and that wire's part.
+        let number = |n: &str| (crate::parts::NUMBER_KEY, Value::Text(n.into()));
+        let symbol = put(&mut s.doc, store, crate::parts::CLASS, &[number("WS-1")]);
+        let red = (
+            crate::harness_special::COLOR_KEY,
+            crate::text::neutral("RD"),
+        );
+        put(
+            &mut s.doc,
+            store,
+            crate::parts::CLASS,
+            &[number("FLRY"), red],
+        );
+        let (w, c) = hw::add_window(&s.doc, symbol);
+        apply_raw(&mut s.doc, vec![c]);
+        for k in [hw::CP_X_KEY, hw::CP_Y_KEY] {
+            apply_raw(&mut s.doc, vec![Change::set(w, k, Value::Dec(0.0))]);
+        }
+        let circle = Shape::Circle {
+            center: pt(0.0, 0.0),
+            radius: 1.0,
+        };
+        let (e, c) = crate::graphics::new_element(w, circle);
+        apply_raw(&mut s.doc, vec![c]);
+        let color = Formula {
+            steps: vec![property(Scope::Part, crate::harness_special::COLOR_KEY)],
+        };
+        let e = s.doc.get(e).unwrap();
+        let c = crate::harness_symbol::set_formula(e, "fill_color", Some(color)).unwrap();
+        let w1 = s.wires[0];
+        let of_part = Change::set(w1, hd::PART_KEY, Value::Text("FLRY".into()));
+        apply_raw(&mut s.doc, vec![c, of_part]);
+        with(
+            &mut s,
+            &[
+                ("wire_symbol.place", hdi::Setting::Bool(true)),
+                ("wire_symbol.part", hdi::Setting::Text("WS-1".into())),
+            ],
+        );
+        let (nail, page) = s.drawing(DocKind::Nailboard, None, &settings());
+        let of = |doc: &Document, role: &str, x: ObjectId| -> Vec<Object> {
+            of_role(doc, page, role)
+                .into_iter()
+                .filter(|e| crate::harness_board::source_of(e) == Some(x))
+                .cloned()
+                .collect()
+        };
+        for (k, text) in [(0, "Plug X1"), (1, "Plug X2")] {
+            let texts: Vec<Object> = of(&s.doc, "symbol", s.connectors[k])
+                .into_iter()
+                .filter(|e| e.class == class::TEXT)
+                .collect();
+            assert_eq!(texts.len(), 1);
+            assert_eq!(crate::text::content_of(&texts[0], &Lang::new("en")), text);
+            // The library's own colour, not the configuration's.
+            assert_eq!(texts[0].get(crate::format::COLOR_KEY), Some(&Value::Int(6)));
+        }
+        // The square pin of each of the two, and in them one wire symbol, on W1 alone.
+        let squares = |doc: &Document, x| -> Vec<Point> {
+            of(doc, "symbol", x)
+                .iter()
+                .filter_map(crate::graphics::shape_of)
+                .map(Shape::bounds)
+                .filter(|b| (b.width() * b.height() - 6.25).abs() < 1e-6)
+                .map(|b| b.min.mid(b.max))
+                .collect()
+        };
+        let mut pins = squares(&s.doc, s.connectors[0]);
+        pins.extend(squares(&s.doc, s.connectors[1]));
+        assert_eq!(pins.len(), 2);
+        let shown = of(&s.doc, "wire_symbol", w1);
+        assert_eq!(shown.len(), 2);
+        for e in &shown {
+            let b = crate::graphics::shape_of(e).unwrap().bounds();
+            assert!(pins.iter().any(|p| p.approx_eq(b.min.mid(b.max))));
+            assert!(e.get(crate::format::FILL_COLOR_KEY).is_some());
+        }
+        // A wire inside a bundle whose pins are not shown has no place for one.
+        assert!(of(&s.doc, "wire_symbol", s.wires[1]).is_empty());
+        // Hidden in the window, a pin is not drawn.
+        let hide = Change::set(pin, p2::VISIBLE_KEY, Value::Bool(false));
+        apply_raw(&mut s.doc, vec![hide]);
+        s.update(nail, &settings());
+        assert!(squares(&s.doc, s.connectors[0]).is_empty());
+        // The wire has a stretch of its own, and its symbol goes to the middle of that.
+        assert_eq!(of(&s.doc, "wire_symbol", w1).len(), 1);
+    }
+
+    #[test]
+    fn a_custom_dimension_point_is_measured_to_in_a_cable_drawing_only() {
+        // HPRT-043: the customized length is added to the placed dimension.
+        use crate::harness_board_dims::{DIM_A_KEY, DimEnd, dimension};
+        use crate::harness_points2d as p2;
+        let mut s = sample::build(Document::new());
+        let two = part_of(&s.doc, s.doc.get(s.connectors[3]).unwrap())
+            .unwrap()
+            .id;
+        let window = hw::windows(&s.doc, two)[0].id;
+        let d1 = [
+            (p2::KIND_KEY, Value::Text(p2::DIMENSION.into())),
+            (p2::NAME_KEY, Value::Text("D1".into())),
+            (p2::X_KEY, Value::Dec(18.0)),
+            (p2::Y_KEY, Value::Dec(0.0)),
+            (p2::CUSTOM_LENGTH_KEY, Value::Dec(25.0)),
+        ];
+        put(&mut s.doc, window, p2::CLASS, &d1);
+        let points = |s: &sample::Sample, b: ObjectId| {
+            let b = s.doc.get(b).unwrap();
+            symbol_points(&s.doc, b, &nb::layout(&s.doc, b))
+        };
+        let (nail, _) = s.drawing(DocKind::Nailboard, None, &settings());
+        assert!(points(&s, nail).is_empty());
+        let (cd, page) = s.drawing(DocKind::CableDrawing, None, &settings());
+        let before = of_role(&s.doc, page, "auto_dimension").len();
+        let found = points(&s, cd);
+        let x4 = found.iter().find(|p| p.object == s.connectors[3]).unwrap();
+        assert_eq!(x4.label, "X4: D1");
+        let l = nb::layout(&s.doc, s.doc.get(cd).unwrap());
+        let (cp, way) = l
+            .points
+            .iter()
+            .find_map(|(n, cp)| Some((*cp, l.way(*n, x4.node).filter(|w| w.0 > 1.0)?.0)))
+            .unwrap();
+        let end = DimEnd::Symbol {
+            object: x4.object,
+            point: x4.point,
+        };
+        let board = s.doc.get(cd).unwrap();
+        let from = DimEnd::Control(cp);
+        let cs = dimension(&s.doc, board, from, end, false, 15.0, &settings()).unwrap();
+        crate::command::apply_raw(&mut s.doc, cs);
+        s.update(cd, &settings());
+        let shown: f64 = crate::graphics::elements(&s.doc, page)
+            .into_iter()
+            .find(|e| !e.text(DIM_A_KEY).is_empty())
+            .unwrap()
+            .text(crate::dimension::MANUAL_KEY)
+            .parse()
+            .unwrap();
+        assert!((shown - (way + 25.0)).abs() < 0.06, "{shown} {way}");
+        // No dimension is made for it by itself.
+        assert_eq!(of_role(&s.doc, page, "auto_dimension").len(), before);
     }
 
     #[test]

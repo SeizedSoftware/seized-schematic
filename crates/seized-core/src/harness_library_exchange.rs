@@ -3,6 +3,8 @@
 //! shapes), unsupported parts left out; the import with Overwrite, Keep both or Skip per
 //! conflict; and the format version written into libraries and export files.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
@@ -25,6 +27,10 @@ pub const EXTENSION: &str = "shlx";
 /// One object of the export file with everything under it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
+    /// Its id in the library it comes from, for what refers to it; files written before
+    /// this was kept have none.
+    #[serde(default)]
+    pub id: String,
     pub class: String,
     pub props: Vec<(String, u16, Value)>,
     #[serde(default)]
@@ -42,6 +48,7 @@ pub struct ExportFile {
 
 fn node(doc: &Document, o: &Object) -> Node {
     Node {
+        id: o.id.to_string(),
         class: o.class.clone(),
         props: o
             .props
@@ -143,7 +150,26 @@ fn prop(n: &Node, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn insert(n: &Node, parent: ObjectId, number: Option<&str>, out: &mut Vec<Change>) -> ObjectId {
+/// Inserts node `n` with everything under it, what refers to one of them referring to the
+/// new object.
+fn insert(n: &Node, parent: ObjectId, number: Option<&str>, out: &mut Vec<Change>) {
+    let mut copies = HashMap::new();
+    let first = out.len();
+    insert_tree(n, parent, number, &mut copies, out);
+    for c in &mut out[first..] {
+        if let Change::Insert(o) = c {
+            crate::object::follow_copies(o, &copies);
+        }
+    }
+}
+
+fn insert_tree(
+    n: &Node,
+    parent: ObjectId,
+    number: Option<&str>,
+    copies: &mut HashMap<ObjectId, ObjectId>,
+    out: &mut Vec<Change>,
+) {
     let mut o = Object::new(&n.class);
     o.parent = Some(parent);
     for (k, s, v) in &n.props {
@@ -154,11 +180,13 @@ fn insert(n: &Node, parent: ObjectId, number: Option<&str>, out: &mut Vec<Change
             .insert_raw(parts::NUMBER_KEY, 0, Value::Text(num.to_string()));
     }
     let id = o.id;
+    if let Some(old) = ObjectId::parse(&n.id) {
+        copies.insert(old, id);
+    }
     out.push(Change::Insert(o));
     for c in &n.children {
-        insert(c, id, None, out);
+        insert_tree(c, id, None, copies, out);
     }
-    id
 }
 
 /// A free number for Keep both (HLIB-009): `X [1]`, `X [2]` …
@@ -315,6 +343,38 @@ mod tests {
         let (id, c) = hp::new_item(&s.doc, root, ItemType::Connector, &data).unwrap();
         s.commit_system("new", vec![c]).unwrap();
         id
+    }
+
+    #[test]
+    fn a_copied_or_imported_part_keeps_its_2d_pins_where_they_were_arranged() {
+        // HPRT-041: a 2D pin names its 3D pin; a copy names the copied one, else the next
+        // edit would make the pins anew where the 3D pins are.
+        use crate::harness_points2d as p2;
+        let (mut s, root) = library(&[("Connectors", ItemType::Connector)]);
+        let c = connector(&mut s, root, "C-1", "Connectors");
+        let (_, pin) = crate::harness_pins::add_pin(&s.doc, c, "1", [0.0; 3], 1.0).unwrap();
+        s.commit("pin", vec![pin]).unwrap();
+        s.commit(
+            "window",
+            vec![crate::harness_window2d::add_window(&s.doc, c).1],
+        )
+        .unwrap();
+        let pin = p2::points(&s.doc, c)[0].id;
+        let to = seized_geom::pt(7.0, 9.0);
+        s.commit("move", p2::move_to(&s.doc, pin, to, 0.0).unwrap())
+            .unwrap();
+        let (copy, cs) = crate::harness_library_ops::copy_part(&s.doc, c).unwrap();
+        s.commit("copy", cs).unwrap();
+        let (mut other, _) = library(&[("Connectors", ItemType::Connector)]);
+        let file = ExportFile::read(&export(&s.doc, &Scope::Library).write()).unwrap();
+        let (cs, _) = import(&other.doc, &file, &mut |_, _| Resolution::Skip).unwrap();
+        other.commit("import", cs).unwrap();
+        let imported = parts::find(&other.doc, "C-1", "").unwrap().id;
+        for (s, part) in [(&s, copy), (&other, imported)] {
+            assert!(p2::sync(&s.doc, part).is_empty());
+            let points = p2::points(&s.doc, part);
+            assert!(points.iter().any(|p| p2::placement(p).0 == to));
+        }
     }
 
     #[test]

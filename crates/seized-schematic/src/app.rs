@@ -711,6 +711,18 @@ impl SeizedSchematicApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        // PART-003: what parts management opened works on its database.
+        let managing = self
+            .state
+            .parts_management_dialog()
+            .then(|| self.state.enter_parts_management());
+        self.show_dialogs(ctx);
+        if let Some(turn) = managing {
+            self.state.leave_parts_management(turn);
+        }
+    }
+
+    fn show_dialogs(&mut self, ctx: &egui::Context) {
         crate::config_files_ui::command_browser(&mut self.state, ctx);
         crate::part_request_ui::window(&mut self.state, ctx);
         crate::updates_ui::show(&mut self.state, ctx);
@@ -1001,7 +1013,7 @@ impl SeizedSchematicApp {
                 Dialog::ConfirmUpgrade { path, mode } => {
                     ui.set_max_width(420.0);
                     ui.label(i.tr(
-                        "The project was made by an older version. Import it? Its old database is kept beside it; afterwards older versions cannot open it.",
+                        "The project was made by an older version. Import it? It is backed up into its directory first; afterwards older versions cannot open it.",
                     ));
                     match ok_cancel(ui, &i, "Import") {
                         Some(true) => {
@@ -2169,7 +2181,7 @@ impl SeizedSchematicApp {
             .open(&mut open)
             .default_width(280.0)
             .show(ctx, |ui| {
-                let Some(sess) = self.state.session() else {
+                let Some(sess) = self.state.undo_session() else {
                     ui.weak(i.tr("No project open"));
                     return;
                 };
@@ -2666,10 +2678,14 @@ impl eframe::App for SeizedSchematicApp {
         let strips = crate::flyout_ui::strips(&mut self.state, ui);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            // HLIB-040: a library part's 3D window takes the whole work area. The library is of
-            // no project, and beside the project's panels its view would be a narrow strip.
+            // HLIB-040, HLIB-057: a library part's 3D window or its 2D windows take the whole
+            // work area. The library is of no project, and beside the project's panels its view would be a narrow strip.
             if self.state.open_window3d_part().is_some() {
                 crate::harness_window3d_ui::show(&mut self.state, ui);
+                return;
+            }
+            if self.state.harness_w2d.is_some() {
+                crate::harness_window2d_ui::show(&mut self.state, ui);
                 return;
             }
             // The configurator works on its model, with or without a project.
@@ -2848,7 +2864,13 @@ impl eframe::App for SeizedSchematicApp {
         crate::cloud_parts::prompt(&mut self.state, &ctx);
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
-        crate::catalog_ui::window(&mut self.state, &ctx);
+        // PART-003: what the portal imports goes where it was opened from.
+        if self.state.parts_editor.is_some() {
+            self.state
+                .in_parts_management(|s| crate::catalog_ui::window(s, &ctx));
+        } else {
+            crate::catalog_ui::window(&mut self.state, &ctx);
+        }
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
@@ -2864,12 +2886,12 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
         crate::harness_display_ui::window(&mut self.state, &ctx);
+        crate::harness_chooser_ui::project_window(&mut self.state, &ctx);
         crate::harness_table_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
         crate::config_workbench_ui::prune_editors(&mut self.state);
-        crate::harness_window2d_ui::window(&mut self.state, &ctx);
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
         crate::filter_ui::picker(&mut self.state, &ctx);
@@ -2877,11 +2899,23 @@ impl eframe::App for SeizedSchematicApp {
         crate::table_edit_ui::window(&mut self.state, &ctx);
         crate::format_editor::window(&mut self.state, &ctx);
         crate::format_editor::table_window(&mut self.state, &ctx);
-        crate::user_props_ui::window(&mut self.state, &ctx);
+        let state = &mut self.state;
+        if state
+            .user_props
+            .as_ref()
+            .is_some_and(|d| d.target == crate::property_panel::GridDoc::Parts)
+        {
+            state.in_parts_management(|s| crate::user_props_ui::window(s, &ctx));
+        } else {
+            crate::user_props_ui::window(state, &ctx);
+        }
         crate::protection_ui::window(&mut self.state, &ctx);
         crate::nav_list::window(&mut self.state, &ctx);
         crate::management_ui::show(&mut self.state, &ctx);
-        crate::parts_editor::show(&mut self.state, &ctx);
+        let state = &mut self.state;
+        if state.in_parts_management(|s| crate::parts_editor::show(s, &ctx)) {
+            crate::parts_editor::offer_sync(state);
+        }
         crate::property_panel::config_window(&mut self.state, &ctx, &mut self.prop_cfg_name);
         startup_windows(&mut self.state, &ctx);
         if let Some((id, args)) = self.state.pending_action.take() {
@@ -2957,6 +2991,7 @@ mod ui_tests {
     mod configurator;
     mod export3d;
     mod harness_library;
+    mod harness_window2d;
     mod harness_window3d;
     mod import3d;
     mod large_project;

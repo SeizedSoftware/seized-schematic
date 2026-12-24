@@ -137,8 +137,8 @@ fn write_protected(project: &std::path::Path) -> bool {
 
 impl AppState {
     /// Upgrades project `project` to the current database schema (AUTO-025) unless it has
-    /// it: its old database kept beside it first (unless `no_backup`), then the database
-    /// opened writable once, which runs the migrations. Returns whether it was upgraded.
+    /// it: a back-up archive of the old state beside it first (NEWS-022, unless
+    /// `no_backup`), then the database opened writable once, which runs the migrations. Returns whether it was upgraded.
     pub fn upgrade_project(
         &mut self,
         project: &std::path::Path,
@@ -151,20 +151,10 @@ impl AppState {
         if version >= SCHEMA_VERSION {
             return Ok(false);
         }
-        let run = |_: &mut Self| -> Result<(), String> {
+        let run = |s: &mut Self| -> Result<(), String> {
             if !no_backup {
-                // A backup archive needs the current schema to be read, so the old
-                // database is kept as it is: a copy beside the project, named for its
-                // schema version.
-                let name = format!(
-                    "{}.schema{version}.bak",
-                    project
-                        .file_stem()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                );
-                let target = project.with_file_name(name);
-                std::fs::copy(&db, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+                s.archive_before_upgrade(project, version)
+                    .map_err(|e| format!("{}: {e}", project.display()))?;
             }
             ProjectDb::open(&db, false).map_err(|e| format!("{}: {e}", project.display()))?;
             Ok(())
@@ -173,7 +163,38 @@ impl AppState {
         Ok(true)
     }
 
-    /// UpgradeProjects (AUTO-025): one project, or every project below a folder; a system
+    /// Backs up `project`, still of schema `version`, into its directory. An archive of an
+    /// earlier attempt stays: the new one takes the next free name.
+    fn archive_before_upgrade(
+        &self,
+        project: &std::path::Path,
+        version: i64,
+    ) -> Result<(), seized_store::project_file::ProjectError> {
+        use seized_store::backup::{self, BACKUP_EXT, BackupOptions};
+        let name = project
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let target = (1..)
+            .map(|n| match n {
+                1 => format!("{name}.schema{version}.{BACKUP_EXT}"),
+                n => format!("{name}.schema{version}.{n}.{BACKUP_EXT}"),
+            })
+            .map(|f| project.with_file_name(f))
+            .find(|p| !p.exists())
+            .expect("some number is free");
+        let options = BackupOptions {
+            description: self
+                .i18n
+                .tr("Before the import into the current version")
+                .to_string(),
+            projects_dir: self.projects_dir.clone(),
+            ..Default::default()
+        };
+        backup::back_up(project, &target, &options, self.env.as_ref()).map(drop)
+    }
+
+    /// UpgradeProjects (AUTO-025): one project, the open one without parameters, or every project below a folder; a system
     /// message for each upgraded or failed one.
     fn upgrade_projects_action(&mut self, c: &mut ActionContext) -> Result<(), ActionError> {
         use seized_store::system_log::{Severity, modules};
@@ -184,6 +205,10 @@ impl AppState {
             (Some(p), None) => vec![PathBuf::from(p)],
             (None, Some(f)) => {
                 projects_in(std::path::Path::new(f)).map_err(|e| failed(format!("{f}: {e}")))?
+            }
+            // Automated processing runs on the open project, which has been imported.
+            (None, None) if self.project.is_some() => {
+                self.project.iter().map(|p| p.path.clone()).collect()
             }
             _ => return Err(invalid("give Project or Folder")),
         };
@@ -998,13 +1023,7 @@ mod tests {
         s.close_project();
         let db = seized_store::project_file::db_path_of(&path).unwrap();
         // The schema before multi-user editing.
-        {
-            let conn = rusqlite::Connection::open(&db).unwrap();
-            conn.execute_batch(
-                "DROP TABLE journal; DROP TABLE locks; DROP TABLE leases; PRAGMA user_version = 1;",
-            )
-            .unwrap();
-        }
+        seized_store::downgrade(&db, 1).unwrap();
         s.open_project(&path, OpenMode::Default).unwrap();
         assert!(s.project.is_none());
         let Some(crate::state::Dialog::ConfirmUpgrade { path: asked, mode }) = s.dialog.take()
@@ -1020,9 +1039,29 @@ mod tests {
             seized_store::SCHEMA_VERSION
         );
         assert!(
-            dir.join("Old.schema1.bak").is_file(),
-            "the old database is kept"
+            dir.join("Old.schema1.sschbak").is_file(),
+            "the archive appears"
         );
+        // NEWS-022: it restores like any back-up, though it still has the old schema.
+        let archive = dir.join("Old.schema1.sschbak");
+        assert_eq!(
+            seized_store::ProjectDb::schema_version_at(&archive).unwrap(),
+            1
+        );
+        let restored = seized_store::backup::restore(
+            &archive,
+            &tmp.path().join("restored"),
+            "Old",
+            false,
+            s.env.as_ref(),
+        )
+        .unwrap();
+        let ids = |doc: &seized_core::object::Document| {
+            let mut v: Vec<_> = doc.iter().map(|o| o.id).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(&restored.session.doc), ids(&s.session().unwrap().doc));
     }
 
     #[test]
@@ -1038,15 +1077,12 @@ mod tests {
             s.create_project(&dir, name).unwrap();
             s.close_project();
         }
-        // "Old": a database from before the schema (version 0, nothing in it yet).
+        // "Old": of the schema before this one.
         let old = folder
             .join("Old")
             .join(format!("Old.{}", seized_store::project_file::PROJECT_EXT));
         let db = seized_store::project_file::db_path_of(&old).unwrap();
-        for ext in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{ext}", db.display()));
-        }
-        rusqlite_empty(&db);
+        seized_store::downgrade(&db, 1).unwrap();
         let listing = |dir: &std::path::Path| -> Vec<String> {
             std::fs::read_dir(dir)
                 .unwrap()
@@ -1072,23 +1108,15 @@ mod tests {
             seized_store::ProjectDb::schema_version_at(&db).unwrap(),
             seized_store::SCHEMA_VERSION
         );
-        let backups: Vec<String> = listing(&folder.join("Old"))
-            .into_iter()
-            .filter(|f| f == "Old.schema0.bak")
-            .collect();
-        assert_eq!(backups.len(), 1, "the old database kept beside the project");
+        assert!(
+            listing(&folder.join("Old")).contains(&"Old.schema1.sschbak".to_string()),
+            "backed up beside the project"
+        );
         assert_eq!(
             listing(&folder.join("New")),
             new_before,
             "the current one untouched"
         );
-    }
-
-    /// A SQLite database from before the schema: version 0, no project tables.
-    fn rusqlite_empty(path: &std::path::Path) {
-        let conn = rusqlite::Connection::open(path).unwrap();
-        conn.execute_batch("CREATE TABLE legacy (x INTEGER)")
-            .unwrap();
     }
 
     #[test]

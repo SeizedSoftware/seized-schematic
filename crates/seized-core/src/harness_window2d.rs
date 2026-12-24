@@ -273,6 +273,18 @@ pub fn defaults_of(doc: &Document, window: ObjectId) -> Vec<Use> {
         .collect()
 }
 
+/// The transform placing part `part`'s window for `u` as a symbol, and the window.
+pub fn placed_window(
+    doc: &Document,
+    part: ObjectId,
+    u: Use,
+    at: Point,
+    direction: f64,
+) -> Option<(&Object, Transform)> {
+    let (w, turn) = default_window(doc, part, u)?;
+    Some((w, placing(w, at, direction + turn)))
+}
+
 /// The transform placing window `w`'s drawing with its connecting point at `at`, turned so
 /// the point's direction runs along `direction` (degrees).
 fn placing(w: &Object, at: Point, direction: f64) -> Transform {
@@ -289,10 +301,9 @@ pub fn symbol_shapes(
     at: Point,
     direction: f64,
 ) -> Vec<Shape> {
-    let Some((w, turn)) = default_window(doc, part, u) else {
+    let Some((w, t)) = placed_window(doc, part, u, at, direction) else {
         return Vec::new();
     };
-    let t = placing(w, at, direction + turn);
     graphics::elements(doc, w.id)
         .into_iter()
         .filter(|o| o.class != crate::props::class::TEXT)
@@ -301,55 +312,142 @@ pub fn symbol_shapes(
         .collect()
 }
 
-/// Window `window`'s drawing placed on page `page` (HPRT-038, HPRJ-086: a drawing header or
-/// any symbol), its connecting point at `at` along `direction`: its shapes as elements and
-/// its texts, those with a formula showing its value in `env` (the placed text keeps the
-/// formula, so it stays a replaceable value; texts without one are fixed titles).
-pub fn place(
+/// Part `part`'s window for `u` placed as a symbol like [`symbol_shapes`]: its elements
+/// for page `page`, in drawing order, with the look they were given in the library, texts
+/// and formula-driven properties showing their values in `env` (HDOC-017, HPRT-039). A text
+/// with a formula keeps it.
+pub fn symbol(
     doc: &Document,
-    window: ObjectId,
+    part: ObjectId,
+    u: Use,
     page: ObjectId,
     at: Point,
     direction: f64,
     env: &crate::formula::Env,
-) -> Result<Vec<Change>, String> {
-    let w = doc
-        .get(window)
-        .filter(|o| o.class == WINDOW_CLASS)
-        .ok_or("No such 2D window")?;
-    let t = placing(w, at, direction);
-    let mut out = Vec::new();
-    for o in graphics::elements(doc, window) {
-        let Some(shape) = graphics::shape_of(o) else {
-            continue;
+) -> Vec<Object> {
+    placed_window(doc, part, u, at, direction)
+        .map_or_else(Vec::new, |(w, t)| drawing(doc, w, page, &t, env))
+}
+
+/// What an element of a window has there only: it is placed without them.
+const LIBRARY_ONLY: [&str; 7] = [
+    groups::GROUP_KEY,
+    graphics::STACK_KEY,
+    ANCHORS_KEY,
+    ELEMENT_NAME_KEY,
+    SELECTABLE_KEY,
+    HIGHLIGHTABLE_KEY,
+    crate::harness_symbol::STYLE_FORMULAS_KEY,
+];
+
+fn drawing(
+    doc: &Document,
+    w: &Object,
+    page: ObjectId,
+    t: &Transform,
+    env: &crate::formula::Env,
+) -> Vec<Object> {
+    let layers = crate::layers::Layers::of(doc);
+    let turned = |o: &mut Object, t: &Transform| {
+        let Some(s) = graphics::shape_of(o).map(|s| s.transform(t)) else {
+            return;
         };
+        for (k, v) in crate::text::transform_props(o, layers.of_element(o), t) {
+            o.props.insert_raw(k, 0, v);
+        }
+        o.props
+            .insert_raw(graphics::GEOMETRY_KEY, 0, Value::Shape(s));
+    };
+    let mut out = Vec::new();
+    for o in graphics::elements(doc, w.id) {
+        if graphics::shape_of(o).is_none() {
+            continue;
+        }
         let mut copy = o.clone();
         copy.id = ObjectId::new();
         copy.parent = Some(page);
-        // Groups stay in the library window; the placed drawing is loose elements.
-        copy.props.remove(crate::groups::GROUP_KEY, 0);
-        copy.props
-            .insert_raw(graphics::GEOMETRY_KEY, 0, Value::Shape(shape.transform(&t)));
         if let Some(f) = crate::formula::Formula::of(o) {
-            let shown = crate::formula::show(
-                &f,
-                &crate::formula::Env {
-                    object: Some(o),
-                    ..*env
-                },
-            );
-            copy.props.insert_raw(
-                crate::text::CONTENT_KEY,
-                0,
-                Value::MlText(crate::value::MlText::single(
-                    crate::value::Lang::new("en"),
-                    shown,
-                )),
-            );
+            let shown = crate::text::neutral(crate::formula::show(&f, env));
+            copy.props.insert_raw(crate::text::CONTENT_KEY, 0, shown);
         }
-        out.push(Change::Insert(copy));
+        for k in LIBRARY_ONLY {
+            copy.props.remove(k, 0);
+        }
+        let driven = crate::harness_symbol::formulas(o);
+        for mut copy in crate::harness_symbol::driven_look(copy, &driven, env) {
+            turned(&mut copy, t);
+            // A text that came upside down is turned over in its place.
+            let look = crate::text::TextLook::of(&copy, layers.of_element(o), &env.format.lang)
+                .filter(|l| copy.class == crate::props::class::TEXT && upside_down(l.angle));
+            if let Some(c) = look.map(|l| l.corners()) {
+                turned(&mut copy, &Transform::rotate(180.0, c[0].mid(c[2])));
+            }
+            out.push(copy);
+        }
+    }
+    out
+}
+
+fn upside_down(angle: f64) -> bool {
+    let a = angle.rem_euclid(360.0);
+    a > 90.0 + 1e-6 && a < 270.0 - 1e-6
+}
+
+/// What a placed text last took from its formula: it follows the formula's value until the
+/// text is replaced by hand (HPRT-038).
+pub const SHOWN_KEY: &str = "harness_w2d.shown";
+
+/// Part `part`'s 2D drawing placed on page `page` (HPRT-038, HDOC-029, HPRJ-086: a drawing
+/// header, a border or any symbol), its lower left corner at `at`: its shapes as elements and
+/// its texts, those with a formula showing its value in `env` (the placed text keeps the
+/// formula, so it stays a replaceable value; texts without one are fixed titles).
+pub fn place(
+    doc: &Document,
+    part: ObjectId,
+    page: ObjectId,
+    at: Point,
+    env: &crate::formula::Env,
+) -> Result<Vec<Object>, String> {
+    let (w, turn) = default_window(doc, part, Use::Nailboard).ok_or("The part has no 2D symbol")?;
+    let t = Transform::rotate(turn, Point::ORIGIN);
+    let corner = drawing(doc, w, page, &t, env)
+        .iter()
+        .filter_map(|o| graphics::shape_of(o).map(Shape::bounds))
+        .reduce(seized_geom::Rect::union)
+        .ok_or("The part's 2D window is empty")?
+        .min;
+    let mut out = drawing(
+        doc,
+        w,
+        page,
+        &t.then(Transform::translate(at - corner)),
+        env,
+    );
+    for o in &mut out {
+        if crate::formula::Formula::of(o).is_some()
+            && let Some(v) = o.get(crate::text::CONTENT_KEY).cloned()
+        {
+            o.props.insert_raw(SHOWN_KEY, 0, v);
+        }
     }
     Ok(out)
+}
+
+/// The placed texts of page `page` brought to what their formulas give now, those replaced
+/// by hand left alone.
+pub fn refresh_texts(doc: &Document, page: ObjectId, env: &crate::formula::Env) -> Vec<Change> {
+    let mut out = Vec::new();
+    for o in graphics::elements(doc, page) {
+        let (Some(f), Some(last)) = (crate::formula::Formula::of(o), o.get(SHOWN_KEY)) else {
+            continue;
+        };
+        let now = crate::text::neutral(crate::formula::show(&f, env));
+        if o.get(crate::text::CONTENT_KEY) == Some(last) && now != *last {
+            out.push(Change::set(o.id, crate::text::CONTENT_KEY, now.clone()));
+            out.push(Change::set(o.id, SHOWN_KEY, now));
+        }
+    }
+    out
 }
 
 /// The background (HLIB-059): size in mm and whether it is shown.
@@ -422,18 +520,218 @@ pub fn resolve(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// The changes transforming elements `ids` (groups resolved) by `t` (HLIB-058): shapes
-/// transformed; texts keep reading left to right and scale their size.
+/// transformed; texts keep reading left to right and scale their size; the window's points
+/// go along and turn with it, and the rotation and scale the properties show are kept up.
 pub fn transform(doc: &Document, ids: &[ObjectId], t: &Transform) -> Vec<Change> {
+    use crate::harness_points2d as p2;
     let layers = crate::layers::Layers::of(doc);
     let mut out = Vec::new();
     for id in resolve(doc, ids) {
         let Some(o) = doc.get(id) else { continue };
+        if o.class == p2::CLASS {
+            let (at, a) = p2::placement(o);
+            let ahead = at + pt(a.to_radians().cos(), a.to_radians().sin());
+            let (to, d) = (t.apply(at), t.apply(ahead) - t.apply(at));
+            out.extend(p2::placed(id, to, d.y.atan2(d.x).to_degrees()));
+            continue;
+        }
         let Some(s) = graphics::shape_of(o) else {
             continue;
         };
         out.push(graphics::set_shape(id, s.transform(t)));
         for (k, v) in crate::text::transform_props(o, layers.of_element(o), t) {
             out.push(Change::set(id, k, v));
+        }
+    }
+    // A mirrored drawing keeps the values it had: they are measured in its own directions.
+    let (x, y) = (t.apply_vector(pt(1.0, 0.0)), t.apply_vector(pt(0.0, 1.0)));
+    let (angle, scale) = (x.y.atan2(x.x).to_degrees(), x.length());
+    if x.x * y.y - x.y * y.x > 0.0 && (angle.abs() > 1e-9 || (scale - 1.0).abs() > 1e-9) {
+        for o in ids.iter().filter_map(|id| doc.get(*id)) {
+            if TURNED.contains(&o.class.as_str()) {
+                let (r, s) = rotation_and_scale(o);
+                // Ten decimals: a turn there and back ends at the value it began with.
+                let r = ((r + angle).rem_euclid(360.0) * 1e10).round() / 1e10;
+                out.push(Change::set(o.id, ROTATION_KEY, Value::Dec(r % 360.0)));
+                out.push(Change::set(o.id, SCALE_KEY, Value::Dec(s * scale)));
+            }
+        }
+    }
+    out
+}
+
+/// The classes whose rotation and scale are properties (HLIB-064).
+pub const TURNED: [&str; 4] = [
+    crate::props::class::GRAPHICAL_ELEMENT,
+    crate::props::class::TEXT,
+    crate::props::class::DIMENSION,
+    crate::props::class::GROUP,
+];
+
+/// Dragging the handle of element `id` at `from` to `to` (HLIB-058). What it does depends on
+/// the shape: a corner or an end goes along, a circle's or ellipse's outline changes the
+/// radius it lies on, an arc's end runs along the arc, a centre takes the shape with it.
+pub fn reshape(doc: &Document, id: ObjectId, from: Point, to: Point) -> Option<Change> {
+    let s = graphics::shape_of(doc.get(id)?)?;
+    let e = pt(1e-6, 1e-6);
+    let at = seized_geom::Rect::from_corners(from - e, from + e);
+    let d = to - from;
+    let centred = s.center().is_some_and(|c| at.contains(c));
+    let new = match s {
+        Shape::Circle { center, .. } if !centred => Shape::Circle {
+            center: *center,
+            radius: (to - *center).length(),
+        },
+        Shape::Ellipse {
+            center,
+            rx,
+            ry,
+            angle,
+        } if !centred => {
+            let x = pt(angle.to_radians().cos(), angle.to_radians().sin());
+            let y = pt(-x.y, x.x);
+            let (old, new) = (from - *center, to - *center);
+            let major = old.dot(x).abs() > old.dot(y).abs();
+            Shape::Ellipse {
+                center: *center,
+                rx: if major { new.dot(x).abs() } else { *rx },
+                ry: if major { *ry } else { new.dot(y).abs() },
+                angle: *angle,
+            }
+        }
+        Shape::Arc(a) | Shape::Sector(a) if !centred => {
+            let v = to - a.center;
+            let deg = v.y.atan2(v.x).to_degrees();
+            let mut a = *a;
+            if at.contains(a.start_point()) {
+                a.sweep = (a.end() - deg).rem_euclid(360.0);
+                a.start = deg.rem_euclid(360.0);
+            } else {
+                a.sweep = (deg - a.start).rem_euclid(360.0);
+            }
+            match s {
+                Shape::Arc(_) => Shape::Arc(a),
+                _ => Shape::Sector(a),
+            }
+        }
+        Shape::Rectangle { corner, angle, .. } if !centred => {
+            let back = Transform::rotate(-angle, *corner);
+            let there = Transform::rotate(*angle, *corner);
+            let (f, t) = (back.apply(from), back.apply(to));
+            s.transform(&back)
+                .stretch(seized_geom::Rect::from_corners(f - e, f + e), t - f)
+                .transform(&there)
+        }
+        _ if centred => s.transform(&Transform::translate(d)),
+        _ => s.stretch(at, d),
+    };
+    let flat = |s: &Shape| {
+        let b = s.bounds();
+        b.max.x - b.min.x < seized_geom::EPS && b.max.y - b.min.y < seized_geom::EPS
+    };
+    (new != *s && !flat(&new)).then(|| graphics::set_shape(id, new))
+}
+
+/// The area Fit to background shows (HLIB-058): the background, which stands where a
+/// drawing border's edge does.
+pub fn background_area(o: &Object) -> seized_geom::Rect {
+    let ((w, h), _) = background(o);
+    seized_geom::Rect::from_corners(pt(0.0, 0.0), pt(w, h))
+}
+
+/// What an end of an annotation's leader or of a dimension is fixed to (HLIB-061): point
+/// `point` of element `to`, which it follows.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Anchor {
+    /// Which point of the anchored object: 0 its first, 1 its second.
+    end: usize,
+    to: String,
+    point: usize,
+}
+
+/// The ends of a leader or a dimension fixed to key points, as JSON.
+pub const ANCHORS_KEY: &str = "harness_w2d.anchors";
+
+/// The key point of window `window` within `tol` of `p`: its element, its number among the
+/// element's points, and where it is.
+fn key_point_at(
+    doc: &Document,
+    window: ObjectId,
+    p: Point,
+    tol: f64,
+) -> Option<(ObjectId, usize, Point)> {
+    graphics::elements(doc, window)
+        .into_iter()
+        .filter_map(|o| Some((o.id, graphics::shape_of(o)?)))
+        .flat_map(|(id, s)| {
+            s.element_points()
+                .into_iter()
+                .enumerate()
+                .map(move |(k, q)| (id, k, q))
+        })
+        .map(|x| ((x.2 - p).length(), x))
+        .filter(|x| x.0 <= tol)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1)
+}
+
+/// `points` moved onto the key points of `window` within `tol` of them, and the property
+/// that keeps them there; `None` without any.
+pub fn anchored(doc: &Document, window: ObjectId, points: &mut [Point], tol: f64) -> Option<Value> {
+    let mut held = Vec::new();
+    for (end, p) in points.iter_mut().enumerate() {
+        if let Some((to, point, at)) = key_point_at(doc, window, *p, tol) {
+            *p = at;
+            let to = to.0.to_string();
+            held.push(Anchor { end, to, point });
+        }
+    }
+    (!held.is_empty())
+        .then(|| Value::Text(serde_json::to_string(&held).expect("anchors serialize")))
+}
+
+/// Shape `s` with its end `end` at `p`: a line's end or a dimension's measured point.
+fn with_end(s: &Shape, end: usize, p: Point) -> Shape {
+    let mut s = s.clone();
+    match &mut s {
+        Shape::Line { a, b } => *(if end == 0 { a } else { b }) = p,
+        Shape::Dimension(d) => {
+            if let Some(x) = d.points.get_mut(end) {
+                *x = p;
+            }
+            if let (seized_geom::DimKind::Aligned, [a, b]) = (d.kind, &d.points[..]) {
+                d.angle = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+            }
+        }
+        _ => {}
+    }
+    s
+}
+
+/// The leaders and dimensions that follow edit `applied` (for the parts database's rules):
+/// an end fixed to a key point goes where that point went.
+pub fn derive(doc: &Document, applied: &[Change]) -> Vec<Change> {
+    let mut windows: Vec<ObjectId> = applied
+        .iter()
+        .filter_map(|c| doc.get(c.target())?.parent)
+        .filter(|w| doc.get(*w).is_some_and(|o| o.class == WINDOW_CLASS))
+        .collect();
+    windows.sort();
+    windows.dedup();
+    let mut out = Vec::new();
+    for o in windows.into_iter().flat_map(|w| graphics::elements(doc, w)) {
+        let held: Vec<Anchor> = serde_json::from_str(o.text(ANCHORS_KEY)).unwrap_or_default();
+        let Some(s) = graphics::shape_of(o).filter(|_| !held.is_empty()) else {
+            continue;
+        };
+        let new = held.iter().fold(s.clone(), |s, a| {
+            let at = ObjectId::parse(&a.to)
+                .and_then(|id| graphics::shape_of(doc.get(id)?))
+                .and_then(|t| t.element_points().get(a.point).copied());
+            at.map_or_else(|| s.clone(), |p| with_end(&s, a.end, p))
+        });
+        if new != *s {
+            out.push(graphics::set_shape(o.id, new));
         }
     }
     out
@@ -483,6 +781,7 @@ pub fn set_rotation_and_scale(
     let c = center(doc, &[id]).ok_or("The object has no geometry")?;
     let t = Transform::scale(scale / s0, c).then(Transform::rotate(rotation - r0, c));
     let mut out = transform(doc, &[id], &t);
+    // As typed, not as reached by turning.
     out.push(Change::set(id, ROTATION_KEY, Value::Dec(rotation)));
     out.push(Change::set(id, SCALE_KEY, Value::Dec(scale)));
     Ok(out)
@@ -529,6 +828,63 @@ pub fn grid_shapes(
         });
     }
     Some(out)
+}
+
+/// A rectangle by three points (HLIB-060): its first corner, the end of its width, and a
+/// point its height reaches; the fourth corner completes it.
+pub fn rectangle(corner: Point, width: Point, height: Point) -> Option<Shape> {
+    let u = width - corner;
+    let w = u.length();
+    if w < seized_geom::EPS {
+        return None;
+    }
+    let up = pt(-u.y / w, u.x / w);
+    let h = (height - corner).dot(up);
+    (h.abs() > seized_geom::EPS).then(|| Shape::Rectangle {
+        // The height runs counter-clockwise of the width: below it, the other side is first.
+        corner: corner + up * h.min(0.0),
+        width: w,
+        height: h.abs(),
+        angle: u.y.atan2(u.x).to_degrees(),
+    })
+}
+
+/// A spline along `points` (HLIB-060): it starts and ends at the outer ones and is drawn
+/// towards the others. Four points are one curve of the page editor; more are a uniform
+/// B-spline, whose curves join smoothly.
+pub fn spline(points: &[Point]) -> Vec<Shape> {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return Vec::new();
+    };
+    let curve =
+        |start: Point, c1: Point, c2: Point, end: Point| Shape::Spline { start, c1, c2, end };
+    match points {
+        [_] | [_, _] => Vec::new(),
+        [a, b, c] => vec![curve(
+            *a,
+            *a + (*b - *a) * (2.0 / 3.0),
+            *c + (*b - *c) * (2.0 / 3.0),
+            *c,
+        )],
+        [a, b, c, d] => vec![curve(*a, *b, *c, *d)],
+        _ => {
+            // The outer points count three times: the curve then starts and ends on them.
+            let mut p = vec![*first; 2];
+            p.extend(points);
+            p.extend([*last; 2]);
+            let on = |a: Point, b: Point, c: Point| (a + b * 4.0 + c) * (1.0 / 6.0);
+            p.windows(4)
+                .map(|w| {
+                    curve(
+                        on(w[0], w[1], w[2]),
+                        (w[1] * 2.0 + w[2]) * (1.0 / 3.0),
+                        (w[1] + w[2] * 2.0) * (1.0 / 3.0),
+                        on(w[1], w[2], w[3]),
+                    )
+                })
+                .collect()
+        }
+    }
 }
 
 /// An ellipse by its axes (HLIB-060): the centre of the major axis, its end, and a point
@@ -884,5 +1240,118 @@ mod tests {
         {
             doc.get_mut(id).unwrap().props.remove(&key, 0);
         }
+    }
+
+    #[test]
+    fn handles_reshape_by_the_kind_of_shape() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let mut dragged = |s: Shape, from: Point, to: Point| {
+            let (id, c) = graphics::new_element(w, s);
+            apply_raw(&mut doc, vec![c]);
+            let c = reshape(&doc, id, from, to).expect("it changes");
+            apply_raw(&mut doc, vec![c]);
+            graphics::shape_of(doc.get(id).unwrap()).unwrap().clone()
+        };
+        let circle = Shape::Circle {
+            center: pt(5.0, 5.0),
+            radius: 2.0,
+        };
+        let r = dragged(circle.clone(), pt(7.0, 5.0), pt(9.0, 5.0));
+        assert!(matches!(r, Shape::Circle { radius, .. } if (radius - 4.0).abs() < 1e-9));
+        let r = dragged(circle, pt(5.0, 5.0), pt(6.0, 5.0));
+        assert!(
+            matches!(r, Shape::Circle { center, radius } if center == pt(6.0, 5.0) && radius == 2.0)
+        );
+        let e = ellipse(pt(0.0, 0.0), pt(4.0, 0.0), pt(0.0, 2.0)).unwrap();
+        let r = dragged(e, pt(0.0, 2.0), pt(0.0, 3.0));
+        assert!(matches!(r, Shape::Ellipse { rx, ry, .. } if rx == 4.0 && (ry - 3.0).abs() < 1e-9));
+        let r = dragged(
+            Shape::rect(pt(0.0, 0.0), pt(4.0, 2.0)),
+            pt(4.0, 2.0),
+            pt(6.0, 5.0),
+        );
+        let b = r.bounds();
+        assert!(
+            (b.max - pt(6.0, 5.0)).length() < 1e-9 && b.min.length() < 1e-9,
+            "{b:?}"
+        );
+    }
+
+    #[test]
+    fn rectangles_by_three_points_and_splines_by_any_number() {
+        // HLIB-060: a height below the width still gives the rectangle picked.
+        let r = rectangle(pt(0.0, 0.0), pt(10.0, 0.0), pt(3.0, -4.0)).unwrap();
+        let b = r.bounds();
+        assert!((b.min - pt(0.0, -4.0)).length() < 1e-9 && (b.max - pt(10.0, 0.0)).length() < 1e-9);
+        assert!(rectangle(pt(0.0, 0.0), pt(10.0, 0.0), pt(3.0, 0.0)).is_none());
+        let pts = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|x| pt(x, x * (5.0 - x)));
+        let s = spline(&pts);
+        let ends = |s: &Shape| match s {
+            Shape::Spline { start, end, .. } => (*start, *end),
+            _ => panic!("a spline"),
+        };
+        assert!((ends(&s[0]).0 - pts[0]).length() < 1e-9);
+        assert!((ends(s.last().unwrap()).1 - pts[5]).length() < 1e-9);
+        for w in s.windows(2) {
+            assert!((ends(&w[0]).1 - ends(&w[1]).0).length() < 1e-9, "they join");
+        }
+        assert!(spline(&pts[..2]).is_empty() && spline(&pts[..4]).len() == 1);
+    }
+
+    #[test]
+    fn turning_and_scaling_show_in_the_properties() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let (r, c) = graphics::new_element(w, Shape::rect(pt(0.0, 0.0), pt(10.0, 5.0)));
+        apply_raw(&mut doc, vec![c]);
+        let t = Transform::rotate(90.0, pt(0.0, 0.0));
+        let cs = transform(&doc, &[r], &t);
+        apply_raw(&mut doc, cs);
+        let cs = transform(&doc, &[r], &Transform::scale(2.0, pt(0.0, 0.0)));
+        apply_raw(&mut doc, cs);
+        let (rot, scale) = rotation_and_scale(doc.get(r).unwrap());
+        assert!((rot - 90.0).abs() < 1e-9 && (scale - 2.0).abs() < 1e-9);
+        let cs = set_rotation_and_scale(&doc, r, 0.0, 1.0).unwrap();
+        apply_raw(&mut doc, cs);
+        let b = graphics::shape_of(doc.get(r).unwrap()).unwrap().bounds();
+        assert!((b.max.x - b.min.x - 10.0).abs() < 1e-9 && (b.max.y - b.min.y - 5.0).abs() < 1e-9);
+        assert_eq!(rotation_and_scale(doc.get(r).unwrap()), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_leader_and_a_dimension_follow_the_key_points_they_are_fixed_to() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let (r, c) = graphics::new_element(w, Shape::rect(pt(0.0, 0.0), pt(10.0, 5.0)));
+        apply_raw(&mut doc, vec![c]);
+        let mut pts = [pt(9.8, 5.1), pt(20.0, 20.0)];
+        let held = anchored(&doc, w, &mut pts, 0.5).expect("near a corner");
+        assert_eq!(pts[0], pt(10.0, 5.0));
+        let (l, c) = graphics::new_element(
+            w,
+            Shape::Line {
+                a: pts[0],
+                b: pts[1],
+            },
+        );
+        apply_raw(&mut doc, vec![c, Change::set(l, ANCHORS_KEY, held)]);
+        let cs = transform(&doc, &[r], &Transform::translate(pt(1.0, 2.0)));
+        apply_raw(&mut doc, cs.clone());
+        let follow = derive(&doc, &cs);
+        assert_eq!(follow.len(), 1);
+        apply_raw(&mut doc, follow);
+        let s = graphics::shape_of(doc.get(l).unwrap()).unwrap();
+        assert_eq!(
+            *s,
+            Shape::Line {
+                a: pt(11.0, 7.0),
+                b: pt(20.0, 20.0)
+            }
+        );
+        assert!(derive(&doc, &cs).is_empty(), "in line");
     }
 }

@@ -102,11 +102,7 @@ fn editor(
             }
             c |= check(ui, i, &mut s.look.auto_size, "Texts fill their cells");
             c |= check(ui, i, &mut s.look.auto_fit, "Cells fit their texts");
-            let mut lines = !s.look.no_lines;
-            if check(ui, i, &mut lines, "Show border") {
-                s.look.no_lines = !lines;
-                c = true;
-            }
+            c |= lines_shown(ui, i, &mut s.look);
             if matches!(kind, Kind::Connector | Kind::Special) {
                 c |= check(ui, i, &mut s.pins_without_wires, "Show pins without wires");
                 c |= check(ui, i, &mut s.wires_without_pins, "Show wires without pins");
@@ -310,8 +306,24 @@ fn text_style(
         .labelled_by(l.id);
     length(ui, &mut t.size, 0.5..=100.0, l.id);
     color(ui, i, bg, &mut t.color, &name);
+    ui.checkbox(&mut t.bold, i.tr("Bold"));
+    ui.checkbox(&mut t.italic, i.tr("Italic"));
     ui.end_row();
     *t != before
+}
+
+/// Whether the border and the lines between the cells show.
+pub fn lines_shown(ui: &mut egui::Ui, i: &I18n, l: &mut ht::Look) -> bool {
+    let mut c = false;
+    for (off, label) in [
+        (&mut l.no_border, "Show border"),
+        (&mut l.no_grid, "Show grid lines"),
+    ] {
+        let mut on = !*off;
+        c |= check(ui, i, &mut on, label);
+        *off = !on;
+    }
+    c
 }
 
 /// A line's type, thickness and colour.
@@ -346,7 +358,8 @@ fn line_style(
     *s != before
 }
 
-fn look(ui: &mut egui::Ui, i: &I18n, bg: Background, l: &mut ht::Look) -> bool {
+/// The fonts, lines and backgrounds of a table.
+pub fn look(ui: &mut egui::Ui, i: &I18n, bg: Background, l: &mut ht::Look) -> bool {
     let mut c = false;
     egui::Grid::new("harness_table_look").show(ui, |ui| {
         for (label, t) in [

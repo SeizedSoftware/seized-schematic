@@ -31,6 +31,15 @@ pub struct LineStyle {
     pub width: f64,
 }
 
+impl LineStyle {
+    /// How hidden edges are drawn at first: grey, dotted and thin.
+    pub const HIDDEN: LineStyle = LineStyle {
+        color: 242,
+        line_type: 2,
+        width: 0.18,
+    };
+}
+
 /// The symbol derivation's options (HPRT-045).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derivation {
@@ -85,13 +94,16 @@ fn cross(p: Point) -> [Shape; 2] {
     ]
 }
 
-/// Part `part`'s 3D window projected as `d` says: the shapes in view-plane millimetres, each
-/// with the style it is drawn in (none: the window's default).
-pub fn project(doc: &Document, part: ObjectId, d: &Derivation) -> Vec<(Shape, Option<LineStyle>)> {
-    let color = [0.6, 0.6, 0.6, 1.0];
-    // The bodies (primitives, imported meshes, inserted items, a special component's
-    // sphere), not the logic objects or pins, which are drawn as marks on request.
-    let bodies: Vec<Model> = w3::meshes_with_hidden(doc, part, color, !d.respect_visibility)
+/// What of part `part`'s 3D window a symbol is derived from: the bodies (primitives, imported
+/// meshes, inserted items, a special component's sphere), not the logic objects or pins,
+/// which are drawn as marks on request; those hidden there too if `hidden`.
+pub fn bodies(
+    doc: &Document,
+    part: ObjectId,
+    color: [f32; 4],
+    hidden: bool,
+) -> Vec<(ObjectId, seized_geom::view3d::Mesh)> {
+    w3::meshes_with_hidden(doc, part, color, hidden)
         .into_iter()
         .filter(|(id, _)| {
             *id == part
@@ -99,9 +111,19 @@ pub fn project(doc: &Document, part: ObjectId, d: &Derivation) -> Vec<(Shape, Op
                     .get(*id)
                     .is_some_and(|o| o.class == w3::CLASS && w3::aux(o).is_none())
         })
+        .collect()
+}
+
+/// Part `part`'s 3D window projected as `d` says: the shapes in view-plane millimetres, each
+/// with the style it is drawn in (none: the window's default).
+pub fn project(doc: &Document, part: ObjectId, d: &Derivation) -> Vec<(Shape, Option<LineStyle>)> {
+    let color = [0.6, 0.6, 0.6, 1.0];
+    let bodies: Vec<Model> = bodies(doc, part, color, !d.respect_visibility)
+        .into_iter()
         .map(|(_, m)| Model {
             edges: seized_geom::design::edges(&m)
                 .into_iter()
+                .chain(seized_geom::design::silhouette(&m, d.basis.toward))
                 .map(|(a, b)| vec![a, b])
                 .collect(),
             positions: m.positions,
@@ -322,67 +344,61 @@ pub fn set_formula(o: &Object, key: &str, f: Option<Formula>) -> Result<Change, 
     ))
 }
 
-/// One element of a wire symbol drawn for a wire (HPRT-039): its shape (a text's insertion
-/// point) and what its formulas made of it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Drawn {
-    pub id: ObjectId,
-    pub shape: Option<Shape>,
-    pub color: Option<[f32; 4]>,
-    pub fill: Option<[f32; 4]>,
-    pub fill_background: Option<[f32; 4]>,
-    pub line_thickness: Option<f64>,
-    pub text: Option<String>,
-}
-
-/// Wire symbol window `window` drawn for wire part `wire` (HPRT-039): the elements whose
-/// visible formula is not false, each with the colours, thickness and text its formulas
-/// give. A colour is a colour name or code, or `#rrggbb`.
-pub fn wire_symbol(
-    doc: &Document,
-    window: ObjectId,
-    wire: &Object,
-    format: &crate::value::DisplayFormat,
-) -> Vec<Drawn> {
-    let mut out = Vec::new();
-    for o in crate::graphics::elements(doc, window) {
-        let f = formulas(o);
-        let env = Env {
-            doc,
-            object: Some(o),
-            part: Some(wire),
-            document: None,
-            project: None,
-            format,
-        };
-        let val = |k: &str| f.get(k).map(|x| crate::formula::evaluate(x, &env));
-        if let Some(v) = val("visible")
-            && !matches!(v, Val::Bool(true))
-        {
-            continue;
-        }
-        let text = |k: &str| {
-            val(k).and_then(|v| match v {
-                Val::Text(t) => Some(t),
-                Val::Value(Value::MlText(m)) => m.0.values().find(|s| !s.is_empty()).cloned(),
-                Val::Value(x) => Some(x.display(format)),
-                _ => None,
-            })
-        };
-        let color = |k: &str| text(k).and_then(|t| crate::connection_data::rgba(&t));
-        out.push(Drawn {
-            id: o.id,
-            shape: crate::graphics::shape_of(o).cloned(),
-            color: color("color"),
-            fill: color("fill_color"),
-            fill_background: color("fill_background"),
-            line_thickness: val("line_thickness").and_then(|v| match v {
-                Val::Value(x) => x.as_quantity().map(|q| q.base).or_else(|| x.as_dec()),
-                _ => None,
-            }),
-            text: text("text"),
-        });
+/// Element `o` as its formulas `f` make it in `env` (HPRT-039): none where its visible
+/// formula is not true; before a hatched one with a background colour, the background. A
+/// colour is a colour name or code, or `#rrggbb`, drawn in the nearest page colour.
+pub fn driven_look(mut o: Object, f: &BTreeMap<String, Formula>, env: &Env) -> Vec<Object> {
+    use crate::format::{self as fm, Choice, Fill};
+    let val = |k: &str| f.get(k).map(|x| crate::formula::evaluate(x, env));
+    if val("visible").is_some_and(|v| v != Val::Bool(true)) {
+        return Vec::new();
     }
+    let color = |k: &str| {
+        let c = crate::connection_data::rgba(&val(k)?.text(env.format)?)?;
+        let rgb = [c[0], c[1], c[2]].map(|x| (x * 255.0).round() as u8);
+        Some(Value::Int(crate::color::nearest_index(rgb).into()))
+    };
+    let mut set = |k: &str, v: Value| {
+        o.props.insert_raw(k, 0, v);
+    };
+    if let Some(c) = color("color") {
+        set(fm::COLOR_KEY, c);
+    }
+    if let Some(Val::Value(v)) = val("line_thickness")
+        && let Some(mm) = v.as_quantity().map(|q| q.base).or_else(|| v.as_dec())
+    {
+        set(crate::graphics::LINE_THICKNESS_KEY, Value::Coord(mm));
+    }
+    if let Some(t) = val("text") {
+        let t = t.text(env.format).unwrap_or_default();
+        set(crate::text::CONTENT_KEY, crate::text::neutral(t));
+    }
+    let fill = |o: &mut Object, style: Fill, c: Value| {
+        o.props
+            .insert_raw(fm::FILL_KEY, 0, Value::Int(style.code()));
+        o.props
+            .insert_raw(fm::FILL_OWN_COLOR_KEY, 0, Value::Bool(true));
+        o.props.insert_raw(fm::FILL_COLOR_KEY, 0, c);
+    };
+    let style = Fill::from_code(o.get(fm::FILL_KEY).and_then(Value::as_int).unwrap_or(0));
+    let mut out = Vec::new();
+    if style.pattern()
+        && let Some(c) = color("fill_background")
+    {
+        let mut ground = o.clone();
+        ground.id = ObjectId::new();
+        fill(&mut ground, Fill::Solid, c);
+        out.push(ground);
+    }
+    if let Some(c) = color("fill_color") {
+        let style = if style == Fill::None {
+            Fill::Solid
+        } else {
+            style
+        };
+        fill(&mut o, style, c);
+    }
+    out.push(o);
     out
 }
 
@@ -423,11 +439,7 @@ mod tests {
             ..Derivation::default()
         };
         let with_hidden = Derivation {
-            hidden: Some(LineStyle {
-                color: 8,
-                line_type: 2,
-                width: 0.18,
-            }),
+            hidden: Some(LineStyle::HIDDEN),
             ..visible_only.clone()
         };
         let a = project(&s.doc, part, &visible_only);
@@ -567,11 +579,34 @@ mod tests {
             crate::value::Lang::new("en"),
             crate::value::Lang::new("en"),
         );
+        let shown = |doc: &Document| {
+            let env = Env {
+                doc,
+                object: None,
+                part: doc.get(wire),
+                document: None,
+                project: None,
+                format: &fmt,
+            };
+            let page = ObjectId::new();
+            w2::symbol(doc, sym, w2::Use::Nailboard, page, pt(9.0, 9.0), 0.0, &env)
+                .iter()
+                .map(|o| {
+                    let Some(Shape::Circle { radius, .. }) = crate::graphics::shape_of(o) else {
+                        panic!("a circle")
+                    };
+                    let color = o.get(crate::format::FILL_COLOR_KEY).cloned();
+                    (*radius, color)
+                })
+                .collect::<Vec<_>>()
+        };
+        let index = |name: &str| {
+            let c = crate::connection_data::rgba(name).unwrap();
+            let rgb = [c[0], c[1], c[2]].map(|x| (x * 255.0).round() as u8);
+            Some(Value::Int(crate::color::nearest_index(rgb).into()))
+        };
         // T10.28 AC: a plain wire shows only the big circle, in its colour.
-        let plain = wire_symbol(&s.doc, w, s.doc.get(wire).unwrap(), &fmt);
-        assert_eq!(plain.len(), 1);
-        assert_eq!(plain[0].id, big);
-        assert_eq!(plain[0].fill, crate::connection_data::rgba("RD"));
+        assert_eq!(shown(&s.doc), [(5.0, index("RD"))]);
         // A multi-colour wire shows the stripe circle too.
         s.commit(
             "multi",
@@ -582,12 +617,7 @@ mod tests {
             )],
         )
         .unwrap();
-        let striped = wire_symbol(&s.doc, w, s.doc.get(wire).unwrap(), &fmt);
-        assert_eq!(striped.len(), 2);
-        assert_eq!(
-            striped.iter().find(|d| d.id == small).unwrap().fill,
-            crate::connection_data::rgba("WH")
-        );
+        assert_eq!(shown(&s.doc), [(5.0, index("RD")), (2.0, index("WH"))]);
         // Clear removes a formula.
         let c = set_formula(s.doc.get(small).unwrap(), "visible", None).unwrap();
         s.commit("clear", vec![c]).unwrap();

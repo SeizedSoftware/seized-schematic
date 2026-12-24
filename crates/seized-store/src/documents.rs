@@ -45,12 +45,13 @@ pub fn resolve(project_path: &Path, reference: &str, vars: &PathVars) -> PathBuf
 pub fn reference_for(project_path: &Path, file: &Path) -> String {
     let docs = documents_dir(project_path);
     match (file.parent(), file.file_name()) {
-        (Some(dir), Some(name)) if same_dir(dir, &docs) => name.to_string_lossy().into_owned(),
+        (Some(dir), Some(name)) if same_path(dir, &docs) => name.to_string_lossy().into_owned(),
         _ => file.to_string_lossy().into_owned(),
     }
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+/// Whether both paths lead to the same place, whatever links are on the way.
+pub fn same_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
