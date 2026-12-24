@@ -460,6 +460,8 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 // RTE-019: of the layout spaces chosen, each its own network.
                 if chosen || open == Some(o.id) {
                     action(state, ui, &i, "routing3d.generate", &mut ask);
+                    // P3D-011.
+                    action(state, ui, &i, "view3d.simplified", &mut ask);
                 }
                 // Routing aids and the network (RTE-012, RTE-013).
                 if open == Some(o.id) {

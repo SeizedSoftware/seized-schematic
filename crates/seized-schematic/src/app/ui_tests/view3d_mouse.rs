@@ -107,7 +107,7 @@ pub(super) fn click_on(h: &mut Checked, surface: ObjectId, at: (f64, f64)) {
     click(h, p);
 }
 
-fn on(h: &Checked, surface: ObjectId, (x, y): (f64, f64)) -> Vec3 {
+pub(super) fn on(h: &Checked, surface: ObjectId, (x, y): (f64, f64)) -> Vec3 {
     let doc = doc(h);
     seized_core::logic3d::world(doc, doc.get(surface).unwrap()).apply(v3(x, y, 0.0))
 }
@@ -1955,4 +1955,33 @@ fn mounting_surfaces_are_chosen_with_tab_and_exchanged() {
     assert_eq!(doc(&h).get(surface).unwrap().parent, Some(panel2));
     click_on(&mut h, first, (400.0, 300.0));
     assert_eq!(panels(&h), [Some(panel1); 2], "{}", h.state().state.status);
+}
+
+#[test]
+fn a_simplified_layout_space_draws_a_rail_as_a_cuboid_that_is_still_picked() {
+    // P3D-011, GED-050: the switch on the layout space, and the user's setting.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    command(&mut h, "Place", "Mounting rail");
+    click_on(&mut h, panel, (100.0, 300.0));
+    click_on(&mut h, panel, (500.0, 300.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let rail = p3::items_in(doc(&h), space)[1].id;
+    let cuboids = |h: &Checked| h.state().state.view3d.labels.len();
+    assert_eq!(cuboids(&h), 0);
+    command(&mut h, "Tools", "Simplified representation");
+    h.run_steps(3);
+    assert_eq!(cuboids(&h), 1);
+    click_on(&mut h, panel, (300.0, 300.0));
+    assert_eq!(h.state().state.selection3d, vec![rail]);
+    // The user wants rails in full.
+    let s = &mut h.state_mut().state;
+    s.set_setting(vs::SIMPLIFIED_MACROS_SETTING, Value::Bool(false))
+        .unwrap();
+    h.run_steps(3);
+    assert_eq!(cuboids(&h), 0);
+    command(&mut h, "Tools", "Simplified representation");
+    assert!(!seized_core::simplified3d::is_on(doc(&h), space));
 }

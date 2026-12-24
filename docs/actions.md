@@ -6999,6 +6999,12 @@ Show all: Show the whole layout space again: no single surface or kind of item, 
 
 Channels: menus, command line, scripts.
 
+## `view3d.simplified`
+
+Simplified representation: Draw terminal strips as blocks and 3D macros, rails and wire ducts as cuboids in the chosen layout spaces, else in the open one, or all in full again
+
+Channels: menus, command line, scripts.
+
 ## `view3d.space_horizontal`
 
 Space evenly across: Make the gaps between the selected items equal from left to right
