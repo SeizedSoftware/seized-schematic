@@ -358,8 +358,11 @@ fn named(doc: &Document, id: ObjectId) -> String {
         let k = points.iter().position(|c| c.id == id).unwrap_or(0) + 1;
         return format!("{}.{k}", path.text(hd::NAME_KEY));
     }
+    let tag = crate::harness_terminal_strips::designation(doc, o);
+    if !tag.is_empty() {
+        return tag;
+    }
     [
-        hd::NAME_KEY,
         hp::NAME_KEY,
         ha::PART_KEY,
         at::PART_KEY,

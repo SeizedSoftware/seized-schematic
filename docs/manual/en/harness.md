@@ -176,6 +176,22 @@ A dashed square marks prototypes in the tree. With one selected, the same sectio
 
 An object is in one unit at most. **Modify cable unit** in the menu of a unit shows its content.
 
+<a id="harness-groups"></a>
+<!-- help: #harness_related -->
+### Group objects in boxes, complex entities and terminal strips
+
+The document panel makes the groups, each in a section of its own: **Boxes**, **Complex entities** and **Terminal strips**.
+
+1. Select the objects and choose **Add to box**, **Add to complex entity** or **Add to terminal strip** in the section or in the menu of an object.
+2. With several groups of that kind, click the one you mean in the tree.
+3. For a complex entity, the window **Related objects** shows what comes along because it is needed, such as the connectors of a cable. Tick what else belongs to it.
+
+A box can lie in another box. A graphical accessory leaves its box together with the part it sits on.
+
+To use a part of a design again, select it and press {cmd:edit.copy}. {cmd:edit.paste} makes a complex entity of the copies in the open document, also in another project or in a second running Seized Schematic. A cable brings its connectors. Names that the document has given already are counted on: X1 becomes X2. The copies lie on the places of the originals, so move them afterwards.
+
+Terminals carry the name of their strip before their own, such as X1:3. **Place all accessories** puts the accessories of a strip in line behind its last terminal, in the order of its **Part sorting**.
+
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->
 ### Route wires through bundles

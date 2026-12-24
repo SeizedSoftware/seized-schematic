@@ -133,6 +133,37 @@ pub fn connect_shield(
     }
 }
 
+/// How far before its pin end `side` of cable level `o` is stripped, when the user set it
+/// (HWS-003).
+pub fn stripped(o: &Object, side: EndSide) -> Option<f64> {
+    o.get(EndField::StrippingLength.key(side))
+        .and_then(Value::as_dec)
+}
+
+/// The change stripping end `side` of cable level `o` by `length` mm, none for the document's
+/// offset. An end in the open is stripped where it is put, not by a number.
+pub fn set_stripped(o: &Object, side: EndSide, length: Option<f64>) -> Result<Change, String> {
+    if o.text(hd::PATH_KIND_KEY) != PathKind::Cable.key() {
+        return Err(format!("{} is no level of a cable", o.text(hd::NAME_KEY)));
+    }
+    if !matches!(hpa::end(o, side), End::Pin { .. }) {
+        return Err("Drag the end to where the level is stripped".into());
+    }
+    if length.is_some_and(|l| l < 0.0) {
+        return Err("Stripping length cannot be negative".into());
+    }
+    let key = EndField::StrippingLength.key(side);
+    Ok(match length {
+        Some(l) => Change::set(o.id, key, Value::Dec(l)),
+        None => Change::SetProp {
+            id: o.id,
+            key: key.into(),
+            slot: 0,
+            value: None,
+        },
+    })
+}
+
 /// Whether end `e` takes a whole cable on: a grouped or connection pin, a ribbon grouped one
 /// for a ribbon cable. Refused on any other pin (HWS-003, HWS-005).
 fn gathers(doc: &Document, ribbon: bool, e: End) -> Result<bool, String> {

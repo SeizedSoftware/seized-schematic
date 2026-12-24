@@ -816,7 +816,7 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
         "object_manufacturer" => part_data(doc, object_part()?, "manufacturer")?,
         "object_supplier" => part_data(doc, object_part()?, "supplier")?,
         "displayed_device_tag" => structureless(&c.name()).to_string(),
-        "full_device_tag" => crate::harness_schematic_export::device_tag(c.object?).to_string(),
+        "full_device_tag" => full_tag(doc, c.object?),
         "pin" => c.pin_name(),
         "pin_level" => pin(pn::LEVEL_KEY)?,
         // A connectable object's pins carry the plug designation (HPRT-013).
@@ -837,6 +837,17 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
 pub const FUNCTION_TEXT_KEY: &str = "harness_placement.function_text";
 
 /// A rotation as turns about X, Y and Z, degrees (applied in that order).
+/// The whole DT of placement `o`: the source's, else its name, a terminal's with its
+/// strip's before it.
+fn full_tag(doc: &Document, o: &Object) -> String {
+    let tag = crate::harness_schematic_export::device_tag(o);
+    if tag == o.text(hd::NAME_KEY) {
+        crate::harness_terminal_strips::designation(doc, o)
+    } else {
+        tag.to_string()
+    }
+}
+
 fn turns(o: &Object) -> [f64; 3] {
     let v = |k: usize| number(o, hd::TRANSFORM_KEYS[k]).unwrap_or(0.0);
     let (w, x, y, z) = (v(3), v(4), v(5), v(6));
@@ -858,7 +869,7 @@ fn placement_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) 
         "name" => o.text(hd::NAME_KEY).to_string(),
         "type" => hd::item_type(o)?.label().to_string(),
         "displayed_device_tag" => structureless(o.text(hd::NAME_KEY)).to_string(),
-        "full_device_tag" => crate::harness_schematic_export::device_tag(o).to_string(),
+        "full_device_tag" => full_tag(doc, o),
         "function_text" => o.text(FUNCTION_TEXT_KEY).to_string(),
         "pins" => pn::top_pins(doc, part?.id).len().to_string(),
         "position_x" | "position_y" | "position_z" => {

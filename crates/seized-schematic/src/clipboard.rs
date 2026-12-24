@@ -169,6 +169,8 @@ pub trait SystemClipboard {
     fn set_text(&self, text: &str) -> Result<(), String>;
     /// HTML with a plain-text alternative (table cells, GED-024).
     fn set_html(&self, html: &str, text: &str) -> Result<(), String>;
+    /// The text on it, if there is any.
+    fn text(&self) -> Option<String>;
 }
 
 /// No system clipboard (until the real one is installed at startup; tests).
@@ -181,6 +183,10 @@ impl SystemClipboard for NoClipboard {
 
     fn set_html(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    fn text(&self) -> Option<String> {
+        None
     }
 }
 
@@ -208,6 +214,16 @@ impl SystemClipboard for OsClipboard {
 
     fn set_html(&self, html: &str, text: &str) -> Result<(), String> {
         self.with(|c| c.set_html(html, Some(text)))
+    }
+
+    fn text(&self) -> Option<String> {
+        let mut out = None;
+        // No text on it is no failure: something else was copied.
+        let _ = self.with(|c| {
+            out = Some(c.get_text()?);
+            Ok(())
+        });
+        out
     }
 }
 
@@ -503,6 +519,10 @@ pub mod testing {
             *self.html.borrow_mut() = Some(html.to_string());
             *self.text.borrow_mut() = Some(text.to_string());
             Ok(())
+        }
+
+        fn text(&self) -> Option<String> {
+            self.text.borrow().clone()
         }
     }
 }

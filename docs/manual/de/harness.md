@@ -166,6 +166,21 @@ Ein gestricheltes Quadrat kennzeichnet Prototypen im Baum. Ist einer ausgewählt
 
 Ein Objekt gehört höchstens einer Einheit an. **Kabeleinheit ändern** im Menü einer Einheit zeigt ihren Inhalt.
 
+<a id="harness-groups"></a>
+### Objekte in Boxen, komplexen Einheiten und Klemmleisten zusammenfassen
+
+Der Dokumentbereich erstellt die Gruppen, jede in ihrem eigenen Abschnitt: **Boxen**, **Komplexe Einheiten** und **Klemmleisten**.
+
+1. Wählen Sie die Objekte aus und nehmen Sie **Zur Box hinzufügen**, **Zur komplexen Einheit hinzufügen** oder **Zur Klemmleiste hinzufügen** im Abschnitt oder im Menü eines Objekts.
+2. Gibt es mehrere Gruppen dieser Art, klicken Sie die gemeinte im Baum an.
+3. Bei einer komplexen Einheit zeigt das Fenster **Verwandte Objekte**, was mitkommt, weil es gebraucht wird, zum Beispiel die Stecker eines Kabels. Haken Sie an, was noch dazugehört.
+
+Eine Box kann in einer anderen liegen. Ein grafisches Zubehör verlässt seine Box zusammen mit dem Teil, an dem es sitzt.
+
+Um einen Teil eines Entwurfs wieder zu verwenden, wählen Sie ihn aus und nehmen {cmd:edit.copy}. {cmd:edit.paste} macht aus den Kopien eine komplexe Einheit im geöffneten Dokument, auch in einem anderen Projekt oder in einem zweiten laufenden Seized Schematic. Ein Kabel bringt seine Stecker mit. Namen, die es im Dokument schon gibt, werden weitergezählt: Aus X1 wird X2. Die Kopien liegen an den Stellen der Originale; verschieben Sie sie danach.
+
+Klemmen tragen den Namen ihrer Klemmleiste vor ihrem eigenen, zum Beispiel X1:3. **Alle Zubehörteile platzieren** setzt das Zubehör einer Klemmleiste hinter ihre letzte Klemme in eine Reihe, in der Reihenfolge der **Teilesortierung**.
+
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen
 

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
+use crate::harness_boxes as bx;
 use crate::harness_doc::{self as hd, Category};
 use crate::harness_hub::{Item, Kind, Misplaced, On, State};
 use crate::object::{Document, ObjectId};
@@ -134,7 +135,36 @@ pub fn type_name(doc: &Document, i: &Item) -> &'static str {
             _ => {}
         }
     }
+    if let Some(b) = box_type(doc, i) {
+        return b;
+    }
     i.item_type(doc).map_or("", |t| t.label())
+}
+
+/// The kind of box item `i` is (HWS-031), once its part, if it names one, is known: until then
+/// it is a part of no known type.
+fn box_type(doc: &Document, i: &Item) -> Option<&'static str> {
+    let kind = match &i.kind {
+        Kind::Function(f) => crate::harness_hub::box_kind(&f.file)?,
+        Kind::Object(id) => {
+            let o = doc.get(*id).filter(|o| o.class == bx::CLASS)?;
+            return Some(bx::Kind::of(o).label());
+        }
+        _ => return None,
+    };
+    let known = i
+        .part()
+        .is_none_or(|(n, v)| crate::part_reference::stored(doc, n, v).is_some());
+    known.then(|| kind.label())
+}
+
+/// The types item `i` answers to in a filter: a box to its own and its main part's (HWS-031).
+fn types<'a>(doc: &Document, i: &'a Item) -> Vec<&'a str> {
+    let mut out = vec![type_name(doc, i)];
+    if box_type(doc, i).is_some() && i.part().is_some() {
+        out.extend(i.item_type(doc).map(|t| t.label()));
+    }
+    out
 }
 
 /// The values criterion `c` has among `items`, to choose from.
@@ -142,30 +172,36 @@ pub fn values(doc: &Document, items: &[Item], c: Criterion) -> Vec<String> {
     if c == Criterion::State {
         return State::ALL.iter().map(|s| s.label().to_string()).collect();
     }
-    let all: BTreeSet<&str> = items.iter().map(|i| value_of(doc, i, c)).collect();
+    let all: BTreeSet<&str> = items.iter().flat_map(|i| values_of(doc, i, c)).collect();
     all.into_iter()
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .collect()
 }
 
-fn value_of<'a>(doc: &Document, i: &'a Item, c: Criterion) -> &'a str {
+fn values_of<'a>(doc: &Document, i: &'a Item, c: Criterion) -> Vec<&'a str> {
     match c {
-        Criterion::State => i.state.label(),
-        Criterion::WireHarness => &i.harness,
-        Criterion::CableUnit => &i.unit,
-        Criterion::LayoutSpace => &i.space,
-        Criterion::Type => type_name(doc, i),
+        Criterion::State => vec![i.state.label()],
+        Criterion::WireHarness => vec![&i.harness],
+        Criterion::CableUnit => vec![&i.unit],
+        Criterion::LayoutSpace => vec![&i.space],
+        Criterion::Type => types(doc, i),
     }
 }
 
 fn holds(doc: &Document, c: &Condition, i: &Item) -> bool {
-    let v = value_of(doc, i, c.criterion);
+    let values = values_of(doc, i, c.criterion);
+    let is = || {
+        values
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(c.value.trim()))
+    };
+    let blank = || values.iter().all(|v| v.trim().is_empty());
     match c.operator {
-        Operator::Is => v.eq_ignore_ascii_case(c.value.trim()),
-        Operator::IsNot => !v.eq_ignore_ascii_case(c.value.trim()),
-        Operator::IsBlank => v.trim().is_empty(),
-        Operator::IsNotBlank => !v.trim().is_empty(),
+        Operator::Is => is(),
+        Operator::IsNot => !is(),
+        Operator::IsBlank => blank(),
+        Operator::IsNotBlank => !blank(),
     }
 }
 

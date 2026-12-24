@@ -756,6 +756,10 @@ pub struct AppState {
     pub harness_attaching: Option<crate::harness_attach_ui::Attaching>,
     /// The command waiting for points of paths (HPRJ-077).
     pub harness_points: Option<crate::harness_points_ui::PointClicks>,
+    /// Objects waiting for the box, complex entity or strip they go into (HWS-031).
+    pub harness_adding: Option<crate::harness_add_to_ui::Adding>,
+    /// Objects going into a complex entity with what is related to them (HWS-034).
+    pub harness_relating: Option<crate::harness_add_to_ui::Relating>,
     /// A complex entity copied, to paste into any open 3D document (HWS-034).
     pub harness_entity_clipboard: Option<seized_core::harness_complex::Fragment>,
     /// The routing command taking clicks in the 3D view (HPRJ-054 … HPRJ-056).
@@ -1526,6 +1530,8 @@ impl AppState {
             harness_reshape: None,
             harness_attaching: None,
             harness_points: None,
+            harness_adding: None,
+            harness_relating: None,
             harness_entity_clipboard: None,
             harness_accessory_dialog: None,
             harness_auto_place: None,

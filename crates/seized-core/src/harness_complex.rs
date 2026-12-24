@@ -121,6 +121,35 @@ pub fn closure(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<Obje
     out
 }
 
+/// What goes along when objects are added to an entity (HWS-034).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Related {
+    /// Needed by the objects: they come whether wanted or not.
+    pub mandatory: Vec<ObjectId>,
+    /// Lying on or ending at them: they come when chosen.
+    pub optional: Vec<ObjectId>,
+}
+
+/// What is related to `objects` and not in entity `id` yet (HWS-034: Add to lists it).
+pub fn related(doc: &Document, document: ObjectId, id: ObjectId, objects: &[ObjectId]) -> Related {
+    let there = doc.get(id).map(members).unwrap_or_default();
+    let all = closure(doc, document, objects);
+    let new = |x: &ObjectId| !objects.contains(x) && !there.contains(x);
+    Related {
+        mandatory: all.iter().copied().filter(new).collect(),
+        optional: doc
+            .children(document)
+            .map(|o| o.id)
+            .filter(|x| new(x) && !all.contains(x) && addable(doc, document, *x).is_ok())
+            .filter(|x| {
+                dependencies(doc, document, *x)
+                    .iter()
+                    .any(|d| all.contains(d))
+            })
+            .collect(),
+    }
+}
+
 /// The entities of `document`.
 pub fn entities(doc: &Document, document: ObjectId) -> Vec<&Object> {
     doc.children(document)
@@ -351,12 +380,48 @@ fn parts_of(doc: &Document, ids: &[ObjectId]) -> Vec<(String, String)> {
 /// Copy (HWS-034): entity `id` of `document` as a fragment.
 pub fn export(doc: &Document, document: ObjectId, id: ObjectId) -> Result<Fragment, String> {
     let e = entity(doc, id)?;
-    let members = members(e);
+    fragment(doc, document, e.text(hd::NAME_KEY), members(e))
+}
+
+/// Copy (HWS-034): `objects` of `document` as a fragment, entities among them by their
+/// members, what they need added without asking. A single entity keeps its name.
+pub fn copy(doc: &Document, document: ObjectId, objects: &[ObjectId]) -> Result<Fragment, String> {
+    if let [id] = objects
+        && let Ok(e) = export(doc, document, *id)
+    {
+        return Ok(e);
+    }
+    let mut ids = Vec::new();
+    for id in objects {
+        match entity(doc, *id) {
+            Ok(e) => ids.extend(members(e)),
+            // A chosen control point stands for its path.
+            Err(_) => ids.extend(top(doc, document, *id)),
+        }
+    }
+    for id in &ids {
+        addable(doc, document, *id)?;
+    }
+    if ids.is_empty() {
+        return Err("Choose what to copy first".into());
+    }
+    let name = doc
+        .get(document)
+        .map_or(String::new(), |d| d.text(hpj::NAME_KEY).to_string());
+    fragment(doc, document, &name, closure(doc, document, &ids))
+}
+
+fn fragment(
+    doc: &Document,
+    document: ObjectId,
+    name: &str,
+    members: Vec<ObjectId>,
+) -> Result<Fragment, String> {
     let all: Vec<ObjectId> = members.iter().flat_map(|m| doc.subtree(*m)).collect();
     let (stored, library) = pack_parts(doc, &all)?;
     Ok(Fragment {
         version: FORMAT_VERSION,
-        name: e.text(hd::NAME_KEY).to_string(),
+        name: name.to_string(),
         source_kind: doc
             .get(document)
             .map_or(String::new(), |d| d.text(hpj::KIND_KEY).to_string()),
@@ -417,8 +482,87 @@ pub fn may_paste(source: &str, target: &str) -> bool {
     }
 }
 
+/// `name` counted on until `taken` does not know it: X1 gives X2, Door gives Door (2).
+fn counted_on(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let from = name[stem.len()..].parse::<u64>();
+    (1..)
+        .map(|k| match &from {
+            Ok(n) => format!("{stem}{}", n.saturating_add(k)),
+            Err(_) => format!("{name} ({})", k + 1),
+        })
+        .find(|c| !taken(c))
+        .expect("a free name")
+}
+
+/// New names for the objects of `f` whose names `document` has given to others of their
+/// kind (HWS-034), by the objects' old ids. Terminals are told apart by their strip, so
+/// they keep their designation, behind the strip's new name where they carry it.
+fn renamed(doc: &Document, document: ObjectId, f: &Fragment) -> HashMap<ObjectId, String> {
+    use crate::harness_terminal_strips as ts;
+    let own = |e: &Entry| {
+        !e.parent
+            .is_some_and(|p| f.objects.iter().any(|x| x.id == p))
+    };
+    let text = |e: &Entry, key: &str| -> String {
+        e.props
+            .iter()
+            .find(|(k, ..)| k == key)
+            .and_then(|(_, _, v)| v.as_text())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let strip_of = |e: &Entry| {
+        let s = ObjectId::parse(&text(e, ts::STRIP_KEY))?;
+        f.objects.iter().find(|x| x.id == s)
+    };
+    let named: Vec<(&Entry, String)> = f
+        .objects
+        .iter()
+        .filter(|e| own(e))
+        .map(|e| (e, text(e, hd::NAME_KEY)))
+        .filter(|(_, n)| !n.is_empty())
+        .collect();
+    // Names given in the document, and those the copies keep.
+    let mut taken: std::collections::HashSet<(String, String)> = doc
+        .children(document)
+        .map(|o| (o.class.clone(), o.text(hd::NAME_KEY).to_string()))
+        .collect();
+    let clash: Vec<&(&Entry, String)> = named
+        .iter()
+        .filter(|(e, n)| taken.contains(&(e.class.clone(), n.clone())))
+        .collect();
+    taken.extend(named.iter().map(|(e, n)| (e.class.clone(), n.clone())));
+    let mut out: HashMap<ObjectId, String> = HashMap::new();
+    for (e, n) in &clash {
+        if strip_of(e).is_none() {
+            let new = counted_on(n, |c| taken.contains(&(e.class.clone(), c.to_string())));
+            taken.insert((e.class.clone(), new.clone()));
+            out.insert(e.id, new);
+        }
+    }
+    for (e, n) in &named {
+        if let Some(s) = strip_of(e)
+            && let Some(new) = out.get(&s.id)
+            && let Some(rest) = n.strip_prefix(&format!("{}:", text(s, hd::NAME_KEY)))
+        {
+            let new = format!("{new}:{rest}");
+            out.insert(e.id, new);
+        }
+    }
+    out
+}
+
+/// The keys by which the hub finds an object's item in the schematic: a copy beside the
+/// original must not be taken for it.
+const SOURCE_KEYS: [&str; 3] = [
+    crate::harness_boxes::SOURCE_KEY,
+    crate::harness_hub::PLACEMENT_SOURCE_KEY,
+    crate::harness_hub::PATH_SOURCE_KEY,
+];
+
 /// Paste (HWS-034): fragment `f` into `document` of `doc` as a new entity, on the original
-/// coordinates: fresh ids, references between the pasted objects kept, grouping references
+/// coordinates: fresh ids, names given already counted on, references between the pasted objects kept, grouping references
 /// to objects missing here dropped, parts the project lacks stored from the fragment.
 pub fn paste(
     doc: &Document,
@@ -447,8 +591,18 @@ pub fn paste(
     let exists = |id: ObjectId| {
         new_of(id).is_some() || doc.get(id).is_some_and(|o| o.parent == Some(document))
     };
+    let names = renamed(doc, document, f);
     for e in &f.objects {
         let mut o = e.object();
+        if let Some(n) = names.get(&e.id) {
+            o.props.insert_raw(hd::NAME_KEY, 0, Value::Text(n.clone()));
+        }
+        for k in SOURCE_KEYS {
+            let source = o.text(k).to_string();
+            if !source.is_empty() && doc.children(document).any(|x| x.text(k) == source) {
+                o.props.remove(k, 0);
+            }
+        }
         o.id = new_of(e.id).expect("every entry is mapped");
         o.parent = Some(e.parent.and_then(new_of).unwrap_or(document));
         // Grouping references to what is neither pasted nor here are dropped.
@@ -644,5 +798,47 @@ mod tests {
             other.get(again).unwrap().text(hd::NAME_KEY),
             other.get(pasted).unwrap().text(hd::NAME_KEY)
         );
+    }
+
+    #[test]
+    fn copies_beside_the_originals_get_names_of_their_own() {
+        use crate::harness_terminal_strips as ts;
+        let (mut doc, document) = project(true);
+        let (cable, xs) = cable_with_connectors(&mut doc, document);
+        let (strip, c) = ts::create(&doc, document, Some("X9")).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let (t, c) = hd::new_placement(document, "C", "", ItemType::Terminal, "X9:1", [0.0; 3]);
+        apply_raw(&mut doc, vec![c]);
+        let mut cs = ts::add(&doc, document, strip, &[t]).unwrap();
+        let source = crate::harness_hub::PLACEMENT_SOURCE_KEY;
+        cs.push(Change::set(t, source, Value::Text("-X9:1".into())));
+        apply_raw(&mut doc, cs);
+        // Copied from the objects themselves: the cable brings its connectors unasked.
+        let f = copy(&doc, document, &[cable, strip, t]).unwrap();
+        assert_eq!(f.members.len(), 5);
+        let before: Vec<String> = f
+            .members
+            .iter()
+            .map(|m| doc.get(*m).unwrap().text(hd::NAME_KEY).to_string())
+            .collect();
+        let (e, cs) = paste(&doc, document, &f).unwrap();
+        apply_raw(&mut doc, cs);
+        let copies: Vec<&Object> = members(doc.get(e).unwrap())
+            .iter()
+            .map(|m| doc.get(*m).unwrap())
+            .collect();
+        assert!(
+            copies
+                .iter()
+                .all(|o| !before.contains(&o.text(hd::NAME_KEY).to_string()))
+        );
+        let pasted = |t: ItemType| copies.iter().find(|o| hd::item_type(o) == Some(t)).unwrap();
+        assert_eq!(pasted(ItemType::Terminal).text(hd::NAME_KEY), "X10:1");
+        // The hub knows the original only as the schematic's item.
+        assert_eq!(pasted(ItemType::Terminal).text(source), "");
+        // One more connector there: what ends at it can come along when chosen.
+        let r = related(&doc, document, e, &[xs[0]]);
+        assert_eq!((r.mandatory, r.optional), (vec![], vec![cable]));
+        assert_eq!(counted_on("Door", |n| n == "Door (2)"), "Door (3)");
     }
 }

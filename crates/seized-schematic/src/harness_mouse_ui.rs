@@ -515,6 +515,7 @@ impl AppState {
     fn end_harness_clicks(&mut self) -> bool {
         self.harness_reshape.take().is_some()
             | self.harness_attaching.take().is_some()
+            | self.harness_adding.take().is_some()
             | self.harness_points.take().is_some()
             | self.harness_reconnect.take().is_some()
             | self.end_hub_placing()

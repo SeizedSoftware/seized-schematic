@@ -578,6 +578,24 @@ impl AppState {
         })
     }
 
+    /// Strips end `side` of cable level `id` by the length typed (HWS-003); empty as the
+    /// document has it.
+    pub fn set_harness_level_stripping(
+        &mut self,
+        id: ObjectId,
+        side: EndSide,
+        text: &str,
+    ) -> Result<(), String> {
+        let v = match text.trim() {
+            "" => None,
+            t => Some(length(t).ok_or("Stripping length: not a number")?),
+        };
+        self.harness_path_commit("Stripping length", |doc| {
+            let o = doc.get(id).ok_or("No such cable")?;
+            seized_core::harness_cable_place::set_stripped(o, side, v).map(|c| vec![c])
+        })
+    }
+
     /// Sets bundle `id`'s diameter, which the document remembers (HPRJ-035).
     pub fn set_harness_bundle_diameter(&mut self, id: ObjectId, text: &str) -> Result<(), String> {
         let v = length(text).ok_or("Diameter: not a number")?;
@@ -1076,6 +1094,30 @@ pub fn path_section(
                 }
                 ui.end_row();
             }
+        });
+    }
+    if o.text(hd::PATH_KIND_KEY) == PathKind::Cable.key() {
+        // HWS-003: how far each end is stripped; empty as the document has it.
+        egui::Grid::new("harness_level_ends").show(ui, |ui| {
+            ui.label("");
+            ui.strong(i.tr("End A"));
+            ui.strong(i.tr("End B"));
+            ui.end_row();
+            ui.label(i.tr("Stripping length"));
+            for side in [EndSide::A, EndSide::B] {
+                let mut t = seized_core::harness_cable_place::stripped(o, side)
+                    .map_or(String::new(), |v| v.to_string());
+                let on_pin = matches!(hpa::end(o, side), End::Pin { .. });
+                if crate::widgets::kept(ui, (id, "level", side.index()), &mut t, |ui, t| {
+                    ui.add_enabled(on_pin, egui::TextEdit::singleline(t).desired_width(60.0))
+                        .on_disabled_hover_text(i.tr("Drag the end to where the level is stripped"))
+                }) {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.set_harness_level_stripping(id, side, &t)
+                    }));
+                }
+            }
+            ui.end_row();
         });
     }
     // HWS-024: the next click in the 3D view adds a control point to this path.

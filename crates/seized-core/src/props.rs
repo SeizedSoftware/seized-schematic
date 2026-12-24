@@ -2885,6 +2885,11 @@ impl PropertyRegistry {
                 );
             }
             self.define(
+                ts::CLASS,
+                PropertyDef::new(ts::SORTING_KEY, "Part sorting", ValueType::Text)
+                    .category("General"),
+            );
+            self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(ts::STRIP_KEY, "Terminal strip", ValueType::Text).internal(),
             );
@@ -2916,6 +2921,10 @@ impl PropertyRegistry {
             self.define(
                 bx::CLASS,
                 PropertyDef::new(bx::KIND_KEY, "Box type", ValueType::Text).internal(),
+            );
+            self.define(
+                bx::CLASS,
+                PropertyDef::new(bx::SOURCE_KEY, "Schematic item", ValueType::Text).internal(),
             );
             for c in [bx::CLASS, hd::PLACEMENT_CLASS] {
                 self.define(

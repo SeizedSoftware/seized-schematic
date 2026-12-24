@@ -134,6 +134,7 @@ mod grid;
 mod groups_ui;
 mod handles3d;
 mod harness_accessories_ui;
+mod harness_add_to_ui;
 mod harness_aim_ui;
 mod harness_attach_ui;
 mod harness_attached_ui;

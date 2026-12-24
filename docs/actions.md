@@ -2768,7 +2768,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.copy`
 
-Copy: Copy the selected elements or pages
+Copy: Copy the selected elements, pages or harness objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+C.
 
@@ -3144,7 +3144,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.paste`
 
-Paste: Insert the copied elements at the cursor, or the copied pages
+Paste: Insert the copied elements at the cursor, the copied pages or harness objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+V.
 

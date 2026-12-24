@@ -1508,11 +1508,13 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         def(
             "edit.copy",
             "Copy",
-            "Copy the selected elements or pages",
+            "Copy the selected elements, pages or harness objects",
             Some("Ctrl+C"),
         ),
         |s: &mut AppState, _| {
-            if s.editor_has_keys() && s.has_element_selection() {
+            if s.harness_has_clipboard() {
+                s.copy_harness_objects()
+            } else if s.editor_has_keys() && s.has_element_selection() {
                 s.copy_elements(false)
             } else if s.list_has_keys {
                 // GED-024: the page list's cells, for spreadsheets.
@@ -1524,19 +1526,22 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         },
     );
     r.enabled_when("edit.copy", |s: &AppState| {
-        (s.editor_has_keys() && s.has_element_selection())
+        (s.harness_has_clipboard() && !s.selection3d.is_empty())
+            || (s.editor_has_keys() && s.has_element_selection())
             || (s.selection_len() > 0 && s.selection_in_one_project())
     });
     r.register(
         def(
             "edit.paste",
             "Paste",
-            "Insert the copied elements at the cursor, or the copied pages",
+            "Insert the copied elements at the cursor, the copied pages or harness objects",
             Some("Ctrl+V"),
         ),
         |s: &mut AppState, _| {
             let pasted = s.pasted_text.take();
-            if s.editor_has_keys()
+            if s.harness_has_clipboard() {
+                s.paste_harness_objects(pasted).map(drop)
+            } else if s.editor_has_keys()
                 && let Some(text) =
                     pasted.filter(|t| !t.is_empty() && Some(t) != s.copied_text.as_ref())
             {
@@ -1553,7 +1558,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     );
     r.enabled_when("edit.paste", |s: &AppState| {
         s.can_edit()
-            && ((s.editor_has_keys() && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
+            && (s.harness_has_clipboard()
+                || (s.editor_has_keys() && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
                 || !s.page_clipboards.is_empty())
     });
     r.register(

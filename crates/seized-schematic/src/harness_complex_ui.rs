@@ -1,8 +1,8 @@
 //! Complex entities in the app (T10.51; spec HWS-034): the document panel's Complex
 //! entities section. Create from the selection (with its mandatory dependencies) named
-//! after the document, the first object or by index; Add to and Remove from the chosen
-//! entity; Copy a selected entity and Paste it into any open 3D document of this or
-//! another project; Export to and Import from a complex entity file.
+//! after the document, the first object or by index; Add to and Remove from; Copy the
+//! selection and Paste it into any open 3D document of this or another project, also in
+//! another running program through the system clipboard; Export to and Import from a complex entity file.
 
 use std::path::Path;
 
@@ -11,6 +11,7 @@ use seized_core::harness_complex::{self as cx, Naming};
 use seized_core::harness_doc as hd;
 use seized_core::object::ObjectId;
 
+use crate::harness_add_to_ui as add_to;
 use crate::harness_library_ui::Ask;
 use crate::picker::FileKind;
 use crate::state::AppState;
@@ -40,21 +41,37 @@ impl AppState {
         self.harness_project_commit("Add to complex entity", vec![c])
     }
 
-    /// Remove from (HWS-034).
-    pub fn remove_from_harness_entity(
+    /// Remove from (HWS-034): out of every one of `entities`.
+    pub fn remove_from_harness_entities(
         &mut self,
-        e: ObjectId,
+        entities: &[ObjectId],
         objects: &[ObjectId],
     ) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let c = cx::remove(self.project_doc()?, document, e, objects)?;
-        self.harness_project_commit("Remove from complex entity", vec![c])
+        let doc = self.project_doc()?;
+        let cs = entities
+            .iter()
+            .map(|e| cx::remove(doc, document, *e, objects))
+            .collect::<Result<_, _>>()?;
+        self.harness_project_commit("Remove from complex entity", cs)
     }
 
-    /// Copy (HWS-034): entity `e` onto the app's clipboard.
-    pub fn copy_harness_entity(&mut self, e: ObjectId) -> Result<(), String> {
+    /// Whether Copy and Paste mean the open 3D document: it has the pointer, or neither the
+    /// page editor nor a list of pages has anything to do with them.
+    pub(crate) fn harness_has_clipboard(&self) -> bool {
+        self.open_harness_document_id().is_some()
+            && !self.editor_has_keys()
+            && !self.list_has_keys
+            && (self.view3d.hovered || self.selection_len() == 0)
+    }
+
+    /// Copy (HWS-034): the selected objects with all they need, or the selected entity. They
+    /// go to the system clipboard too, for another running Seized Schematic.
+    pub fn copy_harness_objects(&mut self) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        self.harness_entity_clipboard = Some(cx::export(self.project_doc()?, document, e)?);
+        let f = cx::copy(self.project_doc()?, document, &self.selection3d)?;
+        self.system_clipboard.set_text(&cx::to_file(&f))?;
+        self.harness_entity_clipboard = Some(f);
         Ok(())
     }
 
@@ -66,12 +83,14 @@ impl AppState {
         Ok(id)
     }
 
-    /// Paste (HWS-034): the clipboard's entity into the open 3D document.
-    pub fn paste_harness_entity(&mut self) -> Result<ObjectId, String> {
-        let f = self
-            .harness_entity_clipboard
-            .clone()
-            .ok_or("Copy a complex entity first")?;
+    /// Paste (HWS-034): what was copied last into the open 3D document, here or in another
+    /// running program: `text` is what the system clipboard gave with the key press.
+    pub fn paste_harness_objects(&mut self, text: Option<String>) -> Result<ObjectId, String> {
+        let f = text
+            .or_else(|| self.system_clipboard.text())
+            .and_then(|t| cx::from_file(&t).ok())
+            .or_else(|| self.harness_entity_clipboard.clone())
+            .ok_or("Copy objects of a 3D document first")?;
         self.paste_fragment(&f)
     }
 
@@ -116,9 +135,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         return;
     };
     let salt = egui::Id::unique("harness_complex_panel");
-    let (mut naming, mut target): (Naming, Option<ObjectId>) = ui
-        .data_mut(|x| x.get_temp(salt))
-        .unwrap_or((Naming::Index, None));
+    let mut naming: Naming = ui.data_mut(|x| x.get_temp(salt)).unwrap_or_default();
     egui::CollapsingHeader::new(i.tr("Complex entities"))
         .id_salt("harness_complex_section")
         .show(ui, |ui| {
@@ -141,14 +158,14 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }));
                 }
                 if ui
-                    .add_enabled(
-                        state.harness_entity_clipboard.is_some(),
-                        egui::Button::new(i.tr("Paste")),
-                    )
+                    .add_enabled(!selected.is_empty(), egui::Button::new(i.tr("Copy")))
                     .clicked()
                 {
+                    asks.push(Box::new(AppState::copy_harness_objects));
+                }
+                if ui.button(i.tr("Paste")).clicked() {
                     asks.push(Box::new(|s: &mut AppState| {
-                        s.paste_harness_entity().map(drop)
+                        s.paste_harness_objects(None).map(drop)
                     }));
                 }
                 if ui.button(i.tr("Import…")).clicked() {
@@ -171,9 +188,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             {
                 let id = e.id;
                 ui.horizontal(|ui| {
-                    if ui.button(i.tr("Copy")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| s.copy_harness_entity(id)));
-                    }
                     if ui.button(i.tr("Export…")).clicked() {
                         asks.push(Box::new(move |s: &mut AppState| s.save_harness_entity(id)));
                     }
@@ -186,7 +200,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             .clicked()
                         {
                             asks.push(Box::new(move |s: &mut AppState| {
-                                s.remove_from_harness_entity(id, &[m])
+                                s.remove_from_harness_entities(&[id], &[m])
                             }));
                         }
                     });
@@ -197,40 +211,22 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             if selected.is_empty() || entities.is_empty() {
                 return;
             }
-            if entities.len() == 1 || target.is_some_and(|t| !entities.iter().any(|e| e.id == t)) {
-                target = Some(entities[0].id);
-            }
+            let holding: Vec<ObjectId> = entities
+                .iter()
+                .filter(|e| cx::members(e).iter().any(|m| selected.contains(m)))
+                .map(|e| e.id)
+                .collect();
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("harness_entity_target")
-                    .selected_text(
-                        target
-                            .and_then(|t| doc.get(t))
-                            .map_or("", |e| e.text(hd::NAME_KEY)),
-                    )
-                    .show_ui(ui, |ui| {
-                        for e in &entities {
-                            ui.selectable_value(&mut target, Some(e.id), e.text(hd::NAME_KEY));
-                        }
-                    })
-                    .response
-                    .accessible_name(i.tr("Complex entity"));
-                if let Some(t) = target {
+                add_to::button(state, ui, i, add_to::Group::Entity, asks);
+                if !holding.is_empty() && ui.button(i.tr("Remove from complex entity")).clicked() {
                     let ids = selected.clone();
-                    if ui.button(i.tr("Add to complex entity")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.add_to_harness_entity(t, &ids)
-                        }));
-                    }
-                    let ids = selected.clone();
-                    if ui.button(i.tr("Remove from complex entity")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.remove_from_harness_entity(t, &ids)
-                        }));
-                    }
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.remove_from_harness_entities(&holding, &ids)
+                    }));
                 }
             });
         });
-    ui.data_mut(|x| x.insert_temp(salt, (naming, target)));
+    ui.data_mut(|x| x.insert_temp(salt, naming));
 }
 
 #[cfg(test)]
@@ -272,14 +268,20 @@ mod tests {
         let e = s.create_harness_entity(&[x1, b], Naming::Document).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(doc.get(e).unwrap().text(hd::NAME_KEY), "Workspace 1");
-        s.copy_harness_entity(e).unwrap();
-        let pasted = s.paste_harness_entity().unwrap();
+        // Through the system clipboard, as into another running program.
+        let system = std::rc::Rc::new(crate::clipboard::testing::Recording::default());
+        s.system_clipboard = system.clone();
+        s.selection3d = vec![e];
+        assert!(s.harness_has_clipboard());
+        s.copy_harness_objects().unwrap();
+        s.harness_entity_clipboard = None;
+        let pasted = s.paste_harness_objects(None).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(cx::members(doc.get(pasted).unwrap()).len(), 2);
         assert_eq!(cx::entities(doc, ws).len(), 2);
         // A workspace entity is refused by the workdesk.
         s.open_harness_document(desk).unwrap();
-        assert!(s.paste_harness_entity().is_err());
+        assert!(s.paste_harness_objects(None).is_err());
         // Through a file into the workspace again.
         s.open_harness_document(ws).unwrap();
         let file = tmp.path().join("entity.sscx");
