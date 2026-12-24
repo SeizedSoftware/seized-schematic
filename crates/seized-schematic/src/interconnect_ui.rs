@@ -654,6 +654,7 @@ fn side_ui(
                 crate::table::Features {
                     configurable: true,
                     keyboard: false,
+                    ..Default::default()
                 },
                 |ui, r, col| {
                     let p = &points[order[r]];

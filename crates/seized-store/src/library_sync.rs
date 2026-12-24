@@ -513,11 +513,13 @@ impl Linked {
 
     /// One pass (ADR-0286). Failures of single parts are updates; an error ends the library's
     /// turn.
-    fn pass(&mut self, now: i64, ending: &AtomicBool, working: &dyn Fn()) -> Result<Pass, String> {
+    fn pass(&mut self, ending: &AtomicBool, working: &dyn Fn()) -> Result<Pass, String> {
         let mut out = Pass::default();
+        let since = now();
         if !self.refresh()? {
             return Ok(out);
         }
+        let now = now();
         working();
         let busy: BTreeSet<ObjectId> = match self.library.session.sink_mut::<crate::ProjectDb>() {
             Some(d) => d
@@ -531,7 +533,7 @@ impl Linked {
             &self.library.session.doc,
             &self.master.db.session.doc,
             &busy,
-            now,
+            since..=now,
         );
         self.again |= plan.later;
         let mut failed: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -877,7 +879,7 @@ fn turn(
         }
         let l = linked.get_mut(&entry.connection).expect("opened above");
         let name = l.name.clone();
-        let pass = l.pass(now(), &shared.ending, &|| {
+        let pass = l.pass(&shared.ending, &|| {
             report(State::Working, "", Some(&name));
         })?;
         if !pass.master.is_empty() {

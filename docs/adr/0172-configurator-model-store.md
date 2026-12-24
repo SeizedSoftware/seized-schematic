@@ -57,7 +57,7 @@ does the parts database (ADR-0064).
   the next start (ECC-025).
 * **Authorization and server sessions are not decided here.** Configurator users, roles and their rules come with
   the administration tasks (T11.58 onward). A model held by a model server comes with the job server (T11.54). Its
-  connection option is refused until then.
+  connection option is refused until then. (Models on the server since ADR-0289.)
 
 ## Alternatives considered
 

@@ -1470,6 +1470,7 @@ fn list(state: &mut AppState, ui: &mut egui::Ui, cache: &NavCache) {
         crate::table::Features {
             configurable: true,
             keyboard: true,
+            ..Default::default()
         },
         |ui, r, k| {
             let id = cache.order[r];

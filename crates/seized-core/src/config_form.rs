@@ -147,13 +147,67 @@ pub enum ProgressKind {
     Text,
 }
 
+/// A length of the size attributes: characters (the text height for a height) or pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Length {
+    Chars(f32),
+    Px(f32),
+}
+
+impl Length {
+    /// In pixels, a character being `unit` pixels.
+    pub fn px(self, unit: f32) -> f32 {
+        match self {
+            Length::Chars(n) => n * unit,
+            Length::Px(n) => n,
+        }
+    }
+}
+
+/// One direction of the size attributes (`hSize`, `hSizeMin`, `hSizeMax` and their `Px`
+/// forms, which win over the forms in characters).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Extent {
+    pub size: Option<Length>,
+    pub min: Option<Length>,
+    pub max: Option<Length>,
+}
+
+impl Extent {
+    /// The length of an element that would take `natural` pixels by itself, a character being
+    /// `unit` pixels: its fixed size when given, kept within the limits; a minimum wins over
+    /// a smaller maximum.
+    pub fn of(&self, natural: f32, unit: f32) -> f32 {
+        let mut v = self.size.map_or(natural, |l| l.px(unit));
+        if let Some(max) = self.max {
+            v = v.min(max.px(unit));
+        }
+        if let Some(min) = self.min {
+            v = v.max(min.px(unit));
+        }
+        v.max(0.0)
+    }
+
+    pub fn is_set(&self) -> bool {
+        *self != Extent::default()
+    }
+}
+
+/// An element's size attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Size {
+    pub width: Extent,
+    pub height: Extent,
+}
+
 /// The appearance attributes an element keeps (ECU-018): font (`name-style-size`), text and
-/// background colours (`r,g,b`), as written.
+/// background colours (`r,g,b`), as written, and its size.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Look {
     pub font: Option<String>,
     pub fcolor: Option<String>,
     pub bcolor: Option<String>,
+    pub size: Size,
 }
 
 /// A font attribute read (ECU-018): `name-style-size`, or a style alone.
@@ -207,6 +261,7 @@ pub enum Element {
         expanded: bool,
         readonly: Option<String>,
         visible: String,
+        look: Look,
         children: Vec<Element>,
         line: u32,
     },
@@ -255,8 +310,11 @@ pub enum Element {
         autoselect: bool,
         /// Text: multi-line and alignment; radio: horizontal or vertical.
         style: Option<String>,
-        /// A toggle's caption.
+        /// A toggle's caption and image (an image formula).
         text: Option<String>,
+        img: Option<String>,
+        /// The rows a combo's list shows before it scrolls.
+        visible_items: Option<u32>,
         link: Option<String>,
         readonly: Option<String>,
         visible: String,
@@ -284,6 +342,13 @@ pub enum Element {
         arguments: String,
         button: bool,
         text: Text,
+        /// The image before the caption: an image formula, or the action image when none is
+        /// given; not shown at all with `showIcon="false"`.
+        img: Option<String>,
+        show_icon: bool,
+        /// Whether its caption follows the model, or keeps its text until the page is
+        /// refreshed.
+        refresh: bool,
         readonly: Option<String>,
         visible: String,
         tooltip: Option<Tooltip>,
@@ -292,10 +357,12 @@ pub enum Element {
     },
     /// ECU-032: opening a form page or a web page.
     Open(Box<Open>),
-    /// ECU-036: a web page (on the desktop, a link to it in the system browser).
+    /// ECU-036: a web page.
     Browser {
         url: String,
+        readonly: Option<String>,
         visible: String,
+        look: Look,
         line: u32,
     },
     /// ECU-037: a new mail in the user's mail client.
@@ -347,8 +414,7 @@ pub struct Tree {
     pub icon: Option<String>,
     /// Run when a node is clicked, with the node bound as `node`.
     pub on_click: Vec<Event>,
-    pub bcolor: Option<String>,
-    pub fcolor: Option<String>,
+    pub look: Look,
     pub visible: String,
     pub line: u32,
 }
@@ -409,6 +475,14 @@ pub struct Instantiation {
     pub visible: String,
     /// Always ask with the selection dialog (link and button).
     pub always_show_dialog: bool,
+    /// Whether the lists are filled when the page opens, their first entry chosen, instead
+    /// of when they are opened.
+    pub prefetch: bool,
+    /// The image before the caption (an image formula).
+    pub img: Option<String>,
+    /// The rows the list shows before it scrolls.
+    pub visible_items: Option<u32>,
+    pub look: Look,
     pub tooltip: Option<Tooltip>,
     pub line: u32,
 }
@@ -422,7 +496,29 @@ pub enum Tooltip {
     Page {
         component: Option<String>,
         page: String,
+        window: TipFrame,
     },
+}
+
+/// The window of a page tooltip (ECU-038): whether the user may move and resize it, whether
+/// its menu with Move and Resize is shown, and its size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TipFrame {
+    pub movable: bool,
+    pub resizable: bool,
+    pub menu: bool,
+    pub size: Size,
+}
+
+impl Default for TipFrame {
+    fn default() -> Self {
+        TipFrame {
+            movable: true,
+            resizable: true,
+            menu: true,
+            size: Size::default(),
+        }
+    }
 }
 
 impl Tooltip {
@@ -435,6 +531,7 @@ impl Tooltip {
                     .filter(|c| !c.is_empty())
                     .map(str::to_string),
                 page: page.trim().to_string(),
+                window: TipFrame::default(),
             },
             None => Tooltip::Text(text.to_string()),
         }
@@ -512,6 +609,9 @@ pub struct Dialog {
     pub title: Option<String>,
     pub buttons: Vec<Button>,
     pub commands: Vec<Command>,
+    pub size: Size,
+    /// When false, the page opens as it does without a dialog.
+    pub visible: String,
 }
 
 /// An `open` (ECU-032).
@@ -524,6 +624,9 @@ pub struct Open {
     /// The caption: the `text` attribute and the content, joined with a blank.
     pub text: Option<String>,
     pub content: String,
+    /// The image before the caption (an image formula).
+    pub img: Option<String>,
+    pub look: Look,
     pub readonly: Option<String>,
     pub visible: String,
     pub tooltip: Option<Tooltip>,
@@ -543,6 +646,8 @@ pub struct Mailto {
     pub body: Option<String>,
     pub text: Option<String>,
     pub button: bool,
+    pub img: Option<String>,
+    pub look: Look,
     pub readonly: Option<String>,
     pub visible: String,
     pub tooltip: Option<Tooltip>,
@@ -720,6 +825,34 @@ pub enum Cells {
         variable: Option<String>,
         cells: Vec<Cells>,
     },
+    /// The cells of page `reference` of the component `receiver` gives.
+    Include {
+        reference: String,
+        receiver: String,
+        readonly: Option<String>,
+        visible: String,
+    },
+}
+
+/// The cells a page gives a table that includes it (ECU-019): those of its tables, in order.
+pub fn page_cells(children: &[Element]) -> Vec<Cells> {
+    children
+        .iter()
+        .flat_map(|e| match e {
+            Element::Table(t) => t.cells.clone(),
+            Element::Loop {
+                receiver,
+                variable,
+                children,
+                ..
+            } => vec![Cells::Loop {
+                receiver: receiver.clone(),
+                variable: variable.clone(),
+                cells: page_cells(children),
+            }],
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 /// A static table (ECU-019).
@@ -749,8 +882,10 @@ pub struct DataColumn {
     pub heading: String,
     pub visible: String,
     pub readonly: Option<String>,
-    /// Pixels (`hSizePx`), as the column starts.
-    pub width: Option<f32>,
+    /// The width the column starts with and the limits the user's own stays in.
+    pub width: Extent,
+    /// Shown over the column's cells: text, or a page as `Path#Page:id`.
+    pub tooltip: Option<Tooltip>,
     /// Where the column's selection is stored, and what is stored per selected row.
     pub selection_receiver: Option<String>,
     pub selection_value: Option<String>,
@@ -772,6 +907,46 @@ pub struct ColumnFilter {
     pub multi: bool,
 }
 
+/// The width or height of a data table (ECU-020).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Span {
+    /// As its content or its surroundings ask.
+    #[default]
+    Natural,
+    Px(f32),
+    /// The room the page has (`fitToForm`, `fillForm`), within limits in pixels.
+    Fill {
+        min: Option<f32>,
+        max: Option<f32>,
+    },
+}
+
+impl Span {
+    /// The pixels taken, with `natural` by itself and `room` on the page.
+    pub fn of(self, natural: f32, room: f32) -> f32 {
+        match self {
+            Span::Natural => natural,
+            Span::Px(p) => p,
+            Span::Fill { min, max } => {
+                let v = max.map_or(room, |m| room.min(m));
+                min.map_or(v, |m| v.max(m))
+            }
+        }
+    }
+}
+
+/// The number of rows a data table shows at once (ECU-020) of the `rows` it has: as many as
+/// `rows` asks for, kept within `rowsMin` (never below 3) and `rowsMax`; none when no
+/// attribute says.
+pub fn shown_rows(t: &PureTable, rows: usize) -> Option<u32> {
+    if t.rows.is_none() && t.rows_min.is_none() && t.rows_max.is_none() {
+        return None;
+    }
+    let n = t.rows.unwrap_or(rows as u32);
+    let n = t.rows_max.map_or(n, |m| n.min(m));
+    Some(n.max(t.rows_min.unwrap_or(3)).max(3))
+}
+
 /// A data table (ECU-020).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PureTable {
@@ -785,8 +960,17 @@ pub struct PureTable {
     pub filters: Vec<ColumnFilter>,
     /// Cells are selected one by one instead of whole rows.
     pub cell_selection: bool,
-    /// Rows shown before scrolling.
+    /// Rows shown before scrolling, at least (never below 3) and at most.
     pub rows: Option<u32>,
+    pub rows_min: Option<u32>,
+    pub rows_max: Option<u32>,
+    pub width: Span,
+    pub height: Span,
+    /// How many columns stay in place at either edge while the others scroll, and how many
+    /// of the others are shown at once.
+    pub freeze_left: usize,
+    pub freeze_right: usize,
+    pub columns_max: Option<usize>,
     pub readonly: Option<String>,
     pub visible: String,
     pub line: u32,
@@ -1403,14 +1587,16 @@ mod tests {
             Tooltip::of_attribute("P.M1#Page:info"),
             Tooltip::Page {
                 component: Some("P.M1".into()),
-                page: "info".into()
+                page: "info".into(),
+                window: TipFrame::default(),
             }
         );
         assert_eq!(
             Tooltip::of_attribute("#Page:info"),
             Tooltip::Page {
                 component: None,
-                page: "info".into()
+                page: "info".into(),
+                window: TipFrame::default(),
             }
         );
         assert_eq!(

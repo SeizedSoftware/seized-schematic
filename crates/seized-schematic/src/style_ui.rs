@@ -189,13 +189,15 @@ pub enum Home {
     Library,
     /// The project's documents (HPRJ-075, HDOC-045).
     Project,
+    /// This nailboard or cable drawing alone (HDOC-045).
+    Drawing(ObjectId),
 }
 
 impl Home {
     fn doc(self, s: &AppState) -> Option<&Document> {
         match self {
             Home::Library => s.library_doc().ok(),
-            Home::Project => s.project_doc().ok(),
+            Home::Project | Home::Drawing(_) => s.project_doc().ok(),
         }
     }
 
@@ -204,6 +206,7 @@ impl Home {
         match self {
             Home::Library => s.harness_window.as_mut().map(|w| &mut w.styles),
             Home::Project => s.harness_panel.as_mut().map(|p| &mut p.styles),
+            Home::Drawing(_) => Some(&mut s.board_styles),
         }
     }
 
@@ -211,6 +214,7 @@ impl Home {
         match self {
             Home::Library => s.library_commit("Assign style", changes),
             Home::Project => s.harness_project_commit("Assign style", changes),
+            Home::Drawing(board) => s.commit_drawing_style(board, changes),
         }
     }
 
@@ -281,7 +285,12 @@ impl AppState {
             Target::Library(id) => self.library_commit("Edit style", vec![st::save(id, def)]),
             Target::Own(id) => {
                 let c = own(id, def)?;
-                Home::Project.commit(self, vec![c])
+                let o = self.project_doc()?.get(id).ok_or("No such object")?;
+                let home = match o.parent {
+                    Some(board) if o.class == st::DRAWING_CLASS => Home::Drawing(board),
+                    _ => Home::Project,
+                };
+                home.commit(self, vec![c])
             }
         }
     }
@@ -300,12 +309,53 @@ impl AppState {
         let doc = home.doc(self).ok_or("No project")?;
         let o = doc.get(id).ok_or("No such object")?;
         let mut cs = st::assign(o, class, name);
-        if home == Home::Project
+        if home != Home::Library
             && let Ok(library) = self.library_doc()
         {
             cs.extend(st::bring(doc, library, class, name));
         }
         home.commit(self, cs)
+    }
+
+    /// Object `of` gets a hatch of its own on drawing `board`, or loses it (HDOC-045).
+    pub fn set_drawing_hatch(
+        &mut self,
+        board: ObjectId,
+        of: ObjectId,
+        own: bool,
+    ) -> Result<(), String> {
+        let doc = self.project_doc()?;
+        let change = match st::on_drawing(doc, board, of) {
+            None if own => st::add_to_drawing(doc, board, of)?,
+            Some(here) if !own => Change::Remove(here.id),
+            _ => return Ok(()),
+        };
+        self.commit_drawing_style(board, vec![change])
+    }
+
+    /// `changes` to the styles of drawing `board`, which is drawn again. A hatch changes how
+    /// many elements an object has, so the selection goes to all the objects' elements.
+    fn commit_drawing_style(
+        &mut self,
+        board: ObjectId,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
+        use seized_core::harness_board::source_of;
+        let chosen: Vec<ObjectId> = {
+            let doc = self.project_doc()?;
+            let ids = self.element_selection.ids.iter();
+            ids.filter_map(|e| source_of(doc.get(*e)?)).collect()
+        };
+        self.board_step(board, "Assign style", |_, _| Ok(changes))?;
+        let page = self.board_page(board)?;
+        if self.element_selection.page == Some(page) {
+            self.element_selection.ids = seized_core::graphics::elements(self.project_doc()?, page)
+                .into_iter()
+                .filter(|e| source_of(e).is_some_and(|s| chosen.contains(&s)))
+                .map(|e| e.id)
+                .collect();
+        }
+        Ok(())
     }
 
     /// Browse at a material's textures (HLIB-038): the chosen image is embedded in the
@@ -392,6 +442,49 @@ pub fn library_panel(
         }
     });
     editor(ui, i, Home::Library, p, asks);
+}
+
+/// The hatch of object `o` on drawing `board` alone (HDOC-045): whether it has one there, its
+/// choice and its editor. Nothing for what is drawn without a hatch.
+pub fn drawing_hatch(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    doc: &Document,
+    board: ObjectId,
+    o: &Object,
+    p: &mut StylePanel,
+    asks: &mut Vec<Ask>,
+) {
+    use seized_core::harness_doc as hd;
+    use seized_core::harness_paths::PathKind;
+    let hatched = o.class == seized_core::harness_protection::CLASS
+        || (o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) != PathKind::Wire.key());
+    if !hatched {
+        return;
+    }
+    let i = &state.i18n;
+    let here = st::on_drawing(doc, board, o.id);
+    let mut own = here.is_some();
+    if ui
+        .checkbox(&mut own, i.tr("Own hatch on this drawing"))
+        .changed()
+    {
+        let of = o.id;
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_drawing_hatch(board, of, own)
+        }));
+    }
+    if let Some(here) = here {
+        // What was being edited for another object goes with its selection.
+        if let Editing::Material { target, .. } | Editing::Hatch { target, .. } = &p.editing
+            && *target != Target::Own(here.id)
+        {
+            p.editing = Editing::Nothing;
+        }
+        let home = Home::Drawing(board);
+        style_row(ui, i, state, home, here, st::HATCH_CLASS, Some(p), asks);
+        editor(ui, i, home, p, asks);
+    }
 }
 
 fn delete(id: ObjectId) -> Ask {

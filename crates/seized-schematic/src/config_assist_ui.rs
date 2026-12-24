@@ -2,8 +2,8 @@
 //! lists what may follow the cursor (`seized_core::config_assist`); the arrow keys choose,
 //! Enter, Tab or a click inserts, Escape or a click elsewhere closes.
 
-use seized_core::config_assist::{self as assist, Completion};
-use seized_core::object::{Document, ObjectId};
+use seized_core::config_assist::{self as assist, Completion, Place};
+use seized_core::object::Document;
 
 /// The open proposal list of one field.
 #[derive(Clone, Default)]
@@ -15,8 +15,7 @@ struct Open {
 }
 
 /// A one-line formula field over `text`, `width` wide, editable when `enabled`, with content
-/// assist evaluated on component `this` (none: the formula has no component to evaluate on,
-/// as in a class's editor). `salt` tells the field apart from its neighbours.
+/// assist for a formula standing at `at`. `salt` tells the field apart from its neighbours.
 pub(crate) fn formula_field(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
@@ -24,7 +23,7 @@ pub(crate) fn formula_field(
     width: f32,
     enabled: bool,
     doc: &Document,
-    this: Option<ObjectId>,
+    at: &Place,
 ) -> egui::Response {
     let id = ui.make_persistent_id(salt);
     let key = id.with("config_assist");
@@ -57,7 +56,7 @@ pub(crate) fn formula_field(
         .cursor_range
         .map(|r| byte_offset(text, r.primary.index.0));
     if ask && let Some(c) = cursor {
-        let completion = assist::complete(doc, this, &text[..c]);
+        let completion = assist::complete(doc, at, &text[..c]);
         open = (!completion.items.is_empty()).then_some(Open {
             completion,
             cursor: c,
@@ -161,7 +160,8 @@ mod tests {
             .build_ui_state(
                 |ui: &mut egui::Ui, text: &mut String| {
                     let l = ui.label("Formula");
-                    formula_field(ui, "f", text, 200.0, true, &doc, None).labelled_by(l.id);
+                    formula_field(ui, "f", text, 200.0, true, &doc, &Place::default())
+                        .labelled_by(l.id);
                 },
                 "=1 + re".to_string(),
             );

@@ -184,11 +184,13 @@ mod tests {
 
     fn order(id: &str, edited: i64, in_use: bool) -> OrderSummary {
         OrderSummary {
+            instructions: Default::default(),
             id: id.into(),
             name: id.into(),
             workplaces: Vec::new(),
             status: OrderStatus::Created,
             in_use_by: in_use.then(|| "ann".into()),
+            in_use_name: String::new(),
             edited,
         }
     }

@@ -76,7 +76,7 @@ impl TableMemory {
 }
 
 /// What a table offers besides the common interaction.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Features {
     /// "Configure representation" in the pop-up menu (UI-034).
     pub configurable: bool,
@@ -84,6 +84,13 @@ pub struct Features {
     /// the caller edits the cursor's cell on F2 (see [`cursor`]). Active once a cell was
     /// clicked or [`activate`] was called.
     pub keyboard: bool,
+    /// The least and the greatest width of each column, for tables whose callers limit them
+    /// (ECU-021); empty: no limits.
+    pub limits: Vec<(f32, f32)>,
+    /// How far the rows are scrolled, for a table that scrolls with another beside it
+    /// (ECU-020), and whether its own scroll bar is hidden.
+    pub offset: Option<f32>,
+    pub no_scroll_bar: bool,
 }
 
 /// A header being dragged to another place (UI-031).
@@ -197,6 +204,8 @@ pub struct TableOutput {
     pub configure: bool,
     /// The keyboard moved the cursor to this display row.
     pub cursor_row: Option<usize>,
+    /// How far the rows are scrolled.
+    pub offset: f32,
 }
 
 /// Fits the column widths of `memory` to `texts` (one list of cell texts per column, its
@@ -350,9 +359,10 @@ pub fn show(
         let frozen = memory.frozen_rows.min(rows);
         let n = titles.len();
         let column = |k: usize, mem: &TableMemory, fit: bool| -> Column {
+            let (min, max) = features.limits.get(k).copied().unwrap_or((30.0, f32::INFINITY));
             if mem.auto_width {
                 Column::remainder()
-                    .at_least(40.0)
+                    .range(min.max(40.0).min(max)..=max)
                     .resizable(true)
                     .clip(true)
             } else {
@@ -360,7 +370,7 @@ pub fn show(
                     Some(w) if !fit => Column::initial(*w),
                     _ => Column::auto(),
                 };
-                c.at_least(30.0).resizable(true).clip(true)
+                c.range(min..=max).resizable(true).clip(true)
             }
         };
         // One table, so automatic widths measure the real cells. Frozen rows are drawn in
@@ -385,11 +395,19 @@ pub fn show(
         if let Some(r) = scroll_to {
             table = table.scroll_to_row(r, None);
         }
+        if let Some(y) = features.offset {
+            table = table.vertical_scroll_offset(y);
+        }
+        if features.no_scroll_bar {
+            table = table.scroll_bar_visibility(
+                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+            );
+        }
         let mut clicked_cell = None;
         let cursor = state.cursor.filter(|_| state.active && features.keyboard);
         let mut widths = Vec::new();
         let mut moved: Option<(usize, usize)> = None;
-        table
+        let scrolled = table
             .header(header_h, |mut header| {
                 for (d, &k) in order.iter().enumerate() {
                     let title = &titles[k];
@@ -453,7 +471,7 @@ pub fn show(
                             }
                             // The table's own menu is on the header; rows keep their menus.
                             resp.context_menu(|ui| {
-                                table_menu(ui, i, memory, state, selected, features, &mut out)
+                                table_menu(ui, i, memory, state, selected, features.configurable, &mut out)
                             });
                             for r in 0..frozen {
                                 ui.allocate_ui_with_layout(
@@ -496,6 +514,7 @@ pub fn show(
                     }
                 });
             });
+        out.offset = scrolled.state.unclamped_offset().y;
         if features.keyboard && ui.input(|inp| inp.pointer.primary_pressed()) {
             // A click on a cell gives the table the keyboard; one elsewhere takes it away.
             state.active = clicked_cell.is_some();
@@ -624,7 +643,7 @@ fn table_menu(
     memory: &mut TableMemory,
     state: &mut TableUi,
     selected: Option<usize>,
-    features: Features,
+    configurable: bool,
     out: &mut TableOutput,
 ) {
     let freeze_at = selected.filter(|r| *r > 0);
@@ -682,7 +701,7 @@ fn table_menu(
         out.memory_changed = true;
         ui.close();
     }
-    if features.configurable {
+    if configurable {
         ui.separator();
         if ui.button(i.tr("Configure representation…")).clicked() {
             out.configure = true;

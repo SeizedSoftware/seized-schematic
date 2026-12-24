@@ -615,6 +615,7 @@ fn table(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         crate::table::Features {
             configurable: false,
             keyboard: false,
+            ..Default::default()
         },
         |ui, display, c| {
             let row = order[display];

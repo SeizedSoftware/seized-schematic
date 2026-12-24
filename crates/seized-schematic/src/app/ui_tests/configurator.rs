@@ -73,7 +73,7 @@ fn two_keys_one_after_the_other_run_a_command() {
     h.key_press_modifiers(alt, egui::Key::P);
     h.run();
     assert_eq!(names(&h).len(), 2);
-    assert!(h.query_by_label("Message log").is_some());
+    assert!(h.query_by_label("Show view").is_some());
     let log = crate::dock::Tab::ConfigLog;
     assert!(h.state().state.dock.find_tab(&log).is_none());
     h.key_press_modifiers(alt | egui::Modifiers::SHIFT, egui::Key::Q);

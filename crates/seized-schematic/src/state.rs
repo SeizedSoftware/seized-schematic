@@ -753,6 +753,8 @@ pub struct AppState {
     pub board_tree: crate::harness_board_tree_ui::TreeView,
     pub board_sources: crate::harness_nailboard_ui::SourcesView,
     pub board_props: crate::harness_board_props_ui::PropsView,
+    /// The hatch being edited for the open drawing alone (HDOC-045).
+    pub board_styles: crate::style_ui::StylePanel,
     pub board_views: crate::harness_board_views_ui::ViewsView,
     pub board_print: crate::harness_board_print_ui::PrintView,
     /// The open nailboard's comparison (HDOC-039).
@@ -1472,6 +1474,7 @@ impl AppState {
             board_tree: Default::default(),
             board_sources: Default::default(),
             board_props: Default::default(),
+            board_styles: Default::default(),
             board_views: Default::default(),
             board_print: Default::default(),
             board_compare: None,

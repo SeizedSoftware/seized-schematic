@@ -59,6 +59,7 @@ fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::ConfigAnalysis => crate::config_tools_ui::analysis(state, ui),
         Tab::ConfigExchange => crate::config_exchange_ui::view(state, ui),
         Tab::ConfigEditor(id) => crate::config_workbench_ui::editor(state, ui, id),
+        Tab::ConfigProject(id) => crate::config_workbench_ui::project_window(state, ui, id),
         Tab::ConfigForm(id, page) => crate::config_form_ui::show(state, ui, id, page),
         Tab::ConfigFormSource(id) => crate::config_form_source_ui::show(state, ui, id),
     }

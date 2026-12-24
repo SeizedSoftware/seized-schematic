@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use seized_cloud::Client;
-use seized_core::cloud::{Accessories, NewAccount, NewPartsDatabase, PartEdit, Transport};
+use seized_core::cloud::{Accessories, NewAccount, NewRevisionedFile, PartEdit, Transport};
 use seized_core::cloud_access::Role;
 use seized_server::InProcess;
 use seized_store::parts_store::PartsDb;
@@ -45,7 +45,7 @@ fn parts_databases_are_created_edited_in_the_server_and_kept_in_revisions() {
     };
     // CLD-038: created online, empty, at revision 1; Users read but do not change.
     let db = admin
-        .create_parts_database(&NewPartsDatabase {
+        .create_parts_database(&NewRevisionedFile {
             name: "Company".into(),
             description: "Our parts".into(),
         })
