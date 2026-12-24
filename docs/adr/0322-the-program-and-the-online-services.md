@@ -29,6 +29,10 @@ know it, and its command is dropped from stored layouts and toolbars. The button
 the same commands in a window, with the notifications. A service opens in the program where it has a window here, else
 its page opens in the browser. Without a network nothing is shown and nothing is reported (SYS-017).
 
+**The role for the configurator narrows the rights** (CLD-026). The project generator asks the rights of the workplace
+who is a Designer (BLD-002). While a member is signed in whose role for that service is User, they are a User there too.
+A role never adds a right, and without one the generator stays as it is: the libraries are the person's own files.
+
 **One way to the network** (`seized_cloud::network`). Every request of the program and the command line is configured
 there: proxy, TLS version, log. Certificates are checked against the operating system's store, so a company's own
 certificate holds. TLS below 1.2 is not built in; a version is forced by leaving out the cipher suites of the other. The

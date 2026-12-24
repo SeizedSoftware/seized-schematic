@@ -217,3 +217,52 @@ fn the_portal_window_stays_beside_the_page_on_a_fine_display() {
     let after = window(&h);
     assert!(after.width() < 320.0 && after.height() < 260.0, "{after:?}");
 }
+
+#[test]
+fn a_user_of_the_configurator_generates_from_published_libraries_only() {
+    // CLD-026 AC.
+    use crate::bld_area_ui::Area;
+    use seized_core::bld::Pick;
+    let s = Server::open();
+    let ada = s.company_of("Plant", "ada@example.com");
+    let ben = s.member(&ada, "ben@example.com");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = at_server(&s, tmp.path());
+    let state = &mut h.state_mut().state;
+    let store = crate::bld_ui::tests::feeder_library(state, tmp.path());
+    state.open_generator(Area::Authoring).unwrap();
+    let g = state.generator.as_mut().unwrap();
+    g.store = store.display().to_string();
+    g.library = Some("Machines".into());
+    let versions = |h: &Checked| h.state().state.generator_versions("Machines");
+    give(&ada, "ben@example.com", json!({"Typicals": "User"}));
+    signed_in(&mut h, &ben, "ben@example.com");
+    assert_eq!(service_buttons(&h), ["Configurator"]);
+    assert_eq!(versions(&h).unwrap(), [], "nothing is published");
+    let state = &mut h.state_mut().state;
+    let e = state.authoring_publish().unwrap_err();
+    assert!(e.contains("Designer"), "{e}");
+
+    give(&ada, "ben@example.com", json!({"Typicals": "Designer"}));
+    signed_in(&mut h, &ben, "ben@example.com");
+    assert_eq!(h.state_mut().state.authoring_publish().unwrap(), 1);
+    assert_eq!(versions(&h).unwrap(), [Pick::Editing, Pick::Numbered(1)]);
+
+    give(&ada, "ben@example.com", json!({"Typicals": "User"}));
+    signed_in(&mut h, &ben, "ben@example.com");
+    // The button opens the generator, where a configuration is run on what is published.
+    h.state_mut().state.generator = None;
+    h.get_by_label("Online services").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Configurator")
+        .click();
+    h.run();
+    let state = &mut h.state_mut().state;
+    assert!(state.open_generator(Area::Authoring).is_err());
+    state.generator.as_mut().unwrap().store = store.display().to_string();
+    assert_eq!(versions(&h).unwrap(), [Pick::Numbered(1)]);
+    let state = &mut h.state_mut().state;
+    state
+        .generator_choose_library("Machines", Pick::Numbered(1))
+        .unwrap();
+}

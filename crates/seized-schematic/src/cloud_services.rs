@@ -11,7 +11,7 @@ use seized_cloud::Client;
 use seized_core::action::{ActionDef, ActionError, ActionRegistry, Param};
 use seized_core::assistant::Availability;
 use seized_core::cloud::Me;
-use seized_core::cloud_accounts::{Notice, NoticeKind, Product, Session, Tile};
+use seized_core::cloud_accounts::{Notice, NoticeKind, Product, ProductRole, Session, Tile};
 use seized_core::ribbon::{Command, Entry, Group, Item, Tab};
 
 use crate::app::SeizedSchematicApp;
@@ -55,6 +55,11 @@ impl Info {
         })
     }
 
+    /// The member's role in service `p`.
+    pub fn role(&self, p: Product) -> Option<ProductRole> {
+        self.tiles.iter().find(|t| t.product == p).map(|t| t.role)
+    }
+
     fn unread(&self) -> usize {
         self.notices.iter().filter(|n| !n.read).count()
     }
@@ -76,7 +81,7 @@ fn command_of(p: Product) -> Option<&'static str> {
     match p {
         Product::DataManagement | Product::Library => Some("data.cloud"),
         Product::Portal | Product::PartRequests => Some("parts.catalog"),
-        Product::Typicals => Some("configurator.workbench"),
+        Product::Typicals => Some("tools.project_generator"),
         _ => None,
     }
 }
