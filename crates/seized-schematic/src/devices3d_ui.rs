@@ -420,14 +420,16 @@ pub fn placement_tab(
     );
 }
 
-/// The keys [`placement_tab`] edits: the dialog holds them whatever its table shows.
-pub const PLACEMENT_TAB_KEYS: [&str; 6] = [
+/// The keys [`placement_tab`] and the format tab edit: the dialog holds them whatever its
+/// table shows.
+pub const ITEM_TAB_KEYS: [&str; 7] = [
     p3::NAME_KEY,
     seized_core::collision3d::LEGEND_KEY,
     seized_core::drilling::USED_PATTERN_KEY,
     seized_core::mounting_list::OUTPUT_KEY,
     seized_core::machining::REQUIRES_HOLES_KEY,
     p3::ATTACHED_KEY,
+    seized_core::mechanics3d::TRANSPARENCY_KEY,
 ];
 
 #[cfg(test)]

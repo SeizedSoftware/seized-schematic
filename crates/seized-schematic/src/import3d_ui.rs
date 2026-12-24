@@ -16,7 +16,7 @@ use seized_core::view3d_settings as vs;
 use seized_geom::drawn::{Drawn, Placed};
 use seized_geom::model3d::{Model, Rigid};
 use seized_geom::pick3d::{Body, Picker};
-use seized_geom::view3d::Vec3;
+use seized_geom::view3d::{Vec3, v3};
 use seized_io::step::{self, Progress};
 
 use crate::export3d_scheme_ui::{Chosen, field};
@@ -30,6 +30,9 @@ const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
 const PATH_ITEM_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
 /// The mounting clearances around placements (P3D-038).
 const CLEARANCE_COLOR: [f32; 4] = [0.9, 0.3, 0.2, 0.2];
+/// How far a clearance is drawn inside its true size (mm): faces in one plane with the
+/// mounting surface or with the item itself would flicker through each other.
+const CLEARANCE_INSET: Vec3 = v3(0.5, 0.5, 0.5);
 /// How opaque a wire duct is while its filling shows (RTE-026).
 const FILLED_DUCT: f32 = 0.2;
 /// Placements of the net being connected: none, one, all of their wires (RTE-030).
@@ -498,7 +501,10 @@ impl AppState {
         }
         for (at, lo, hi) in clearances {
             models.push(Placed {
-                model: Arc::new(Drawn::new(&Model::cuboid(lo, hi))),
+                model: Arc::new(Drawn::new(&Model::cuboid(
+                    lo + CLEARANCE_INSET,
+                    hi - CLEARANCE_INSET,
+                ))),
                 at,
                 color: CLEARANCE_COLOR,
                 own_colors: false,

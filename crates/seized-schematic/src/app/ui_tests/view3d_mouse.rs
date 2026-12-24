@@ -761,6 +761,25 @@ fn the_placement_tab_names_an_item_and_attaches_it_to_the_one_below() {
 }
 
 #[test]
+fn the_format_tab_makes_an_item_transparent_and_opaque_again() {
+    // DEV-058.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 200.0, (100.0, 300.0));
+    for (percent, stored) in [(40.0, Some(Value::Int(40))), (0.0, None)] {
+        h.state_mut().state.open_properties(id, false);
+        h.run_steps(6);
+        h.get_by_label("Format").click();
+        h.run_steps(2);
+        // The Enter that ends the typing is the dialog's OK too.
+        option(&mut h, "Transparency (%)", percent);
+        h.run_steps(4);
+        let have = doc(&h).get(id).unwrap().get(m3::TRANSPARENCY_KEY).cloned();
+        assert_eq!(have, stored, "{}", h.state().state.status);
+    }
+}
+
+#[test]
 fn navigator_entries_have_icons_and_go_to_the_view_the_list_and_the_table() {
     // P3D-003: an icon for each kind, locked areas below their surface. P3D-004: Go to
     // (graphic), List with preselection, Select in tree, Edit in table.
