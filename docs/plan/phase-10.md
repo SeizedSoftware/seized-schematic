@@ -312,7 +312,7 @@ T10.81: HLIB-073
 T10.82: HPRJ-050 HPRJ-051 HPRJ-068 HPRJ-069
 T10.83: HDOC-039 HDOC-049 HDOC-051 HDOC-052
 Phase 14 (services: the harness module's interactive and unattended installer, with the installer and update work,
-P12; license types and the license dialog of the schematic data exchange, P12.3; 3D mouse devices through
-the vendor's driver SDK): HLIB-001
+P12; the synchronizer of a library stored apart from the parts database, T14.25; license types and the license dialog
+of the schematic data exchange, P12.3; 3D mouse devices through the vendor's driver SDK): HLIB-001 HLIB-024 HLIB-025
 HWS-044 HLIB-047 HLIB-040~ HPRJ-024~
 ```
