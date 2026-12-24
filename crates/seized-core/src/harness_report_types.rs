@@ -96,6 +96,13 @@ pub fn accessory(doc: &Document, kind: RowKind, a: &Object) -> Entry {
         .with("host", host.map_or("", |h| h.text(hd::NAME_KEY)))
         .with("amount", if text.is_empty() { "1" } else { text });
     if a.class == ha::CLASS {
+        // HDOC-061: an accessory without graphics is named after what it is on.
+        let host = host.map_or("", |h| h.text(hd::NAME_KEY));
+        let part = a.text(ha::PART_KEY);
+        let by = crate::harness_prefs::naming().accessory;
+        if !host.is_empty() && !part.is_empty() {
+            e = e.with("name", format!("{host}{by}{part}"));
+        }
         (e.quantity, e.length) = amount(text);
     }
     e
@@ -289,7 +296,7 @@ fn assembly(doc: &Document, p: &Object, parts: bool, accessories: bool) -> Vec<E
         .collect();
     let mut main = Entry::of(doc, RowKind::Main, p).with("assembly_name", name);
     let composition: Vec<&str> = contents.iter().map(|e| e.part.0.as_str()).collect();
-    main = main.with("composition", composition.join(", "));
+    main = main.with("composition", crate::harness_prefs::list(&composition));
     let weights: Vec<f64> = contents
         .iter()
         .chain(&extra)

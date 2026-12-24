@@ -61,3 +61,14 @@ component is inserted into a placeholder by hand (ECA-049).
   (`$Channels > 4`) could not be written.
 * **Filling extension points when a component is instantiated.** The spec keeps updates explicit, because a variant
   library may not be imported yet when the component is placed, as in the tutorial's test procedure.
+
+## Amendment (2026-12-24, T14.26): numbers in the validation, slow selections, interfaces in the editor
+
+* The model validation names every enabled project component whose placeholder holds fewer or more components than its
+  number. This is a warning, not an error: an unfinished project says nothing against the libraries, and an error
+  would stop the search for unused objects.
+* A model variable says from how many candidate classes on an update warns that a selection formula can be slow. It is
+  100 by default and 0 for never. The formula cache does not change this: each candidate is tried in a scratch copy.
+* The component editor has an Interfaces page with the class's own interfaces first, then the inherited ones, each with
+  where it is declared. The General page marks a class as an interface and edits the rules of a level component. Until
+  now only an import or a command could set these.

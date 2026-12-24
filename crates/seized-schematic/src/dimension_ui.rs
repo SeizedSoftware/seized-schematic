@@ -196,7 +196,17 @@ impl AppState {
         let Some(dim) = t.dim_at(p) else {
             return Ok(());
         };
-        let (id, change) = seized_core::dimension::new_dimension(page, dim.clone(), &self.settings);
+        let (id, mut change) =
+            seized_core::dimension::new_dimension(page, dim.clone(), &self.settings);
+        // HDOC-072: nailboards and cable drawings have a look of their own for these.
+        if let seized_core::command::Change::Insert(o) = &mut change
+            && let Some(s) = self.session()
+            && seized_core::harness_board::document_of_page(&s.doc, page).is_some()
+        {
+            for (k, v) in seized_core::harness_project_prefs::dimension_look(&self.settings) {
+                o.props.insert_raw(k, 0, v);
+            }
+        }
         let label = self.i18n.tr("Dimension").to_string();
         self.commit_on_page(page, label, vec![change])?;
         // Chains go on from this dimension; the others start over (repeat until cancelled).

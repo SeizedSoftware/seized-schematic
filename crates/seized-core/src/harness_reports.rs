@@ -735,12 +735,62 @@ fn totals(doc: &Document, t: ReportType, entries: &[Entry], cols: &[Column]) -> 
     })
 }
 
-/// The header row: the columns' captions, in the report's translation language when it has
-/// one (HDOC-049).
-pub fn header(o: &Object, tr: Option<&Translations>) -> Vec<String> {
-    columns(o)
+/// Whether column `c` of report or drawing `o` names the types its free property belongs to
+/// (HDOC-075).
+fn typed(o: &Object, c: &Column) -> bool {
+    c.key
+        .starts_with(crate::harness_report_keywords::USERDEF_PREFIX)
+        && crate::harness_doc_prefs::on(o, crate::harness_doc_prefs::TYPE_PREFIX_KEY)
+}
+
+/// What stands above column `c` of report or drawing `o`, whose rows list `parts`: its
+/// caption in the translation language (HDOC-049), after the types of the parts that have
+/// the free property when the document says so.
+pub fn heading<'a>(
+    doc: &Document,
+    o: &Object,
+    c: &Column,
+    parts: impl IntoIterator<Item = &'a (String, String)>,
+    tr: Option<&Translations>,
+) -> String {
+    let name = trn::shown(o, tr, &c.caption);
+    if !typed(o, c) {
+        return name;
+    }
+    let mut types: Vec<String> = Vec::new();
+    for (number, variant) in parts {
+        let Some(p) = crate::part_reference::stored(doc, number, variant) else {
+            continue;
+        };
+        let has = crate::harness_part_extras::free_properties(p)
+            .iter()
+            .any(|f| f.name == c.caption);
+        if let Some(t) = crate::harness_library::item_type(p).filter(|_| has) {
+            let t = trn::shown(o, tr, t.label());
+            if !types.contains(&t) {
+                types.push(t);
+            }
+        }
+    }
+    if types.is_empty() {
+        return name;
+    }
+    let delimiter =
+        crate::harness_doc_prefs::text(o, crate::harness_doc_prefs::PREFIX_DELIMITER_KEY);
+    format!("{}{delimiter}{name}", types.join("/"))
+}
+
+/// The header row ([`heading`]).
+pub fn header(doc: &Document, o: &Object, tr: Option<&Translations>) -> Vec<String> {
+    let columns = columns(o);
+    let listed = if columns.iter().any(|c| typed(o, c)) {
+        rows(doc, o)
+    } else {
+        Vec::new()
+    };
+    columns
         .iter()
-        .map(|c| crate::harness_translation::shown(o, tr, &c.caption))
+        .map(|c| heading(doc, o, c, listed.iter().map(|r| &r.part), tr))
         .collect()
 }
 
@@ -758,7 +808,8 @@ pub fn display_rows(doc: &Document, o: &Object, tr: Option<&Translations>) -> Ve
     rs
 }
 
-fn with_header(o: &Object) -> bool {
+/// Whether its files start with the column headings (HDOC-058).
+pub fn with_header(o: &Object) -> bool {
     o.get(HEADER_KEY).and_then(Value::as_bool) != Some(false)
 }
 
@@ -766,7 +817,7 @@ fn with_header(o: &Object) -> bool {
 pub fn to_txt(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
     let mut lines = Vec::new();
     if with_header(o) {
-        lines.push(header(o, tr).join("\t"));
+        lines.push(header(doc, o, tr).join("\t"));
     }
     for r in display_rows(doc, o, tr) {
         lines.push(
@@ -793,7 +844,7 @@ pub fn to_csv(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
     let mut lines = Vec::new();
     if with_header(o) {
         lines.push(
-            header(o, tr)
+            header(doc, o, tr)
                 .iter()
                 .map(|c| csv_field(c))
                 .collect::<Vec<_>>()
@@ -1071,7 +1122,7 @@ pub(crate) mod tests {
         doc.insert(other);
         apply_raw(&mut doc, from_template(oid, &t).unwrap());
         let o2 = doc.get(oid).unwrap();
-        assert_eq!(header(o2, None), vec!["Pins", "Name"]);
+        assert_eq!(header(&doc, o2, None), vec!["Pins", "Name"]);
         assert!(setting(o2, "show_pins"));
         // Wire harnesses cover the variant: their sources are not chosen.
         retype(&mut doc, r, ReportType::WireHarnesses, &[]);
@@ -1226,7 +1277,7 @@ pub(crate) mod tests {
         );
         let o = doc.get(r).unwrap();
         assert_eq!(
-            header(o, None),
+            header(&doc, o, None),
             vec!["Length".to_string(), "Name".to_string()]
         );
         assert_eq!(csv_field("a,b"), "\"a,b\"");

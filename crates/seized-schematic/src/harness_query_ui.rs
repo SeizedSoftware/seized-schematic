@@ -24,7 +24,7 @@ impl AppState {
             .as_ref()
             .ok_or("Open a harness library first")?;
         let doc = &lib.db.session.doc;
-        let found = hq::run(doc, q, &self.display_format());
+        let found = hq::run(doc, q, &self.library_format());
         Ok(if tag.trim().is_empty() {
             found
         } else {
@@ -41,7 +41,7 @@ impl AppState {
         let Ok(doc) = self.library_doc() else {
             return Vec::new();
         };
-        let found = hq::quick_search(doc, text, &self.display_format());
+        let found = hq::quick_search(doc, text, &self.library_format());
         if tag.is_empty() {
             found
         } else {
@@ -106,7 +106,7 @@ impl AppState {
         {
             let label = |id: &ObjectId| Some(seized_core::parts::Part(doc.get(*id)?).label());
             out.extend(
-                hq::quick_search(doc, t, &self.display_format())
+                hq::quick_search(doc, t, &self.library_format())
                     .into_iter()
                     .take(MOST)
                     .filter_map(|id| Some((label(&id)?, FoundItem::Part(id)))),

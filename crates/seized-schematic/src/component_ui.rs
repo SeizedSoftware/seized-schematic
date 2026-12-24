@@ -702,8 +702,9 @@ impl AppState {
             if def.read_only || cell_text(o.get(key), &self.lang) == *text {
                 continue;
             }
-            let value = seized_core::props::parse_value(def, text, o.get(key), &self.lang)
-                .map_err(|e| format!("{}: {e}", def.name))?;
+            let value =
+                seized_core::props::parse_typed(def, text, o.get(key), &self.display_format())
+                    .map_err(|e| format!("{}: {e}", def.name))?;
             changes.push(seized_core::command::Change::SetProp {
                 id: d.id,
                 key: key.clone(),

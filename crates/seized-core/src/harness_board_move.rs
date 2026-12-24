@@ -248,6 +248,88 @@ pub fn transform_part(
     Ok(a.store(board.id))
 }
 
+/// `board` with what `changes` set on it, for the next change to add to.
+fn carry(board: &mut Object, changes: &[Change]) {
+    for c in changes {
+        if let Change::SetProp {
+            id,
+            key,
+            value: Some(v),
+            ..
+        } = c
+            && *id == board.id
+        {
+            board.props.insert_raw(key, 0, v.clone());
+        }
+    }
+}
+
+/// The first node of each part of layout `l` that harness `s` has paths in, with how much
+/// larger the part is drawn.
+fn scaled_parts(doc: &Document, l: &Layout, s: &nb::Source) -> Vec<(BTreeSet<usize>, f64)> {
+    let members = nb::source_members(doc, s);
+    let mut parts: Vec<(BTreeSet<usize>, f64)> = Vec::new();
+    for g in l.segments.iter().filter(|g| members.contains(&g.source)) {
+        if !parts.iter().any(|(p, _)| p.contains(&g.a)) {
+            parts.push((l.part_of(g.a), l.scale_at(g.a)));
+        }
+    }
+    parts
+}
+
+/// The scale harness `s` is drawn in on nailboard `board` (HDOC-031), drawn to real; none
+/// when its parts have several.
+pub fn harness_scale(doc: &Document, board: &Object, s: &nb::Source) -> Option<[u32; 2]> {
+    let parts = scaled_parts(doc, &nb::layout(doc, board), s);
+    let (_, k) = parts.first()?;
+    parts
+        .iter()
+        .all(|(_, x)| (x - k).abs() < 1e-6 * k)
+        .then(|| ratio(*k))
+}
+
+/// The ratio of two whole numbers nearest to `k`, the smaller ones first.
+fn ratio(k: f64) -> [u32; 2] {
+    let off = |b: u32| {
+        let a = (k * f64::from(b)).round().max(1.0);
+        (a, (a / f64::from(b) - k).abs())
+    };
+    let good = (1..=1000).find(|b| off(*b).1 < 1e-6 * k);
+    let b = good.unwrap_or_else(|| {
+        (1..=1000)
+            .min_by(|x, y| off(*x).1.total_cmp(&off(*y).1))
+            .unwrap_or(1)
+    });
+    [off(b).0 as u32, b]
+}
+
+/// Draws harness `s` of nailboard `board` in the scale `to`, drawn to real, each part about
+/// its first point; its dimensions keep showing true lengths.
+pub fn scale_harness(
+    doc: &Document,
+    board: &Object,
+    s: &nb::Source,
+    to: [u32; 2],
+) -> Result<Vec<Change>, String> {
+    if to.contains(&0) {
+        return Err("A scale is two whole numbers above zero".into());
+    }
+    let l = nb::layout(doc, board);
+    let mut now = board.clone();
+    let mut out = Vec::new();
+    for (part, k) in scaled_parts(doc, &l, s) {
+        let at = part
+            .iter()
+            .find(|n| l.from.get(**n).copied().flatten().is_none())
+            .map_or(Point::ORIGIN, |n| l.point(*n));
+        let t = Transform::scale(f64::from(to[0]) / f64::from(to[1]) / k, at);
+        let changes = transform_part(&now, &l, &part, &t)?;
+        carry(&mut now, &changes);
+        out.extend(changes);
+    }
+    Ok(out)
+}
+
 /// Segment `k` of nailboard `board` moved by `t` (HDOC-043): it turns about its near end
 /// towards where `t` puts it, its length stays.
 fn transform_segment(
@@ -380,22 +462,12 @@ pub fn transform(
             transform_segment(doc, &now, &l, k, grabbed, t)?
         };
         // Several parts at once: each adds to what the ones before stored.
-        for c in &changes {
-            if let Change::SetProp {
-                id,
-                key,
-                value: Some(v),
-                ..
-            } = c
-                && *id == board.id
-            {
-                now.props.insert_raw(key, 0, v.clone());
-            }
-        }
+        carry(&mut now, &changes);
         out.changes.extend(changes);
         out.derive = true;
     }
     let mut done: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut displaced: BTreeSet<(ObjectId, &str)> = BTreeSet::new();
     for e in &elements {
         let role = e.text(hdi::ROLE_KEY);
         // A table moves as one.
@@ -484,7 +556,7 @@ pub fn transform(
             continue;
         }
         if FOLLOWS.contains(&role) {
-            if chosen.is_empty() && done.is_empty() && elements.len() == 1 {
+            if chosen.is_empty() && done.is_empty() && displaced.is_empty() && elements.len() == 1 {
                 return Err("This follows the path it is on; move the path instead".into());
             }
             continue;
@@ -500,7 +572,7 @@ pub fn transform(
         if carried {
             continue;
         }
-        displace(doc, board, page, &l, e, t, &mut done, &mut out)?;
+        displace(doc, board, page, &l, e, t, &mut displaced, &mut out)?;
     }
     Ok(out)
 }
@@ -565,22 +637,27 @@ fn free(doc: &Document, page: ObjectId, e: &Object, t: &Transform, out: &mut Mov
 
 /// Derived element `e` moved by hand; a symbol with all its lines.
 #[allow(clippy::too_many_arguments)]
-fn displace(
+fn displace<'d>(
     doc: &Document,
     board: &Object,
     page: ObjectId,
     l: &Layout,
-    e: &Object,
+    e: &'d Object,
     t: &Transform,
-    done: &mut BTreeSet<ObjectId>,
+    done: &mut BTreeSet<(ObjectId, &'d str)>,
     out: &mut Moved,
 ) -> Result<(), String> {
     let of = hb::source_of(e).ok_or("Nothing derived")?;
     let role = e.text(hdi::ROLE_KEY);
-    // A label's text is in its frame, a tag's at its leader: they move together.
-    let is_text = |x: &Object| {
-        x.class == crate::props::class::TEXT && role != "label" && !role.ends_with("_tag")
-    };
+    // A label's text is in its frame, a tag's at its leader, a symbol's among its lines: they
+    // move together.
+    let one = role.ends_with("_tag")
+        || role.ends_with(hdi::VIEW)
+        || matches!(
+            role,
+            "symbol" | "label" | "cable_tie" | "clip" | "special" | "part"
+        );
+    let is_text = |x: &Object| x.class == crate::props::class::TEXT && !one;
     let about_node = |of: ObjectId| {
         l.symbols
             .iter()
@@ -593,7 +670,7 @@ fn displace(
     let together: Vec<&Object> = if is_text(e) {
         vec![e]
     } else {
-        if !done.insert(of) {
+        if !done.insert((of, role)) {
             return Ok(());
         }
         crate::graphics::elements(doc, page)
@@ -780,6 +857,33 @@ mod tests {
         let off = (d.angle() / 15.0 - (d.angle() / 15.0).round()).abs();
         assert!(off < 1e-6, "{} is on the grid", d.angle());
         assert!(after.point(near).approx_eq(p), "the base point stays");
+    }
+
+    #[test]
+    fn a_harness_has_a_scale_of_two_whole_numbers() {
+        // HDOC-031: the harness as a whole, its dimensions and its first point kept.
+        let mut b = Board::new(DocKind::Nailboard);
+        let source = nb::sources(b.s.doc.get(b.id).unwrap())[0];
+        let of = |b: &Board| harness_scale(&b.s.doc, b.s.doc.get(b.id).unwrap(), &source);
+        assert_eq!(of(&b), Some([1, 1]));
+        let before = b.layout();
+        for (to, k) in [([2, 3], 2.0 / 3.0), ([1, 4], 0.25), ([1, 1], 1.0)] {
+            let c = scale_harness(&b.s.doc, b.s.doc.get(b.id).unwrap(), &source, to).unwrap();
+            apply_raw(&mut b.s.doc, c);
+            assert_eq!(of(&b), Some(to));
+            let l = b.layout();
+            for (x, y) in l.segments.iter().zip(&before.segments) {
+                let drawn = |l: &Layout, s: &crate::harness_drawing_layout::Segment| {
+                    l.point(s.a).distance(l.point(s.b))
+                };
+                assert!((drawn(&l, x) - k * drawn(&before, y)).abs() < 1e-6);
+                assert!((x.length - y.length).abs() < 1e-6);
+            }
+        }
+        let board = b.s.doc.get(b.id).unwrap();
+        assert!(scale_harness(&b.s.doc, board, &source, [0, 1]).is_err());
+        assert_eq!(ratio(1.5), [3, 2]);
+        assert_eq!(ratio(1.0 / 7.0), [1, 7]);
     }
 
     #[test]

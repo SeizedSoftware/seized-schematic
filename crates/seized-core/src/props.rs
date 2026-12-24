@@ -1218,6 +1218,7 @@ impl PropertyRegistry {
             PropertyDef::new(pn::Z_KEY, "Z", ValueType::Dec),
             PropertyDef::new(pn::RADIUS_KEY, "Radius", ValueType::Dec),
             PropertyDef::new(pn::COLOR_KEY, "Color", ValueType::Text),
+            PropertyDef::new(pn::NOTCH_COLOR_KEY, "Notch color", ValueType::Text),
             PropertyDef::new(pn::LEVEL_KEY, "Level", ValueType::Text),
             PropertyDef::new(pn::TERMINAL_KEY, "Terminal designation", ValueType::Text),
             PropertyDef::new(pn::INDEX_KEY, "Contact or coil index", ValueType::Text),
@@ -1425,11 +1426,16 @@ impl PropertyRegistry {
                 PropertyDef::new(hx::TRANSPARENCY_KEY, "Transparency", ValueType::Dec),
                 PropertyDef::new(hx::CUTTING_KEY, "Allow cutting", ValueType::Bool),
                 PropertyDef::new(hx::SCALE_KEY, "Scale", ValueType::Dec),
+                PropertyDef::new(hx::ORIGINAL_NAME_KEY, "Original file", ValueType::Text)
+                    .read_only(),
+                PropertyDef::new(hx::ORIGINAL_KEY, "Original file's content", ValueType::Text)
+                    .internal(),
             ] {
                 self.define(hd::PLACEMENT_CLASS, d);
             }
             for d in [
                 PropertyDef::new(hx::MODEL_KEY, "Model", ValueType::Text).internal(),
+                PropertyDef::new(hx::PART_AID_KEY, "Reference object", ValueType::Bool).read_only(),
                 PropertyDef::new(hx::PART_NAME_KEY, "Name", ValueType::Text).read_only(),
                 PropertyDef::new(hx::PART_PROPS_KEY, "Free properties", ValueType::Text)
                     .read_only(),
@@ -1478,6 +1484,10 @@ impl PropertyRegistry {
         ] {
             self.define(hd::PATH_CLASS, PropertyDef::new(k, n, ValueType::Text));
         }
+        self.define(
+            hd::PATH_CLASS,
+            PropertyDef::new(hpa::TRUE_CONTENT_KEY, "Show true content", ValueType::Bool),
+        );
         for k in hpa::END_OWNER_KEYS
             .into_iter()
             .chain(hpa::END_PIN_KEYS)
@@ -1982,6 +1992,14 @@ impl PropertyRegistry {
             (crate::harness_part_logic::INSERT_KEY, "Inserted item"),
             (crate::harness_window_exchange::MESH_KEY, "Imported mesh"),
             (crate::harness_window_exchange::FREE_KEY, "Free properties"),
+            (
+                crate::harness_window_exchange::ORIGINAL_NAME_KEY,
+                "Original file",
+            ),
+            (
+                crate::harness_window_exchange::ORIGINAL_KEY,
+                "Original file's content",
+            ),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
             (w3::ANCHOR_KEY, "Anchor"),
@@ -2301,6 +2319,21 @@ impl PropertyRegistry {
                 d,
                 PropertyDef::new(bl::GAP_DISTANCE_KEY, "Gap grid distance", ValueType::Dec),
             );
+            self.define(
+                d,
+                PropertyDef::new(
+                    crate::harness_drawing::NO_WIRE_SYMBOLS_KEY,
+                    "Symbols without wire symbols",
+                    ValueType::Text,
+                )
+                .internal(),
+            );
+            for (k, n) in [
+                (bl::GAP_PERCENT_KEY, "Gap grid distance (%)"),
+                (bl::GAP_ANGLE_KEY, "Gap grid angle"),
+            ] {
+                self.define(d, PropertyDef::new(k, n, ValueType::Dec));
+            }
             self.define(
                 d,
                 PropertyDef::new(
@@ -3041,14 +3074,6 @@ impl PropertyRegistry {
                 )
                 .internal(),
             );
-            self.define(
-                crate::harness_project::DOCUMENT_CLASS,
-                PropertyDef::new(
-                    crate::harness_organizers::SHARED_COLOR_KEY,
-                    "Shared point colour",
-                    ValueType::Text,
-                ),
-            );
         }
         // T10.11: wire harnesses.
         use crate::harness_groups as hg;
@@ -3093,14 +3118,6 @@ impl PropertyRegistry {
                 ValueType::Text,
             ),
         );
-        self.define(
-            crate::harness_project::DOCUMENT_CLASS,
-            PropertyDef::new(
-                hg::AUTO_PROPAGATE_KEY,
-                "Auto propagate wire harness affiliation",
-                ValueType::Bool,
-            ),
-        );
         // T10.10: the integration hub (ADR-0157).
         use crate::harness_hub as hh;
         for (k, n) in [
@@ -3120,18 +3137,6 @@ impl PropertyRegistry {
         self.define(
             hd::PATH_CLASS,
             PropertyDef::new(hh::PATH_SOURCE_KEY, "Source", ValueType::Text).internal(),
-        );
-        self.define(
-            crate::harness_project::DOCUMENT_CLASS,
-            PropertyDef::new(hh::END_DISTANCE_KEY, "End-point distance", ValueType::Dec),
-        );
-        self.define(
-            crate::harness_project::DOCUMENT_CLASS,
-            PropertyDef::new(
-                hh::AUTO_PLACE_KEY,
-                "Auto place connections",
-                ValueType::Bool,
-            ),
         );
         self.define(
             crate::parts::CLASS,
@@ -3155,20 +3160,18 @@ impl PropertyRegistry {
                 PropertyDef::new(k, n, ValueType::Text).category("Routing"),
             );
         }
-        for (k, n) in [
-            (hr::THRESHOLD_KEY, "Connection threshold"),
-            (hr::EXTRA_LENGTH_KEY, "Extra length"),
-        ] {
+        // HDOC-073, HDOC-074, HDOC-075: the document settings of the table.
+        for p in crate::harness_doc_prefs::ALL {
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,
-                PropertyDef::new(k, n, ValueType::Dec),
+                PropertyDef::new(p.key, p.label, p.value_type()),
             );
         }
-        // T10.77: extra length by ranges, the diameter method, name templates (HDOC-073,
-        // HDOC-074, HDOC-075), and the project's length rounding (HDOC-068).
+        // T10.77: extra length by ranges, name templates (HDOC-074, HDOC-075), and the
+        // project's length rounding (HDOC-068).
         for (k, n) in [
             (hr::EXTRA_RANGES_KEY, "Extra length by ranges"),
-            (hr::DIAMETER_METHOD_KEY, "Diameter calculation"),
+            (crate::harness_preview::KEPT_KEY, "Kept view of the preview"),
             (crate::harness_names::TEMPLATES_KEY, "Name templates"),
         ] {
             self.define(
@@ -3248,6 +3251,18 @@ impl PropertyRegistry {
                     cc::CLASS_CLASS,
                     cc::INTERFACES_KEY,
                     "Interfaces",
+                    ValueType::Text,
+                ),
+                (
+                    cc::CLASS_CLASS,
+                    crate::config_project::ORIGINAL_KEY,
+                    "Original",
+                    ValueType::Text,
+                ),
+                (
+                    cc::CLASS_CLASS,
+                    crate::config_project::ORIGINAL_NAME_KEY,
+                    "Original's name",
                     ValueType::Text,
                 ),
                 (
@@ -3362,6 +3377,37 @@ impl PropertyRegistry {
                     ValueType::Text,
                 ),
                 (cs::SOURCE_CLASS, cs::USER_KEY, "User", ValueType::Text),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::PASSWORD_KEY,
+                    "Encrypted password",
+                    ValueType::Text,
+                ),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::ENCODING_KEY,
+                    "Encoding",
+                    ValueType::Text,
+                ),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::DRIVER_KEY,
+                    "Java driver",
+                    ValueType::Text,
+                ),
+                // ECM-026, ECM-027: file sources and images in the model.
+                (
+                    cs::SOURCE_CLASS,
+                    crate::config_resource::CONTENT_KEY,
+                    "Internal resource",
+                    ValueType::Text,
+                ),
+                (
+                    cs::IMAGE_CLASS,
+                    crate::config_resource::CONTENT_KEY,
+                    "Internal resource",
+                    ValueType::Text,
+                ),
                 (
                     cs::SOURCE_CLASS,
                     cs::TABLE_KEY,
@@ -3712,6 +3758,15 @@ impl PropertyRegistry {
                 "Translation language",
                 ValueType::Text,
             ),
+        );
+        self.define(
+            crate::harness_project::DOCUMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_translation::TEXTS_KEY,
+                "Translated texts",
+                ValueType::Text,
+            )
+            .internal(),
         );
         self.define(
             class::PROJECT,
@@ -6653,6 +6708,22 @@ pub mod class {
     pub const IMAGE: &str = "image";
     /// QR codes (GED-047).
     pub const QR_CODE: &str = "qr_code";
+}
+
+/// Parses what a user typed: as [`parse_value`], where a number without a unit is in the unit
+/// `f` shows (HDOC-068).
+pub fn parse_typed(
+    def: &PropertyDef,
+    text: &str,
+    current: Option<&Value>,
+    f: &crate::value::DisplayFormat,
+) -> Result<Option<Value>, String> {
+    if let ValueType::Quantity(g) = def.value_type
+        && let Ok(q) = crate::units::Quantity::parse(g, text, Some(f.units.of(g)))
+    {
+        return Ok(Some(Value::Quantity(q)));
+    }
+    parse_value(def, text, current, &f.lang)
 }
 
 /// Parses edited text into a value of the property's type. Empty text clears the value.

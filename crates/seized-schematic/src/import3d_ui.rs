@@ -8,6 +8,7 @@ use eframe::egui;
 use seized_core::action::ActionRegistry;
 use seized_core::collision3d as c3;
 use seized_core::design_space::{Assignment, Defined, ImportScheme};
+use seized_core::harness_prefs as prefs;
 use seized_core::mechanics3d as m3;
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
@@ -217,6 +218,14 @@ impl AppState {
         let Some(space) = self.view3d.layout_space else {
             return;
         };
+        // HDOC-064: harness views show the axis up and the reference planes the user wants;
+        // a cabinet always stands on its floor.
+        let harness = self.open_window3d_part() == Some(space)
+            || self.open_harness_document_id() == Some(space);
+        self.view3d.camera.y_up = harness && self.settings.text(prefs::UP_AXIS_SETTING) == "y";
+        self.view3d.planes = (harness && self.settings.bool(prefs::PLANES_SETTING))
+            .then(|| self.settings.dec(prefs::PLANE_SIZE_SETTING))
+            .filter(|e| *e > 0.0);
         // ADR-0160: a library part's 3D window has its own scene from the library.
         if self.open_window3d_part() == Some(space) {
             self.sync_window3d_view();
@@ -534,6 +543,7 @@ impl AppState {
                 detail: u8::try_from(s.int(p3::IMPORT_DETAIL_SETTING).clamp(1, 5)).unwrap_or(3),
                 separate: s.bool(p3::IMPORT_SEPARATE_SETTING),
                 correct_normals: s.bool(p3::IMPORT_CORRECT_NORMALS_SETTING),
+                ..step::Settings::default()
             },
         }
     }

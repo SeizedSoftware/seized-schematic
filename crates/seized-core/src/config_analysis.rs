@@ -35,6 +35,10 @@ pub enum Relation {
     UsedFor,
     /// That formula reads the parameter.
     Caller,
+    /// The class was copied from that one.
+    Original,
+    /// That class was copied from it.
+    Copy,
 }
 
 impl Relation {
@@ -52,6 +56,8 @@ impl Relation {
             Relation::ParameterOf => "Parameter of",
             Relation::UsedFor => "Used for",
             Relation::Caller => "Caller",
+            Relation::Original => "Original",
+            Relation::Copy => "Copy",
         }
     }
 }
@@ -71,26 +77,32 @@ fn lines(o: &Object, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// The parameter names formula `e` reads: `$Name`, `x.$Name`, `parameter('Name')` and bare
-/// names (a bare name is a parameter or a method; a method named like the parameter is
-/// counted too).
-fn reads(e: &Expr, out: &mut Vec<String>) {
+/// The parameters formula `e` reads, each with the component it reads it from: `$Name`,
+/// `x.$Name`, `parameter('Name')` and bare names (a bare name is a parameter or a method; a
+/// method named like the parameter is counted too).
+fn reads<'e>(e: &'e Expr, out: &mut Vec<(&'e Expr, &'e str)>) {
+    const THIS: &Expr = &Expr::This;
+    let named = |args: &'e [Expr]| match args {
+        [Expr::Lit(crate::config_component::Datum::Str(n))] => Some(n.as_str()),
+        _ => None,
+    };
     match e {
-        Expr::Param(n) | Expr::Name(n) => out.push(n.clone()),
+        Expr::Param(n) | Expr::Name(n) => out.push((THIS, n)),
         Expr::Member(t, n) => {
-            out.push(n.clone());
+            out.push((t, n));
             reads(t, out);
         }
         Expr::Func(f, args) => {
-            if f == "parameter"
-                && let [Expr::Lit(crate::config_component::Datum::Str(n))] = args.as_slice()
-            {
-                out.push(n.clone());
+            if f == "parameter" {
+                out.extend(named(args).map(|n| (THIS, n)));
             }
             args.iter().for_each(|a| reads(a, out));
         }
         Expr::Construct(_, items) => items.iter().for_each(|a| reads(a, out)),
-        Expr::Call(t, _, args) => {
+        Expr::Call(t, m, args) => {
+            if m == "parameter" {
+                out.extend(named(args).map(|n| (&**t, n)));
+            }
             reads(t, out);
             args.iter().for_each(|a| reads(a, out));
         }
@@ -125,22 +137,100 @@ fn reads(e: &Expr, out: &mut Vec<String>) {
     }
 }
 
-/// The objects holding formulas that read a parameter named `name`.
-fn callers(doc: &Document, name: &str) -> Vec<ObjectId> {
+/// The classes `this` and `mc` can be of in a formula, where the model says so.
+struct Around<'d> {
+    this: Option<&'d Object>,
+    /// None: unknown.
+    mc: Option<Vec<&'d Object>>,
+}
+
+/// The classes around the formulas of object `o`.
+fn around<'d>(doc: &'d Document, o: &'d Object) -> Around<'d> {
+    let parent = o.parent.and_then(|p| doc.get(p));
+    let class_of = |x: &Object| cc::class_named(doc, x.text(cc::OF_KEY));
+    // The classes a component stands in: a project component's own surroundings are known,
+    // an installed one's are the class it is installed in.
+    let above = |x: &'d Object| {
+        let p = x.parent.and_then(|p| doc.get(p))?;
+        match (x.class.as_str(), p.class.as_str()) {
+            (cc::INSTALLED_CLASS, _) => Some(vec![p]),
+            (cc::INSTANCE_CLASS, cc::INSTANCE_CLASS) => class_of(p).map(|c| vec![c]),
+            _ => Some(Vec::new()),
+        }
+    };
+    match (o.class.as_str(), parent) {
+        (cc::INSTALLED_CLASS | cc::INSTANCE_CLASS, _) => Around {
+            this: class_of(o),
+            mc: above(o),
+        },
+        (cc::VALUE_CLASS, Some(p)) => Around {
+            this: class_of(p),
+            mc: above(p),
+        },
+        (_, Some(p)) if p.class == cc::CLASS_CLASS => {
+            // Wherever a component of the class, or of one derived from it, can stand.
+            let name = cm::absolute_name(doc, p.id);
+            let holds = |class: &str, key: &str, fits: &dyn Fn(&Object) -> bool| {
+                doc.of_class(class)
+                    .filter(|x| cc::class_named(doc, x.text(key)).is_some_and(fits))
+                    .filter_map(|x| x.parent.and_then(|c| doc.get(c)))
+                    .collect::<Vec<_>>()
+            };
+            let mut mc = holds(cc::INSTALLED_CLASS, cc::OF_KEY, &|c| {
+                cc::is_a(doc, c, &name)
+            });
+            mc.extend(holds(cc::PLACEHOLDER_CLASS, cc::TYPE_KEY, &|t| {
+                cc::is_a(doc, p, &cm::absolute_name(doc, t.id)) || cc::is_a(doc, t, &name)
+            }));
+            // Put by hand below another project component.
+            mc.extend(
+                doc.of_class(cc::INSTANCE_CLASS)
+                    .filter(|x| class_of(x).is_some_and(|c| cc::is_a(doc, c, &name)))
+                    .filter_map(|x| x.parent.and_then(|c| doc.get(c)))
+                    .filter_map(class_of),
+            );
+            Around {
+                this: Some(p),
+                mc: Some(mc),
+            }
+        }
+        _ => Around {
+            this: None,
+            mc: None,
+        },
+    }
+}
+
+/// The objects holding formulas that read parameter `p`. Read from `this` or `mc` it has to be
+/// a parameter of a component that can stand there; from another expression, whose result is
+/// not known before it runs, the name decides.
+fn callers(doc: &Document, p: &Object) -> Vec<ObjectId> {
+    let Some(owner) = p.parent.and_then(|c| doc.get(c)) else {
+        return Vec::new();
+    };
+    let (name, owner_name) = (cm::name(p), cm::absolute_name(doc, owner.id));
+    // A component of class `c` or of one derived from it reads `p` under its name.
+    let has = |c: &Object| {
+        cc::parameters(doc, c).iter().any(|x| x.id == p.id)
+            || cc::is_a(doc, owner, &{ cm::absolute_name(doc, c.id) })
+            || cc::is_a(doc, c, &owner_name)
+    };
     let mut out = Vec::new();
-    for (class, key) in mt::FORMULAS {
-        for o in doc.of_class(class) {
-            let f = o.text(key);
-            if f.trim().is_empty() || !(mt::always_formula(class, key) || cf::is_formula(f)) {
-                continue;
-            }
-            let mut names = Vec::new();
-            if let Ok(e) = cf::parse(f) {
-                reads(&e, &mut names);
-            }
-            if names.iter().any(|n| n == name) {
-                out.push(o.id);
-            }
+    for (o, _, f) in mt::formula_texts(doc) {
+        let Ok(e) = cf::parse(f) else { continue };
+        let mut found = Vec::new();
+        reads(&e, &mut found);
+        found.retain(|(_, n)| *n == name);
+        if found.is_empty() {
+            continue;
+        }
+        let at = around(doc, o);
+        if found.iter().any(|(from, _)| match from {
+            Expr::This => at.this.is_none_or(has),
+            Expr::Mc => at.mc.as_ref().is_none_or(|v| v.iter().any(|c| has(c))),
+            _ => true,
+        }) {
+            out.push(o.id);
         }
     }
     out
@@ -187,6 +277,14 @@ pub fn relations(doc: &Document, id: ObjectId) -> Vec<(Relation, ObjectId)> {
                     out.push((r, i.id));
                 }
             }
+            if let Some(c) = crate::config_project::original(doc, o) {
+                out.push((Relation::Original, c.id));
+            }
+            out.extend(
+                doc.of_class(cc::CLASS_CLASS)
+                    .filter(|c| crate::config_project::original(doc, c).is_some_and(|x| x.id == id))
+                    .map(|c| (Relation::Copy, c.id)),
+            );
             for ph in doc
                 .of_class(cc::PLACEHOLDER_CLASS)
                 .filter(|p| p.text(cc::TYPE_KEY) == abs)
@@ -207,11 +305,7 @@ pub fn relations(doc: &Document, id: ObjectId) -> Vec<(Relation, ObjectId)> {
             if let Some(d) = pd::definition_of(doc, o) {
                 out.push((Relation::UsedFor, d.id));
             }
-            out.extend(
-                callers(doc, cm::name(o))
-                    .into_iter()
-                    .map(|c| (Relation::Caller, c)),
-            );
+            out.extend(callers(doc, o).into_iter().map(|c| (Relation::Caller, c)));
         }
         pd::DEF_CLASS => {
             out.extend(
@@ -409,5 +503,25 @@ mod tests {
         assert!(has(power, Relation::UsedFor, def));
         assert!(has(def, Relation::UsedFor, power));
         assert!(has(power, Relation::Caller, torque));
+        // A parameter of the same name elsewhere is another one: read from `this` and `mc`
+        // the classes say which is meant, from another expression the name decides.
+        let (own, c) = cc::add_parameter(&doc, line, "Power", "Real", "", "1").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let (load, c) = cc::add_parameter(&doc, ac, "Load", "Real", "", "=mc.$Power").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let (any, c) =
+            cc::add_parameter(&doc, ac, "Any", "Real", "", "=mos().first().$Power").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let has = |id, r, x| relations(&doc, id).contains(&(r, x));
+        assert!(!has(own, Relation::Caller, torque));
+        assert!(has(own, Relation::Caller, load));
+        assert!(!has(power, Relation::Caller, load));
+        assert!(has(own, Relation::Caller, any) && has(power, Relation::Caller, any));
+        // A copy knows its original.
+        let (copy, cs) = crate::config_project::copy_class(&doc, motor).unwrap();
+        apply_raw(&mut doc, cs);
+        let has = |id, r, x| relations(&doc, id).contains(&(r, x));
+        assert!(has(copy, Relation::Original, motor));
+        assert!(has(motor, Relation::Copy, copy));
     }
 }

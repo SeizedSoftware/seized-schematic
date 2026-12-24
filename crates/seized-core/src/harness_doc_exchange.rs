@@ -13,6 +13,7 @@ use crate::command::Change;
 use crate::export3d::{ModelNode, Solid};
 use crate::harness_doc as hd;
 use crate::harness_library::ItemType;
+use crate::harness_paths as hpa;
 use crate::harness_window3d::Body;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -31,6 +32,12 @@ pub const MODEL_KEY: &str = "harness_imported_part.model";
 pub const PART_NAME_KEY: &str = "harness_imported_part.name";
 /// Its custom properties from the file, as free properties (HPRT-007) JSON (ADR-0161).
 pub const PART_PROPS_KEY: &str = "harness_imported_part.properties";
+/// Set on a coordinate system or plane of the file (HLIB-069): drawn, never exported.
+pub const PART_AID_KEY: &str = "harness_imported_part.aid";
+/// The file an imported model came from, kept beside the project's models to be saved again
+/// (HDOC-067): its name and the hash it is stored under.
+pub const ORIGINAL_NAME_KEY: &str = "harness_placement.original_name";
+pub const ORIGINAL_KEY: &str = "harness_placement.original";
 /// Transparency in [0, 1], on the model or one of its parts (which then overrides it).
 pub const TRANSPARENCY_KEY: &str = "harness.transparency";
 /// Allow cutting (on unless cleared) and the uniform scale of an imported model.
@@ -170,6 +177,10 @@ pub fn solids(
         .flat_map(|o| {
             placement_bodies(project, o, [1.0; 4], load)
                 .into_iter()
+                .filter(|b| {
+                    let aid = project.get(b.id).and_then(|p| p.get(PART_AID_KEY));
+                    aid.and_then(Value::as_bool) != Some(true)
+                })
                 .map(move |b| Solid {
                     item: Some(o.id),
                     name: o.text(hd::NAME_KEY).to_string(),
@@ -183,6 +194,166 @@ pub fn solids(
         .collect()
 }
 
+/// What path `o` looks like along `polyline`, in no particular colour: a cable tray or duct
+/// as a channel, a bundle as a tube of its diameter, a wire or cable of its outside diameter.
+pub fn path_mesh(doc: &Document, o: &Object, polyline: &[Vec3]) -> Mesh {
+    const PLAIN: [f32; 4] = [1.0; 4];
+    let kind = o.text(hd::PATH_KIND_KEY);
+    if kind == hpa::PathKind::Tray.key() {
+        let t = crate::harness_trays::dimensions(o);
+        let up = v3(t.up[0], t.up[1], t.up[2]);
+        return Mesh::channel(polyline, t.width, t.height, up, PLAIN);
+    }
+    if kind == hpa::PathKind::Duct.key() {
+        let (w, h) = crate::harness_ducts::dimensions(doc, o);
+        let up = crate::harness_ducts::up();
+        return Mesh::channel(polyline, w.max(1.0), h.max(1.0), up, PLAIN);
+    }
+    let organizer = [hpa::PathKind::Bundle, hpa::PathKind::Twist]
+        .iter()
+        .any(|k| kind == k.key());
+    let diameter = if organizer {
+        dec(o, hpa::DIAMETER_KEY).unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
+    } else {
+        hpa::end_value(doc, o, hpa::EndSide::A, hpa::EndField::OutsideDiameter).unwrap_or(1.5)
+    };
+    Mesh::tube(polyline, diameter / 2.0, 10, PLAIN)
+}
+
+/// Where cable `o` is drawn along its `polyline`: its sheath ends the document's cable end
+/// offset before the pins it is on (HDOC-074), so its wires are seen fanning out. A cable
+/// too short for that, and any other path, is drawn whole.
+pub fn sheath_line(doc: &Document, o: &Object, polyline: Vec<Vec3>) -> Vec<Vec3> {
+    use crate::harness_doc_prefs as prefs;
+    if o.text(hd::PATH_KIND_KEY) != hpa::PathKind::Cable.key() {
+        return polyline;
+    }
+    let off = o
+        .parent
+        .and_then(|d| doc.get(d))
+        .map_or(0.0, |d| prefs::dec(d, prefs::CABLE_OFFSET_KEY));
+    let cut = [hpa::EndSide::A, hpa::EndSide::B].map(|s| match hpa::end(o, s) {
+        hpa::End::Pin { .. } => off,
+        _ => 0.0,
+    });
+    let whole: f64 = polyline.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    if cut == [0.0; 2] || cut[0] + cut[1] >= whole {
+        return polyline;
+    }
+    let mut line = polyline;
+    for by in cut {
+        line = shortened(&line, by);
+        line.reverse();
+    }
+    line
+}
+
+/// `line` without its first `by` mm.
+fn shortened(line: &[Vec3], mut by: f64) -> Vec<Vec3> {
+    for (k, w) in line.windows(2).enumerate() {
+        let l = (w[1] - w[0]).length();
+        if by < l {
+            let at = w[0] + (w[1] - w[0]) * (by / l);
+            return std::iter::once(at)
+                .chain(line[k + 1..].iter().copied())
+                .collect();
+        }
+        by -= l;
+    }
+    line.to_vec()
+}
+
+/// The content of bundle `o` drawn as itself (HDOC-073): each path routed through it, side
+/// by side with the others as virtual placing lays them, along the part of the bundle's
+/// `polyline` it runs through. Empty unless the bundle shows its true content and has any.
+pub fn true_content(doc: &Document, o: &Object, polyline: &[Vec3]) -> Vec<(ObjectId, Mesh)> {
+    use crate::harness_routing as hr;
+    let Some(document) = o.parent.filter(|_| {
+        o.get(hpa::TRUE_CONTENT_KEY).and_then(Value::as_bool) == Some(true) && polyline.len() > 1
+    }) else {
+        return Vec::new();
+    };
+    let content = hr::content(doc, document, o.id);
+    let diameters: Vec<f64> = content
+        .iter()
+        .filter_map(|c| doc.get(*c))
+        .map(|c| hr::outside(doc, c))
+        .collect();
+    let (places, _) = hr::virtual_places(&diameters);
+    let frames = seized_geom::view3d::frames(polyline);
+    // The points of the drawn line nearest to the bundle's own: where its segments meet.
+    let joints: Vec<usize> = hpa::points(doc, o)
+        .iter()
+        .map(|p| {
+            let far = |k: &usize| (polyline[*k] - p.at).length();
+            (0..polyline.len())
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for ((id, d), [x, y]) in content.iter().zip(&diameters).zip(places) {
+        let Some(c) = doc.get(*id) else { continue };
+        for s in hr::routed(c).iter().filter(|s| s.organizer == o.id) {
+            let (Some(a), Some(b)) = (joints.get(s.index), joints.get(s.index + 1)) else {
+                continue;
+            };
+            let line: Vec<Vec3> = (*a..=*b)
+                .map(|k| polyline[k] + frames[k].0 * x + frames[k].1 * y)
+                .collect();
+            out.push((*id, Mesh::tube(&line, d / 2.0, 8, [1.0; 4])));
+        }
+    }
+    out
+}
+
+/// Document `document`'s visible paths as solids (HDOC-067): each `whole`, or one solid per
+/// stretch between its control points.
+pub fn path_solids(project: &Document, document: ObjectId, whole: bool) -> Vec<Solid> {
+    let mut out = Vec::new();
+    let paths = project.children(document).filter(|o| {
+        o.class == hd::PATH_CLASS
+            && !hd::hidden(o)
+            && !crate::harness_options::filtered_out(project, document, o)
+    });
+    for o in paths {
+        let line = sheath_line(project, o, hpa::evaluate(project, o).polyline);
+        if line.len() < 2 {
+            continue;
+        }
+        let mut cuts = vec![0, line.len() - 1];
+        if !whole {
+            // The bends are rounded, so a control point is cut at what passes nearest.
+            let inner = hpa::points(project, o);
+            cuts.extend(inner.iter().map(|p| {
+                let far = |k: &usize| (line[*k] - p.at).length();
+                (0..line.len())
+                    .min_by(|a, b| far(a).total_cmp(&far(b)))
+                    .unwrap_or(0)
+            }));
+            cuts.sort_unstable();
+            cuts.dedup();
+        }
+        for (k, c) in cuts.windows(2).enumerate() {
+            let m = path_mesh(project, o, &line[c[0]..=c[1]]);
+            let name = o.text(hd::NAME_KEY);
+            out.push(Solid {
+                item: Some(o.id),
+                name: if cuts.len() == 2 {
+                    name.to_string()
+                } else {
+                    format!("{name}:{}", k + 1)
+                },
+                part: o.text(hd::PART_KEY).to_string(),
+                positions: m.positions,
+                triangles: m.triangles,
+                ..Solid::default()
+            });
+        }
+    }
+    out
+}
+
 /// An imported model (HPRJ-042) in document `document` at `at`: a placement named after the
 /// file, under Parts, with Allow cutting on; one part object per model part, referring to
 /// the mesh file `hashes[k]` holds for the `k`-th part of `node.parts()`, with its name and
@@ -194,7 +365,7 @@ pub fn imported_model(
     at: [f64; 3],
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let parts = node.parts();
-    if parts.is_empty() {
+    if !node.has_geometry() {
         return Err("The model holds no geometry".into());
     }
     if parts.len() != hashes.len() {
@@ -221,6 +392,9 @@ pub fn imported_model(
         c.props.insert_raw(MODEL_KEY, 0, Value::Text(hash.clone()));
         c.props
             .insert_raw(PART_NAME_KEY, 0, Value::Text(part.name.clone()));
+        if part.aid.is_some() {
+            c.props.insert_raw(PART_AID_KEY, 0, Value::Bool(true));
+        }
         if !part.props.is_empty() {
             c.props.insert_raw(
                 PART_PROPS_KEY,

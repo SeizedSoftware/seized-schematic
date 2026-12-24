@@ -1,15 +1,18 @@
 //! Project and document settings of harness projects (T10.77; spec HDOC-068, HDOC-073,
-//! HDOC-074, HDOC-075) in the structure tab: the project's length rounding, and a 3D
-//! document's diameter calculation, global extra length by ranges and name templates.
+//! HDOC-074, HDOC-075) in the structure tab and on the document's page of the settings: the
+//! project's length rounding, the settings of `harness_doc_prefs`, and those that are no
+//! single value: a 3D document's extra length by ranges and name templates, a drawing's or
+//! report's translation.
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::harness_doc_prefs::{self as prefs, Kind, Pref};
 use seized_core::harness_library::ItemType;
 use seized_core::harness_names as names;
 use seized_core::harness_project::{self as hpj, DocKind, Node};
 use seized_core::harness_reports as rep;
 use seized_core::harness_routing as hr;
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 
 use crate::harness_library_ui::Ask;
@@ -72,15 +75,23 @@ impl AppState {
         )
     }
 
-    /// 3D document `document`'s diameter calculation (HDOC-073): virtual placing or the
-    /// table.
-    pub fn set_harness_diameter_method(
+    /// Sets document `document`'s setting `key` (HDOC-073 to HDOC-075).
+    pub fn set_harness_doc_setting(
         &mut self,
         document: ObjectId,
-        virtual_placing: bool,
+        key: &str,
+        value: Value,
     ) -> Result<(), String> {
-        let v = if virtual_placing { hr::VIRTUAL } else { "" };
-        let c = Change::set(document, hr::DIAMETER_METHOD_KEY, Value::Text(v.into()));
+        let c = prefs::set(document, prefs::of(key), value)?;
+        let drawing = [prefs::TYPE_PREFIX_KEY, prefs::PREFIX_DELIMITER_KEY].contains(&key)
+            && self
+                .project_doc()?
+                .get(document)
+                .is_some_and(hpj::is_drawing);
+        if drawing {
+            // The headers of its tables are part of the page.
+            return self.board_step(document, "Settings", |_, _| Ok(vec![c]));
+        }
         self.harness_settings_commit(document, c)
     }
 
@@ -127,7 +138,8 @@ impl AppState {
     }
 }
 
-/// The settings section of node `n`, its changes asked through `asks`.
+/// The settings section of node `n`, its changes asked through `asks`; `open` at first where
+/// it is the whole page.
 pub fn section(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
@@ -135,6 +147,7 @@ pub fn section(
     n: &Node,
     d: &mut Draft,
     asks: &mut Vec<Ask>,
+    open: bool,
 ) {
     let id = match n {
         Node::Project => doc
@@ -173,6 +186,7 @@ pub fn section(
     }
     egui::CollapsingHeader::new(i.tr("Settings"))
         .id_salt("harness_node_settings")
+        .default_open(open)
         .show(ui, |ui| {
             if *n == Node::Project {
                 // HDOC-011: the display configurations are opened from here.
@@ -196,18 +210,11 @@ pub fn section(
                 });
                 return;
             }
-            if !hpj::kind(o).is_some_and(|k| k.is_3d()) {
+            let Some(kind) = hpj::kind(o) else { return };
+            table(ui, i, o, kind, asks);
+            if !kind.is_3d() {
                 translation(ui, i, o, d, asks);
                 return;
-            }
-            let mut virt = o.text(hr::DIAMETER_METHOD_KEY) == hr::VIRTUAL;
-            if ui
-                .checkbox(&mut virt, i.tr("Diameters by virtual placing (slower)"))
-                .changed()
-            {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.set_harness_diameter_method(id, virt)
-                }));
             }
             ui.label(i.tr("Global extra length by ranges (length in mm = percent, one per line)"));
             ui.add(crate::widgets::multiline(&mut d.ranges));
@@ -261,12 +268,166 @@ pub fn section(
         });
 }
 
+/// The settings of the table that document `o` of kind `kind` has, section by section.
+fn table(ui: &mut egui::Ui, i: &crate::i18n::I18n, o: &Object, kind: DocKind, asks: &mut Vec<Ask>) {
+    let mine: Vec<&Pref> = prefs::ALL.iter().filter(|p| p.docs.has(kind)).collect();
+    for part in mine.chunk_by(|a, b| a.section == b.section) {
+        ui.strong(i.tr(part[0].section));
+        egui::Grid::new(("harness_doc_settings", part[0].section))
+            .num_columns(2)
+            .show(ui, |ui| {
+                for p in part {
+                    one(ui, i, o, p.key, asks);
+                    ui.end_row();
+                }
+            });
+        if part[0].key == prefs::PREVIEW_KEY
+            && ui
+                .button(i.tr("Keep the view as it is now"))
+                .on_hover_text(i.tr("The preview shows what the 3D view shows at this moment"))
+                .clicked()
+        {
+            asks.push(Box::new(|s: &mut AppState| s.keep_harness_preview_view()));
+        }
+        ui.add_space(6.0);
+    }
+}
+
+/// Setting `key` of document `o` beside other fields.
+pub(crate) fn one(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    o: &Object,
+    key: &'static str,
+    asks: &mut Vec<Ask>,
+) {
+    if let Some(v) = field(ui, i, o, prefs::of(key)) {
+        let id = o.id;
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_harness_doc_setting(id, key, v)
+        }));
+    }
+}
+
+/// Setting `p` of document `o`: its label and editor in a grid's row; what was entered.
+fn field(ui: &mut egui::Ui, i: &crate::i18n::I18n, o: &Object, p: &Pref) -> Option<Value> {
+    let name = i.tr(p.label).to_string();
+    let l = ui.label(&name);
+    let id = ("harness_doc_setting", o.id, p.key);
+    let mut out = None;
+    let r = match p.kind {
+        Kind::Bool(_) => {
+            let mut on = prefs::on(o, p.key);
+            let r = ui.checkbox(&mut on, "").labelled_by(l.id);
+            if r.changed() {
+                out = Some(Value::Bool(on));
+            }
+            r
+        }
+        Kind::Dec { min, max, unit, .. } => {
+            let was = prefs::dec(o, p.key);
+            // Kept while it is dragged or typed: every stored value is an undo step.
+            let key = egui::Id::unique(id);
+            let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(was);
+            let r = ui
+                .add(
+                    egui::DragValue::new(&mut v)
+                        .range(min..=max)
+                        .speed(((max - min) / 1000.0).min(1.0))
+                        .suffix(if unit.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {unit}")
+                        }),
+                )
+                .labelled_by(l.id);
+            if r.drag_stopped() || r.lost_focus() {
+                ui.data_mut(|d| d.remove::<f64>(key));
+                out = (v != was).then_some(Value::Dec(v));
+            } else if r.changed() {
+                ui.data_mut(|d| d.insert_temp(key, v));
+            }
+            r
+        }
+        Kind::Text(_) => {
+            let mut t = prefs::text(o, p.key);
+            let mut inner = None;
+            if crate::widgets::kept(ui, id, &mut t, |ui, t| {
+                let r = ui
+                    .add(egui::TextEdit::singleline(t).desired_width(140.0))
+                    .labelled_by(l.id);
+                inner = Some(r.clone());
+                r
+            }) {
+                out = Some(Value::Text(t));
+            }
+            inner.expect("the field was just drawn")
+        }
+        Kind::Choice(all) => {
+            let now = prefs::text(o, p.key);
+            let label = all
+                .iter()
+                .find(|(k, _)| *k == now)
+                .map_or(all[0].1, |(_, l)| *l);
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(i.tr(label))
+                .show_ui(ui, |ui| {
+                    for (k, l) in all {
+                        if ui.selectable_label(*k == now, i.tr(l)).clicked() && *k != now {
+                            out = Some(Value::Text((*k).into()));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(l.id)
+        }
+        Kind::Color => {
+            ui.horizontal(|ui| {
+                let own = prefs::color(o, p.key);
+                let mut on = own.is_some();
+                let r = ui
+                    .checkbox(&mut on, "")
+                    .labelled_by(l.id)
+                    .on_hover_text(i.tr("Off, the program's own colour"));
+                if r.changed() {
+                    out = Some(Value::Text(if on {
+                        "#808080".into()
+                    } else {
+                        String::new()
+                    }));
+                }
+                if let Some(c) = own {
+                    let key = egui::Id::unique(id);
+                    let stored = [c[0], c[1], c[2]].map(|x| (x * 255.0).round() as u8);
+                    let kept = ui.data(|d| d.get_temp::<[u8; 3]>(key));
+                    let mut rgb = kept.unwrap_or(stored);
+                    let r = ui.color_edit_button_srgb(&mut rgb).accessible_name(&name);
+                    if r.changed() {
+                        ui.data_mut(|d| d.insert_temp(key, rgb));
+                    } else if kept.is_some() && !ui.input(|i| i.pointer.any_down()) {
+                        // The mouse went up: one undo step for the whole drag.
+                        ui.data_mut(|d| d.remove::<[u8; 3]>(key));
+                        let [r, g, b] = rgb;
+                        out = Some(Value::Text(format!("#{r:02x}{g:02x}{b:02x}")));
+                    }
+                }
+                r
+            })
+            .inner
+        }
+    };
+    if !p.help.is_empty() {
+        r.on_hover_text(i.tr(p.help));
+    }
+    out
+}
+
 /// A report's or drawing's user-defined translation (HDOC-049, HDOC-075): on, into the
 /// typed language, or off.
 fn translation(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
-    o: &seized_core::object::Object,
+    o: &Object,
     d: &mut Draft,
     asks: &mut Vec<Ask>,
 ) {
@@ -319,7 +480,8 @@ mod tests {
         s.set_harness_rounding(5.0).unwrap();
         assert!(s.set_harness_rounding(-1.0).is_err());
         assert_eq!(rep::rounded(s.project_doc().unwrap(), 123.0), 125.0);
-        s.set_harness_diameter_method(ws, true).unwrap();
+        s.set_harness_doc_setting(ws, hr::DIAMETER_METHOD_KEY, Value::Text(hr::VIRTUAL.into()))
+            .unwrap();
         assert!(s.set_harness_extra_ranges(ws, "1000=1\nlots").is_err());
         s.set_harness_extra_ranges(ws, "1000=1\n5000=2").unwrap();
         let doc = s.project_doc().unwrap();

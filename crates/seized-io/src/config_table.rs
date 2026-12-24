@@ -560,9 +560,8 @@ pub fn json(text: &str) -> Result<Datum, String> {
             serde_json::Value::Null => Datum::Null,
             serde_json::Value::Bool(b) => Datum::Bool(*b),
             serde_json::Value::Number(n) => n
-                .as_i64()
-                .and_then(|i| i32::try_from(i).ok())
-                .map_or_else(|| Datum::Real(n.as_f64().unwrap_or(f64::NAN)), Datum::Int),
+                .as_i128()
+                .map_or_else(|| Datum::Real(n.as_f64().unwrap_or(f64::NAN)), Datum::whole),
             serde_json::Value::String(s) => Datum::Str(s.clone()),
             serde_json::Value::Array(a) => Datum::List(a.iter().map(conv).collect()),
             serde_json::Value::Object(o) => Datum::Map(

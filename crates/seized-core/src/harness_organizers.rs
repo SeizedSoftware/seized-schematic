@@ -15,20 +15,13 @@ use crate::value::Value;
 /// The colour shared points are drawn in (HPRJ-077), `#rrggbb`, on the document.
 pub const SHARED_COLOR_KEY: &str = "harness_document.shared_point_color";
 /// Shared points' colour when the document names none.
-pub const DEFAULT_SHARED_COLOR: [u8; 3] = [0xe0, 0x30, 0xa0];
+pub const DEFAULT_SHARED_COLOR: [f32; 4] = [0.88, 0.19, 0.63, 1.0];
 
 /// Document `document`'s shared point colour.
-pub fn shared_color(doc: &Document, document: ObjectId) -> [u8; 3] {
-    let t = doc
-        .get(document)
-        .map(|d| d.text(SHARED_COLOR_KEY).trim().to_string())
-        .unwrap_or_default();
-    let h = t.strip_prefix('#').unwrap_or(&t);
-    let b = |k: usize| h.get(k..k + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
-    match (h.len(), b(0), b(2), b(4)) {
-        (6, Some(r), Some(g), Some(bl)) => [r, g, bl],
-        _ => DEFAULT_SHARED_COLOR,
-    }
+pub fn shared_color(doc: &Document, document: ObjectId) -> [f32; 4] {
+    doc.get(document)
+        .and_then(|d| crate::harness_doc_prefs::color(d, SHARED_COLOR_KEY))
+        .unwrap_or(DEFAULT_SHARED_COLOR)
 }
 
 /// How near two points must be to be one shared point, mm.
@@ -484,7 +477,8 @@ mod tests {
                 Value::Text("#102030".into()),
             )],
         );
-        assert_eq!(shared_color(&doc, document), [0x10, 0x20, 0x30]);
+        let want = crate::connection_data::rgba("#102030").unwrap();
+        assert_eq!(shared_color(&doc, document), want);
         // An end moves onto an inner point.
         let cs = merge_points(
             &doc,

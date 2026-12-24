@@ -8,7 +8,7 @@
 use image::{Rgba, RgbaImage};
 use seized_geom::drawn::{Placed, mesh_normals};
 use seized_geom::texture::{Surface, brightness, headlight};
-use seized_geom::view3d::{Camera, Mesh, Vec3, basis};
+use seized_geom::view3d::{Camera, Mesh, Vec3};
 
 /// A corner on the screen: x, y and depth, its shaded colour, and for a material where it lies
 /// and its normal.
@@ -62,13 +62,13 @@ pub fn render(
             img.put_pixel(x, y, rgba(c));
         }
     }
-    let (_, _, forward) = basis(camera.view);
+    let (_, _, forward) = camera.basis();
     let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
     let on_screen = |p: Vec3| {
         let (sx, sy) = camera.to_screen(p);
         (cx + sx, cy + sy, (p - camera.target).dot(forward))
     };
-    let light = headlight(camera.view);
+    let light = headlight(camera);
     let corner = |p: Vec3, n: Vec3, c: [f32; 4]| {
         let k = brightness(n, light);
         Corner {
@@ -328,6 +328,7 @@ mod tests {
             target: v3(0.0, 0.0, 0.0),
             view: Viewpoint::Top.view(),
             scale: 0.5,
+            ..Camera::default()
         };
         let bg = [[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]];
         let img = render(&[blue.clone(), red.clone()], &[], &camera, (100, 100), bg);
@@ -361,6 +362,7 @@ mod tests {
             target: v3(0.0, 0.0, 0.0),
             view: Viewpoint::Top.view(),
             scale: 0.5,
+            ..Camera::default()
         };
         let bg = [[1.0; 4]; 2];
         let blue = place(-30.0, [0.0, 0.0, 1.0, 1.0]);

@@ -6,6 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui::{self, text::CCursor, text_selection::CCursorRange};
 
+use seized_core::config_assist::Place;
+use seized_core::object::Document;
+
+use crate::config_assist_ui::Assist;
 use crate::i18n::I18n;
 
 /// How far a row is indented.
@@ -184,71 +188,101 @@ pub struct Colours {
     pub comment: Option<egui::Color32>,
 }
 
-/// Highlights Rhai source `text` (ECT-002): keywords, strings, numbers and comments.
-fn highlight(ui: &egui::Ui, text: &str, colours: Colours) -> egui::text::LayoutJob {
-    const KEYWORDS: &[&str] = &[
-        "let",
-        "const",
-        "fn",
-        "private",
-        "if",
-        "else",
-        "switch",
-        "while",
-        "loop",
-        "do",
-        "for",
-        "in",
-        "break",
-        "continue",
-        "return",
-        "throw",
-        "try",
-        "catch",
-        "import",
-        "export",
-        "as",
-        "true",
-        "false",
-        "this",
-        "self",
-        "is_shared",
-        "global",
-    ];
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let v = ui.visuals();
-    let pick = |own: Option<egui::Color32>, dark: [u8; 3], light: [u8; 3]| {
-        let [r, g, b] = if v.dark_mode { dark } else { light };
-        own.unwrap_or(egui::Color32::from_rgb(r, g, b))
-    };
-    let plain = v.text_color();
-    let keyword = pick(colours.keyword, [120, 170, 255], [0, 60, 200]);
-    let string = pick(colours.string, [220, 170, 110], [160, 70, 0]);
-    let number = pick(colours.number, [170, 220, 140], [20, 120, 40]);
-    let comment = colours.comment.unwrap_or(v.weak_text_color());
-    let mut job = egui::text::LayoutJob::default();
-    let chars: Vec<char> = text.chars().collect();
+/// What an editor's text is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    Rhai,
+    /// The configurator's formulas (ECM-016).
+    Formula,
+}
+
+impl Language {
+    fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Language::Rhai => &[
+                "let",
+                "const",
+                "fn",
+                "private",
+                "if",
+                "else",
+                "switch",
+                "while",
+                "loop",
+                "do",
+                "for",
+                "in",
+                "break",
+                "continue",
+                "return",
+                "throw",
+                "try",
+                "catch",
+                "import",
+                "export",
+                "as",
+                "true",
+                "false",
+                "this",
+                "self",
+                "is_shared",
+                "global",
+            ],
+            Language::Formula => seized_core::config_assist::KEYWORDS,
+        }
+    }
+
+    fn quotes(self) -> &'static [char] {
+        match self {
+            Language::Rhai => &['"', '`', '\''],
+            Language::Formula => &['\''],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Token {
+    Keyword,
+    Text,
+    Number,
+    Comment,
+    Plain,
+}
+
+/// The tokens of `chars` (ECT-002, ECM-016): where each starts and ends; an unclosed text or
+/// comment reaches the end.
+fn tokens(chars: &[char], language: Language) -> Vec<(usize, usize, Token)> {
+    let mut out = Vec::new();
     let mut i = 0;
-    let push = |job: &mut egui::text::LayoutJob, from: usize, to: usize, color| {
-        let s: String = chars[from..to].iter().collect();
-        job.append(&s, 0.0, egui::TextFormat::simple(font.clone(), color));
-    };
     while i < chars.len() {
         let c = chars[i];
         let start = i;
-        let color = if c == '/' && chars.get(i + 1) == Some(&'/') {
+        let token = if c == '/' && chars.get(i + 1) == Some(&'/') {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
-            comment
+            Token::Comment
         } else if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
+            // Both languages nest block comments (ECF-004).
+            let mut depth = 0;
+            while i < chars.len() {
+                match (chars[i], chars.get(i + 1)) {
+                    ('/', Some('*')) => {
+                        depth += 1;
+                        i += 2;
+                    }
+                    ('*', Some('/')) => {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => i += 1,
+                }
             }
-            i = (i + 2).min(chars.len());
-            comment
-        } else if c == '"' || c == '`' || c == '\'' {
+            Token::Comment
+        } else if language.quotes().contains(&c) {
             i += 1;
             while i < chars.len() && chars[i] != c {
                 if chars[i] == '\\' {
@@ -257,31 +291,124 @@ fn highlight(ui: &egui::Ui, text: &str, colours: Colours) -> egui::text::LayoutJ
                 i += 1;
             }
             i = (i + 1).min(chars.len());
-            string
+            Token::Text
         } else if c.is_ascii_digit() {
             while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '_'
+                    // `1..4` is a range, `2.floor` a call.
+                    || (chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)))
             {
                 i += 1;
             }
-            number
-        } else if c.is_alphabetic() || c == '_' {
+            Token::Number
+        } else if c.is_alphabetic() || ['_', '$', '§'].contains(&c) {
+            i += 1;
             while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
-            if KEYWORDS.contains(&word.as_str()) {
-                keyword
+            if language.keywords().contains(&word.as_str()) {
+                Token::Keyword
             } else {
-                plain
+                Token::Plain
             }
         } else {
             i += 1;
-            plain
+            Token::Plain
         };
-        push(&mut job, start, i, color);
+        out.push((start, i, token));
+    }
+    out
+}
+
+/// The bracket before the cursor, else the one behind it, and its partner (ECM-016); none in
+/// its place when it has none. Brackets in texts and comments do not count.
+fn bracket_at(
+    chars: &[char],
+    tokens: &[(usize, usize, Token)],
+    cursor: usize,
+) -> Option<(usize, Option<usize>)> {
+    const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+    let brackets: Vec<(usize, char)> = tokens
+        .iter()
+        .filter(|(_, _, t)| *t == Token::Plain)
+        .map(|(a, ..)| (*a, chars[*a]))
+        .filter(|(_, c)| PAIRS.iter().any(|(o, e)| o == c || e == c))
+        .collect();
+    let k = [cursor.checked_sub(1), Some(cursor)]
+        .into_iter()
+        .flatten()
+        .find_map(|at| brackets.iter().position(|(p, _)| *p == at))?;
+    let (at, c) = brackets[k];
+    let (open, close) = *PAIRS.iter().find(|(o, e)| *o == c || *e == c)?;
+    let mut depth = 0;
+    let mut partner = |(p, x): &(usize, char)| {
+        if *x == open {
+            depth += 1;
+        } else if *x == close {
+            depth -= 1;
+        }
+        (depth == 0).then_some(*p)
+    };
+    let found = if c == open {
+        brackets[k..].iter().find_map(&mut partner)
+    } else {
+        brackets[..=k].iter().rev().find_map(&mut partner)
+    };
+    Some((at, found))
+}
+
+/// `text` coloured by its tokens, with the bracket at the cursor and its partner marked: a
+/// bracket without one in the error colour.
+pub fn highlight(
+    ui: &egui::Ui,
+    text: &str,
+    language: Language,
+    colours: Colours,
+    cursor: Option<usize>,
+) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let v = ui.visuals();
+    let pick = |own: Option<egui::Color32>, dark: [u8; 3], light: [u8; 3]| {
+        let [r, g, b] = if v.dark_mode { dark } else { light };
+        own.unwrap_or(egui::Color32::from_rgb(r, g, b))
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let tokens = tokens(&chars, language);
+    let bracket = cursor.and_then(|c| bracket_at(&chars, &tokens, c));
+    let mut job = egui::text::LayoutJob::default();
+    for (from, to, token) in tokens {
+        let color = match token {
+            Token::Keyword => pick(colours.keyword, [120, 170, 255], [0, 60, 200]),
+            Token::Text => pick(colours.string, [220, 170, 110], [160, 70, 0]),
+            Token::Number => pick(colours.number, [170, 220, 140], [20, 120, 40]),
+            Token::Comment => colours.comment.unwrap_or(v.weak_text_color()),
+            Token::Plain => v.text_color(),
+        };
+        let mut format = egui::TextFormat::simple(font.clone(), color);
+        match bracket {
+            Some((a, None)) if a == from => {
+                format.background = v.error_fg_color.gamma_multiply(0.4)
+            }
+            Some((a, Some(b))) if a == from || b == from => {
+                format.background = v.selection.bg_fill.gamma_multiply(0.6);
+            }
+            _ => {}
+        }
+        let s: String = chars[from..to].iter().collect();
+        job.append(&s, 0.0, format);
     }
     job
+}
+
+/// How an editor looks and helps.
+#[derive(Clone, Copy)]
+pub struct Look<'a> {
+    pub language: Language,
+    pub colours: Colours,
+    /// Content assist (ECC-035) for a formula of this model standing there.
+    pub assist: Option<(&'a Document, &'a Place)>,
 }
 
 /// A code editor over `text` (ECT-002), named `label` for assistive technology; true when
@@ -292,7 +419,7 @@ pub fn show(
     id: egui::Id,
     text: &mut String,
     label: &str,
-    colours: Colours,
+    look: Look<'_>,
 ) -> bool {
     let mut st: State = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let field = field_id(id);
@@ -379,6 +506,10 @@ pub fn show(
             *text = text.replace(&st.find, &st.replace);
         }
     });
+    // The proposal list's keys come before the editor's: Tab takes a proposal.
+    let assist = look
+        .assist
+        .map(|(doc, at)| (Assist::keys(ui, field, true), doc, at));
     // ECT-002: the keyboard while the text has the focus.
     if ui.memory(|m| m.has_focus(field)) {
         ui.input_mut(|inp| {
@@ -441,9 +572,12 @@ pub fn show(
         }
         None => {}
     }
+    let cursor = selection(ui)
+        .filter(|_| ui.memory(|m| m.has_focus(field)))
+        .map(|(a, _)| a);
     let mut layouter =
         |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-            let mut job = highlight(ui, buf.as_str(), colours);
+            let mut job = highlight(ui, buf.as_str(), look.language, look.colours, cursor);
             job.wrap.max_width = wrap;
             ui.fonts_mut(|f| f.layout_job(job))
         };
@@ -462,20 +596,31 @@ pub fn show(
                     egui::Label::new(egui::RichText::new(numbers).monospace().weak())
                         .selectable(false),
                 );
-                let r = ui.add(
-                    crate::widgets::multiline(text)
-                        .id(field)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(16)
-                        .layouter(&mut layouter),
-                );
+                let edit = match look.language {
+                    Language::Rhai => crate::widgets::code(text),
+                    // In a dialog that Enter confirms.
+                    Language::Formula => crate::widgets::multiline(text).code_editor(),
+                };
+                let out = edit
+                    .id(field)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(16)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                if let Some((a, doc, at)) = assist {
+                    a.list(ui, text, &out, doc, at);
+                }
+                let r = out.response.response;
                 let name = label.to_string();
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &name)
                 });
                 if r.has_focus() {
                     st.selection = selection(ui);
+                    if st.selection.map(|(a, _)| a) != cursor {
+                        // The bracket marks follow the cursor.
+                        ui.request_repaint();
+                    }
                 }
             });
         });
@@ -496,6 +641,59 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_find_their_partner_outside_texts_and_comments() {
+        // ECM-016: ( ), [ ] and { }.
+        let at = |t: &str, cursor| {
+            let c: Vec<char> = t.chars().collect();
+            bracket_at(&c, &tokens(&c, Language::Formula), cursor)
+        };
+        let t = "=f(')', List{1, (2)} /* ) */)";
+        assert_eq!(at(t, 3), Some((2, Some(28))), "before the cursor");
+        assert_eq!(at(t, 2), Some((2, Some(28))), "behind it");
+        assert_eq!(at(t, 29), Some((28, Some(2))));
+        assert_eq!(at(t, 13), Some((12, Some(19))));
+        assert_eq!(at("(1", 1), Some((0, None)));
+        assert_eq!(at("a[0]", 4), Some((3, Some(1))));
+        assert_eq!(at(t, 5), None, "in a text");
+    }
+
+    #[test]
+    fn tokens_of_both_languages() {
+        let of = |t: &str, l| {
+            let c: Vec<char> = t.chars().collect();
+            tokens(&c, l)
+                .into_iter()
+                .filter(|(_, _, k)| *k != Token::Plain)
+                .map(|(a, b, k)| (c[a..b].iter().collect::<String>(), k))
+                .collect::<Vec<_>>()
+        };
+        let f = of(
+            "=if $if then 1..2.5 else 'x' /* a /* b */ c */ endif",
+            Language::Formula,
+        );
+        let f: Vec<_> = f.iter().map(|(t, k)| (t.as_str(), *k)).collect();
+        use Token::{Comment, Keyword, Number, Text};
+        assert_eq!(
+            f,
+            [
+                ("if", Keyword),
+                ("then", Keyword),
+                ("1", Number),
+                ("2.5", Number),
+                ("else", Keyword),
+                ("'x'", Text),
+                ("/* a /* b */ c */", Comment),
+                ("endif", Keyword),
+            ]
+        );
+        let r = of("fn a() { \"b\" }", Language::Rhai);
+        assert_eq!(
+            r,
+            [("fn".to_string(), Keyword), ("\"b\"".to_string(), Text)]
+        );
+    }
 
     #[test]
     fn rows_shift_in_and_out() {
@@ -542,7 +740,12 @@ mod tests {
             .with_size(egui::vec2(800.0, 400.0))
             .build_ui_state(
                 move |ui: &mut egui::Ui, text: &mut String| {
-                    show(ui, &i, id, text, "Body", Colours::default());
+                    let look = Look {
+                        language: Language::Rhai,
+                        colours: Colours::default(),
+                        assist: None,
+                    };
+                    show(ui, &i, id, text, "Body", look);
                 },
                 start.clone(),
             );

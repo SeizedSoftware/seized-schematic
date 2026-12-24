@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS library_filters (
 
 /// Library Designers are the data-management Designers and Admins (ADR-0150).
 fn designer(who: &Caller) -> bool {
-    who.account.role >= Role::Designer
+    who.role >= Role::Designer
 }
 
 fn must_design(who: &Caller, what: &str) -> Result<(), ApiError> {
@@ -516,7 +516,7 @@ pub(crate) async fn upload_document(
         must_design(&who, "add documents")
     })
     .await?;
-    let (incoming, sha, _) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, _) = receive(&s, &h, body).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         incoming.store(&dir, &sha)?;

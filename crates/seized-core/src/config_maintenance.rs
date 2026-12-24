@@ -12,9 +12,11 @@
 
 use crate::command::{Change, apply_raw};
 use crate::config_component::{self as cc, Datum};
+use crate::config_formula as cf;
 use crate::config_log::Severity;
 use crate::config_model as cm;
 use crate::config_param_def as pd;
+use crate::config_source as cs;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 use std::collections::HashSet;
@@ -30,6 +32,8 @@ pub enum Target {
     Definition,
     /// A library.
     Library,
+    /// An image or an image register.
+    Source,
 }
 
 /// A property holding references by absolute name: on objects of `class`, in `key`, one per
@@ -97,6 +101,30 @@ pub const REFERENCES: &[Reference] = &[
         key: crate::config_action::FOR_CLASS_KEY,
         lines: false,
         target: Target::Class,
+    },
+    Reference {
+        class: cs::ASSIGNMENT_CLASS,
+        key: cs::FOR_KEY,
+        lines: false,
+        target: Target::Class,
+    },
+    Reference {
+        class: cs::ASSIGNMENT_CLASS,
+        key: cs::LIBRARY_IMAGE_KEY,
+        lines: false,
+        target: Target::Source,
+    },
+    Reference {
+        class: cs::ASSIGNMENT_CLASS,
+        key: cs::PROJECT_IMAGE_KEY,
+        lines: false,
+        target: Target::Source,
+    },
+    Reference {
+        class: cs::EXTENSION_CLASS,
+        key: cs::EXTENDS_KEY,
+        lines: false,
+        target: Target::Source,
     },
     Reference {
         class: cm::ASSEMBLY_CLASS,
@@ -173,7 +201,24 @@ pub fn retarget(doc: &Document, old: &str, new: &str) -> Vec<Change> {
             }
         }
     }
+    // The names formulas give to `type`, `ref` and the like.
+    for (o, key, f) in formula_texts(doc) {
+        if let Some(t) = cf::rewrite_names(f, |_, n| moved(n, old, new)) {
+            out.push(Change::set(o.id, key, Value::Text(t)));
+        }
+    }
     out
+}
+
+/// Every formula of the model: its object, the property and the text.
+pub fn formula_texts(doc: &Document) -> impl Iterator<Item = (&Object, &'static str, &str)> {
+    FORMULAS.iter().flat_map(move |(class, key)| {
+        doc.of_class(class).filter_map(move |o| {
+            let f = o.text(key);
+            (!f.trim().is_empty() && (always_formula(class, key) || cf::is_formula(f)))
+                .then_some((o, *key, f))
+        })
+    })
 }
 
 /// The changes renaming level component `id` from `old` in the permitted child levels of
@@ -218,7 +263,13 @@ pub fn rename_follow_ups(doc: &Document, id: ObjectId, new: &str) -> Vec<Change>
     };
     let old = cm::name(o).to_string();
     match o.class.as_str() {
-        cc::CLASS_CLASS | cm::UNIT_CLASS | cm::ASSEMBLY_CLASS | pd::DEF_CLASS => {
+        cc::CLASS_CLASS
+        | cm::UNIT_CLASS
+        | cm::ASSEMBLY_CLASS
+        | pd::DEF_CLASS
+        | cs::SOURCE_CLASS
+        | cs::IMAGE_CLASS
+        | cs::REGISTER_CLASS => {
             let abs = cm::absolute_name(doc, id);
             let new_abs = match abs.rsplit_once('.') {
                 Some((head, _)) => format!("{head}.{new}"),
@@ -231,6 +282,12 @@ pub fn rename_follow_ups(doc: &Document, id: ObjectId, new: &str) -> Vec<Change>
             out
         }
         cc::PARAMETER_CLASS => retarget_values(doc, id, new),
+        // Formulas name project components too: `ref('P.Line1')`.
+        cc::INSTANCE_CLASS => {
+            let abs = cm::absolute_name(doc, id);
+            let head = &abs[..abs.len() - old.len()];
+            retarget(doc, &abs, &format!("{head}{new}"))
+        }
         _ => Vec::new(),
     }
 }
@@ -240,6 +297,7 @@ struct Names {
     classes: HashSet<String>,
     definitions: HashSet<String>,
     libraries: HashSet<String>,
+    sources: HashSet<String>,
 }
 
 impl Names {
@@ -252,6 +310,7 @@ impl Names {
         Names {
             classes: abs(cc::CLASS_CLASS),
             definitions: abs(pd::DEF_CLASS),
+            sources: &abs(cs::IMAGE_CLASS) | &abs(cs::REGISTER_CLASS),
             libraries: cm::assemblies(doc, cm::AssemblyKind::Library)
                 .into_iter()
                 .map(|a| cm::name(a).to_string())
@@ -266,9 +325,10 @@ impl Names {
                 self.classes.contains(name)
                     || cc::is_system_type(name)
                     || cc::BASIC_TYPES.contains(&name)
-                    || cc::plc_type(name).is_some()
+                    || crate::config_plc_types::is(name)
             }
             Target::Definition => self.definitions.contains(name),
+            Target::Source => self.sources.contains(name),
             Target::Library => self.libraries.contains(name) || cm::system_library(name).is_some(),
         }
     }
@@ -315,7 +375,8 @@ pub fn always_formula(class: &str, key: &str) -> bool {
 }
 
 /// The model validation (ECM-019: run before the unused-objects search, which it stops when
-/// it finds an error): references naming nothing and formulas that do not parse.
+/// it finds an error): references naming nothing, formulas that do not parse and, as
+/// warnings, placeholders not filled as their number asks (ECM-024).
 pub fn validate(doc: &Document) -> Vec<Problem> {
     let mut out: Vec<Problem> = dangling(doc)
         .into_iter()
@@ -331,26 +392,24 @@ pub fn validate(doc: &Document) -> Vec<Problem> {
             )
         })
         .collect();
-    for (class, key) in FORMULAS {
-        for o in doc.of_class(class) {
-            let f = o.text(key);
-            if f.trim().is_empty()
-                || !(always_formula(class, key) || crate::config_formula::is_formula(f))
-            {
-                continue;
-            }
-            if let Err(e) = crate::config_formula::parse_at(f) {
-                out.push(Problem {
-                    at: Some((key, e.line, e.column)),
-                    ..problem(
-                        o.id,
-                        Severity::Error,
-                        format!("{}: {}", cm::absolute_name(doc, o.id), e.message),
-                    )
-                });
-            }
+    for (o, key, f) in formula_texts(doc) {
+        if let Err(e) = cf::parse_at(f) {
+            out.push(Problem {
+                at: Some((key, e.line, e.column)),
+                ..problem(
+                    o.id,
+                    Severity::Error,
+                    format!("{}: {}", cm::absolute_name(doc, o.id), e.message),
+                )
+            });
         }
     }
+    // A warning: a project not finished says nothing against the libraries.
+    out.extend(
+        crate::config_extension::multiplicity_problems(doc)
+            .into_iter()
+            .map(|(id, text)| problem(id, Severity::Warning, text)),
+    );
     // ECC-009: the reuse tiers are a rule of the method, not of the model.
     out.extend(
         cm::tier_problems(doc)
@@ -372,6 +431,8 @@ pub fn repair_type_names(doc: &Document) -> (Vec<Change>, Vec<Problem>) {
         let class = match r.target {
             Target::Class | Target::Type => cc::CLASS_CLASS,
             Target::Definition => pd::DEF_CLASS,
+            Target::Source if r.class == cs::EXTENSION_CLASS => cs::REGISTER_CLASS,
+            Target::Source => cs::IMAGE_CLASS,
             Target::Library => cm::ASSEMBLY_CLASS,
         };
         let found: Vec<String> = doc
@@ -425,6 +486,42 @@ pub fn repair_type_names(doc: &Document) -> (Vec<Change>, Vec<Problem>) {
                     several.join(", ")
                 ),
             )),
+        }
+    }
+    // `type('L.Old')` in a formula. The functions that ask whether there is such an object
+    // may name one that is not there; a component `ref` names may come with the project.
+    let known = Names::of(doc);
+    for (o, key, f) in formula_texts(doc) {
+        let new = cf::rewrite_names(f, |function, name| {
+            if !["type", "mos", "rmos", "isKindOf", "isTypeOf"].contains(&function)
+                || !name.contains('.')
+                || known.resolves(Target::Type, name)
+                || crate::config_action::named(doc, name).is_some()
+                || crate::config_action::is_command(name)
+            {
+                return None;
+            }
+            let simple = name.rsplit('.').next().unwrap_or(name);
+            let found: Vec<String> = doc
+                .of_class(cc::CLASS_CLASS)
+                .filter(|o| cm::name(o) == simple)
+                .map(|o| cm::absolute_name(doc, o.id))
+                .collect();
+            if let [one] = found.as_slice() {
+                return Some(one.clone());
+            }
+            problems.push(problem(
+                o.id,
+                Severity::Warning,
+                format!(
+                    "{}: a formula names {name}, which is not in the model",
+                    cm::absolute_name(doc, o.id)
+                ),
+            ));
+            None
+        });
+        if let Some(t) = new {
+            changes.push(Change::set(o.id, key, Value::Text(t)));
         }
     }
     (changes, problems)
@@ -577,7 +674,11 @@ pub fn within(doc: &Document, id: ObjectId, scope: ObjectId) -> bool {
 
 /// The enabled project components in `scope` (any object; none: every project), outermost
 /// first; a disabled component is skipped with everything below it.
-pub fn enabled_instances(doc: &Document, scope: Option<ObjectId>) -> Vec<ObjectId> {
+pub fn enabled_instances(
+    doc: &Document,
+    scope: Option<ObjectId>,
+    stop: &dyn Fn() -> bool,
+) -> Vec<ObjectId> {
     let roots: Vec<ObjectId> = match scope {
         Some(s) => vec![s],
         None => cm::assemblies(doc, cm::AssemblyKind::Project)
@@ -588,6 +689,9 @@ pub fn enabled_instances(doc: &Document, scope: Option<ObjectId>) -> Vec<ObjectI
     let mut out = Vec::new();
     let mut todo = roots;
     while let Some(id) = todo.pop() {
+        if stop() {
+            break;
+        }
         let Some(o) = doc.get(id) else { continue };
         if o.class == cc::INSTANCE_CLASS {
             if !cc::is_enabled(doc, id).0 {
@@ -603,15 +707,30 @@ pub fn enabled_instances(doc: &Document, scope: Option<ObjectId>) -> Vec<ObjectI
 /// Check project data (ECM-022): in `scope` (none: every project), the enabled components'
 /// set values that are not among their parameter's selection values, disablers that fail,
 /// and extension points holding components of a wrong type or a wrong number of them; with
-/// `constraints`, values breaking their definition's validity formula too.
+/// `constraints`, values breaking their definition's validity formula too. Formulas are cached
+/// while it runs. Once `stop` says so it ends early, with what it has.
 pub fn check_project_data(
     doc: &Document,
     scope: Option<ObjectId>,
     targets: Targets,
     constraints: bool,
+    stop: &dyn Fn() -> bool,
+) -> Vec<Problem> {
+    cf::with_shared_cache(|| project_data_problems(doc, scope, targets, constraints, stop))
+}
+
+fn project_data_problems(
+    doc: &Document,
+    scope: Option<ObjectId>,
+    targets: Targets,
+    constraints: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Vec<Problem> {
     let mut out = Vec::new();
-    for id in enabled_instances(doc, scope) {
+    for id in enabled_instances(doc, scope, stop) {
+        if stop() {
+            break;
+        }
         let o = doc.get(id).expect("listed");
         let label = cm::absolute_name(doc, id);
         let Some(class) = cc::class_named(doc, o.text(cc::OF_KEY)) else {
@@ -858,10 +977,10 @@ mod tests {
         // 400 is a selection value but breaks the constraint; the slot is empty.
         let cs = vec![cc::set_value(&doc, a, "Voltage", &Datum::Int(400)).unwrap()];
         apply_raw(&mut doc, cs);
-        let plain = check_project_data(&doc, None, Targets::default(), false);
+        let plain = check_project_data(&doc, None, Targets::default(), false, &|| false);
         assert_eq!(plain.len(), 1, "{plain:?}");
         assert!(plain[0].text.contains("Slot holds 0"));
-        let with = check_project_data(&doc, Some(p), Targets::default(), true);
+        let with = check_project_data(&doc, Some(p), Targets::default(), true, &|| false);
         assert!(with.iter().any(|x| x.text.contains("too high")), "{with:?}");
         // A value that is no selection value (written past set_value's check).
         let v = doc
@@ -882,7 +1001,7 @@ mod tests {
             extension_points: false,
             ..Targets::default()
         };
-        let r = check_project_data(&doc, None, only_params, false);
+        let r = check_project_data(&doc, None, only_params, false, &|| false);
         assert_eq!(r.len(), 1);
         assert!(
             r[0].text.contains("110 is none of its selection values"),
@@ -892,6 +1011,41 @@ mod tests {
         // Disabled: skipped.
         let cs = vec![cc::set_disabler(&doc, a, "=true").unwrap()];
         apply_raw(&mut doc, cs);
-        assert!(check_project_data(&doc, None, Targets::default(), true).is_empty());
+        assert!(check_project_data(&doc, None, Targets::default(), true, &|| false).is_empty());
+    }
+
+    #[test]
+    fn a_rename_reaches_the_names_in_formulas_and_a_repair_the_lost_ones() {
+        // ECM-020: absolute names in formulas.
+        let (mut doc, lib) = model();
+        let motor = class(&mut doc, lib, "Motor", cc::MECHATRONIC);
+        let line = class(&mut doc, lib, "Line", cc::MECHATRONIC);
+        let f =
+            "=mos( 'L.Motor' ).size() /* 'L.Motor' */ + 'L.Motor'.size() + mos('L.Motor2').size()";
+        let (n, c) = cc::add_parameter(&doc, line, "N", "Integer", "", f).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let cs = rename_follow_ups(&doc, motor, "Drive");
+        apply_raw(&mut doc, cs);
+        let text = |doc: &Document| doc.get(n).unwrap().text(cc::FORMULA_KEY).to_string();
+        assert_eq!(
+            text(&doc),
+            f.replacen("L.Motor", "L.Drive", 1),
+            "only the name given to a function, the rest as it was written"
+        );
+        // The class is not renamed yet, so the name leads nowhere: there is no Drive, and
+        // `L.Motor2` never was one.
+        let (cs, left) = repair_type_names(&doc);
+        assert!(cs.is_empty());
+        assert_eq!(left.len(), 2, "{left:?}");
+        let sub = {
+            let (u, c) = cm::add_unit(&doc, lib, "Sub", "").unwrap();
+            apply_raw(&mut doc, c);
+            u
+        };
+        class(&mut doc, sub, "Drive", cc::MECHATRONIC);
+        let (cs, left) = repair_type_names(&doc);
+        apply_raw(&mut doc, cs);
+        assert!(text(&doc).starts_with("=mos( 'L.Sub.Drive' )"));
+        assert_eq!(left.len(), 1);
     }
 }

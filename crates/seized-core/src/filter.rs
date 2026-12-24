@@ -625,6 +625,7 @@ mod tests {
             source: Lang::new("en"),
             date_time: Default::default(),
             unit_blank: true,
+            units: Default::default(),
         };
         let filter = |op, value: &str| Filter {
             rows: vec![Row::Criterion(Criterion {

@@ -5,7 +5,8 @@
 // corner (isometric), animated. The cube's targets and directions are the server's
 // (`/viewer/cube`, from `seized_core::markup::cube`). The standalone HTML export of harness
 // documents (HPRJ-051) embeds this file and passes `onPick`, called with an object's name
-// when it is clicked outside hide mode.
+// when it is clicked outside hide mode, and `flat` to have the browser's plain 2D canvas draw
+// the model instead of WebGL (HDOC-067).
 "use strict";
 
 const Model3d = (() => {
@@ -92,6 +93,114 @@ const Model3d = (() => {
     return pr;
   }
 
+  /** What draws `objects` with WebGL: `draw(matrix)`, and `pick(x, y, matrix)` for the number
+   * of the object at a point of the canvas, or -1. */
+  function webgl(canvas, objects) {
+    const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: false });
+    if (!gl) throw new Error("This browser cannot draw 3D (WebGL is off)");
+    const pr = program(gl);
+    const loc = { p: gl.getAttribLocation(pr, "p"), n: gl.getAttribLocation(pr, "n"),
+      m: gl.getUniformLocation(pr, "m"), c: gl.getUniformLocation(pr, "c"),
+      pick: gl.getUniformLocation(pr, "pick") };
+    const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
+    const buffers = objects.map((o) => ({ p: buffer(o.positions), n: buffer(o.normals) }));
+    function draw(m, pick) {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(pick ? 0 : 0.95, pick ? 0 : 0.96, pick ? 0 : 0.97, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.useProgram(pr);
+      gl.uniformMatrix4fv(loc.m, false, m);
+      gl.uniform1f(loc.pick, pick ? 1 : 0);
+      objects.forEach((o, k) => {
+        if (o.hidden) return;
+        // The pick pass colours each object by its number plus one.
+        const id = k + 1;
+        gl.uniform3fv(loc.c, pick ? [(id & 255) / 255, ((id >> 8) & 255) / 255, ((id >> 16) & 255) / 255] : o.color);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k].p); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k].n); gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, o.positions.length / 3);
+      });
+    }
+    function pick(x, y, m) {
+      draw(m, true);
+      const px = new Uint8Array(4);
+      gl.readPixels(Math.round(x), Math.round(canvas.height - y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      draw(m, false);
+      return (px[0] | (px[1] << 8) | (px[2] << 16)) - 1;
+    }
+    return { draw: (m) => draw(m, false), pick };
+  }
+
+  /** The same with the 2D canvas: every pixel worked out here, the nearest triangle kept. */
+  function flat(canvas, objects) {
+    const ctx = canvas.getContext("2d");
+    const light = norm([0.4, 0.3, 0.85]);
+    let image, pixels, near, owner;
+    function draw(m) {
+      const w = canvas.width, h = canvas.height;
+      if (!w || !h) return;
+      if (!image || image.width !== w || image.height !== h) {
+        image = ctx.createImageData(w, h);
+        pixels = new Uint32Array(image.data.buffer);
+        near = new Float32Array(w * h);
+        owner = new Int32Array(w * h);
+      }
+      pixels.fill(0xfff7f5f2);
+      near.fill(0);
+      owner.fill(-1);
+      const x = [0, 0, 0], y = [0, 0, 0], z = [0, 0, 0];
+      objects.forEach((o, k) => {
+        if (o.hidden) return;
+        const p = o.positions, n = o.normals;
+        for (let t = 0; t < p.length; t += 9) {
+          let behind = false;
+          for (let i = 0; i < 3; i++) {
+            const v = t + 3 * i;
+            const d = m[3] * p[v] + m[7] * p[v + 1] + m[11] * p[v + 2] + m[15];
+            if (d <= 0) { behind = true; break; }
+            // 1 / depth runs straight over the screen, the depth itself does not.
+            z[i] = 1 / d;
+            x[i] = ((m[0] * p[v] + m[4] * p[v + 1] + m[8] * p[v + 2] + m[12]) / d + 1) * w / 2;
+            y[i] = (1 - (m[1] * p[v] + m[5] * p[v + 1] + m[9] * p[v + 2] + m[13]) / d) * h / 2;
+          }
+          const area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+          if (behind || Math.abs(area) < 1e-9) continue;
+          const shade = 255 * (0.35 + 0.65 * Math.abs(n[t] * light[0] + n[t + 1] * light[1] + n[t + 2] * light[2]));
+          const c = o.color.map((v) => Math.round(v * shade));
+          const rgb = (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+          const x0 = Math.max(0, Math.ceil(Math.min(...x) - 0.5)), x1 = Math.min(w - 1, Math.floor(Math.max(...x) - 0.5));
+          const y0 = Math.max(0, Math.ceil(Math.min(...y) - 0.5)), y1 = Math.min(h - 1, Math.floor(Math.max(...y) - 0.5));
+          for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+            const px = i + 0.5, py = j + 0.5;
+            const b = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / area;
+            const g = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / area;
+            if (b < 0 || g < 0 || b + g > 1) continue;
+            const d = z[0] + b * (z[1] - z[0]) + g * (z[2] - z[0]), at = j * w + i;
+            if (d > near[at]) { near[at] = d; pixels[at] = rgb; owner[at] = k; }
+          }
+        }
+      });
+      ctx.putImageData(image, 0, 0);
+    }
+    return {
+      draw,
+      pick(x, y, m) {
+        draw(m);
+        return image ? owner[Math.floor(y) * canvas.width + Math.floor(x)] ?? -1 : -1;
+      },
+    };
+  }
+
+  /** Whether (x, y) lies in polygon `q`. */
+  function inside(q, x, y) {
+    let on = false;
+    for (let a = 0, b = q.length - 1; a < q.length; b = a++) {
+      if ((q[a][1] > y) !== (q[b][1] > y) && x < ((q[b][0] - q[a][0]) * (y - q[a][1])) / (q[b][1] - q[a][1]) + q[a][0]) on = !on;
+    }
+    return on;
+  }
+
   // A soft palette: objects told apart by hue.
   const color = (k) => {
     const h = (k * 0.618034) % 1, s = 0.25, v = 0.85;
@@ -100,19 +209,10 @@ const Model3d = (() => {
   };
 
   /** Opens the 3D area on `canvas` with glTF text `gltf`, the cube drawn on `cubeCanvas`. */
-  function open(canvas, cubeCanvas, gltf, cubeTable, onPick) {
-    const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: false });
-    if (!gl) throw new Error("This browser cannot draw 3D (WebGL is off)");
+  function open(canvas, cubeCanvas, gltf, cubeTable, onPick, useFlat) {
     const model = parse(gltf);
-    const pr = program(gl);
-    const loc = { p: gl.getAttribLocation(pr, "p"), n: gl.getAttribLocation(pr, "n"),
-      m: gl.getUniformLocation(pr, "m"), c: gl.getUniformLocation(pr, "c"),
-      pick: gl.getUniformLocation(pr, "pick") };
-    const objects = model.objects.map((o, k) => {
-      const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.bufferData(gl.ARRAY_BUFFER, o.positions, gl.STATIC_DRAW);
-      const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, o.normals, gl.STATIC_DRAW);
-      return { ...o, pb, nb, count: o.positions.length / 3, color: color(k), hidden: false };
-    });
+    const objects = model.objects.map((o, k) => ({ ...o, color: color(k), hidden: false }));
+    const painter = (useFlat ? flat : webgl)(canvas, objects);
     const center = scale(add(model.lo, model.hi), 0.5);
     const size = Math.max(1, Math.hypot(...sub(model.hi, model.lo)));
     const initial = norm([1, -1, 1]);
@@ -125,35 +225,13 @@ const Model3d = (() => {
       const eye = add(cam.target, scale(cam.dir, cam.distance));
       return mul(perspective(0.8, w / h, size / 1000, size * 20), lookAt(eye, cam.target, up(cam.dir)));
     }
-    function render(pick) {
+    function render() {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.clearColor(pick ? 0 : 0.95, pick ? 0 : 0.96, pick ? 0 : 0.97, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.enable(gl.DEPTH_TEST);
-      gl.useProgram(pr);
-      gl.uniformMatrix4fv(loc.m, false, matrix());
-      gl.uniform1f(loc.pick, pick ? 1 : 0);
-      objects.forEach((o, k) => {
-        if (o.hidden) return;
-        // The pick pass colours each object by its number plus one.
-        const id = k + 1;
-        gl.uniform3fv(loc.c, pick ? [(id & 255) / 255, ((id >> 8) & 255) / 255, ((id >> 16) & 255) / 255] : o.color);
-        gl.bindBuffer(gl.ARRAY_BUFFER, o.pb); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, o.nb); gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLES, 0, o.count);
-      });
-      if (!pick) drawCube();
+      painter.draw(matrix());
+      drawCube();
     }
-    function pickAt(x, y) {
-      render(true);
-      const px = new Uint8Array(4);
-      gl.readPixels(Math.round(x), Math.round(canvas.height - y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      render(false);
-      const id = px[0] | (px[1] << 8) | (px[2] << 16);
-      return id > 0 ? objects[id - 1] : null;
-    }
+    const pickAt = (x, y) => objects[painter.pick(x, y, matrix())] || null;
 
     // --- the navigation cube ---
     const ctx = cubeCanvas.getContext("2d");
@@ -193,13 +271,6 @@ const Model3d = (() => {
         ctx.fillText(labels[n.join(",")], lx, ly + 8);
       }
     }
-    const inside = (q, x, y) => {
-      let on = false;
-      for (let a = 0, b = q.length - 1; a < q.length; b = a++) {
-        if ((q[a][1] > y) !== (q[b][1] > y) && x < ((q[b][0] - q[a][0]) * (y - q[a][1])) / (q[b][1] - q[a][1]) + q[a][0]) on = !on;
-      }
-      return on;
-    };
     function turnTo(dir) {
       const from = cam.dir, start = performance.now();
       cancelAnimationFrame(anim);
@@ -209,7 +280,7 @@ const Model3d = (() => {
         // Opposite directions pass through a side instead of the centre.
         if (Math.hypot(...d) < 1e-3) d = up(from);
         cam.dir = norm(d);
-        render(false);
+        render();
         if (k < 1) anim = requestAnimationFrame(step);
       };
       anim = requestAnimationFrame(step);
@@ -251,7 +322,7 @@ const Model3d = (() => {
       if (drag && !drag.moved && drag.button === 0 && e.target === canvas && (hideMode || onPick)) {
         const r = canvas.getBoundingClientRect();
         const o = pickAt(e.clientX - r.left, e.clientY - r.top);
-        if (o && hideMode) { o.hidden = true; render(false); }
+        if (o && hideMode) { o.hidden = true; render(); }
         else if (onPick) onPick(o ? o.name : null);
       }
       drag = null;
@@ -262,9 +333,9 @@ const Model3d = (() => {
       if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
       drag.x = e.clientX; drag.y = e.clientY;
       if (drag.button === 0) rotate(dx, dy); else pan(dx, dy);
-      render(false);
+      render();
     };
-    canvas.onwheel = (e) => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.12 : 1 / 1.12); render(false); };
+    canvas.onwheel = (e) => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.12 : 1 / 1.12); render(); };
     let touches = null;
     const mid = (t) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
     const gap = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
@@ -280,16 +351,16 @@ const Model3d = (() => {
         pan(c - a, d - b);
       }
       touches = now;
-      render(false);
+      render();
     };
     canvas.ontouchend = (e) => { touches = [...e.touches]; };
 
-    const observer = new ResizeObserver(() => render(false));
+    const observer = new ResizeObserver(() => render());
     observer.observe(canvas);
-    render(false);
+    render();
     return {
-      reset() { cam.dir = initial; cam.target = center; cam.distance = size * 1.6; objects.forEach((o) => (o.hidden = false)); render(false); },
-      showAll() { objects.forEach((o) => (o.hidden = false)); render(false); },
+      reset() { cam.dir = initial; cam.target = center; cam.distance = size * 1.6; objects.forEach((o) => (o.hidden = false)); render(); },
+      showAll() { objects.forEach((o) => (o.hidden = false)); render(); },
       setHideMode(on) { hideMode = on; canvas.style.cursor = on ? "crosshair" : "grab"; },
       close() { observer.disconnect(); cancelAnimationFrame(anim); },
       count: objects.length,

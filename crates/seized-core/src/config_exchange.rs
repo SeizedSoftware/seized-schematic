@@ -20,11 +20,20 @@ pub const EXTENSION: &str = "sscmx";
 pub const FORMAT: &str = "seized-configurator-model";
 pub const VERSION: u64 = 1;
 
+/// The unit of absolute name `name`.
+fn unit_named<'d>(doc: &'d Document, name: &str) -> Option<&'d Object> {
+    doc.of_class(cm::UNIT_CLASS)
+        .find(|u| cm::absolute_name(doc, u.id) == name)
+}
+
 /// The contents of a model exchange file: assemblies by name and every object below them
 /// (assemblies themselves without a parent).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Exchange {
     pub assemblies: Vec<String>,
+    /// The units left out, by absolute name (ECA-069). An import does not take what lies in
+    /// them for deleted.
+    pub excluded: Vec<String>,
     pub objects: BTreeMap<ObjectId, Object>,
 }
 
@@ -81,8 +90,21 @@ impl Exchange {
         }
         Exchange {
             assemblies: names.to_vec(),
+            excluded: Vec::new(),
             objects,
         }
+    }
+
+    /// This without units `units`, by absolute name, and all that lies in them (ECA-069).
+    pub fn without(mut self, doc: &Document, units: &[String]) -> Result<Exchange, String> {
+        for n in units {
+            let u = unit_named(doc, n).ok_or_else(|| format!("There is no unit {n}"))?;
+            let mut left_out = BTreeMap::new();
+            subtree(doc, u.id, &mut left_out);
+            self.objects.retain(|id, _| !left_out.contains_key(id));
+            self.excluded.push(n.clone());
+        }
+        Ok(self)
     }
 
     /// The whole information model (ECA-069): every assembly.
@@ -126,11 +148,14 @@ impl Exchange {
             .into_iter()
             .map(|id| object_json(&self.objects[id]).to_string())
             .collect();
-        let head = serde_json::json!({
+        let mut head = serde_json::json!({
             "format": FORMAT,
             "version": VERSION,
             "assemblies": self.assemblies,
         });
+        if !self.excluded.is_empty() {
+            head["excluded"] = self.excluded.clone().into();
+        }
         let head = head.to_string();
         let head = head.strip_suffix('}').expect("a JSON object");
         format!("{head},\"objects\":[\n{}\n]}}\n", lines.join(",\n"))
@@ -149,16 +174,19 @@ impl Exchange {
                 v["version"]
             ));
         }
-        let assemblies = v["assemblies"]
-            .as_array()
-            .ok_or("The file names no assemblies")?
-            .iter()
-            .map(|a| {
-                a.as_str()
-                    .map(String::from)
-                    .ok_or("An assembly name is no text")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let names = |v: &serde_json::Value, missing: &str| {
+            v.as_array()
+                .ok_or(missing)?
+                .iter()
+                .map(|a| a.as_str().map(String::from).ok_or("A name is no text"))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(String::from)
+        };
+        let assemblies = names(&v["assemblies"], "The file names no assemblies")?;
+        let excluded = match &v["excluded"] {
+            serde_json::Value::Null => Vec::new(),
+            v => names(v, "The units left out are no list")?,
+        };
         let mut objects = BTreeMap::new();
         for o in v["objects"].as_array().ok_or("The file holds no objects")? {
             let o = object_of(o)?;
@@ -166,6 +194,7 @@ impl Exchange {
         }
         Ok(Exchange {
             assemblies,
+            excluded,
             objects,
         })
     }
@@ -312,6 +341,7 @@ fn onto(doc: &Document, x: &Exchange) -> Exchange {
         .collect();
     Exchange {
         assemblies: x.assemblies.clone(),
+        excluded: x.excluded.clone(),
         objects,
     }
 }
@@ -384,13 +414,23 @@ pub fn plan(
             .collect()
     };
     let theirs = pick(&onto(doc, incoming));
-    let base = base.map(|b| pick(&onto(doc, b)));
     let local_names: Vec<String> = names
         .iter()
         .filter(|n| assembly_named(doc, n).is_some())
         .cloned()
         .collect();
-    let ours = Exchange::of_exactly(doc, &local_names).objects;
+    let mut ours = Exchange::of_exactly(doc, &local_names).objects;
+    // What the file leaves out it says nothing about: it is not deleted.
+    for u in incoming
+        .excluded
+        .iter()
+        .chain(base.iter().flat_map(|b| &b.excluded))
+        .filter_map(|n| unit_named(doc, n))
+    {
+        let mut left_out = BTreeMap::new();
+        subtree(doc, u.id, &mut left_out);
+        ours.retain(|id, _| !left_out.contains_key(id));
+    }
     let ours: BTreeMap<ObjectId, Object> = ours
         .into_values()
         .map(|mut o| {
@@ -400,6 +440,8 @@ pub fn plan(
             (o.id, o)
         })
         .collect();
+
+    let base = base.map(|b| pick(&onto(doc, b)));
 
     let mut p = Plan::default();
     let mut inserts: Vec<Object> = Vec::new();
@@ -517,12 +559,55 @@ pub fn plan(
     p.changes = all;
     let mut work = doc.clone();
     apply_raw(&mut work, p.changes.clone());
+    // A component its class brought goes with the class, unless it is brought still.
+    for id in orphaned(doc, &work, &removes) {
+        if work.get(id).is_some() {
+            p.removed.push(label(id));
+            let cs = cc::remove_instance(&work, id);
+            apply_raw(&mut work, cs.clone());
+            p.changes.extend(cs);
+        }
+    }
     p.added = inserted
         .iter()
         .map(|id| cm::absolute_name(&work, *id))
         .collect();
     p.conflicts.extend(relational(doc, &work, &removes));
+    // ECM-030: attributes are decided before the classes they belong to, and what has to be
+    // mended in the model comes last.
+    p.conflicts.sort_by_cached_key(|c| {
+        let class = doc
+            .get(c.id)
+            .is_some_and(|o| [cc::CLASS_CLASS, cm::ASSEMBLY_CLASS].contains(&o.class.as_str()));
+        (c.kind == Kind::Relational, class, c.name.clone())
+    });
     Ok(p)
+}
+
+/// The project components of the classes `removed` that stand where a class brought them and
+/// does not bring them in the planned model `work` any more.
+fn orphaned(doc: &Document, work: &Document, removed: &[ObjectId]) -> Vec<ObjectId> {
+    let gone: BTreeSet<String> = removed
+        .iter()
+        .filter(|id| doc.get(**id).is_some_and(|o| o.class == cc::CLASS_CLASS))
+        .map(|id| cm::absolute_name(doc, *id))
+        .collect();
+    // Whether the class of the component `i` stands in installs it, in model `d`.
+    let brought = |d: &Document, i: &Object| {
+        i.parent
+            .and_then(|p| d.get(p))
+            .and_then(|p| cc::class_named(d, p.text(cc::OF_KEY)))
+            .is_some_and(|c| {
+                cc::installed(d, c)
+                    .iter()
+                    .any(|x| cm::name(x) == cm::name(i) && x.text(cc::OF_KEY) == i.text(cc::OF_KEY))
+            })
+    };
+    work.of_class(cc::INSTANCE_CLASS)
+        .filter(|i| gone.contains(i.text(cc::OF_KEY)))
+        .filter(|i| brought(doc, i) && !brought(work, i))
+        .map(|i| i.id)
+        .collect()
 }
 
 /// The relational conflicts the planned model `work` would have (ECM-030): classes removed
@@ -1023,5 +1108,69 @@ mod tests {
         };
         let text = format!("{}garbage\n{}", history_line(&p), history_line(&p));
         assert_eq!(history(&text), [p.clone(), p]);
+    }
+
+    #[test]
+    fn units_left_out_are_neither_written_nor_deleted() {
+        // ECA-069: sub-units excluded.
+        let (mut doc, lib) = model();
+        let (unit, cs) = cm::add_unit(&doc, lib, "Own", "").unwrap();
+        apply_raw(&mut doc, cs);
+        class(&mut doc, lib, "Motor");
+        let secret = class(&mut doc, unit, "Secret");
+        let x = Exchange::all(&doc)
+            .without(&doc, &["L.Own".into()])
+            .unwrap();
+        let x = Exchange::parse(&x.to_text()).unwrap();
+        assert_eq!(x.excluded, ["L.Own"]);
+        assert!(!x.objects.contains_key(&unit) && !x.objects.contains_key(&secret));
+        let p = plan(&doc, &x, &[], Mode::Overwrite, None).unwrap();
+        assert_eq!(p, Plan::default(), "nothing differs");
+        assert!(
+            Exchange::all(&doc)
+                .without(&doc, &["L.Gone".into()])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn components_a_class_brought_go_with_a_deleted_class() {
+        // ECM-030: deleting a class whose components a class installed, and one put by hand.
+        let (mut doc, lib) = model();
+        let line = class(&mut doc, lib, "Line");
+        let motor = class(&mut doc, lib, "Motor");
+        apply_raw(&mut doc, cc::set_levels(line, &["Motor".into()], true));
+        let (inst, c) = cc::add_installed(&doc, line, "M1", "L.Motor").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let (p, cs) = cm::add_assembly(&doc, AssemblyKind::Project, "P", &["L".into()]).unwrap();
+        apply_raw(&mut doc, cs);
+        let root = cm::mechatronic_root_of(&doc, p).unwrap();
+        let (top, cs) = cc::instantiate(&doc, root, "L.Line", "Line", None).unwrap();
+        apply_raw(&mut doc, cs);
+        let base = Exchange::all(&doc);
+        let mut theirs = copy_of(&base);
+        apply_raw(&mut theirs, vec![Change::Remove(inst)]);
+        let cs = crate::command::remove_subtree(&theirs, motor);
+        apply_raw(&mut theirs, cs);
+        let incoming = Exchange::all(&theirs);
+        let merge =
+            |doc: &Document| plan(doc, &incoming, &["L".into()], Mode::Merge, Some(&base)).unwrap();
+        let p = merge(&doc);
+        assert_eq!(p.conflicts, []);
+        assert!(
+            p.removed.contains(&"P.Line.M1".to_string()),
+            "{:?}",
+            p.removed
+        );
+        let mut merged = doc.clone();
+        apply_raw(&mut merged, p.changes);
+        assert!(merged.children(top).all(|o| cm::name(o) != "M1"));
+        // One more, put there by hand: the deletion has to be thought over.
+        let (_, cs) = cc::instantiate(&doc, top, "L.Motor", "Spare", None).unwrap();
+        apply_raw(&mut doc, cs);
+        let p = merge(&doc);
+        assert_eq!(p.conflicts.len(), 1);
+        assert_eq!(p.conflicts[0].kind, Kind::Relational);
+        assert!(p.removed.contains(&"P.Line.M1".to_string()));
     }
 }

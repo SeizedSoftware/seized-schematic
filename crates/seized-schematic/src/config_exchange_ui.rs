@@ -12,6 +12,7 @@ use seized_core::config_exchange::{self as cx, Exchange, Kind, Mode, Plan, Resol
 use seized_core::config_log::Severity;
 use seized_core::config_model::{self as cm, AssemblyKind};
 use seized_core::config_project_change as pc;
+use seized_core::object::Document;
 use seized_core::value::Value;
 
 use crate::state::AppState;
@@ -49,14 +50,9 @@ pub struct Pending {
 /// The model exchange view's state.
 #[derive(Debug, Clone)]
 pub struct ExchangeState {
-    pub export_file: String,
-    pub export_chosen: Vec<String>,
-    pub import_file: String,
-    pub import_mode: Mode,
-    pub import_base: String,
-    /// The libraries and projects of the import file, once it was read, and the ticked ones.
-    pub import_offered: Option<(String, Vec<String>)>,
-    pub import_chosen: Vec<String>,
+    /// The export and the import wizard, while they are open.
+    pub export: Option<crate::config_transfer_ui::Export>,
+    pub import: Option<crate::config_transfer_ui::Import>,
     pub pending: Option<Pending>,
     /// "Use as global strategy": the choice made for one value conflict goes for all.
     pub global: bool,
@@ -80,13 +76,8 @@ pub struct ExchangeState {
 impl Default for ExchangeState {
     fn default() -> Self {
         ExchangeState {
-            export_file: String::new(),
-            export_chosen: Vec::new(),
-            import_file: String::new(),
-            import_mode: Mode::Merge,
-            import_base: String::new(),
-            import_offered: None,
-            import_chosen: Vec::new(),
+            export: None,
+            import: None,
             pending: None,
             global: false,
             comment: String::new(),
@@ -118,6 +109,61 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Someone's hold on the common model while they publish (ECM-031): a file beside it, which
+/// only one of several can create. Without it, two who publish at the same moment would each
+/// see the common model as they fetched it, and the later one would undo the other.
+struct Hold(PathBuf);
+
+/// How old a hold is before it counts as left behind by a program that ended: publishing
+/// takes seconds.
+const HOLD_LEFT: std::time::Duration = std::time::Duration::from_secs(120);
+
+impl Hold {
+    fn on(common: &Path, user: &str) -> Result<Hold, String> {
+        let mut path = common.as_os_str().to_owned();
+        path.push(".lock");
+        let path = PathBuf::from(path);
+        let left = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > HOLD_LEFT));
+        if left {
+            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let mut f = match std::fs::File::create_new(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let who = std::fs::read_to_string(&path).unwrap_or_default();
+                return Err(format!(
+                    "{} is publishing to the common model; try again in a moment",
+                    who.trim()
+                ));
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let hold = Hold(path);
+        std::io::Write::write_all(&mut f, user.as_bytes())
+            .map_err(|e| format!("{}: {e}", hold.0.display()))?;
+        Ok(hold)
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        // One that stays is taken for left behind after a while.
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Writes `text` to `path` so that whoever reads it meanwhile gets the old file or the new
+/// one, never half of it.
+fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    write(&new, text)?;
+    std::fs::rename(&new, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The history file beside common model `common` (ADR-0184).
 pub fn history_path(common: &Path) -> PathBuf {
     let mut s = common.as_os_str().to_owned();
@@ -139,14 +185,21 @@ impl AppState {
     }
 
     /// Export model data (ECM-030, ECU-066): assemblies `chosen` (by name; empty: every one,
-    /// the information model of ECA-069) with their dependencies, to `path`.
-    pub fn export_config_model(&mut self, path: &Path, chosen: &[String]) -> Result<usize, String> {
+    /// the information model of ECA-069) with their dependencies, to `path`, without the
+    /// units `excluded`, by absolute name.
+    pub fn export_config_model(
+        &mut self,
+        path: &Path,
+        chosen: &[String],
+        excluded: &[String],
+    ) -> Result<usize, String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let x = if chosen.is_empty() {
             Exchange::all(doc)
         } else {
             Exchange::of(doc, chosen)?
-        };
+        }
+        .without(doc, excluded)?;
         write(path, &x.to_text())?;
         let n = x.assemblies.len();
         self.log_config_action(&format!("Export model data: {}", path.display()));
@@ -190,16 +243,20 @@ impl AppState {
         Ok(diffs)
     }
 
-    /// Reads which libraries and projects model data file `file` holds, all ticked when the
-    /// preferences say so (ECA-020).
-    pub fn offer_config_import(&mut self, file: &str) -> Result<(), String> {
-        let names = read(Path::new(file))?.assemblies;
+    /// The import wizard's Next: reads which libraries and projects its file holds, all
+    /// ticked when the preferences say so (ECA-020).
+    pub fn offer_config_import(&mut self) -> Result<(), String> {
         let all = self
             .settings
             .bool(seized_core::config_prefs::PRESELECT_IMPORT_SETTING);
-        let x = self.exchange()?;
-        x.import_chosen = if all { names.clone() } else { Vec::new() };
-        x.import_offered = Some((file.to_string(), names));
+        let m = self
+            .exchange()?
+            .import
+            .as_mut()
+            .ok_or("There is no import to go on with")?;
+        let names = read(Path::new(m.file.trim()))?.assemblies;
+        m.chosen = if all { names.clone() } else { Vec::new() };
+        m.offered = Some(names);
         Ok(())
     }
 
@@ -333,16 +390,26 @@ impl AppState {
     }
 
     fn config_base(&self) -> Result<PathBuf, String> {
-        let w = self
+        let m = self
             .config_workbench
             .as_ref()
-            .ok_or("The configurator is not open")?;
-        let path = w
-            .model
-            .as_ref()
-            .and_then(|m| m.path.as_ref())
-            .ok_or("Team work needs a model file")?;
-        Ok(base_path(path))
+            .and_then(|w| w.model.as_ref())
+            .ok_or("Choose a model file")?;
+        // A model without a file yet has its base under the id of its root, which no other
+        // model has, and takes it along when it gets a file.
+        let root = cm::root(&m.session.doc).ok_or("Choose a model file")?.id;
+        let unsaved = self
+            .config_temp_dir()
+            .join(format!("seized-configurator-{root}.base.{}", cx::EXTENSION));
+        let Some(path) = &m.path else {
+            return Ok(unsaved);
+        };
+        let base = base_path(path);
+        if !base.exists() && unsaved.exists() {
+            std::fs::copy(&unsaved, &base).map_err(|e| format!("{}: {e}", base.display()))?;
+            std::fs::remove_file(&unsaved).map_err(|e| format!("{}: {e}", unsaved.display()))?;
+        }
+        Ok(base)
     }
 
     pub(crate) fn write_config_base(&mut self, text: &str) -> Result<(), String> {
@@ -358,6 +425,10 @@ impl AppState {
         }
         let common = self.common_model()?;
         let base = self.config_base()?;
+        if let Some(dir) = common.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let _hold = Hold::on(&common, &self.env.user())?;
         if common.exists() {
             let now = std::fs::read_to_string(&common).map_err(|e| e.to_string())?;
             let last = std::fs::read_to_string(&base).unwrap_or_default();
@@ -368,7 +439,7 @@ impl AppState {
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let x = Exchange::all(doc);
         let text = x.to_text();
-        write(&common, &text)?;
+        replace(&common, &text)?;
         let entry = cx::Publication {
             at: seized_core::config_log::now(),
             user: self.env.user(),
@@ -378,7 +449,7 @@ impl AppState {
         let history = history_path(&common);
         let mut all = std::fs::read_to_string(&history).unwrap_or_default();
         all.push_str(&cx::history_line(&entry));
-        write(&history, &all)?;
+        replace(&history, &all)?;
         self.write_config_base(&text)?;
         self.log_config_action(&format!("Publish: {}", comment.trim()));
         Ok(())
@@ -651,39 +722,54 @@ impl AppState {
     }
 }
 
-fn assembly_names(state: &AppState) -> Vec<String> {
-    state
-        .config_doc()
-        .map(|d| {
-            [AssemblyKind::Library, AssemblyKind::Project]
-                .into_iter()
-                .flat_map(|k| cm::assemblies(d, k))
-                .map(|a| cm::name(a).to_string())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn choose(ui: &mut egui::Ui, names: &[String], chosen: &mut Vec<String>) {
-    ui.horizontal_wrapped(|ui| {
-        for n in names {
-            let mut on = chosen.contains(n);
-            if ui.checkbox(&mut on, n).changed() {
-                chosen.retain(|c| c != n);
-                if on {
-                    chosen.push(n.clone());
-                }
-            }
-        }
-    });
-}
-
-fn shown(v: &Option<Value>) -> String {
+/// Conflict value `v` for people: a parent by its name.
+fn shown(doc: &Document, i: &crate::i18n::I18n, v: &Option<Value>, parent: bool) -> String {
     match v {
         None => "—".into(),
-        Some(Value::Text(t)) => t.clone(),
-        Some(other) => format!("{other:?}"),
+        Some(Value::Text(t)) if parent => seized_core::object::ObjectId::parse(t)
+            .map_or_else(|| t.clone(), |id| cm::absolute_name(doc, id)),
+        Some(Value::Bool(b)) => i.tr(if *b { "Yes" } else { "No" }).to_string(),
+        Some(other) => other.display(&plain_format()),
     }
+}
+
+/// Configurator values carry no unit and no language; what else a format says does not
+/// matter to them.
+fn plain_format() -> seized_core::value::DisplayFormat {
+    let lang = seized_core::value::Lang::new("en");
+    seized_core::value::DisplayFormat::new(lang.clone(), lang)
+}
+
+/// What `text`, entered as the merged value of conflict `c`, stands for (ECM-030): a value of
+/// the type both sides have, or for a move the parent's absolute name.
+fn merged_value(
+    doc: &Document,
+    i: &crate::i18n::I18n,
+    c: &cx::Conflict,
+    text: &str,
+) -> Result<Option<Value>, String> {
+    let Some((key, _)) = &c.key else {
+        let p = seized_core::config_action::named(doc, text.trim())
+            .ok_or_else(|| format!("There is nothing named {}", text.trim()))?;
+        return Ok(Some(Value::Text(p.id.to_string())));
+    };
+    let current = c.ours.as_ref().or(c.theirs.as_ref());
+    let ty = current.map_or(seized_core::value::ValueType::Text, Value::value_type);
+    if ty == seized_core::value::ValueType::Bool {
+        // As it is shown, or as formulas write it.
+        for (b, words) in [(true, ["Yes", "true"]), (false, ["No", "false"])] {
+            if words.iter().any(|w| {
+                [*w, i.tr(w)]
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(text.trim()))
+            }) {
+                return Ok(Some(Value::Bool(b)));
+            }
+        }
+        return Err(format!("{}: enter Yes or No", text.trim()));
+    }
+    let def = seized_core::props::PropertyDef::new(key, key, ty);
+    seized_core::props::parse_value(&def, text, current, &plain_format().lang)
 }
 
 /// The model exchange view: export, import, the synchronize view and the shared common model.
@@ -693,7 +779,6 @@ pub fn view(state: &mut AppState, ui: &mut egui::Ui) {
     if crate::config_workbench_ui::no_model(state, ui) {
         return;
     }
-    let names = assembly_names(state);
     let me = state.config_user();
     let doc = state.config_doc().expect("checked");
     let users: Vec<(String, String)> = au::users(doc)
@@ -728,79 +813,19 @@ pub fn view(state: &mut AppState, ui: &mut egui::Ui) {
     let history = state.config_history();
     let common = state.settings.text(COMMON_MODEL_SETTING);
     let w = state.config_workbench.as_mut().expect("checked");
+    let doc = &w.model.as_ref().expect("checked").session.doc;
     let x = &mut w.exchange;
+    let message = w.message.as_deref();
+    crate::config_transfer_ui::show(ui.ctx(), &i, doc, x, message, &mut asks);
     egui::ScrollArea::vertical().show(ui, |ui| {
-        egui::CollapsingHeader::new(i.tr("Export model data"))
-            .id_salt("config_export")
-            .default_open(true)
-            .show(ui, |ui| {
-                choose(ui, &names, &mut x.export_chosen);
-                ui.horizontal(|ui| {
-                    let fl = ui.label(i.tr("File"));
-                    ui.text_edit_singleline(&mut x.export_file)
-                        .labelled_by(fl.id);
-                    if ui.button(i.tr("Export")).clicked() {
-                        let (f, c) = (x.export_file.trim().to_string(), x.export_chosen.clone());
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.export_config_model(Path::new(&f), &c).map(drop)
-                        }));
-                    }
-                });
-            });
-        egui::CollapsingHeader::new(i.tr("Import model data"))
-            .id_salt("config_import")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let fl = ui.label(i.tr("File"));
-                    ui.text_edit_singleline(&mut x.import_file)
-                        .labelled_by(fl.id);
-                    for (m, l) in [
-                        (Mode::Add, "Add"),
-                        (Mode::Overwrite, "Overwrite"),
-                        (Mode::Merge, "Add/overwrite (merge)"),
-                    ] {
-                        ui.radio_value(&mut x.import_mode, m, i.tr(l));
-                    }
-                });
-                if x.import_mode == Mode::Merge {
-                    ui.horizontal(|ui| {
-                        let bl = ui.label(i.tr("Common back-end"));
-                        ui.text_edit_singleline(&mut x.import_base)
-                            .labelled_by(bl.id);
-                    });
-                }
-                // ECA-020: what the file holds, to choose from.
-                let f = x.import_file.trim().to_string();
-                let offered = x.import_offered.as_ref().filter(|(of, _)| *of == f);
-                if let Some((_, names)) = offered {
-                    choose(ui, names, &mut x.import_chosen);
-                } else if ui
-                    .add_enabled(!f.is_empty(), egui::Button::new(i.tr("Show contents")))
-                    .clicked()
-                {
-                    let f = f.clone();
-                    asks.push(Box::new(move |s: &mut AppState| s.offer_config_import(&f)));
-                }
-                let ready = offered.is_none() || !x.import_chosen.is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(i.tr("Import")))
-                    .clicked()
-                {
-                    let c = if offered.is_some() {
-                        x.import_chosen.clone()
-                    } else {
-                        Vec::new()
-                    };
-                    let m = x.import_mode;
-                    let b = (!x.import_base.trim().is_empty())
-                        .then(|| PathBuf::from(x.import_base.trim()));
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.import_config_model(Path::new(&f), &c, m, b.as_deref())
-                            .map(drop)
-                    }));
-                }
-            });
+        ui.horizontal(|ui| {
+            if ui.button(i.tr("Export model data…")).clicked() {
+                x.export = Some(crate::config_transfer_ui::Export::default());
+            }
+            if ui.button(i.tr("Import model data…")).clicked() {
+                x.import = Some(crate::config_transfer_ui::Import::default());
+            }
+        });
         if let Some(p) = x.pending.as_mut() {
             ui.separator();
             ui.strong(format!("{}: {}", i.tr("Synchronize"), p.label));
@@ -826,9 +851,19 @@ pub fn view(state: &mut AppState, ui: &mut egui::Ui) {
                             Kind::Relational => ui.visuals().error_fg_color,
                             Kind::Value => ui.visuals().warn_fg_color,
                         };
-                        ui.colored_label(color, format!("⚠ {}", c.text));
-                        ui.label(shown(&c.theirs));
-                        ui.label(shown(&c.ours));
+                        // The object in the internal model opens where it is mended.
+                        ui.horizontal(|ui| {
+                            ui.colored_label(color, "↔");
+                            let there = doc.get(c.id).is_some();
+                            let r = ui.add_enabled(there, egui::Link::new(&c.text));
+                            if r.clicked() {
+                                let id = c.id;
+                                asks.push(Box::new(move |s: &mut AppState| s.navigate_config(id)));
+                            }
+                        });
+                        let parent = c.key.is_none();
+                        ui.label(shown(doc, &i, &c.theirs, parent));
+                        ui.label(shown(doc, &i, &c.ours, parent));
                         if c.kind == Kind::Relational {
                             ui.label(i.tr("Fix the model, export again, then synchronize again"));
                         } else {
@@ -860,10 +895,9 @@ pub fn view(state: &mut AppState, ui: &mut egui::Ui) {
                                 let r =
                                     ui.text_edit_singleline(&mut p.manual[k]).labelled_by(ml.id);
                                 if r.lost_focus() && !p.manual[k].is_empty() {
-                                    let v =
-                                        Resolution::Manual(Some(Value::Text(p.manual[k].clone())));
+                                    let v = merged_value(doc, &i, c, &p.manual[k]);
                                     asks.push(Box::new(move |s: &mut AppState| {
-                                        s.resolve_config_conflict(k, v)
+                                        s.resolve_config_conflict(k, Resolution::Manual(v?))
                                     }));
                                 }
                             });
@@ -1089,6 +1123,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "The libraries and projects to export, comma-separated; none: every one",
             "",
         ),
+        Param::optional(
+            "Exclude",
+            "The units to leave out, by absolute name, comma-separated",
+            "",
+        ),
     ];
     r.register(
         ActionDef::new(
@@ -1101,15 +1140,16 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         .channels(Channels::new(true, true, false)),
         move |s: &mut AppState, ctx| {
             let file = ctx.get("FileName").unwrap_or_default().trim().to_string();
-            let chosen: Vec<String> = ctx
-                .get("Assemblies")
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(String::from)
-                .collect();
-            s.export_config_model(Path::new(&file), &chosen)
+            let list = |name: &str| -> Vec<String> {
+                ctx.get(name)
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(String::from)
+                    .collect()
+            };
+            s.export_config_model(Path::new(&file), &list("Assemblies"), &list("Exclude"))
                 .map(drop)
                 .map_err(failed)
         },
@@ -1247,6 +1287,19 @@ mod tests {
     use seized_core::config_component::{self as cc, Datum};
     use seized_core::object::ObjectId;
 
+    fn assembly_names(state: &AppState) -> Vec<String> {
+        state
+            .config_doc()
+            .map(|d| {
+                [AssemblyKind::Library, AssemblyKind::Project]
+                    .into_iter()
+                    .flat_map(|k| cm::assemblies(d, k))
+                    .map(|a| cm::name(a).to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A workbench on model file `dir/m.sscm` sharing the common model `common`.
     fn copy(dir: &Path, common: &Path) -> Checked {
         std::fs::create_dir_all(dir).unwrap();
@@ -1278,7 +1331,7 @@ mod tests {
         let reference = tmp.path().join("reference.sscmx");
         let lib = seized_core::config_examples::MECHATRONIC.to_string();
         teacher
-            .export_config_model(&reference, std::slice::from_ref(&lib))
+            .export_config_model(&reference, std::slice::from_ref(&lib), &[])
             .unwrap();
         let mut student = copy(&tmp.path().join("student"), &tmp.path().join("c.sscm"));
         student
@@ -1375,7 +1428,7 @@ mod tests {
         // The whole information model exported and imported into an empty model compares
         // equal (ECA-069).
         let all = tmp.path().join("all.sscmx");
-        s.export_config_model(&all, &[]).unwrap();
+        s.export_config_model(&all, &[], &[]).unwrap();
         let mut e = copy(&tmp.path().join("e"), &common);
         e.import_config_model(&all, &[], Mode::Add, None).unwrap();
         assert!(cx::same_model(
@@ -1605,39 +1658,54 @@ mod tests {
                 .unwrap();
         }
         let file = tmp.path().join("x.sscmx");
-        s.export_config_model(&file, &["Plant".into(), "Mill".into()])
+        s.export_config_model(&file, &["Plant".into(), "Mill".into()], &[])
             .unwrap();
         let mut t = copy(&tmp.path().join("b"), &common);
-        t.exchange().unwrap().import_file = file.display().to_string();
-        t.offer_config_import(&file.display().to_string()).unwrap();
-        let x = t.exchange().unwrap();
-        assert_eq!(x.import_chosen, x.import_offered.clone().unwrap().1);
+        let begin = |t: &mut Checked| {
+            t.exchange().unwrap().import = Some(crate::config_transfer_ui::Import {
+                file: file.display().to_string(),
+                mode: Mode::Add,
+                ..Default::default()
+            });
+        };
+        begin(&mut t);
+        t.offer_config_import().unwrap();
+        let m = t.exchange().unwrap().import.clone().unwrap();
+        assert_eq!(Some(m.chosen), m.offered);
         t.settings
             .set(
                 seized_core::config_prefs::PRESELECT_IMPORT_SETTING,
                 seized_core::value::Value::Bool(false),
             )
             .unwrap();
-        let x = t.exchange().unwrap();
-        x.import_offered = None;
-        x.import_mode = Mode::Add;
+        begin(&mut t);
         let mut h = egui_kittest::Harness::<Checked>::builder()
             .with_size(egui::vec2(1000.0, 1200.0))
             .build_ui_state(|ui: &mut egui::Ui, s: &mut Checked| view(s, ui), t);
         h.run();
-        h.get_by_label("Show contents").click();
+        h.get_by_label("Next").click();
         h.run();
         h.run();
-        assert!(h.state_mut().exchange().unwrap().import_chosen.is_empty());
-        h.get_by_label("Import").click();
+        let chosen = |h: &mut egui_kittest::Harness<Checked>| {
+            h.state_mut()
+                .exchange()
+                .unwrap()
+                .import
+                .clone()
+                .unwrap()
+                .chosen
+        };
+        assert!(chosen(&mut h).is_empty());
+        h.get_by_label("Finish").click();
         h.run();
         let names = assembly_names(h.state());
         assert!(!names.contains(&"Mill".to_string()), "nothing was ticked");
         h.get_by_label("Mill").click();
         h.run();
-        h.get_by_label("Import").click();
+        h.get_by_label("Finish").click();
         h.run();
         h.run();
+        assert!(h.state_mut().exchange().unwrap().import.is_none());
         let names = assembly_names(h.state());
         let w = h.state().config_workbench.as_ref().unwrap();
         assert!(
@@ -1658,7 +1726,7 @@ mod tests {
             .unwrap();
         let m = s.new_config_class(l, "Motor", cc::MECHATRONIC).unwrap();
         let file = tmp.path().join("x.sscmx");
-        s.export_config_model(&file, &[]).unwrap();
+        s.export_config_model(&file, &[], &[]).unwrap();
         set_comment(&mut s, m, "changed");
         s.import_config_model(&file, &[], Mode::Add, None).unwrap();
         let mut h = egui_kittest::Harness::<Checked>::builder()
@@ -1668,5 +1736,133 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         assert!(h.query_by_label("Use as global strategy").is_some());
         assert!(h.query_by_label("Fetch and apply changes").is_some());
+    }
+
+    #[test]
+    fn the_export_wizard_leaves_out_what_is_unticked() {
+        // ECM-030, ECA-069: libraries, then their units, then the file.
+        use egui_kittest::kittest::Queryable as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = copy(&tmp.path().join("a"), &tmp.path().join("common.sscmx"));
+        let l = s
+            .new_config_assembly(AssemblyKind::Library, "L", &["Base".into()])
+            .unwrap();
+        let u = s.new_config_unit(l, "Own", "").unwrap();
+        s.new_config_class(u, "Secret", cc::MECHATRONIC).unwrap();
+        s.new_config_class(l, "Motor", cc::MECHATRONIC).unwrap();
+        s.new_config_assembly(AssemblyKind::Project, "P", &["L".into()])
+            .unwrap();
+        let mut h = egui_kittest::Harness::<Checked>::builder()
+            .with_size(egui::vec2(1000.0, 900.0))
+            .build_ui_state(|ui: &mut egui::Ui, s: &mut Checked| view(s, ui), s);
+        h.run();
+        h.get_by_label("Export model data…").click();
+        h.run();
+        h.get_by_label("P").click();
+        h.run();
+        h.get_by_label("Own").click();
+        h.run();
+        h.get_by_label("Next").click();
+        h.run();
+        let file = tmp.path().join("x.sscmx");
+        let e = h.state_mut().exchange().unwrap().export.as_mut().unwrap();
+        e.file = file.display().to_string();
+        h.run();
+        h.get_by_label("Finish").click();
+        h.run();
+        h.run();
+        let x = read(&file).unwrap();
+        assert_eq!(x.assemblies, ["L", "P"], "the library goes along");
+        assert_eq!(x.excluded, ["L.Own"]);
+        let classes: Vec<&str> = x
+            .objects
+            .values()
+            .filter(|o| o.class == cc::CLASS_CLASS)
+            .map(cm::name)
+            .collect();
+        assert_eq!(classes, ["Motor"]);
+        assert!(h.state_mut().exchange().unwrap().export.is_none());
+    }
+
+    #[test]
+    fn a_merged_value_has_the_type_of_the_property() {
+        let doc = Document::new();
+        let i = crate::i18n::I18n::default();
+        let c = |v: Value| cx::Conflict {
+            kind: Kind::Value,
+            id: ObjectId::new(),
+            name: String::new(),
+            key: Some(("k".into(), 0)),
+            ours: Some(v),
+            theirs: None,
+            text: String::new(),
+        };
+        let of = |v: Value, t: &str| merged_value(&doc, &i, &c(v), t);
+        assert_eq!(of(Value::Bool(true), "no"), Ok(Some(Value::Bool(false))));
+        assert_eq!(of(Value::Bool(true), "true"), Ok(Some(Value::Bool(true))));
+        assert!(of(Value::Bool(true), "maybe").is_err());
+        assert_eq!(of(Value::Int(1), "12"), Ok(Some(Value::Int(12))));
+        assert!(of(Value::Int(1), "x").is_err());
+        assert_eq!(
+            of(Value::Text("a".into()), "b"),
+            Ok(Some(Value::Text("b".into())))
+        );
+    }
+
+    #[test]
+    fn a_model_without_a_file_publishes_and_only_one_does_at_a_time() {
+        // ECM-031: the empty connection has a last fetched state too.
+        let tmp = tempfile::tempdir().unwrap();
+        let common = tmp.path().join("share/common.sscmx");
+        let mut s = copy(&tmp.path().join("a"), &common);
+        s.settings
+            .set(
+                seized_core::config_prefs::TEMP_FOLDER_SETTING,
+                Value::Text(tmp.path().display().to_string()),
+            )
+            .unwrap();
+        s.settings
+            .set(
+                crate::config_workbench_ui::CONNECTION_SETTING,
+                Value::Text("empty".into()),
+            )
+            .unwrap();
+        s.config_workbench = None;
+        s.open_configurator().unwrap();
+        assert!(
+            s.config_workbench
+                .as_ref()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .path
+                .is_none()
+        );
+        let l = s
+            .new_config_assembly(AssemblyKind::Library, "L", &["Base".into()])
+            .unwrap();
+        s.publish_config_model("first").unwrap();
+        s.new_config_class(l, "Motor", cc::MECHATRONIC).unwrap();
+        let lock = tmp.path().join("share/common.sscmx.lock");
+        assert!(!lock.exists());
+        std::fs::write(&lock, "Eve").unwrap();
+        let e = s.publish_config_model("second").unwrap_err();
+        assert!(e.starts_with("Eve is publishing"), "{e}");
+        // One left behind does not keep everybody out for good.
+        let old = std::time::SystemTime::now() - 2 * HOLD_LEFT;
+        std::fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        s.publish_config_model("second").unwrap();
+        assert!(!lock.exists());
+        assert_eq!(s.config_history().len(), 2);
+        assert_eq!(s.fetch_config_model(), Ok(true));
+        // Saved to a file, the model takes the state along.
+        let unsaved = s.config_base().unwrap();
+        assert!(unsaved.exists());
     }
 }

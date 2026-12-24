@@ -169,6 +169,32 @@ pub fn text_tokens(text: &str) -> Vec<Offered> {
     out
 }
 
+/// `text` with the parameter tokens ([`text_tokens`]) whose value `value` knows replaced by
+/// it (ECM-012); none when there is no such token.
+pub fn fill_tokens(text: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let (mut out, mut rest, mut any) = (String::new(), text, false);
+    while let Some(k) = rest.find('<') {
+        let Some(e) = rest[k..].find('>').map(|e| k + e) else {
+            break;
+        };
+        let value = text_tokens(&rest[k..=e])
+            .first()
+            .filter(|_| !rest[..k].ends_with('#'))
+            .and_then(|t| value(&t.name));
+        out.push_str(&rest[..k]);
+        match value {
+            Some(v) => {
+                out.push_str(&v);
+                any = true;
+            }
+            None => out.push_str(&rest[k..=e]),
+        }
+        rest = &rest[e + 1..];
+    }
+    out.push_str(rest);
+    any.then_some(out)
+}
+
 /// The interface of a text resource: its parameter sequences (ADR-0180) as their types.
 pub fn text_interface(text: &str, parser: &crate::config_text_discipline::Parser) -> Interface {
     let mut params: BTreeMap<String, String> = BTreeMap::new();
@@ -356,8 +382,20 @@ pub struct Row {
     pub existing: bool,
 }
 
+/// The kind of data source file `file` makes, by its extension (ECM-026).
+fn source_kind(file: &str) -> Option<crate::config_source::Kind> {
+    use crate::config_source::Kind;
+    let ext = std::path::Path::new(file).extension()?;
+    match ext.to_string_lossy().to_lowercase().as_str() {
+        "csv" => Some(Kind::Csv),
+        "sqlite" | "sqlite3" | "db" | "db3" => Some(Kind::Sqlite),
+        "odb" => Some(Kind::Office),
+        _ => None,
+    }
+}
+
 /// The default superclass of a resource by its extension: page macros pages, window macros
-/// fragments; none for other files (they are left to choose).
+/// fragments; data files data sources, pictures images; none for other files (they are left to choose).
 pub fn default_class(file: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(file)
         .extension()
@@ -365,9 +403,15 @@ pub fn default_class(file: &str) -> Option<&'static str> {
     match ext.as_str() {
         "sschpm" => Some(crate::config_discipline::PAGE),
         "sschwm" | "ema" => Some(crate::config_discipline::FRAGMENT),
+        _ if source_kind(file).is_some() => Some(DATA_SOURCE),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "ico" => Some(IMAGE),
         _ => None,
     }
 }
+
+/// What rows are created as besides components (ECM-026, ECM-027): their class column.
+pub const DATA_SOURCE: &str = "Data source";
+pub const IMAGE: &str = "Image";
 
 /// The rows for resources `files` (paths relative to the folder, `/`-separated, with the
 /// resource each is referenced as) under library or unit `at` (ECM-009): named after the
@@ -394,10 +438,7 @@ pub fn rows(doc: &Document, at: ObjectId, files: &[(String, String)]) -> Vec<Row
                         .map(|o| o.id)
                 });
             }
-            let existing = parent.is_some_and(|p| {
-                doc.children(p)
-                    .any(|o| o.class == cc::CLASS_CLASS && cm::name(o) == name)
-            });
+            let existing = parent.is_some_and(|p| doc.children(p).any(|o| cm::name(o) == name));
             Some(Row {
                 resource: resource.clone(),
                 units,
@@ -446,6 +487,30 @@ pub fn create(
                     x
                 }
             };
+        }
+        let made = match r.class.as_str() {
+            IMAGE => Some(crate::config_source::add_image(
+                &w.doc,
+                parent,
+                &r.name,
+                &r.resource,
+            )?),
+            DATA_SOURCE => {
+                let Some(kind) = source_kind(&r.resource) else {
+                    w.messages
+                        .push(format!("{}: no file of a data source", r.resource));
+                    continue;
+                };
+                let (id, c) = crate::config_source::add_source(&w.doc, parent, &r.name, kind)?;
+                w.apply(vec![c]);
+                let file = Value::Text(r.resource.clone());
+                Some((id, Change::set(id, crate::config_source::FILE_KEY, file)))
+            }
+            _ => None,
+        };
+        if let Some((_, c)) = made {
+            w.apply(vec![c]);
+            continue;
         }
         let (class, c) = cc::add_class(&w.doc, parent, &r.name, &r.class, &[])?;
         w.apply(vec![
@@ -559,6 +624,39 @@ pub fn apply(doc: &Document, d: &Diff, res: &Resolution) -> Result<Work, String>
     Ok(w)
 }
 
+/// The property naming the file of `o`, when it is managed as a resource: a discipline
+/// component's (ECM-010), a file data source's (ECM-026) or an image's (ECM-027).
+pub fn path_key(o: &Object) -> Option<&'static str> {
+    use crate::config_source as cs;
+    match o.class.as_str() {
+        cc::CLASS_CLASS => Some(crate::config_discipline::RESOURCE_KEY),
+        cs::IMAGE_CLASS => Some(cs::IMAGE_FILE_KEY),
+        cs::SOURCE_CLASS => cs::Kind::of(o.text(cs::KIND_KEY))
+            .is_some_and(cs::Kind::is_file)
+            .then_some(cs::FILE_KEY),
+        _ => None,
+    }
+}
+
+/// The file object `id` names, empty when it names none.
+pub fn path(doc: &Document, id: ObjectId) -> String {
+    doc.get(id)
+        .and_then(|o| path_key(o).map(|k| o.text(k).trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// Everything of `scope` (a library, unit, class, data source or image) that has a file, for
+/// taking files into the model and out of it: the resource classes, file sources and images.
+pub fn with_files(doc: &Document, scope: ObjectId) -> Vec<ObjectId> {
+    let mut out: Vec<ObjectId> = doc
+        .subtree(scope)
+        .into_iter()
+        .filter(|id| !path(doc, *id).is_empty())
+        .collect();
+    out.sort_by_key(|c| cm::absolute_name(doc, *c));
+    out
+}
+
 /// The resource classes of `scope` (a library, unit or class) that reference a resource,
 /// for synchronizing (ECM-010).
 pub fn resource_classes(doc: &Document, scope: ObjectId) -> Vec<ObjectId> {
@@ -605,12 +703,15 @@ pub fn internal(doc: &Document, class: ObjectId) -> Option<Result<Vec<u8>, Strin
     })
 }
 
-/// ECM-010: externalizing class `class`'s resource to `path`: the content dropped, the
-/// path referenced.
-pub fn externalize(class: ObjectId, path: &str) -> Vec<Change> {
+/// ECM-010: externalizing the file of `id` to `path`: the content dropped, the path
+/// referenced.
+pub fn externalize(doc: &Document, id: ObjectId, path: &str) -> Vec<Change> {
+    let Some(key) = doc.get(id).and_then(path_key) else {
+        return Vec::new();
+    };
     vec![
-        Change::set(class, CONTENT_KEY, Value::Text(String::new())),
-        crate::config_discipline::set_resource(class, path),
+        Change::set(id, CONTENT_KEY, Value::Text(String::new())),
+        Change::set(id, key, Value::Text(path.into())),
     ]
 }
 
@@ -906,7 +1007,8 @@ mod tests {
         assert!(internal(&doc, class).is_none());
         apply_raw(&mut doc, vec![internalize(class, b"\x00macro\xff")]);
         assert_eq!(internal(&doc, class), Some(Ok(b"\x00macro\xff".to_vec())));
-        apply_raw(&mut doc, externalize(class, "lib/p.sschpm"));
+        let out = externalize(&doc, class, "lib/p.sschpm");
+        apply_raw(&mut doc, out);
         assert!(internal(&doc, class).is_none());
         assert_eq!(
             crate::config_discipline::resource(&doc, class),
@@ -920,6 +1022,19 @@ mod tests {
             "lib/p.sschpm"
         );
         assert_eq!(resource_classes(&doc, lib), [class]);
+    }
+
+    #[test]
+    fn text_tokens_are_filled() {
+        let v = |n: &str| (n == "ID").then(|| "P-7".to_string());
+        assert_eq!(
+            fill_tokens(
+                "Project <String:ID=x//The project>, <ID> <Other> #<Plug:ID>",
+                v
+            ),
+            Some("Project P-7, P-7 <Other> #<Plug:ID>".into())
+        );
+        assert_eq!(fill_tokens("a < b and <Other>", v), None);
     }
 
     #[test]

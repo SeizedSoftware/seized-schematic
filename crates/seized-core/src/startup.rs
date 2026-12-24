@@ -180,6 +180,9 @@ pub struct Startup {
     pub pause_calculation: bool,
     /// The web configurator's options (ADR-0187): with a port, the program serves browsers.
     pub web: WebStartup,
+    /// `-Dconfigurator.source.<absolute name>.<field>`: a data source's connection, by the
+    /// name of the environment variable that says the same (ECA-062).
+    pub sources: std::collections::BTreeMap<String, String>,
     /// Settings the options override, by path (ADR-0182).
     pub settings: Vec<(String, Value)>,
     /// What was accepted and has no effect here, for the log.
@@ -246,6 +249,9 @@ const PROPERTY_SETTINGS: [(&str, &str, bool); 6] = [
         false,
     ),
 ];
+
+/// What the runtime properties overriding a data source's connection start with (ECA-062).
+const SOURCE_PROPERTY: &str = "configurator.source.";
 
 impl Startup {
     /// What startup file `f` sets, its values expanded with `env` (ECA-055 to ECA-061). An
@@ -336,6 +342,19 @@ impl Startup {
                         s.settings
                             .push(("user.jobserver.worker.slots".into(), Value::Int(n)));
                     }
+                    _ if k.starts_with(SOURCE_PROPERTY) => {
+                        let (source, field) = k[SOURCE_PROPERTY.len()..]
+                            .rsplit_once('.')
+                            .filter(|(_, f)| ["url", "user", "password", "table"].contains(f))
+                            .ok_or_else(|| {
+                                // The value may be a password.
+                                format!("-D{k}: a data source's url, user, password or table")
+                            })?;
+                        s.sources.insert(
+                            crate::config_source::override_name(source, field),
+                            v.to_string(),
+                        );
+                    }
                     _ => match PROPERTY_SETTINGS.iter().find(|(p, _, _)| *p == k) {
                         Some((_, path, true)) => {
                             s.settings.push(((*path).into(), Value::Bool(truth(v))));
@@ -423,6 +442,16 @@ mod tests {
             Value::Text("file:/srv/models/m.sscm".into())
         )));
         assert!(s.notes.iter().any(|n| n.contains("-Xmx1536m")));
+        // ECA-062: a data source's connection.
+        let f = parse("-vmargs\n-Dconfigurator.source.L.Data.Parts.url=host=db\n");
+        let s = Startup::of(&f, env).unwrap();
+        assert_eq!(
+            s.sources.get("SEIZED_CONFIG_L_DATA_PARTS_URL").unwrap(),
+            "host=db"
+        );
+        let f = parse("-vmargs\n-Dconfigurator.source.L.Data.pwd=secret\n");
+        let e = Startup::of(&f, env).unwrap_err();
+        assert!(!e.contains("secret"), "{e}");
     }
 
     #[test]

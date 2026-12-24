@@ -303,25 +303,6 @@ impl Server {
         })
     }
 
-    /// Runs query `sql` (ADR-0183: a configurator data source) and returns its first result
-    /// set: the column names and the values as text, none for NULL.
-    pub fn query(&self, sql_text: &str) -> Result<seized_core::config_source::Table, String> {
-        let catalog = self.catalog.trim().to_string();
-        run(async move {
-            let mut client = self.connect(&catalog).await?;
-            let mut stream = client.simple_query(sql_text).await.map_err(sql)?;
-            // Asked of the result, not of its first row: an empty one has columns too.
-            let columns = stream.columns().await.map_err(sql)?.unwrap_or_default();
-            let columns = columns.iter().map(|c| c.name().to_string()).collect();
-            let rows = stream.into_first_result().await.map_err(sql)?;
-            let rows = rows
-                .into_iter()
-                .map(|r| r.into_iter().map(column_text).collect())
-                .collect::<Result<_, _>>()?;
-            Ok(seized_core::config_source::Table { columns, rows })
-        })
-    }
-
     pub(crate) async fn connect(&self, catalog: &str) -> Result<Connection, String> {
         let config = self.config(catalog)?;
         let addr = config.get_addr();
@@ -337,6 +318,40 @@ impl Server {
         tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| format!("{addr}: no answer within {} s", CONNECT_TIMEOUT.as_secs()))?
+    }
+}
+
+/// A connection kept open between queries (ADR-0183: a configurator data source), with the
+/// runtime its network traffic runs on.
+pub struct OpenConnection {
+    runtime: tokio::runtime::Runtime,
+    client: Connection,
+}
+
+impl OpenConnection {
+    /// Connects to `server` and its database.
+    pub fn open(server: &Server) -> Result<OpenConnection, String> {
+        let runtime = runtime()?;
+        let client = runtime.block_on(server.connect(server.catalog.trim()))?;
+        Ok(OpenConnection { runtime, client })
+    }
+
+    /// Runs query `sql` and returns its first result set: the column names and the values as
+    /// text, none for NULL.
+    pub fn query(&mut self, sql_text: &str) -> Result<seized_core::config_source::Table, String> {
+        let client = &mut self.client;
+        self.runtime.block_on(async move {
+            let mut stream = client.simple_query(sql_text).await.map_err(sql)?;
+            // Asked of the result, not of its first row: an empty one has columns too.
+            let columns = stream.columns().await.map_err(sql)?.unwrap_or_default();
+            let columns = columns.iter().map(|c| c.name().to_string()).collect();
+            let rows = stream.into_first_result().await.map_err(sql)?;
+            let rows = rows
+                .into_iter()
+                .map(|r| r.into_iter().map(column_text).collect())
+                .collect::<Result<_, _>>()?;
+            Ok(seized_core::config_source::Table { columns, rows })
+        })
     }
 }
 
@@ -471,11 +486,14 @@ pub(crate) fn sql(e: tiberius::error::Error) -> String {
 
 /// Runs `f` to completion on a runtime of its own: the application is synchronous.
 pub(crate) fn run<T>(f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    runtime()?.block_on(f)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| e.to_string())?
-        .block_on(f)
+        .map_err(|e| e.to_string())
 }
 
 async fn write_changes(
@@ -959,7 +977,8 @@ mod tests {
         assert_eq!(p.text("part.type_number"), text);
 
         // An older format is viewed as it is, or upgraded with a back-up.
-        server
+        OpenConnection::open(&server)
+            .unwrap()
             .query("UPDATE meta SET value = '1' WHERE [key] = 'schema_version'")
             .unwrap();
         let (old, format) = open_parts(&server).unwrap();

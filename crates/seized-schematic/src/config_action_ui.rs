@@ -4,7 +4,7 @@
 
 use eframe::egui;
 
-use crate::config_assist_ui::formula_field;
+use crate::config_assist_ui::Fields;
 use crate::config_workbench_ui::{Ask, library_folder_image, report};
 use crate::state::AppState;
 use seized_core::config_action as ca;
@@ -87,6 +87,7 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         .unwrap_or_default();
     // What each argument of a command is called.
     let registry = state.actions.clone();
+    let colours = state.code_colours();
     let Some((doc, d)) = state.config_workbench.as_mut().and_then(|w| {
         let doc = &w.model.as_ref()?.session.doc;
         let saved = ca::sequence(doc, id)?;
@@ -94,6 +95,11 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     }) else {
         ui.label(i.tr("The editor's component is not open"));
         return;
+    };
+    let fields = Fields {
+        i: &i,
+        doc,
+        colours,
     };
     ui.horizontal(|ui| {
         ui.strong(format!("{} {}", i.tr("Action"), d.name));
@@ -227,7 +233,8 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                         .show(ui, |ui| {
                             for (n, text) in arguments.iter_mut().enumerate() {
                                 let l = ui.label(names.get(n).map_or("", String::as_str));
-                                formula_field(ui, ("argument", n), text, 280.0, true, doc, &at)
+                                fields
+                                    .formula(ui, ("argument", n), text, 280.0, true, &at)
                                     .labelled_by(l.id);
                                 ui.end_row();
                             }

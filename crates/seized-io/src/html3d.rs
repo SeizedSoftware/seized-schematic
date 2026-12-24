@@ -2,7 +2,8 @@
 //! objects' properties and the navigation cube's table embedded with the viewer's WebGL
 //! renderer (ADR-0152), so the file opens offline in a browser, refers to nothing, and shows
 //! an object's properties when it is clicked. WebGL rather than WebGPU: the renderer is the
-//! one the published viewer already uses, and every current browser runs it.
+//! one the published viewer already uses, and every current browser runs it; where one has no
+//! 3D graphics the 2D canvas draws the model (HDOC-067).
 
 /// The viewer's 3D renderer, shared with the server's viewer.
 const RENDERER: &str = include_str!("../web/model3d.js");
@@ -26,12 +27,13 @@ fn script_json(v: &serde_json::Value) -> String {
 }
 
 /// The page: `title`, the model `gltf`, the objects' `properties`, and the navigation cube
-/// `cube` (the server's `/viewer/cube` table).
+/// `cube` (the server's `/viewer/cube` table); drawn by the 2D canvas where `flat`.
 pub fn page(
     title: &str,
     gltf: &str,
     properties: &[Properties],
     cube: &serde_json::Value,
+    flat: bool,
 ) -> String {
     let props: Vec<serde_json::Value> = properties
         .iter()
@@ -68,7 +70,7 @@ const show = (name) => {{
   }}
   box.appendChild(t);
 }};
-const view = Model3d.open(document.querySelector("canvas.view"), document.querySelector("canvas.cube"), GLTF, CUBE, show);
+const view = Model3d.open(document.querySelector("canvas.view"), document.querySelector("canvas.cube"), GLTF, CUBE, show, {flat});
 document.getElementById("reset").onclick = () => view.reset();
 document.getElementById("all").onclick = () => view.showAll();
 document.getElementById("hide").onchange = (e) => view.setHideMode(e.target.checked);
@@ -93,9 +95,16 @@ mod tests {
             name: "X1".into(),
             rows: vec![("Part number".into(), "C-</script>".into())],
         }];
-        let html = page("Car <A>", "{\"asset\":{}}", &props, &serde_json::json!([]));
+        let html = page(
+            "Car <A>",
+            "{\"asset\":{}}",
+            &props,
+            &serde_json::json!([]),
+            true,
+        );
         assert!(html.contains("Car &lt;A&gt;"));
         assert!(html.contains("const Model3d"));
+        assert!(html.contains("CUBE, show, true)"));
         assert!(html.contains("\"X1\""));
         assert!(!html.contains("C-</script>"));
         assert!(!html.contains("src=\"http"), "no external reference");

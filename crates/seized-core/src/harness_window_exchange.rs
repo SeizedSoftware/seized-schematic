@@ -3,11 +3,12 @@
 //! embedded in the part-model encoding, their custom properties as free properties), and the
 //! window's exportable bodies as world-space solids.
 
+use seized_geom::design::Aux;
 use seized_geom::model3d::{Model, Rigid};
 use seized_geom::primitives::Placement;
 
 use crate::command::Change;
-use crate::export3d::{ModelNode, Solid};
+use crate::export3d::{AidKind, ModelNode, Solid};
 use crate::harness_part_extras::{Free, FreeType};
 use crate::harness_window3d as w3;
 use crate::object::{Document, Object, ObjectId};
@@ -17,6 +18,24 @@ use crate::value::Value;
 pub const MESH_KEY: &str = "harness_w3d.mesh";
 /// An imported node's custom properties, as free properties (HPRT-007) JSON.
 pub const FREE_KEY: &str = "harness_w3d.free";
+/// The file an imported model came from, kept to be saved again (HLIB-069): its name, and
+/// its bytes as base64, so that they travel with the part as its meshes do (ADR-0161).
+pub const ORIGINAL_NAME_KEY: &str = "harness_w3d.original_name";
+pub const ORIGINAL_KEY: &str = "harness_w3d.original";
+
+/// The change keeping file `name` with its `bytes` on imported node `id`.
+pub fn keep_original(id: ObjectId, name: &str, bytes: &[u8]) -> Vec<Change> {
+    vec![
+        Change::set(id, ORIGINAL_NAME_KEY, Value::Text(name.into())),
+        Change::set(id, ORIGINAL_KEY, Value::Text(crate::base64::encode(bytes))),
+    ]
+}
+
+/// The file kept with imported node `o`: its name and bytes.
+pub fn original(o: &Object) -> Option<(String, Vec<u8>)> {
+    let bytes = crate::base64::decode(o.text(ORIGINAL_KEY)).ok()?;
+    (!bytes.is_empty()).then(|| (o.text(ORIGINAL_NAME_KEY).to_string(), bytes))
+}
 
 /// Window object `o`'s imported mesh, if it is an imported part.
 pub fn mesh_body(o: &Object) -> Option<Model> {
@@ -33,7 +52,7 @@ pub fn mesh_body(o: &Object) -> Option<Model> {
 /// node and every assembly below it a group, every part a mesh body at the identity
 /// placement (the meshes are in the file's coordinates).
 pub fn import(parent: ObjectId, node: &ModelNode) -> Result<(ObjectId, Vec<Change>), String> {
-    if node.parts().is_empty() {
+    if !node.has_geometry() {
         return Err("The model holds no geometry".into());
     }
     let mut out = Vec::new();
@@ -42,6 +61,30 @@ pub fn import(parent: ObjectId, node: &ModelNode) -> Result<(ObjectId, Vec<Chang
 }
 
 fn add_node(parent: ObjectId, node: &ModelNode, out: &mut Vec<Change>) -> ObjectId {
+    // HLIB-069: planes and coordinate systems of the file are the window's own (HLIB-051).
+    if let Some(aid) = &node.aid {
+        let aux = match aid.kind {
+            AidKind::CoordinateSystem => Aux::CoordinateSystem { size: aid.size },
+            AidKind::Plane => Aux::Plane {
+                width: aid.size,
+                height: aid.size,
+            },
+        };
+        let at = Placement {
+            t: aid.at.translation,
+            q: aid.at.rotation,
+            scale: 1.0,
+        };
+        let (id, cs) = w3::add_body(
+            parent,
+            w3::AUX_KEY,
+            serde_json::to_string(&aux).expect("an auxiliary object serializes"),
+            &at,
+            &node.name,
+        );
+        out.extend(cs);
+        return id;
+    }
     let mut o = Object::new(w3::CLASS);
     o.parent = Some(parent);
     let name = if node.name.trim().is_empty() {

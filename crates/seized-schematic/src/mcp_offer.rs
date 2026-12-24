@@ -39,7 +39,7 @@ data.sync_function_texts data.sync_representations data.terminal_strips data.top
 data.user_properties draw.arc draw.arc3 draw.circle draw.circle3 draw.complete draw.dim_aligned
 draw.dim_angular draw.dim_baseline draw.dim_continued draw.dim_incremental draw.dim_linear
 draw.dim_radius draw.dxf draw.ellipse draw.ellipse3 draw.hyperlink draw.image draw.line
-draw.path_function_text draw.polygon draw.polyline draw.qr draw.rectangle draw.rectangle_center
+draw.path_function_text draw.point draw.polygon draw.polyline draw.qr draw.rectangle draw.rectangle_center
 draw.sector draw.special_text draw.spline draw.text edit.block_properties edit.cable edit.chamfer
 edit.change_length edit.copper_rail edit.cut_off edit.direct_editing edit.dock_text edit.duplicate
 edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find edit.global_editing

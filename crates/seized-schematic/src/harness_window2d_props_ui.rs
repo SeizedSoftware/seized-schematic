@@ -479,7 +479,7 @@ fn display(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, 
                 "",
             );
             if let Some(e) = edit {
-                let fmt = state.display_format();
+                let fmt = state.library_format();
                 pp::apply_edit(state, GridDoc::Library, e, &fmt);
                 w.message = state.prop_ui.message.take();
             }

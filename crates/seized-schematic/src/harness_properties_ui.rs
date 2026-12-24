@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use seized_core::command::Change;
 use seized_core::harness_doc as hd;
+use seized_core::harness_doc_prefs as prefs;
 use seized_core::harness_part_extras::{self as px, Free};
-use seized_core::harness_preview::{self as pv, Layout};
+use seized_core::harness_preview::{self as pv, Kept, Layout, View};
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -76,8 +77,54 @@ impl AppState {
         Some(self.harness_folder().ok()?.join(hf::PREVIEW_DIR).join(name))
     }
 
-    /// The drawn preview of 3D document `id` (HPRJ-097): its shown parts' boxes in the
-    /// project's preview layout, in the unit square. Empty for anything else.
+    /// The view the preview of 3D document `id` is drawn in (HDOC-073). A document that
+    /// lacks what its choice needs shows everything.
+    fn harness_preview_view(&self, id: ObjectId) -> View {
+        let layout = Layout::of(&self.settings.text(pv::LAYOUT_SETTING));
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return View::All(layout);
+        };
+        let choice = doc
+            .get(id)
+            .filter(|o| o.class == hpj::DOCUMENT_CLASS)
+            .map(|o| (prefs::text(o, prefs::PREVIEW_KEY), o.text(pv::KEPT_KEY)));
+        match choice {
+            Some((c, kept)) if c == prefs::PREVIEW_CURRENT => Kept::parse(kept).map(View::Kept),
+            Some((c, _)) if c == prefs::PREVIEW_BACKGROUND => {
+                seized_core::harness_background::extent(doc, id)
+                    .map(|(lo, hi)| View::Within(layout, [lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]))
+            }
+            _ => None,
+        }
+        .unwrap_or(View::All(layout))
+    }
+
+    /// Keeps the 3D view as it is now for the preview of the open document (HDOC-073).
+    pub fn keep_harness_preview_view(&mut self) -> Result<(), String> {
+        let id = self.required_harness_document()?;
+        let c = &self.view3d.camera;
+        let (right, up, _) = c.basis();
+        let half = |px: u32| (f64::from(px) * c.scale / 2.0).max(1e-3);
+        let size = self.view3d.size_px;
+        let kept = Kept {
+            right: [right.x, right.y, right.z],
+            up: [up.x, up.y, up.z],
+            middle: [c.target.x, c.target.y, c.target.z],
+            half: [half(size.0), half(size.1)],
+        };
+        let changes = vec![
+            prefs::set(
+                id,
+                prefs::of(prefs::PREVIEW_KEY),
+                Value::Text(prefs::PREVIEW_CURRENT.into()),
+            )?,
+            seized_core::command::Change::set(id, pv::KEPT_KEY, Value::Text(kept.text())),
+        ];
+        self.harness_project_commit("Preview", changes)
+    }
+
+    /// The drawn preview of 3D document `id` (HPRJ-097): its shown parts' boxes, in the unit
+    /// square. Empty for anything else.
     pub fn harness_node_preview_lines(&self, id: ObjectId) -> Vec<[[f64; 2]; 2]> {
         let Some(doc) = self.session().map(|s| &s.doc) else {
             return Vec::new();
@@ -90,8 +137,7 @@ impl AppState {
                 ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
             })
             .collect();
-        let layout = Layout::of(&self.settings.text(pv::LAYOUT_SETTING));
-        pv::lines(&boxes, layout)
+        pv::lines(&boxes, &self.harness_preview_view(id))
     }
 
     /// Node `id`'s preview image as a texture, decoded once per file version.

@@ -237,7 +237,11 @@ pub fn methods_page(state: &mut AppState, ui: &mut egui::Ui, owner: ObjectId) {
                     egui::Id::unique(("config_method_body", id)),
                     &mut d.body,
                     "Method body",
-                    colours,
+                    crate::code_editor::Look {
+                        language: crate::code_editor::Language::Rhai,
+                        colours,
+                        assist: None,
+                    },
                 );
             }
             ui.horizontal(|ui| {

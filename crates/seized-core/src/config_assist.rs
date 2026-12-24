@@ -202,6 +202,12 @@ pub const FUNCTIONS: &[&str] = &[
     "type(absName)",
 ];
 
+/// The words of the formula language itself, for colouring a formula.
+pub const KEYWORDS: &[&str] = &[
+    "and", "case", "else", "endif", "false", "if", "implies", "in", "let", "mc", "mroot", "not",
+    "null", "or", "switch", "then", "this", "true",
+];
+
 /// What a formula being typed is evaluated on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Place {
@@ -261,7 +267,7 @@ impl Kind {
             "Map" | "OrderedMap" | "BidiMap" => Kind::Map,
             "Pair" => Kind::Pair,
             "Integer" | "Double" | "Real" => Kind::Number,
-            t if cc::PLC_TYPES.iter().any(|(n, _)| *n == t) => Kind::Number,
+            t if crate::config_plc_types::is_number(t) => Kind::Number,
             t => cc::class_named(doc, t).map_or(Kind::Unknown, |c| Kind::component(vec![c.id])),
         }
     }
@@ -279,7 +285,7 @@ impl Kind {
                     .collect(),
             ),
             Datum::Str(_) => Kind::Text,
-            Datum::Int(_) | Datum::Real(_) => Kind::Number,
+            Datum::Int(_) | Datum::Whole(_) | Datum::Real(_) => Kind::Number,
             Datum::Bool(_) => Kind::Truth,
             Datum::Map(..) => Kind::Map,
             Datum::Pair(..) => Kind::Pair,

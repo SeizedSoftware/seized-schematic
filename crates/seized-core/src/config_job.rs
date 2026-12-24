@@ -193,9 +193,8 @@ pub fn json_datum(v: &serde_json::Value, kind: crate::config_component::MapKind)
         J::Null => Datum::Null,
         J::Bool(b) => Datum::Bool(*b),
         J::Number(n) => n
-            .as_i64()
-            .and_then(|i| i32::try_from(i).ok())
-            .map_or_else(|| Datum::Real(n.as_f64().unwrap_or(f64::NAN)), Datum::Int),
+            .as_i128()
+            .map_or_else(|| Datum::Real(n.as_f64().unwrap_or(f64::NAN)), Datum::whole),
         J::String(s) => Datum::Str(s.clone()),
         J::Array(a) => Datum::List(a.iter().map(|x| json_datum(x, kind)).collect()),
         J::Object(o) => Datum::Map(
@@ -215,6 +214,11 @@ pub fn datum_json(doc: &crate::object::Document, d: &Datum) -> serde_json::Value
         Datum::Null => J::Null,
         Datum::Bool(b) => J::Bool(*b),
         Datum::Int(i) => J::from(*i),
+        // Past 64 bits JSON readers lose digits: as text.
+        Datum::Whole(i) => u64::try_from(*i)
+            .map(J::from)
+            .or_else(|_| i64::try_from(*i).map(J::from))
+            .unwrap_or_else(|_| J::String(i.to_string())),
         Datum::Real(r) => serde_json::Number::from_f64(*r).map_or(J::Null, J::Number),
         Datum::Str(s) => J::String(s.clone()),
         Datum::List(l) | Datum::Set(l) | Datum::Bag(l) => {

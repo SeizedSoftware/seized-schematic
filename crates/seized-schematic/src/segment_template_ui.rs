@@ -161,7 +161,7 @@ impl AppState {
 
     /// A cell of the list typed in place: the name, the description or a preset value.
     fn set_template_cell(&mut self, id: ObjectId, key: &str, text: &str) -> Result<(), String> {
-        let lang = self.lang.clone();
+        let (lang, fmt) = (self.lang.clone(), self.display_format());
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut t = st::read(doc, doc.get(id).ok_or("No such template")?);
         match key {
@@ -170,7 +170,7 @@ impl AppState {
             _ => {
                 let registry = seized_core::props::PropertyRegistry::shared();
                 let def = registry.get(sg::CLASS, key).ok_or("No such property")?;
-                match seized_core::props::parse_value(def, text, t.values.get(key), &lang)
+                match seized_core::props::parse_typed(def, text, t.values.get(key), &fmt)
                     .map_err(|e| e.to_string())?
                 {
                     Some(v) => t.values.insert(key.into(), v),

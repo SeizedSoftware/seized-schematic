@@ -179,6 +179,7 @@ pub fn parse_camera(text: &str) -> Option<Camera> {
             roll,
         },
         scale,
+        ..Camera::default()
     })
 }
 

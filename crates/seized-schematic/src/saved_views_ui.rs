@@ -305,7 +305,7 @@ fn preview(
     Some(Frame3d {
         key: egui::Id::unique(("saved_view", n)),
         size_px: [size.x.round() as u32, size.y.round() as u32],
-        samples: vs::samples(&state.settings),
+        quality: vs::quality(&state.settings),
         depth: scene.depth(&camera),
         camera,
         background: crate::viewport3d::background(&state.settings),

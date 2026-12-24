@@ -182,8 +182,8 @@ impl Value {
     }
 
     /// Human-readable text for navigators and property panels.
-    /// Text for display: multilingual texts in the display language, quantities in their base
-    /// unit, dates in the project's format (PRJ-015).
+    /// Text for display: multilingual texts in the display language, quantities in the units
+    /// of the format (HDOC-068), dates in the project's format (PRJ-015).
     pub fn display(&self, f: &DisplayFormat) -> String {
         match self {
             Value::Text(s) => s.clone(),
@@ -195,7 +195,8 @@ impl Value {
             }
             Value::Bool(b) => if *b { "Yes" } else { "No" }.into(),
             Value::Quantity(q) => {
-                f.with_unit(&q.format_number(q.group.base(), 3), q.group.base().symbol)
+                let unit = f.units.of(q.group);
+                f.with_unit(&q.format_number(unit, f.units.decimals), unit.symbol)
             }
             Value::Coord(c) => f.with_unit(&c.to_string(), "mm"),
             Value::DateTime(t) => f.date_time.date_time(*t),
@@ -240,6 +241,7 @@ pub struct DisplayFormat {
     pub date_time: crate::datetime::DateTimeFormat,
     /// "Numbers output unit with blanks".
     pub unit_blank: bool,
+    pub units: crate::units::DisplayUnits,
 }
 
 impl DisplayFormat {
@@ -279,6 +281,7 @@ impl DisplayFormat {
             source: Lang::new(s.text("project.language.source")),
             date_time,
             unit_blank: s.bool("project.display.unit_blank"),
+            units: crate::harness_unit_prefs::project(s),
         }
     }
 
@@ -289,6 +292,7 @@ impl DisplayFormat {
             source,
             date_time: crate::datetime::DateTimeFormat::os(),
             unit_blank: true,
+            units: Default::default(),
         }
     }
 

@@ -13,6 +13,10 @@ use crate::value::Value;
 /// placeholder with a selection formula (ECA-049); 0 for no limit.
 pub const CLASS_LIMIT_KEY: &str = "config_model.selection_class_limit";
 
+/// The model variable above whose number of candidate classes a selection formula is warned
+/// about as slow (ECM-024); 0 for never.
+pub const CLASS_WARNING_KEY: &str = "config_model.selection_class_warning";
+
 /// How deep "all levels" follows newly inserted components (ADR-0189).
 const MAX_DEPTH: usize = 32;
 
@@ -34,11 +38,54 @@ pub struct Candidate {
 
 /// The model's selection class limit (ECA-049), none when 0 or unset.
 pub fn class_limit(doc: &Document) -> Option<usize> {
+    number_of(doc, CLASS_LIMIT_KEY)
+}
+
+/// The number model variable `key` gives, none when 0.
+fn number_of(doc: &Document, key: &str) -> Option<usize> {
+    let default = || {
+        crate::config_model_vars::variable(key)?
+            .default
+            .parse()
+            .ok()
+    };
     cm::root(doc)
-        .and_then(|r| r.get(CLASS_LIMIT_KEY))
+        .and_then(|r| r.get(key))
         .and_then(Value::as_int)
+        .or_else(default)
+        .and_then(|n| usize::try_from(n).ok())
         .filter(|n| *n > 0)
-        .map(|n| n as usize)
+}
+
+/// The placeholders of enabled project components holding fewer or more components than
+/// their multiplicity (ECM-024: checked by the validation, not when components are placed).
+pub(crate) fn multiplicity_problems(doc: &Document) -> Vec<(ObjectId, String)> {
+    let mut out = Vec::new();
+    for o in doc.of_class(cc::INSTANCE_CLASS) {
+        let Some(c) = cc::class_named(doc, o.text(cc::OF_KEY)) else {
+            continue;
+        };
+        let wrong: Vec<String> = cc::placeholders(doc, c)
+            .into_iter()
+            .filter_map(|p| {
+                let number = p.text(cc::MULTIPLICITY_KEY);
+                let (min, max) = cc::bounds(number)?;
+                let n = held(doc, o.id, cm::name(p)).len();
+                (n < min || max.is_some_and(|m| n > m)).then(|| {
+                    format!(
+                        "{}: {} holds {n} component(s), its number is {number}",
+                        cm::absolute_name(doc, o.id),
+                        cm::name(p)
+                    )
+                })
+            })
+            .collect();
+        // Asked last: it evaluates the disablers up to the root.
+        if !wrong.is_empty() && cc::is_enabled(doc, o.id).0 {
+            out.extend(wrong.into_iter().map(|t| (o.id, t)));
+        }
+    }
+    out
 }
 
 /// The placeholder `name` of project component `owner`'s class.
@@ -124,6 +171,13 @@ pub fn candidates(
     let ph = placeholder(doc, owner, name)?;
     let classes = candidate_classes(doc, owner, ph);
     let tested = limit.unwrap_or(classes.len()).min(classes.len());
+    if !ph.text(cc::SELECTION_KEY).trim().is_empty()
+        && number_of(doc, CLASS_WARNING_KEY).is_some_and(|n| tested > n)
+    {
+        messages.push(format!(
+            "{name}: the selection formula is evaluated for {tested} components, which can be slow"
+        ));
+    }
     Ok(classes
         .into_iter()
         .take(tested)
@@ -346,6 +400,120 @@ mod tests {
         project: ObjectId,
         root: ObjectId,
         feeder: ObjectId,
+    }
+
+    #[test]
+    fn numbers_are_validated_and_slow_selections_named() {
+        // ECM-024: the validation, not the placement, checks the number; a model variable
+        // says from how many classes on a selection formula is warned about.
+        let mut m = model();
+        let ph = m.doc.of_class(cc::PLACEHOLDER_CLASS).next().unwrap().id;
+        assert!(multiplicity_problems(&m.doc).is_empty());
+        let number = |doc: &mut Document, n: &str| {
+            let c = Change::set(ph, cc::MULTIPLICITY_KEY, Value::Text(n.into()));
+            apply(doc, vec![c]);
+        };
+        number(&mut m.doc, "1..2");
+        let p = multiplicity_problems(&m.doc);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, m.feeder);
+        assert!(p[0].1.contains("Sensors holds 0"), "{p:?}");
+        let warned = |p: &crate::config_maintenance::Problem| p.id == m.feeder;
+        assert!(
+            crate::config_maintenance::validate(&m.doc)
+                .iter()
+                .any(warned)
+        );
+        // The project sees the variants once it imports their library.
+        let mut im = cm::imports(m.doc.get(m.project).unwrap());
+        im.push("V".into());
+        let c = cm::set_imports(&m.doc, m.project, &im).unwrap();
+        apply(&mut m.doc, vec![c]);
+        let cs = cc::set_placeholder_options(&m.doc, ph, true, "true").unwrap();
+        apply(&mut m.doc, cs);
+        let feeder = cc::class_named(&m.doc, "B.Feeder").unwrap().id;
+        let below = ["Optical", "Inductive", "Capacitive"].map(String::from);
+        apply(&mut m.doc, cc::set_levels(feeder, &below, true));
+        let u = update(&m.doc, m.feeder, None, Levels::One, false).unwrap();
+        assert!(u.messages.is_empty(), "{:?}", u.messages);
+        apply(&mut m.doc, u.changes);
+        let p = multiplicity_problems(&m.doc);
+        assert!(p[0].1.contains("Sensors holds 3"), "{p:?}");
+        let root = cm::root(&m.doc).unwrap().id;
+        apply(
+            &mut m.doc,
+            vec![Change::set(root, CLASS_WARNING_KEY, Value::Int(2))],
+        );
+        let u = update(&m.doc, m.feeder, None, Levels::One, false).unwrap();
+        assert_eq!(u.messages.len(), 1, "{:?}", u.messages);
+        assert!(
+            u.messages[0].contains("for 3 components"),
+            "{:?}",
+            u.messages
+        );
+    }
+
+    #[test]
+    fn interfaces_name_where_they_are_declared() {
+        // ECM-024: own interfaces before inherited ones; those an interface extends too.
+        let m = model();
+        let c = cc::class_named(&m.doc, "V.Inductive").unwrap();
+        let of = |n: &str| cc::class_named(&m.doc, n).unwrap().id;
+        assert_eq!(
+            cc::declared_interfaces(&m.doc, c),
+            [
+                ("I.IInductive".to_string(), c.id),
+                ("I.IPosition".to_string(), of("I.IInductive")),
+            ]
+        );
+        let names = |n: &str| vec![n.to_string()];
+        assert!(cc::set_interfaces(&m.doc, c.id, &names("V.Optical")).is_err());
+        let circle = cc::set_interfaces(&m.doc, of("I.IPosition"), &names("I.IInductive"));
+        assert!(circle.is_err(), "it would extend itself");
+        assert!(cc::set_interfaces(&m.doc, c.id, &names("I.IPosition")).is_ok());
+    }
+
+    #[test]
+    fn extension_points_of_discipline_components_fill_the_structure() {
+        // ECM-024: usable on discipline components: a page with an extension point for
+        // fragments of a library of its own.
+        use crate::config_discipline as cd;
+        let mut doc = Document::new();
+        doc.insert(cm::new_model());
+        let b = lib(&mut doc, "B", &["Base", "Schematic"]);
+        let machine = class(&mut doc, b, "Machine", cc::MECHATRONIC, &[]);
+        apply(&mut doc, cc::set_levels(machine, &[], true));
+        let page = class(&mut doc, b, "MotorPage", cd::PAGE, &[]);
+        apply(&mut doc, vec![cd::set_resource(page, "motor.sschpm")]);
+        let (_, c) = cc::add_parameter(&doc, page, "S1", "Socket", "", "P").unwrap();
+        apply(&mut doc, vec![c]);
+        let (ph, c) = cc::add_placeholder(&doc, page, "Parts", cd::FRAGMENT, "0..4").unwrap();
+        apply(&mut doc, vec![c]);
+        let cs = cc::set_placeholder_options(&doc, ph, true, "$Count").unwrap();
+        apply(&mut doc, cs);
+        let (_, c) = cc::add_installed(&doc, machine, "Page", "B.MotorPage").unwrap();
+        apply(&mut doc, vec![c]);
+        let v = lib(&mut doc, "V", &["Base", "Schematic", "B"]);
+        for (n, count) in [("Starter", "2"), ("Brake", "0")] {
+            let f = class(&mut doc, v, n, cd::FRAGMENT, &[]);
+            apply(&mut doc, vec![cd::set_resource(f, "part.sschwm")]);
+            for (p, ty, t) in [("EP", "Plug", "P"), ("Count", "Integer", count)] {
+                let (_, c) = cc::add_parameter(&doc, f, p, ty, "", t).unwrap();
+                apply(&mut doc, vec![c]);
+            }
+        }
+        let imports = ["B".to_string(), "V".to_string()];
+        let (p, cs) = cm::add_assembly(&doc, AssemblyKind::Project, "P", &imports).unwrap();
+        apply(&mut doc, cs);
+        let root = cm::mechatronic_root_of(&doc, p).unwrap();
+        let (_, cs) = cc::instantiate(&doc, root, "B.Machine", "M", None).unwrap();
+        apply(&mut doc, cs);
+        let u = update(&doc, root, None, Levels::All, true).unwrap();
+        assert_eq!((u.added, u.messages.len()), (2, 0), "{:?}", u.messages);
+        apply(&mut doc, u.changes);
+        let plan = cd::plan(&doc, root, "", "");
+        assert!(plan.messages.is_empty(), "{:?}", plan.messages);
+        assert_eq!(plan.pages[0].sockets[0].fragments.len(), 2);
     }
 
     fn apply(doc: &mut Document, cs: Vec<Change>) {

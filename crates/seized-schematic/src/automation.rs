@@ -402,7 +402,7 @@ impl AppState {
             crate::property_panel::common_value(self, GridDoc::Project, ids, &def.key, slot)
                 .ok()
                 .flatten();
-        let v = seized_core::props::parse_value(def, text, current.as_ref(), &fmt.lang)?;
+        let v = seized_core::props::parse_typed(def, text, current.as_ref(), &fmt)?;
         self.set_property(ids, &def.key, slot, v)
     }
 
@@ -546,7 +546,7 @@ impl AppState {
     }
 
     /// `text` with its path variables expanded (UI-038).
-    fn expanded(&self, text: &str) -> Result<String, ActionError> {
+    pub(crate) fn expanded(&self, text: &str) -> Result<String, ActionError> {
         seized_store::settings_store::program_path_vars(
             &self.config,
             &self.settings,

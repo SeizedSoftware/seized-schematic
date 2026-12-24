@@ -5,6 +5,7 @@ use crate::actions::tests::{Checked, test_state};
 use crate::config_workbench_ui::{self as wb, tests::feeder_model};
 use crate::dock::{self, Tab};
 use crate::state::AppState;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use seized_core::config_action as ca;
@@ -160,7 +161,7 @@ fn libraries_and_projects_have_an_editor_with_a_drawn_graph() {
     // A library in use stays, a project goes after the confirmation.
     assert!(s.delete_config_objects(&[m]).is_err());
     let p1 = cm::assemblies(s.config_doc().unwrap(), AssemblyKind::Project)[0].id;
-    s.workbench().unwrap().confirm_delete = vec![p1];
+    s.workbench().unwrap().confirm_delete = vec![(p1, true)];
     let mut h = window(s, |ui, s| wb::projects(s, ui));
     h.get_by_label("Delete").click();
     h.run();
@@ -425,7 +426,7 @@ fn the_finder_keeps_what_was_searched_and_sorts_by_column() {
         let f = &mut s.workbench().unwrap().finder;
         f.query.text = text.into();
         f.query.regex = true;
-        f.kind = Some(seized_core::config_finder::Kind::Class);
+        f.kinds = vec![seized_core::config_finder::Kind::Class];
         s.run_config_find(None).unwrap();
     }
     let f = &mut s.workbench().unwrap().finder;
@@ -507,4 +508,79 @@ fn a_class_in_the_catalog_takes_the_mouse() {
     assert!(
         h.query_by_label("New component from").is_some() || h.query_by_label("Delete…").is_some()
     );
+}
+
+#[test]
+fn a_component_editor_sets_levels_interfaces_and_removes_what_it_defines() {
+    // ECC-008, ECM-024 (the interface view), ECM-012 (the type picker), ECM-016.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    feeder_model(&mut s, tmp.path());
+    let l = library(&s);
+    for n in ["ISensor", "IPart"] {
+        let id = s.new_config_class(l, n, cc::MECHATRONIC).unwrap();
+        s.config_commit("t", vec![cc::set_interface(id, true)])
+            .unwrap();
+    }
+    let feeder = class(&s, "L.Feeder");
+    s.open_config_editor(feeder).unwrap();
+    let mut h = window(s, move |ui, s| wb::editor(s, ui, feeder));
+    h.get_by_label("Interfaces").click();
+    h.run();
+    h.get_by_label("Add interface").click();
+    h.run();
+    h.get_by_label("L.ISensor").click();
+    h.run();
+    h.get_by_label("Parameters").click();
+    h.run();
+    h.get_by_label("Add parameter").click();
+    h.run();
+    // The new row's type is chosen among all types, found by the filter.
+    let before = h.state_mut().config_draft(feeder).unwrap().parameters.len();
+    h.get_all_by_role_and_label(Role::ComboBox, "Type")
+        .last()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Filter").focus();
+    h.get_by_role_and_label(Role::TextInput, "Filter")
+        .type_text("time_of");
+    h.run();
+    assert!(h.query_by_label("Boolean").is_none(), "filtered out");
+    h.get_by_label("TIME_OF_DAY").click();
+    h.run();
+    let d = h.state_mut().config_draft(feeder).unwrap();
+    assert_eq!(d.parameters.len(), before);
+    assert_eq!(d.parameters.last().unwrap().2, "TIME_OF_DAY");
+    h.state_mut().save_config_editor(feeder).unwrap();
+    let doc = h.state().config_doc().unwrap();
+    let c = doc.get(feeder).unwrap();
+    assert_eq!(cc::interfaces(c), ["L.ISensor"]);
+    let last = cc::parameters(doc, c).len();
+    // Removed again, with Save.
+    h.run();
+    h.get_all_by_label("Remove").last().unwrap().click();
+    h.run();
+    h.state_mut().save_config_editor(feeder).unwrap();
+    let doc = h.state().config_doc().unwrap();
+    assert_eq!(
+        cc::parameters(doc, doc.get(feeder).unwrap()).len(),
+        last - 1
+    );
+    // Its superclass is the level: which others may go into it is set there.
+    let level = cc::level_of(doc, doc.get(feeder).unwrap()).unwrap().id;
+    let mut s = h.into_state();
+    s.open_config_editor(level).unwrap();
+    let mut h = window(s, move |ui, s| wb::editor(s, ui, level));
+    let was = h
+        .state_mut()
+        .config_draft(level)
+        .unwrap()
+        .level
+        .clone()
+        .unwrap();
+    h.get_by_label("Top level").click();
+    h.run();
+    let now = h.state_mut().config_draft(level).unwrap().level.clone();
+    assert_eq!(now.unwrap().top, !was.top);
 }

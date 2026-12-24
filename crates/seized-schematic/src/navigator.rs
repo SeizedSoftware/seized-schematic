@@ -1653,7 +1653,7 @@ fn cell_editor(state: &mut AppState, ui: &mut egui::Ui, table_id: &str, fmt: &Di
                 .and_then(|s| s.doc.get(id))
                 .and_then(|o| o.get(&key))
                 .cloned();
-            let result = seized_core::props::parse_value(&def, &text, current.as_ref(), &fmt.lang)
+            let result = seized_core::props::parse_typed(&def, &text, current.as_ref(), fmt)
                 .and_then(|v| state.set_property(&[id], &key, 0, v));
             if let Err(e) = result {
                 state.status = e;

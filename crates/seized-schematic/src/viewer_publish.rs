@@ -66,7 +66,7 @@ impl AppState {
                 let name = space.text(seized_core::layout_space::NAME_KEY).to_string();
                 let solids = ex::solids(doc, space.id, &models, 3);
                 FormModel {
-                    gltf: seized_io::export3d::gltf(&name, &solids),
+                    gltf: seized_io::export3d::gltf(&name, &solids, false),
                     name,
                 }
             })
