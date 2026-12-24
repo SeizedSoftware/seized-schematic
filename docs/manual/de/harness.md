@@ -190,7 +190,7 @@ Klemmen tragen den Namen ihrer Klemmleiste vor ihrem eigenen, zum Beispiel X1:3.
 
 Eine gewählte Zeichnung oder ein gewähltes Bild zeigt Größe, Maßstab, Drehung und Randfarbe als Eigenschaften. Ein Bild kann sein **Seitenverhältnis beibehalten** verlieren. Das Projekt behält eine Kopie der Datei. Von einer Zeichnung werden die Linien gezeigt, nicht die Texte. Eine DWG braucht den Konverter aus den Einstellungen.
 
-Auf Nagelbrettern und Kabelzeichnungen platzieren Sie ein Bild mit {cmd:insert.image}. Seine **Randfarbe** zieht eine Linie darum.
+Auf Nagelbrettern und Kabelzeichnungen platzieren Sie ein Bild mit {cmd:draw.image}. Seine **Randfarbe** zieht eine Linie darum.
 
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen

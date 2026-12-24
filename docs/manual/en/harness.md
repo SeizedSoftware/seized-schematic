@@ -202,7 +202,7 @@ Terminals carry the name of their strip before their own, such as X1:3. **Place 
 
 A chosen drawing or picture shows its size, scale, rotation and border colour as properties. A picture can lose its **Keep aspect ratio**. The project keeps a copy of the file. The lines of a drawing are shown, not its texts. A DWG needs the converter from the settings.
 
-On nailboards and cable drawings a picture is placed with {cmd:insert.image}. Its **Border colour** draws a line around it.
+On nailboards and cable drawings a picture is placed with {cmd:draw.image}. Its **Border colour** draws a line around it.
 
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->

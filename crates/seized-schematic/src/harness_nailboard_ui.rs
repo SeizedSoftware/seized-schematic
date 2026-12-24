@@ -928,7 +928,10 @@ pub(crate) mod tests {
         // HPRJ-048: images on nailboards and cable drawings are images of their page.
         use seized_core::image as im;
         let tmp = tempfile::tempdir().unwrap();
-        let (mut s, page) = with_nailboard(tmp.path());
+        let (mut s, board) = with_nailboard(tmp.path());
+        s.open_nailboard(board).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let page = ObjectId::parse(doc.get(board).unwrap().text(nb::PAGE_KEY)).unwrap();
         let png = tmp.path().join("photo.png");
         image::RgbaImage::new(64, 32).save(&png).unwrap();
         let file = seized_core::files::FileRef::referenced(png.to_string_lossy().into_owned());
