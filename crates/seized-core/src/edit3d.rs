@@ -3,6 +3,7 @@
 //! length-variable items to a common edge, auxiliary lines and measuring.
 
 use crate::arrange3d as ar;
+use crate::assembly3d;
 use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d::{self as m3, Store};
@@ -59,10 +60,18 @@ pub fn accepts_drops(o: &Object) -> bool {
         && matches!(group.as_str(), "Chassis" | "Rail"))
 }
 
-/// Whether item `o` may be moved in the hierarchy (P3D-005): routing accessories (ties,
-/// fastenings, protection) cannot be dragged.
-pub fn movable(o: &Object) -> bool {
-    definition_path(o).is_none_or(|[_, _, category, _, _]| category != "Routing accessories")
+/// Why item `o` may not be moved in the hierarchy (P3D-005); none when it may: routing
+/// accessories (ties, fastenings, protection) cannot be dragged, nor an assembly's enclosure
+/// and body.
+pub fn fixed(doc: &Document, o: &Object) -> Option<&'static str> {
+    let routing = |[_, _, category, _, _]: [String; 5]| category == "Routing accessories";
+    if definition_path(o).is_some_and(routing) {
+        return Some("Routing accessories cannot be moved in the structure");
+    }
+    let definition = o.text(crate::function::DEFINITION_KEY);
+    let base = [m3::ENCLOSURE_DEFINITION, m3::BODY_DEFINITION].contains(&definition);
+    (base && assembly3d::of(doc, o).is_some())
+        .then_some("The enclosure and the body of an assembly keep their place in it")
 }
 
 /// Attaches item `id` to `target`, an item or its layout space, keeping where it is
@@ -81,8 +90,8 @@ pub fn attach(
         .get(id)
         .filter(|o| p3::is_item(o))
         .ok_or("Select an item")?;
-    if !movable(o) {
-        return Err("Routing accessories cannot be moved in the structure".into());
+    if let Some(why) = fixed(doc, o) {
+        return Err(why.into());
     }
     let t = doc.get(target).ok_or("the target no longer exists")?;
     let space = p3::layout_space_of(doc, o);
@@ -95,7 +104,7 @@ pub fn attach(
         if !p3::is_item(t) || p3::layout_space_of(doc, t) != space {
             return Err("Drop onto an item of the same layout space".into());
         }
-        if !accepts_drops(t) {
+        if !accepts_drops(t) && !assembly3d::is(t) {
             return Err(format!(
                 "{} takes no items: drop onto a chassis, rail, enclosure, housing, system accessory, lock system or 19'' design item",
                 t.text(p3::NAME_KEY)
@@ -111,6 +120,13 @@ pub fn attach(
             at = doc.get(x).and_then(|y| y.parent);
             depth += 1;
         }
+    }
+    let within = |x: &Object| match assembly3d::is(x) {
+        true => Some(x.id),
+        false => assembly3d::of(doc, x),
+    };
+    if assembly3d::of(doc, o) != within(t) {
+        return Err("Break up the assembly to add or take out items".into());
     }
     let world = p3::world(doc, o);
     let local = if into_space {

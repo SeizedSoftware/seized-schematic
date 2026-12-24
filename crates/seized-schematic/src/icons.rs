@@ -65,6 +65,8 @@ pub mod ui {
     pub const ONLY_IN_LAYOUT_SPACE: &str = "ui/only-in-layout-space";
     /// The layout space navigator's entries (P3D-003).
     pub const LAYOUT_SPACE: &str = "ui/layout-space";
+    pub const ASSEMBLY: &str = "ui/assembly";
+    pub const PLACEHOLDER: &str = "ui/placeholder";
     pub const ENCLOSURE: &str = "ui/enclosure";
     pub const FRAME_PROFILE: &str = "ui/frame-profile";
     pub const WALL_PANEL: &str = "ui/wall-panel";
@@ -148,6 +150,8 @@ pub mod ui {
             Entry::LockedArea => LOCKED_AREA,
             Entry::LockedForCutouts => LOCKED_AREA_CUTOUTS,
             Entry::Cutout | Entry::WiringCutout => CUTOUT,
+            Entry::Assembly => ASSEMBLY,
+            Entry::Placeholder => PLACEHOLDER,
             Entry::Logic(Kind::PlacementArea) => PLACEMENT_AREA,
             Entry::Logic(Kind::Handle) => HANDLE_3D,
             Entry::Logic(Kind::MountingSurface) => MOUNTING_SURFACE,
@@ -478,6 +482,8 @@ mod tests {
             ui::IN_LAYOUT_SPACE,
             ui::ONLY_IN_LAYOUT_SPACE,
             ui::LAYOUT_SPACE,
+            ui::ASSEMBLY,
+            ui::PLACEHOLDER,
             ui::ENCLOSURE,
             ui::FRAME_PROFILE,
             ui::WALL_PANEL,

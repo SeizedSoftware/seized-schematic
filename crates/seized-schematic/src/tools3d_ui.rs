@@ -9,7 +9,7 @@ use seized_core::devices3d as d3;
 use seized_core::edit3d as e3;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::placement3d as p3;
 use seized_core::route3d;
 use seized_core::routing3d as r3;
@@ -52,7 +52,8 @@ pub enum Command {
     Fit,
     LineUpEnd,
     Unite,
-    SaveMacro,
+    /// The handle of the 3D macro being saved, for its dialog (P3D-044).
+    MacroHandle,
     AuxiliaryLine,
     ParallelLine,
     Measure,
@@ -173,7 +174,7 @@ impl Command {
             ],
             Command::Fit => &[(Point, "Pick the point to end at")],
             Command::LineUpEnd => &[(Point, "Pick an end of the rail")],
-            Command::Unite | Command::SaveMacro => &[(Point, "Pick the handle")],
+            Command::Unite | Command::MacroHandle => &[(Point, "Pick the handle")],
             Command::Measure => &[
                 (PointOrEdge, "Pick the first point or edge"),
                 (PointOrEdge, "Pick the second point or edge"),
@@ -412,6 +413,8 @@ pub struct Tools3d {
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
     pub(crate) bodies: std::collections::HashMap<d3::Unit, crate::macro3d_ui::DeviceBody>,
+    /// What Insert 3D macro places (P3D-044).
+    pub(crate) macro_in_hand: Option<crate::macro3d_ui::MacroInHand>,
     /// The drilling patterns chosen above the view (P3D-018).
     pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
@@ -441,6 +444,32 @@ pub struct Merging {
     pub item: ObjectId,
     /// The face picked, then the others.
     pub faces: Vec<usize>,
+}
+
+impl Tools3d {
+    /// How what `command` holds is placed.
+    fn arrangement_of(&self, command: Command) -> &ar::Arrangement {
+        match &self.macro_in_hand {
+            Some(m) if command == Command::InsertMacro => &m.arrangement,
+            _ => &self.arrangement,
+        }
+    }
+
+    fn arrangement_of_mut(&mut self, command: Command) -> &mut ar::Arrangement {
+        match &mut self.macro_in_hand {
+            Some(m) if command == Command::InsertMacro => &mut m.arrangement,
+            _ => &mut self.arrangement,
+        }
+    }
+
+    /// The handle that the 3D macro held by `r`, or of the device in hand, defines.
+    fn handle_of(&self, r: &Running) -> Option<&d3::BodyHandle> {
+        let body = match r.command {
+            Command::InsertMacro => &self.macro_in_hand.as_ref()?.body,
+            _ => self.bodies.get(r.devices.first()?)?,
+        };
+        body.body.handle.as_ref()
+    }
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -557,7 +586,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.insert_macro",
         "Insert 3D macro",
-        "Insert the 3D macro chosen in the layout space navigator onto a mounting surface",
+        "Choose a 3D macro and insert it onto mounting surfaces with the mouse",
         None,
         Command::InsertMacro,
     ),
@@ -967,6 +996,8 @@ pub const EDIT: &[&str] = &[
     "view3d.group",
     "view3d.ungroup",
     "view3d.delete",
+    "view3d.interpret",
+    "view3d.save_macro",
 ];
 
 /// The menus above the view and the actions they offer.
@@ -1291,6 +1322,10 @@ impl AppState {
         } else {
             Vec::new()
         };
+        if command == Command::InsertMacro {
+            self.ask_insert_3d_macro();
+            return Ok(());
+        }
         if command == Command::LineUpEnd && self.rail_ends(&items).is_none() {
             return Err("Select items on a mounting rail or busbar".into());
         }
@@ -1319,6 +1354,13 @@ impl AppState {
             r.picks.extend(handle.map(Pick::at));
         }
         Ok(())
+    }
+
+    /// The 3D macro `m` follows the mouse (P3D-044).
+    pub(crate) fn place_in_hand_3d(&mut self, m: crate::macro3d_ui::MacroInHand) {
+        self.cancel_tool3d();
+        self.tools3d.macro_in_hand = Some(m);
+        self.run_tool3d(Command::InsertMacro, Vec::new(), Vec::new(), Held::Not);
     }
 
     fn run_tool3d(
@@ -1414,6 +1456,8 @@ impl AppState {
         self.tools3d.coinciding = None;
         self.tools3d.input = None;
         self.tools3d.previewed = None;
+        self.tools3d.macro_in_hand = None;
+        self.macro_handle_kept();
         self.wiring_cancelled();
     }
 
@@ -1573,7 +1617,7 @@ impl AppState {
         if let Some(half) = &r.half {
             p = half.half_way(&p);
         }
-        if let (Command::Devices, Some((surface, Some(grid))), Some((s, _))) =
+        if let (Command::Devices | Command::InsertMacro, Some((surface, Some(grid))), Some((s, _))) =
             (r.command, self.tools3d.snap_on, p.surface)
             && s == surface
         {
@@ -1912,7 +1956,7 @@ impl AppState {
         surface: ObjectId,
         aid: Option<ObjectId>,
     ) -> ar::Arrangement {
-        let mut a = self.tools3d.arrangement;
+        let mut a = *self.tools3d.arrangement_of(r.command);
         if let (Some(aid), Some(s)) = (aid.and_then(|id| doc.get(id)), doc.get(surface)) {
             let x = lg::world(doc, aid).apply_direction(v3(1.0, 0.0, 0.0));
             let on = lg::world(doc, s).inverse().apply_direction(x);
@@ -1962,6 +2006,72 @@ impl AppState {
         (seat.at, a)
     }
 
+    /// Where the 3D macro in hand goes when it is put down at `at` of `surface` or on mounting
+    /// aid `aid`, in the surface's coordinates.
+    fn macro_frame(
+        &self,
+        doc: &Document,
+        r: &Running,
+        (surface, at): (ObjectId, (f64, f64)),
+        aid: Option<ObjectId>,
+    ) -> Option<Rigid> {
+        let a = self.arrangement_on(doc, r, surface, aid);
+        self.tools3d.macro_in_hand.as_ref()?.frame(at, &a)
+    }
+
+    /// The 3D macro in hand put down at `at` of surface `s`: its items as boxes, its handles,
+    /// the current one red, and the point it was saved relative to as an orange cuboid.
+    fn macro_marks(
+        &self,
+        doc: &Document,
+        r: &Running,
+        s: &Object,
+        at: (f64, f64),
+        aid: Option<ObjectId>,
+    ) -> Vec<Mark3d> {
+        let m = self.tools3d.macro_in_hand.as_ref();
+        let frame = self.macro_frame(doc, r, (s.id, at), aid);
+        let Some((m, frame)) = m.zip(frame) else {
+            return Vec::new();
+        };
+        let to = lg::world(doc, s).then_inner(&frame);
+        let boxes: Vec<_> = m
+            .body
+            .boxes
+            .iter()
+            .map(|(t, lo, hi)| (to.then_inner(t), *lo, *hi))
+            .collect();
+        let mut out = self.placed_marks(doc, &boxes, s.parent, &[]);
+        let a = self.arrangement_on(doc, r, s.id, aid);
+        let (x, y) = m.body.body.corner;
+        for h in Handle::ALL {
+            let on = h.on((m.body.size.0, m.body.size.1));
+            let current = !a.graphical && a.handle == h;
+            out.push(Mark3d::Point {
+                at: to.apply(v3(x + on.0, y + on.1, 0.0)),
+                color: if current {
+                    REFUSED_COLOR
+                } else {
+                    PREVIEW_COLOR
+                },
+                filled: current,
+            });
+        }
+        let Some(own) = &m.body.body.handle else {
+            return out;
+        };
+        let at = seized_core::edit3d::shift(v3(x + own.at.0, y + own.at.1, 0.0));
+        let half = self.view3d.reach() * 0.7;
+        let color = if a.graphical {
+            REFUSED_COLOR
+        } else {
+            SNAP_COLOR
+        };
+        let half = v3(half, half, half);
+        out.extend(box_marks(&to.then_inner(&at), half * -1.0, half, color));
+        out
+    }
+
     /// Where the row whose first devices are placed goes on, when `at` of `surface` lies near
     /// it: within the next device of that place.
     fn row_goes_on_at(
@@ -1984,11 +2094,11 @@ impl AppState {
     /// The mounting points the devices in hand may go to (P3D-028); none when they go
     /// anywhere.
     fn permitted(&self, r: &Running) -> Option<Vec<String>> {
-        if r.command != Command::Devices || self.tools3d.free_handles {
+        let places = matches!(r.command, Command::Devices | Command::InsertMacro);
+        if !places || self.tools3d.free_handles {
             return None;
         }
-        let body = self.tools3d.bodies.get(r.devices.first()?)?;
-        body.body.handle.as_ref()?.permitted.clone()
+        self.tools3d.handle_of(r)?.permitted.clone()
     }
 
     /// The mounting points called one of `names`, with the mounting surface each lies on.
@@ -2160,8 +2270,14 @@ impl AppState {
                 self.place_cutouts(surface, at, r.command == Command::CutoutPattern)?;
             }
             Command::InsertMacro => {
-                let (surface, at) = on(&last)?;
-                self.place_3d_macro(surface, at)?;
+                let at = on(&last)?;
+                let doc = &self.session().ok_or("no project is open")?.doc;
+                let frame = self.macro_frame(doc, r, at, last.aid);
+                let frame = frame.ok_or("no macro is being placed")?;
+                self.duplicate(crate::element_edit::Copying::Macro3d {
+                    surface: at.0,
+                    frame,
+                })?;
             }
             Command::Move | Command::Copy => {
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -2203,10 +2319,7 @@ impl AppState {
                     },
                 )?;
             }
-            Command::SaveMacro => {
-                let ids = self.selected_items_3d();
-                self.save_3d_macro(&ids, last.at)?;
-            }
+            Command::MacroHandle => self.macro_handle_picked_3d(last.at),
             Command::AuxiliaryLine => self.auxiliary_line_3d(first.at, last.at)?,
             Command::ParallelLine => {
                 let (a, b) = parallel(&first, &last)?;
@@ -2376,6 +2489,10 @@ impl AppState {
                         out.extend(ends.map(|to| line(vec![from, *to], PREVIEW_COLOR, 1.5)));
                     }
                 }
+            }
+            (Command::InsertMacro, Some(s), _) => {
+                let at = p.surface.map_or((0.0, 0.0), |s| s.1);
+                out.extend(self.macro_marks(doc, r, s, at, p.aid));
             }
             (Command::Length(kind), Some(s), Some(w)) => {
                 let Some((_, a)) = first.and_then(|p| p.surface) else {
@@ -2810,7 +2927,9 @@ impl AppState {
     /// them all. While devices are being placed or a point is being defined, that turns.
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
         let in_hand = match self.tools3d.running.as_ref().map(|r| r.command) {
-            Some(Command::Devices) => Some(&mut self.tools3d.arrangement.angle),
+            Some(c @ (Command::Devices | Command::InsertMacro)) => {
+                Some(&mut self.tools3d.arrangement_of_mut(c).angle)
+            }
             Some(Command::Cutout | Command::CutoutPattern) => {
                 Some(&mut self.cutout_ui.arrangement.angle)
             }
@@ -3868,43 +3987,88 @@ pub(crate) fn row_fields(
     }
 }
 
+/// The handle that what `command` holds hangs on; whether it is the one its 3D macro defines.
+fn handle_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) -> bool {
+    let handle = state.handle_in_hand();
+    let own = handle.is_some();
+    let restricted = handle.is_some_and(|h| h.permitted.is_some());
+    if restricted {
+        let mut on = !state.tools3d.free_handles;
+        ui.checkbox(&mut on, i.tr("Extended handle logic"));
+        state.tools3d.free_handles = !on;
+    }
+    let fixed = restricted && !state.tools3d.free_handles;
+    let a = state.tools3d.arrangement_of_mut(command);
+    const GRAPHICAL: &str = "Graphical macro";
+    let graphical = fixed || (a.graphical && own);
+    let label = if graphical {
+        GRAPHICAL
+    } else {
+        a.handle.label()
+    };
+    ui.add_enabled_ui(!fixed, |ui| {
+        egui::ComboBox::from_label(i.tr("Handle"))
+            .selected_text(i.tr(label))
+            .show_ui(ui, |ui| {
+                if own && ui.selectable_label(graphical, i.tr(GRAPHICAL)).clicked() {
+                    a.graphical = true;
+                }
+                for h in Handle::ALL {
+                    let on = !graphical && a.handle == h;
+                    if ui.selectable_label(on, i.tr(h.label())).clicked() {
+                        (a.handle, a.graphical) = (h, false);
+                    }
+                }
+            });
+    });
+    graphical
+}
+
+/// The variant, handle, turn and offset of the 3D macro in hand (P3D-044).
+fn macro_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let Some(m) = &state.tools3d.macro_in_hand else {
+        return;
+    };
+    let (path, before, variants) = (m.path.clone(), m.letter, m.variants.clone());
+    let mut letter = before;
+    ui.add_enabled_ui(variants.len() > 1, |ui| {
+        egui::ComboBox::from_label(i.tr("Variant"))
+            .selected_text(letter.to_string())
+            .show_ui(ui, |ui| {
+                for (l, description) in &variants {
+                    ui.selectable_value(&mut letter, *l, format!("{l}  {description}"));
+                }
+            });
+    });
+    if letter != before {
+        if let Err(e) = state.hold_3d_macro(&path, letter) {
+            state.status = e;
+        }
+        return;
+    }
+    handle_options(state, ui, i, Command::InsertMacro);
+    let a = state.tools3d.arrangement_of_mut(Command::InsertMacro);
+    number(ui, i, "Angle", &mut a.angle, "°");
+    if ui.button(i.tr("Change rotation angle")).clicked() {
+        a.angle = (a.angle + QUARTER) % 360.0;
+    }
+    offset_options(ui, i, a);
+    grid_options(state, ui, i);
+}
+
+fn offset_options(ui: &mut egui::Ui, i: &I18n, a: &mut ar::Arrangement) {
+    ui.label(i.tr("Offset"));
+    for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
+        ui.add(egui::DragValue::new(v));
+    }
+}
+
 /// The options of `command`.
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
         Command::Devices => {
-            let handle = state.handle_in_hand();
-            let restricted = handle.as_ref().is_some_and(|h| h.permitted.is_some());
-            if restricted {
-                let mut on = !state.tools3d.free_handles;
-                ui.checkbox(&mut on, i.tr("Extended handle logic"));
-                state.tools3d.free_handles = !on;
-            }
-            let fixed = restricted && !state.tools3d.free_handles;
+            let graphical = handle_options(state, ui, i, command);
             let a = &mut state.tools3d.arrangement;
-            const GRAPHICAL: &str = "Graphical macro";
-            let graphical = fixed || (a.graphical && handle.is_some());
-            let label = if graphical {
-                GRAPHICAL
-            } else {
-                a.handle.label()
-            };
-            ui.add_enabled_ui(!fixed, |ui| {
-                egui::ComboBox::from_label(i.tr("Handle"))
-                    .selected_text(i.tr(label))
-                    .show_ui(ui, |ui| {
-                        if handle.is_some()
-                            && ui.selectable_label(graphical, i.tr(GRAPHICAL)).clicked()
-                        {
-                            a.graphical = true;
-                        }
-                        for h in Handle::ALL {
-                            let on = !graphical && a.handle == h;
-                            if ui.selectable_label(on, i.tr(h.label())).clicked() {
-                                (a.handle, a.graphical) = (h, false);
-                            }
-                        }
-                    });
-            });
             ui.add_enabled_ui(!graphical, |ui| {
                 ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
             });
@@ -3927,10 +4091,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 field.on_hover_text(i.tr(hint));
             }
             number(ui, i, "Angle", &mut a.angle, "°");
-            ui.label(i.tr("Offset"));
-            for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
-                ui.add(egui::DragValue::new(v));
-            }
+            offset_options(ui, i, a);
             let mut shown = !state.tools3d.hide_connections;
             ui.checkbox(&mut shown, i.tr("Connection preview"));
             state.tools3d.hide_connections = !shown;
@@ -4002,16 +4163,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
             ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
-        Command::InsertMacro => {
-            let m = &mut state.macro3d_ui;
-            let l = ui.label(i.tr("File"));
-            ui.add(egui::TextEdit::singleline(&mut m.file).desired_width(180.0))
-                .labelled_by(l.id);
-            if ui.button(i.tr("Change rotation angle")).clicked() {
-                m.steps = (m.steps + 1) % 4;
-            }
-            ui.label(format!("{}°", u32::from(m.steps) * 90));
-        }
+        Command::InsertMacro => macro_options(state, ui, i),
         Command::Cutout | Command::CutoutPattern => {
             crate::drilling3d_ui::options_ui(state, ui, i, command == Command::CutoutPattern);
         }
@@ -4155,6 +4307,19 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                 && (!command.needs_selection() || !s.selection3d.is_empty())
         });
     }
+    r.register(
+        def(
+            "view3d.save_macro",
+            "Save as 3D macro",
+            "Save the selected items, or the whole layout space, as a variant of a 3D macro",
+            None,
+        )
+        .ui_only(),
+        |s: &mut AppState, _| s.ask_save_3d_macro().map_err(crate::actions::fail),
+    );
+    r.enabled_when("view3d.save_macro", |s| {
+        s.mouse_space().is_some() && s.can_edit()
+    });
     type Run = fn(&mut AppState) -> Result<(), String>;
     /// Id, label, description, shortcut, how many selected items it needs, and what it does.
     type OnSelection = (
@@ -4373,10 +4538,9 @@ impl AppState {
         .unwrap_or_default()
     }
 
-    /// The handle the 3D macro of the device in hand defines.
-    fn handle_in_hand(&self) -> Option<d3::BodyHandle> {
-        let next = self.tools3d.running.as_ref()?.devices.first()?;
-        self.tools3d.bodies.get(next)?.body.handle.clone()
+    /// The handle that the 3D macro in hand, or that of the device in hand, defines.
+    fn handle_in_hand(&self) -> Option<&d3::BodyHandle> {
+        self.tools3d.handle_of(self.tools3d.running.as_ref()?)
     }
 
     fn next_handle_3d(&mut self) {
@@ -4394,8 +4558,9 @@ impl AppState {
             self.cutout_ui.next_handle(c == Command::CutoutPattern);
         } else {
             // The handle of the 3D macro comes after the last of the nine.
+            let command = r.command;
             let own = self.handle_in_hand().is_some();
-            let a = &mut self.tools3d.arrangement;
+            let a = self.tools3d.arrangement_of_mut(command);
             if own && !a.graphical && a.handle.next() == Handle::LOWER_LEFT {
                 a.graphical = true;
             } else {

@@ -492,8 +492,8 @@ fn a_clamp_drawn_by_its_parts_macro_guides_wires() {
     let body = s.place_length_item(panel, rail, (35.0, 7.5), ends).unwrap();
     let path = s.add_routing_path(a, b).unwrap();
     let file = tmp.path().join("macros").join("Clamp.sschlm");
-    s.macro3d_ui.file = file.display().to_string();
-    s.save_3d_macro(&[body, path], a).unwrap();
+    s.open_layout_space(s.view3d.layout_space.unwrap()).unwrap();
+    crate::macro3d_ui::tests::save_as(s, &[body, path], &file, 'A', a);
     s.create_parts_database(&tmp.path().join("Parts")).unwrap();
     let db = s.parts.as_mut().unwrap();
     let (part, made) = parts::new_part(&db.session.doc, db.root, "CL", "").unwrap();

@@ -704,6 +704,20 @@ fn settings_tab(
 
 /// The Macro definition tab (MAC-007): the first row is the box's name and description.
 fn definition_tab(ui: &mut egui::Ui, i: &I18n, d: &mut MacroBoxDialog) {
+    names_table(ui, i, (&mut d.name, &mut d.description), &mut d.more_names);
+}
+
+fn name_field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).min_size(egui::vec2(200.0, 0.0))
+}
+
+/// The macro names of a box or a layout space: `first`, then the rows of `more`.
+pub(crate) fn names_table(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    first: (&mut String, &mut String),
+    more: &mut Vec<mb::MacroName>,
+) {
     let mut remove = None;
     egui::Grid::new("macro_box_names")
         .num_columns(3)
@@ -713,13 +727,13 @@ fn definition_tab(ui: &mut egui::Ui, i: &I18n, d: &mut MacroBoxDialog) {
             ui.strong(i.tr("Macro description"));
             ui.label("");
             ui.end_row();
-            ui.text_edit_singleline(&mut d.name);
-            ui.text_edit_singleline(&mut d.description);
+            ui.add(name_field(first.0));
+            ui.add(name_field(first.1));
             ui.label("");
             ui.end_row();
-            for (n, r) in d.more_names.iter_mut().enumerate() {
-                ui.text_edit_singleline(&mut r.name);
-                ui.text_edit_singleline(&mut r.description);
+            for (n, r) in more.iter_mut().enumerate() {
+                ui.add(name_field(&mut r.name));
+                ui.add(name_field(&mut r.description));
                 if ui.small_button(i.tr("Delete")).clicked() {
                     remove = Some(n);
                 }
@@ -727,10 +741,10 @@ fn definition_tab(ui: &mut egui::Ui, i: &I18n, d: &mut MacroBoxDialog) {
             }
         });
     if let Some(n) = remove {
-        d.more_names.remove(n);
+        more.remove(n);
     }
     if ui.button(i.tr("New")).clicked() {
-        d.more_names.push(mb::MacroName::default());
+        more.push(mb::MacroName::default());
     }
 }
 

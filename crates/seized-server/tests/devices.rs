@@ -79,3 +79,45 @@ fn workplaces_sign_in_with_their_pin_and_the_machine_file_gives_holders() {
     );
     assert_eq!(admin.order(&o.id).unwrap().data.connections[0].holder, "H1");
 }
+
+#[test]
+fn the_access_code_and_the_pins_are_not_found_by_trying() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = seized_server::init(tmp.path(), "Acme", "admin@example.com", "Admin")
+        .unwrap()
+        .secret;
+    let server: Arc<dyn Transport> = Arc::new(InProcess::new(tmp.path()).unwrap());
+    let admin = Client::with(server, &token);
+    let mut settings = admin.production_settings(INITIAL_ACCESS_CODE).unwrap();
+    settings.workplaces.enabled = true;
+    settings.workplaces.pin_protection = true;
+    settings.workplaces.list = vec![Workplace {
+        id: 1,
+        name: "Bench 1".into(),
+        pin: "4321".into(),
+        devices: vec![],
+    }];
+    let change = SettingsChange {
+        settings,
+        new_access_code: Some("1234".into()),
+    };
+    admin
+        .set_production_settings(INITIAL_ACCESS_CODE, &change)
+        .unwrap();
+    // What was right starts the count again.
+    for _ in 0..3 {
+        for code in 1..=4 {
+            let code = format!("{code:04}");
+            admin.production_settings(&code).unwrap_err();
+            admin.workplace_sign_in(1, &code).unwrap_err();
+        }
+        admin.production_settings("1234").unwrap();
+        admin.workplace_sign_in(1, "4321").unwrap();
+    }
+    for _ in 0..5 {
+        admin.production_settings("0001").unwrap_err();
+        admin.workplace_sign_in(1, "0001").unwrap_err();
+    }
+    admin.production_settings("1234").unwrap_err();
+    admin.workplace_sign_in(1, "4321").unwrap_err();
+}

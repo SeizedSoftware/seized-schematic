@@ -126,6 +126,21 @@ impl AppState {
         self.open_macro_choice(&[Kind::Page]);
     }
 
+    /// Opens the choice of 3D macros (P3D-044).
+    pub fn ask_insert_3d_macro(&mut self) {
+        self.open_macro_choice(&[Kind::Layout3d]);
+    }
+
+    /// The macro of `kind` used last.
+    pub(crate) fn last_macro_of(&self, kind: Kind) -> Option<&Path> {
+        let last = match kind {
+            Kind::Layout3d => self.last_macro3d.as_ref().map(|(path, _)| path),
+            _ => self.last_macro.as_ref(),
+        };
+        last.map(PathBuf::as_path)
+            .filter(|p| Kind::of_path(p) == Some(kind))
+    }
+
     fn open_macro_choice(&mut self, kinds: &[Kind]) {
         let d = self.macro_choice(kinds);
         self.dialog = Some(Dialog::ChooseMacro(Box::new(d)));
@@ -136,10 +151,8 @@ impl AppState {
         // A macro saved a moment ago is offered: the folder is read again.
         self.macro_collection = None;
         let mut d = MacroChoice::new(kinds);
-        if let Some(last) = self.last_macro.clone()
-            && Kind::of_path(&last).is_some_and(|k| kinds.contains(&k))
-            && last.is_file()
-        {
+        let last = kinds.iter().find_map(|k| self.last_macro_of(*k));
+        if let Some(last) = last.map(Path::to_path_buf).filter(|p| p.is_file()) {
             d.choose(&last, false, &self.lang);
         }
         d

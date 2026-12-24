@@ -182,6 +182,36 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 * Eine große Datei braucht eine Weile. **Abbrechen** oder das Schließen des Dialogs beendet den Import und lässt das Projekt, wie es war.
 * Ein Gerät, dessen Artikel ein 3D-Makro als **Grafisches Makro** nennt, wird so platziert, wie das Makro es zeichnet. Ein Artikel ohne ein solches erscheint als Quader in seiner Größe.
 
+<a id="macros-3d"></a>
+### 3D-Makros speichern und einfügen
+
+Ein 3D-[Makro](glossary.md#macro) enthält Elemente eines Bauraums mit ihren Modellen, so wie ein Fenstermakro einen Teil einer Seite enthält.
+
+1. Wählen Sie die Elemente aus und dann {cmd:view3d.save_macro}. Ohne Auswahl wird der ganze Bauraum gespeichert.
+2. Geben Sie **Dateiname**, **Variante** und **Beschreibung** ein. Mit **Bezugspunkt festlegen** klicken Sie den Punkt an, an dem das Makro hängt. Sonst ist es die obere linke Ecke des ersten Elements.
+3. Zum Platzieren wählen Sie {cmd:view3d.insert_macro} oder nehmen das Makro aus dem Einfügezentrum und klicken auf eine Montagefläche. Über der Ansicht wählen Sie die **Variante**, den Bezugspunkt, den **Winkel** und die Abstände. **Drehwinkel ändern** dreht das Makro um einen rechten Winkel. {cmd:view3d.next_handle} wechselt zwischen den Ecken, den Mitten und dem eigenen Bezugspunkt des Makros.
+
+In einem Makroprojekt entsteht die Struktur eines Makros im Bauraum-Navigator:
+
+* Ziehen Sie ein Element auf ein anderes, um es dort anzuhängen, oder auf den Bauraum, um es zu lösen. Es bleibt, wo es ist.
+* **Baugruppe erstellen** im Kontextmenü fasst die ausgewählten Elemente zusammen. **Baugruppe auflösen** trennt sie wieder.
+* **Neues Platzhalterobjekt** macht Eigenschaften der ausgewählten Elemente und des Bauraums [variabel](macros.md#placeholders).
+* **Eigenschaften** eines Bauraums enthält seinen Namen, seine **Strukturkennzeichen** und das Makro, das aus ihm wird. Unter **Makrodefinition** fügt **Neu** einen weiteren Namen hinzu, sodass ein Bauraum mehrere Makros ergibt.
+
+{cmd:macros.generate} schreibt die 3D-Makros aller Bauräume zusammen mit den anderen Makros. {cmd:macros.from_step} macht aus jeder STEP-Datei, die Sie wählen, ein 3D-Makro.
+
+<a id="interpret-3d"></a>
+### Einen importierten Schrank wie einen ähnlichen definieren
+
+Ein importierter Schrank ist zunächst nur eine Menge von Körpern. Ist ein ähnlicher schon definiert, können Sie dessen Definitionen übernehmen.
+
+1. Drehen Sie den Import so, wie er montiert wird. Wählen Sie seine Elemente aus.
+2. Wählen Sie {cmd:view3d.interpret}. Ohne Auswahl ziehen Sie einen Rahmen um die Elemente.
+3. Haken Sie eine oder mehrere Vorlagen an. **Projektspezifisch** zeigt die Bauräume, Schränke und Montageplatten aller offenen Projekte, **Artikelspezifisch** die Artikel mit 3D-Makro.
+4. Bei mehreren Vorlagen zeigt **Übereinstimmungen**, wie ähnlich jede ist, die ähnlichste zuerst. Wählen Sie eine und dann **OK**.
+
+Die Elemente erhalten die Funktionsdefinitionen, Namen, Farben und Transparenz der Vorlage sowie deren Montageflächen, Bezugspunkte und Montagepunkte in ihrer eigenen Größe. Ist die Vorlage ein Schrank, werden sie unter einem neuen zusammengefasst. Elemente ohne Entsprechung bleiben ausgewählt, damit Sie sie von Hand definieren.
+
 <a id="route-wires"></a>
 ### Die Drähte in 3D verlegen
 

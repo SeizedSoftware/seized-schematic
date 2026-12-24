@@ -5580,6 +5580,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::piping_tools_ui::register(&mut r);
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
+    crate::interpret3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
     crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);
@@ -5820,6 +5821,7 @@ pub fn default_ribbon() -> Ribbon {
                             labelled("data.layout_spaces_navigator", "Layout spaces"),
                             button("view.layout_space_views"),
                             labelled("layout_space.import_step", "Import 3D data"),
+                            labelled("macros.from_step", "Macros from STEP"),
                             labelled("layout_space.import_design_space", "Import design space"),
                         ],
                     ),

@@ -644,7 +644,7 @@ impl AppState {
             None => self.surfaces_there(&s.doc, p),
             Some(_) => vec![*p],
         };
-        if r.command != Command::Devices {
+        if !matches!(r.command, Command::Devices | Command::InsertMacro) {
             return surfaces;
         }
         let aids = surfaces.iter().flat_map(|q| self.aids_there(&s.doc, q));
