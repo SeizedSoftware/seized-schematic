@@ -543,6 +543,7 @@ impl AppState {
                 ));
             }
         }
+        changes = seized_core::cable::carry_connections(&s.doc, changes);
         // FUN-006: one designation and description per connection point; DEV-036: those
         // past the first component's points go to the components adopting its DT.
         let followers = chain(&s.doc, o, &self.completion().inheritance);
