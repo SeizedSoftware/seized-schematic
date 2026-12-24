@@ -34,6 +34,8 @@ pub enum Purpose {
     /// The header, border, nail or symbol placed on a 2D document with a click, beside a
     /// control point it is bound to when so chosen (HPRT-038, HDOC-029).
     Drawing(ObjectId, bool),
+    /// Bookmarks of the user's (HPRJ-030).
+    Bookmark,
 }
 
 impl Purpose {
@@ -47,12 +49,16 @@ impl Purpose {
             Purpose::WireSymbol => "Choose the wire symbol",
             Purpose::Decoration => "Choose the symbol",
             Purpose::Drawing(..) => "Place 2D drawing",
+            Purpose::Bookmark => "Add bookmarks",
         }
     }
 
     /// Whether only one part can be chosen.
     fn single(self) -> bool {
-        !matches!(self, Purpose::Link(..) | Purpose::Applicator(_))
+        !matches!(
+            self,
+            Purpose::Link(..) | Purpose::Applicator(_) | Purpose::Bookmark
+        )
     }
 
     /// Whether `o` may be chosen.
@@ -67,6 +73,7 @@ impl Purpose {
             Purpose::Link(owner, _) => {
                 o.id != owner && !matches!(t, ItemType::DrawingHeader | ItemType::DrawingBorder)
             }
+            Purpose::Bookmark => true,
             Purpose::Applicator(_) => t == ItemType::CrimpApplicator,
             Purpose::Insert(host, kind) => o.id != host && kind.allows(t),
             Purpose::WireSymbol => t == ItemType::WireSymbol && drawn(doc, o),
@@ -144,6 +151,7 @@ impl AppState {
                 Purpose::Drawing(board, bind) => {
                     self.start_placing_drawing(board, &number, &variant, bind)?;
                 }
+                Purpose::Bookmark => self.add_harness_bookmarks(&[(number, variant)])?,
             }
         }
         Ok(())

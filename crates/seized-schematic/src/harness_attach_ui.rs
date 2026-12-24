@@ -216,6 +216,7 @@ impl AppState {
         match attach(doc, document, a.way, part, t)? {
             Outcome::Done(id, cs) => {
                 self.harness_project_commit("Attach part", cs)?;
+                self.record_harness_placement(document, &a.part.0, &a.part.1);
                 self.selection3d = vec![id];
             }
             Outcome::Choose(pins) => {

@@ -135,6 +135,18 @@ The document panel beside the view shows the properties of what is selected. It 
 
 At a simply folded point of a ribbon cable two arms show how the cable comes in and goes out, with the angle between them. Drag one and that side of the cable turns, with Ctrl in steps.
 
+<a id="harness-look"></a>
+<!-- help: #harness_measure -->
+### Find, measure and look inside
+
+* **Find and view** in the document panel searches the document. Choose a kind of object and what to compare, then type the value. Click a column head to sort the results. A click selects the object, a double-click zooms to it, and the right button opens its commands.
+* {cmd:harness.measure}: choose **Linear distance** or **Continued distance**, then click the points. The right button ends a chain, and the window shows the total. Delete takes the measurement away, and so does the next command. On a page of a drawing the points go to the control points near them.
+* **Cutting planes** cut the models open that allow it. Give a new plane a name, then click **Pick a surface** and a surface of the model, or type its direction. The slider moves the plane.
+* **Views** keep how you look at the document. **Add view** keeps the view you have now. The right button on a view replaces, applies or deletes it.
+* {cmd:harness.show_auxiliary} shows or hides what helps to place things: auxiliary objects, notes and the coordinate systems, handles and mounting points of the parts.
+
+The part navigator lists under **Placement history** what you placed since the document was opened, and under **Bookmarks** the parts you use often. A double-click places the part as its type asks: a wire or a cable is drawn, a seal or a label attached. Bookmarks are your own and work in every project, whatever library it uses. **Add bookmarks** takes them from the open library, with Ctrl several at once.
+
 <a id="harness-attach"></a>
 <!-- help: #harness_attach -->
 ### Attach parts and lay protections
@@ -292,7 +304,7 @@ The nailboard window stays beside an open nailboard or cable drawing. It follows
 
 To compare two nailboards, select one in the project's structure and click **Compare…**. Choose the second nailboard, the kinds of objects and the properties. The results stand under **Compare** in the nailboard window. Double-click a result to go to the object, on the second nailboard if only that one has it. An object that only got another name shows as one result, **Name**.
 
-Press H to hide the selected objects.
+Press H to hide the selected objects. **Isolation** shows only what you selected, and commands reach nothing else, until you switch it off. With **Interactive visibility** the page shows hidden objects in pale colours: a click shows one again, the right button hides one. Under **Search** you find objects as in a 3D document.
 
 <a id="nailboard-sheet"></a>
 ### Add a border and a header, and print

@@ -391,6 +391,7 @@ impl AppState {
             self.harness_project_commit("Draw path", changes)?;
             id
         };
+        self.record_harness_placement(document, d.part.0.trim(), d.part.1.trim());
         self.harness_remembered.finished(&d.draft);
         self.harness_drawing = None;
         self.selection3d = vec![id];
@@ -476,6 +477,7 @@ impl AppState {
             .collect();
         let (id, _, cs) = pr::place_along(doc, document, part, &points)?;
         self.harness_project_commit("Surface protection", cs)?;
+        self.record_harness_placement(document, &d.part.0, &d.part.1);
         self.harness_drawing = None;
         self.selection3d = vec![id];
         Ok(id)
@@ -500,7 +502,7 @@ impl AppState {
             let (id, cs) =
                 seized_core::harness_ducts::place(&work, document, part, a, b, d.tray.up)?;
             made.extend(cs);
-            return self.harness_duct_done(d, id, made);
+            return self.harness_duct_done(document, d, id, made);
         }
         let (n, v) = (d.part.0.trim(), d.part.1.trim());
         let lib = self.harness_part_source(d.from)?;
@@ -517,16 +519,18 @@ impl AppState {
         let part = seized_core::part_reference::stored(doc, n, v)
             .ok_or("The part is not in the project")?;
         let (id, made) = seized_core::harness_ducts::place(doc, document, part, a, b, d.tray.up)?;
-        self.harness_duct_done(d, id, made)
+        self.harness_duct_done(document, d, id, made)
     }
 
     fn harness_duct_done(
         &mut self,
+        document: ObjectId,
         d: &Drawing,
         id: ObjectId,
         made: Vec<seized_core::command::Change>,
     ) -> Result<ObjectId, String> {
         self.harness_project_commit("Place cable duct", made)?;
+        self.record_harness_placement(document, d.part.0.trim(), d.part.1.trim());
         self.harness_remembered.finished(&d.draft);
         self.harness_drawing = None;
         self.selection3d = vec![id];

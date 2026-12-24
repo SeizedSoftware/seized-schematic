@@ -4,9 +4,10 @@
 //! a placed part's face with the offset above it, or on its mounting point with a constraint.
 
 use seized_core::harness_doc as hd;
-use seized_core::harness_library as hl;
+use seized_core::harness_library::{self as hl, ItemType};
 use seized_core::harness_merge::Spot;
 use seized_core::harness_navigator::{self as hn, At};
+use seized_core::harness_paths::PathKind;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::parts;
@@ -192,6 +193,14 @@ impl AppState {
         Ok(())
     }
 
+    /// The type of the part chosen in the part navigator.
+    fn harness_kind_in_hand(&self) -> Option<ItemType> {
+        let nav = self.harness_navigator.as_ref()?;
+        let (number, variant) = nav.chosen.as_ref()?;
+        let source = self.harness_part_source(nav.from).ok()?;
+        hl::item_type(parts::find(source, number, variant)?)
+    }
+
     /// The path clicked, and where on it, when the part to place is a special component.
     fn harness_path_to_part(
         &mut self,
@@ -329,7 +338,25 @@ impl AppState {
     /// The part in hand is the one to place (HWS-001): it goes onto the part selected in the
     /// document, on the one mounting point that takes it or with the arrow keys where there are
     /// several; without one, clicks place it.
+    ///
+    /// What is not placed at a point starts the command that places it: wires, cables and
+    /// ducts are drawn, protections drawn along bundles, seals, labels and the like attached
+    /// (HPRJ-029).
     pub fn confirm_harness_part(&mut self) -> Result<(), String> {
+        match self.harness_kind_in_hand() {
+            Some(ItemType::Wire) => return self.start_harness_path(PathKind::Wire),
+            Some(ItemType::Cable | ItemType::PrefabricatedCable | ItemType::RibbonCable) => {
+                return self.start_harness_path(PathKind::Cable);
+            }
+            Some(ItemType::CableDuct) => return self.start_harness_path(PathKind::Duct),
+            Some(t) if seized_core::harness_protection::is_protection(t) => {
+                return self.start_harness_protection();
+            }
+            Some(t) if !hn::PLACEABLE.contains(&t) && !t.is_special_component() => {
+                return self.start_harness_attach(crate::harness_attach_ui::Way::Own);
+            }
+            _ => {}
+        }
         let onto = match self.selection3d.as_slice() {
             [one] => self.harness_mount_choices(*one).unwrap_or_default(),
             _ => Vec::new(),
@@ -405,7 +432,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::harness_doc as hd;
-    use seized_core::harness_library::ItemType;
     use seized_core::harness_part as hp;
     use seized_core::harness_pins as pn;
     use seized_geom::view3d::{Vec3, v3};

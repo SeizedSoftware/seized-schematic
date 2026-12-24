@@ -25,6 +25,7 @@ use seized_core::harness_spot::Spot;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_geom::{Dim, DimKind, Point, Shape, Transform, pt};
 
+use crate::harness_measure_ui::Links;
 use crate::state::AppState;
 use crate::tools::Tool;
 
@@ -71,6 +72,8 @@ pub enum BoardTool {
     Raster(br::Raster),
     /// A border or header of the library (HDOC-033), by its lower left corner.
     Sheet { part: ObjectId, lies: bsh::Lies },
+    /// Measure distance (HPRJ-087): the points picked, on control points where one is near.
+    Measure(Links<Point>),
     /// A print frame (HDOC-047), by its lower left corner: a new one, or `id` moved.
     PrintFrame {
         id: Option<ObjectId>,
@@ -97,6 +100,7 @@ impl BoardTool {
             BoardTool::Table(_) => "Place table",
             BoardTool::Raster(_) => "Place raster",
             BoardTool::Sheet { .. } => "Place border or header",
+            BoardTool::Measure(_) => "Measure distance",
             BoardTool::PrintFrame { id: None, .. } => "Place print frame",
             BoardTool::PrintFrame { .. } => "Move print frame",
         }
@@ -136,6 +140,10 @@ impl BoardTool {
             BoardTool::Table(_) => "Pick the table's upper left corner",
             BoardTool::Raster(_) => "Pick the raster's lower left corner",
             BoardTool::Sheet { .. } => "Pick its lower left corner",
+            BoardTool::Measure(l) if l.continued => {
+                "Pick points to measure; the right mouse button ends the chain"
+            }
+            BoardTool::Measure(_) => "Pick two points to measure between",
             BoardTool::PrintFrame { .. } => "Pick the print frame's lower left corner",
         }
     }
@@ -161,6 +169,7 @@ impl BoardTool {
         match self {
             BoardTool::MovePart { from } => *from,
             BoardTool::Annotation { at, .. } => *at,
+            BoardTool::Measure(l) if !l.done => l.points.last().copied(),
             _ => None,
         }
     }
@@ -189,6 +198,10 @@ impl BoardTool {
             },
             BoardTool::Spider { .. } => BoardTool::Spider { of: None },
             BoardTool::Annotation { .. } => BoardTool::Annotation { at: None, on: None },
+            BoardTool::Measure(l) => BoardTool::Measure(Links {
+                continued: l.continued,
+                ..Links::default()
+            }),
             t => t.clone(),
         }
     }
@@ -673,6 +686,10 @@ impl AppState {
                 })?;
                 return Ok(None);
             }
+            BoardTool::Measure(mut l) => {
+                l.add(self.spot_at(page, p, tol).map_or(p, |(_, at)| at));
+                return Ok(Some(BoardTool::Measure(l)));
+            }
             BoardTool::Raster(mut r) => {
                 r.at = (p.x, p.y);
                 self.board_step(board, label, |d, b| {
@@ -892,6 +909,26 @@ impl AppState {
                 let mut v = near(true);
                 v.push(line(bb::point_on_page(doc, page, *a)?, p));
                 v
+            }
+            BoardTool::Measure(l) => {
+                let mut points = l.points.clone();
+                let mut out = Vec::new();
+                if !l.done {
+                    out = near(false);
+                    points.push(self.spot_at(page, p, tol).map_or(p, |(_, at)| at));
+                }
+                out.extend(points.windows(2).map(|w| {
+                    Shape::Dimension(Dim {
+                        kind: DimKind::Aligned,
+                        chain: Default::default(),
+                        points: w.to_vec(),
+                        angle: (w[1] - w[0]).angle(),
+                        offset: 0.0,
+                        radius: 0.0,
+                        value_at: None,
+                    })
+                }));
+                out
             }
             BoardTool::Dimension {
                 a: Some(a),

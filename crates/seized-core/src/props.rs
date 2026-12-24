@@ -1062,6 +1062,7 @@ impl PropertyRegistry {
             for (key, label, t) in [
                 (sv::TILE_KEY, "Tile", ValueType::Int),
                 (sv::NAME_KEY, "Name", ValueType::Text),
+                (sv::DESCRIPTION_KEY, "Description", ValueType::Text),
                 (sv::CAMERA_KEY, "Camera", ValueType::Text),
                 (sv::HIDDEN_ITEMS_KEY, "Hidden items", ValueType::Text),
                 (sv::USE_ANGLE_KEY, "Viewing angle", ValueType::Bool),

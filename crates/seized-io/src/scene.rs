@@ -131,6 +131,9 @@ pub struct SceneOptions<'a> {
     pub display: &'a DisplayFormat,
     /// Invisible elements are shown (GED-049); in output they never are.
     pub show_invisible: bool,
+    /// What a harness drawing hides is drawn in this colour, to be shown again with a click
+    /// (HPRJ-065); `None`: it is not drawn, as in all output.
+    pub hidden_color: Option<u8>,
     /// An empty text shows this placeholder (GED-022); `None`: it shows nothing.
     pub empty_text: Option<&'a str>,
     /// The background is being edited: its elements can be reached (GED-027).
@@ -177,7 +180,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
         .into_iter()
         .filter(|e| faded.is_some() || !hidden.hides(doc, e))
         // HDOC-004, HDOC-037: what the nailboard tree hid is not drawn.
-        .filter(|e| !seized_core::harness_doc::hidden(e))
+        .filter(|e| o.hidden_color.is_some() || !seized_core::harness_doc::hidden(e))
         // ADR-0166: and what a hidden board layer holds.
         .filter(|e| seized_core::harness_board_layers::shown(doc, e))
         .filter_map(|e| {
@@ -191,6 +194,11 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
             }
             if let Some(c) = highlighted.get(&e.id) {
                 format.color = *c;
+            }
+            if let Some(c) = o.hidden_color
+                && seized_core::harness_doc::hidden(e)
+            {
+                format.color = c;
             }
             if let Some(c) = faded.filter(|_| hidden.hides(doc, e)) {
                 format.color = c;
@@ -2749,6 +2757,7 @@ mod tests {
                     project: Some(root_id),
                     display: &display,
                     show_invisible: false,
+                    hidden_color: None,
                     empty_text: None,
                     edit_background: false,
                 },

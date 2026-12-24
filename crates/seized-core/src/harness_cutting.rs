@@ -113,10 +113,7 @@ pub fn add(planes: &[Plane], name: &str, d: [f64; 3]) -> Result<Vec<Plane>, Stri
             .map(|n| format!("Plane {n}"))
             .find(|c| !planes.iter().any(|p| p.name == *c))
             .expect("a free name"),
-        n if planes.iter().any(|p| p.name == n) => {
-            return Err(format!("There is a cutting plane named {n} already"));
-        }
-        n => n.to_string(),
+        n => free(planes, n)?,
     };
     let mut out = planes.to_vec();
     out.push(Plane {
@@ -127,9 +124,40 @@ pub fn add(planes: &[Plane], name: &str, d: [f64; 3]) -> Result<Vec<Plane>, Stri
     Ok(out)
 }
 
-/// Where plane `p`'s slider puts it in a scene of box `lo..hi`: its offset along its
-/// direction, from the box's lowest (-1) to its highest (1) extent that way.
-pub fn offset(p: &Plane, lo: Vec3, hi: Vec3) -> f64 {
+/// `name`, unless one of `planes` has it.
+fn free(planes: &[Plane], name: &str) -> Result<String, String> {
+    if planes.iter().any(|p| p.name == name) {
+        return Err(format!("There is a cutting plane named {name} already"));
+    }
+    Ok(name.to_string())
+}
+
+/// Plane `k` named `name` (HPRJ-069).
+pub fn rename(planes: &[Plane], k: usize, name: &str) -> Result<Vec<Plane>, String> {
+    let mut out = planes.to_vec();
+    let mut p = (k < out.len())
+        .then(|| out.remove(k))
+        .ok_or("No such cutting plane")?;
+    p.name = match name.trim() {
+        "" => return Err("A cutting plane needs a name".into()),
+        n => free(&out, n)?,
+    };
+    out.insert(k, p);
+    Ok(out)
+}
+
+/// The slider position at which plane `p` goes through `point` in a scene of box `lo..hi`.
+pub fn slider_at(p: &Plane, lo: Vec3, hi: Vec3, point: Vec3) -> f64 {
+    let (min, max) = extent(p, lo, hi);
+    if max - min < 1e-9 {
+        return 1.0;
+    }
+    let d = v3(p.normal[0], p.normal[1], p.normal[2]).dot(point);
+    ((d - min) / (max - min) * 2.0 - 1.0).clamp(-1.0, 1.0)
+}
+
+/// How far box `lo..hi` reaches along plane `p`'s direction.
+fn extent(p: &Plane, lo: Vec3, hi: Vec3) -> (f64, f64) {
     let n = v3(p.normal[0], p.normal[1], p.normal[2]);
     let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
     for x in [lo.x, hi.x] {
@@ -141,14 +169,48 @@ pub fn offset(p: &Plane, lo: Vec3, hi: Vec3) -> f64 {
             }
         }
     }
+    (min, max)
+}
+
+/// Where plane `p`'s slider puts it in a scene of box `lo..hi`: its offset along its
+/// direction, from the box's lowest (-1) to its highest (1) extent that way.
+pub fn offset(p: &Plane, lo: Vec3, hi: Vec3) -> f64 {
+    let (min, max) = extent(p, lo, hi);
     min + (p.at.clamp(-1.0, 1.0) + 1.0) / 2.0 * (max - min)
 }
 
-/// Mesh `m` cut by every plane of `planes` in a scene of box `lo..hi`.
-pub fn cut(m: &Mesh, planes: &[Plane], lo: Vec3, hi: Vec3) -> Mesh {
-    planes.iter().fold(m.clone(), |acc, p| {
-        acc.clipped(v3(p.normal[0], p.normal[1], p.normal[2]), offset(p, lo, hi))
-    })
+/// Mesh `m` cut by every plane of `planes` in a scene of box `lo..hi`, first, and the faces
+/// that close it where it is cut.
+pub fn cut(m: &Mesh, planes: &[Plane], lo: Vec3, hi: Vec3) -> Vec<Mesh> {
+    let mut out = vec![m.clone()];
+    for p in planes {
+        let (n, at) = (v3(p.normal[0], p.normal[1], p.normal[2]), offset(p, lo, hi));
+        // Closed where the planes before cut it, else this section would be open there.
+        let cap = joined(&out).cap(n, at);
+        out = out.iter().map(|m| m.clipped(n, at)).collect();
+        out.push(cap);
+        out.retain(|m| !m.triangles.is_empty());
+        if out.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// The surface of `parts` as one mesh.
+fn joined(parts: &[Mesh]) -> Mesh {
+    let mut out = Mesh {
+        vertex_colors: Vec::new(),
+        surface: None,
+        ..parts[0].clone()
+    };
+    for m in &parts[1..] {
+        let base = out.positions.len() as u32;
+        out.positions.extend(&m.positions);
+        out.triangles
+            .extend(m.triangles.iter().map(|t| t.map(|k| k + base)));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -160,15 +222,32 @@ mod tests {
         // HPRJ-069 AC: the XY plane at slider 0.2 cuts the model above 60 % of its height.
         let (lo, hi) = (v3(0.0, 0.0, 0.0), v3(10.0, 10.0, 100.0));
         let model = Mesh::cuboid(lo, hi, [1.0; 4]);
-        assert_eq!(
-            cut(&model, &defaults(), lo, hi).triangles.len(),
-            model.triangles.len()
-        );
+        let whole = cut(&model, &defaults(), lo, hi);
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].triangles.len(), model.triangles.len());
         let mut planes = defaults();
         planes[0].at = 0.2;
         assert!((offset(&planes[0], lo, hi) - 60.0).abs() < 1e-9);
         let c = cut(&model, &planes, lo, hi);
-        assert!(c.positions.iter().all(|p| p.z <= 60.0 + 1e-9));
+        let points = |c: &[Mesh]| {
+            c.iter()
+                .flat_map(|m| m.positions.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(points(&c).iter().all(|p| p.z <= 60.0 + 1e-9));
+        // Closed on top, and across the corner of two cuts.
+        assert_eq!((c.len(), c[1].triangles.len()), (2, 2));
+        planes[1].at = 0.0;
+        let c = cut(&model, &planes, lo, hi);
+        assert_eq!(c.len(), 3);
+        assert!(c[2].positions.iter().any(|p| (p.z - 60.0).abs() < 1e-6));
+        assert!(points(&c).iter().all(|p| p.x <= 5.0 + 1e-9));
+        // A plane through a point, and names.
+        let through = slider_at(&planes[0], lo, hi, v3(0.0, 0.0, 60.0));
+        assert!((through - 0.2).abs() < 1e-9);
+        assert_eq!(rename(&planes, 0, " Lid ").unwrap()[0].name, "Lid");
+        assert!(rename(&planes, 0, "YZ").is_err());
+        assert!(rename(&planes, 0, "").is_err());
         let more = add(&planes, "", [0.0, 0.0, -2.0]).unwrap();
         assert_eq!(more[3].name, "Plane 1");
         assert_eq!(more[3].normal, [0.0, 0.0, -1.0]);

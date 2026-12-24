@@ -4,27 +4,50 @@
 //! objects.
 
 use eframe::egui;
-use seized_core::harness_doc::{self as hd, Category};
-use seized_core::harness_search::{self as hs, Field, Order};
-use seized_core::object::ObjectId;
+use seized_core::harness_doc as hd;
+use seized_core::harness_search::{self as hs, Field, Hit, Order};
+use seized_core::object::{Document, ObjectId};
 use seized_geom::view3d::{Viewpoint, v3};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::widgets;
 
 /// What the section holds between frames.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchDraft {
     /// The tree view filter (HPRJ-027).
     pub filter: String,
-    pub category: Option<Category>,
-    pub field: Option<Field>,
-    pub value: String,
-    pub order: Order,
-    pub results: Vec<ObjectId>,
+    pub search: Search,
     /// HPRJ-081: off shows only path ends; auxiliary objects off hides them.
     pub hide_control_points: bool,
     pub hide_auxiliary: bool,
+    /// The coordinate systems, handles and mounting points of the parts are drawn.
+    pub show_frames: bool,
+}
+
+/// The global search as it is typed, and what it found (HPRJ-031).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Search {
+    category: Option<&'static str>,
+    field: Option<Field>,
+    value: String,
+    /// The column the results are sorted by, and whether backwards.
+    order: (Order, bool),
+    results: Vec<Hit>,
+}
+
+/// Where is searched: the open 3D document or a drawing.
+pub struct Place<'a> {
+    pub doc: &'a Document,
+    /// Every object there.
+    pub all: &'a dyn Fn() -> Vec<Hit>,
+    pub selected: &'a dyn Fn(&[ObjectId]) -> bool,
+    /// Selects objects, or adds them to the selection.
+    pub select: fn(&mut AppState, &[ObjectId], bool) -> Result<(), String>,
+    pub zoom: fn(&mut AppState, &[ObjectId]) -> Result<(), String>,
+    /// The menu of a found object.
+    pub menu: &'a dyn Fn(&mut egui::Ui, &Hit, &mut Vec<Ask>),
 }
 
 /// The points of a path marked in the view (HPRJ-081): its ends, and its control points
@@ -55,41 +78,7 @@ pub fn view_key(ctx: &egui::Context, over_view: bool) -> Option<i64> {
     })
 }
 
-/// The categories the search offers, in tree order.
-const CATEGORIES: [Category; 10] = [
-    Category::WireHarnesses,
-    Category::ConnectableObjects,
-    Category::SpecialComponents,
-    Category::Wires,
-    Category::Cables,
-    Category::Bundles,
-    Category::SurfaceProtections,
-    Category::Parts,
-    Category::Accessories,
-    Category::Other,
-];
-
 impl AppState {
-    /// The global search (HPRJ-031) in the open document.
-    pub fn harness_search(
-        &self,
-        category: Option<Category>,
-        field: Field,
-        value: &str,
-        order: Order,
-    ) -> Result<Vec<ObjectId>, String> {
-        let document = self.required_harness_document()?;
-        let cats: Vec<Category> = category.into_iter().collect();
-        Ok(hs::search(
-            self.project_doc()?,
-            document,
-            &cats,
-            field,
-            value,
-            order,
-        ))
-    }
-
     /// The search results selected (HPRJ-031): added to the selection, or replacing it.
     pub fn select_harness_results(&mut self, ids: &[ObjectId], add: bool) {
         if !add {
@@ -184,6 +173,10 @@ pub fn section(
                 {
                     d.hide_auxiliary = !on;
                 }
+                ui.checkbox(&mut d.show_frames, i.tr("Coordinate systems of parts"))
+                    .on_hover_text(i.tr(
+                        "The coordinate systems, handles and mounting points of the library parts",
+                    ));
             });
             ui.separator();
             // HPRJ-027: the tree view filter.
@@ -194,91 +187,141 @@ pub fn section(
                     d.filter.clear();
                 }
             });
-            // HPRJ-031: type AND field holds value.
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("harness_search_category")
-                    .selected_text(
-                        d.category
-                            .map(|c| i.tr(c.label()).to_string())
-                            .unwrap_or_else(|| i.tr("Any type").to_string()),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.category, None, i.tr("Any type"));
-                        for c in CATEGORIES {
-                            ui.selectable_value(&mut d.category, Some(c), i.tr(c.label()));
-                        }
-                    })
-                    .response
-                    .accessible_name(i.tr("Type"));
-                let field = d.field.unwrap_or(Field::Name);
-                egui::ComboBox::from_id_salt("harness_search_field")
-                    .selected_text(i.tr(field.label()))
-                    .show_ui(ui, |ui| {
-                        for f in Field::ALL {
-                            if ui.selectable_label(f == field, i.tr(f.label())).clicked() {
-                                d.field = Some(f);
-                            }
-                        }
-                    })
-                    .response
-                    .accessible_name(i.tr("Property"));
-                ui.add(egui::TextEdit::singleline(&mut d.value).desired_width(100.0));
-                if ui.button(i.tr("Search")).clicked()
-                    && let Ok(r) = state.harness_search(d.category, field, &d.value, d.order)
-                {
-                    d.results = r;
+            let Some(document) = state.open_harness_document_id() else {
+                return;
+            };
+            let place = Place {
+                doc,
+                all: &|| hs::of_document(doc, document),
+                selected: &|ids| ids.iter().any(|id| state.selection3d.contains(id)),
+                select: |s, ids, add| {
+                    s.select_harness_results(ids, add);
+                    Ok(())
+                },
+                zoom: |s, ids| s.zoom_to_harness(ids),
+                menu: &|ui, hit, asks| crate::harness_menu_ui::menu(state, ui, i, hit.object, asks),
+            };
+            search(ui, i, &mut d.search, &place, asks);
+        });
+}
+
+/// The global search (HPRJ-031): a category and a field holding a value, and the table of what
+/// was found.
+pub fn search(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    d: &mut Search,
+    place: &Place<'_>,
+    asks: &mut Vec<Ask>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        egui::ComboBox::from_id_salt("harness_search_category")
+            .selected_text(i.tr(d.category.unwrap_or("Any type")))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut d.category, None, i.tr("Any type"));
+                let mut offered = Vec::new();
+                for h in (place.all)() {
+                    if !offered.contains(&h.category) {
+                        offered.push(h.category);
+                        ui.selectable_value(&mut d.category, Some(h.category), i.tr(h.category));
+                    }
                 }
-            });
-            if !d.results.is_empty() {
-                ui.horizontal(|ui| {
+            })
+            .response
+            .accessible_name(i.tr("Type"));
+        let field = d.field.unwrap_or(Field::Name);
+        egui::ComboBox::from_id_salt("harness_search_field")
+            .selected_text(i.tr(field.label()))
+            .show_ui(ui, |ui| {
+                for f in Field::ALL {
+                    if ui.selectable_label(f == field, i.tr(f.label())).clicked() {
+                        d.field = Some(f);
+                    }
+                }
+            })
+            .response
+            .accessible_name(i.tr("Property"));
+        let typed = ui
+            .add(widgets::text_field(&mut d.value, 100.0))
+            .accessible_name(i.tr("Search for"));
+        let enter = typed.lost_focus() && ui.input(|k| k.key_pressed(egui::Key::Enter));
+        if ui.button(i.tr("Search")).clicked() || enter {
+            d.results = hs::search(place.doc, (place.all)(), d.category, field, &d.value);
+            hs::sort(&mut d.results, d.order.0, d.order.1);
+        }
+    });
+    d.results.retain(|h| place.doc.get(h.object).is_some());
+    if d.results.is_empty() {
+        return;
+    }
+    let select = place.select;
+    ui.horizontal(|ui| {
+        for (label, add) in [("Select", false), ("Add to selection set", true)] {
+            if ui.button(i.tr(label)).clicked() {
+                let ids: Vec<ObjectId> = d.results.iter().flat_map(|h| h.ids.clone()).collect();
+                asks.push(Box::new(move |s: &mut AppState| select(s, &ids, add)));
+            }
+        }
+    });
+    let mut order = d.order;
+    egui::ScrollArea::vertical()
+        .id_salt("harness_search_results")
+        .max_height(240.0)
+        .show(ui, |ui| {
+            egui::Grid::new("harness_search_table")
+                .striped(true)
+                .show(ui, |ui| {
                     for (o, label) in [
                         (Order::Category, "Part category"),
                         (Order::Name, "Name"),
                         (Order::PartNumber, "Part number"),
                     ] {
-                        if ui.selectable_label(d.order == o, i.tr(label)).clicked() {
-                            d.order = o;
-                            if let Ok(r) = state.harness_search(
-                                d.category,
-                                d.field.unwrap_or(Field::Name),
-                                &d.value,
-                                o,
-                            ) {
-                                d.results = r;
-                            }
+                        let own = order.0 == o;
+                        let mark = match (own, order.1) {
+                            (true, false) => " ⏶",
+                            (true, true) => " ⏷",
+                            _ => "",
+                        };
+                        let head = format!("{}{mark}", i.tr(label));
+                        if ui.selectable_label(own, head).clicked() {
+                            order = (o, own && !order.1);
                         }
                     }
-                    let found = d.results.clone();
-                    if ui.button(i.tr("Select")).clicked() {
-                        let found = found.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.select_harness_results(&found, false);
-                            Ok(())
-                        }));
-                    }
-                    if ui.button(i.tr("Add to selection set")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.select_harness_results(&found, true);
-                            Ok(())
-                        }));
+                    ui.end_row();
+                    for h in &d.results {
+                        result(ui, i, h, place, asks);
                     }
                 });
-                for id in d.results.clone() {
-                    let Some(o) = doc.get(id) else { continue };
-                    let r = ui.selectable_label(
-                        state.selection3d.contains(&id),
-                        format!("{}  {}", o.text(hd::NAME_KEY), o.text(hd::PART_KEY)),
-                    );
-                    // A double-click zooms to the object and selects it.
-                    if r.double_clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.select_harness_results(&[id], false);
-                            s.zoom_to_harness(&[id])
-                        }));
-                    }
-                }
-            }
         });
+    if order != d.order {
+        d.order = order;
+        hs::sort(&mut d.results, order.0, order.1);
+    }
+}
+
+/// One found object: a click selects it, a double click zooms to it too.
+fn result(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    h: &Hit,
+    place: &Place<'_>,
+    asks: &mut Vec<Ask>,
+) {
+    let (select, zoom) = (place.select, place.zoom);
+    let on = (place.selected)(&h.ids);
+    for text in [i.tr(h.category), &h.name, &h.number] {
+        let r = ui.selectable_label(on, text);
+        if r.clicked() || r.secondary_clicked() && !on {
+            let ids = h.ids.clone();
+            let near = r.double_clicked();
+            asks.push(Box::new(move |s: &mut AppState| {
+                select(s, &ids, false)?;
+                if near { zoom(s, &ids) } else { Ok(()) }
+            }));
+        }
+        r.context_menu(|ui| (place.menu)(ui, h, asks));
+    }
+    ui.end_row();
 }
 
 #[cfg(test)]
@@ -341,15 +384,27 @@ mod tests {
         assert_eq!(filtered[0].nodes[0].row, ht::Row::Object(a));
         assert_eq!(ht::filter(doc, tree, "").len(), 2);
         // Connector type and part number holding "te".
-        let found = s
-            .harness_search(
-                Some(Category::ConnectableObjects),
-                Field::PartNumber,
-                "te",
-                Order::Name,
-            )
-            .unwrap();
+        let all = hs::of_document(doc, ws);
+        let kind = Some("Connectable objects");
+        let mut hits = hs::search(doc, all.clone(), kind, Field::PartNumber, "te");
+        let found: Vec<ObjectId> = hits.iter().map(|h| h.object).collect();
         assert_eq!(found, vec![a]);
+        // By a column, and backwards.
+        hits = hs::search(doc, all.clone(), kind, Field::Name, "");
+        hs::sort(&mut hits, Order::PartNumber, false);
+        let numbers = |h: &[Hit]| h.iter().map(|h| h.number.clone()).collect::<Vec<_>>();
+        assert_eq!(numbers(&hits), ["AMP-7", "TE-100"]);
+        hs::sort(&mut hits, Order::PartNumber, true);
+        assert_eq!(numbers(&hits), ["TE-100", "AMP-7"]);
+        // The number a customer has for the part finds it too.
+        let part = hd::stored_part(doc, doc.get(b).unwrap()).unwrap().id;
+        let kind = seized_core::harness_part::NumberType::Internal;
+        let (_, c) = seized_core::harness_part::new_external_number(part, kind, "ACME", "77-B");
+        s.harness_project_commit_system("number", vec![c]).unwrap();
+        let doc = s.project_doc().unwrap();
+        let hits = hs::search(doc, all, None, Field::PartNumber, "77-b");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].object, b);
         s.selection3d = vec![b];
         s.select_harness_results(&found, true);
         assert_eq!(s.selection3d, vec![b, a], "added to the selection set");

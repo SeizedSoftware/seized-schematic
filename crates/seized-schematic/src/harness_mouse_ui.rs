@@ -421,10 +421,8 @@ impl AppState {
         }
         let measure = self.harness_panel.as_mut().map(|p| &mut p.measure);
         if let Some(m) = measure.filter(|m| m.active) {
-            if m.done || m.points.is_empty() {
+            if !m.links.end() {
                 m.stop();
-            } else {
-                m.done = true;
             }
             return Ok(true);
         }
@@ -456,6 +454,10 @@ impl AppState {
     /// view.
     pub(crate) fn harness_mouse_3d(&mut self, resp: &egui::Response, i: &I18n) {
         let ctx = &resp.ctx;
+        if resp.clicked() || resp.secondary_clicked() || resp.drag_started() {
+            // Delete and the clipboard are for the view now, not for a page.
+            self.canvas.has_keys = false;
+        }
         self.harness_command_keys(ctx);
         self.harness_mouse_keys(ctx);
         if let Some(d) = self.view3d.dragged {
@@ -537,6 +539,10 @@ impl AppState {
         self.harness_drawing = None;
         self.harness_route_clicks = None;
         self.harness_prototype = None;
+        // HPRJ-087: a measurement goes with the next command.
+        if let Some(p) = &mut self.harness_panel {
+            p.measure.stop();
+        }
     }
 
     /// Whether a command waits for a click in the view.
@@ -548,6 +554,7 @@ impl AppState {
             || self.harness_align.is_some()
             || self.harness_bend.is_some()
             || self.harness_background_placing.is_some()
+            || self.harness_cutting_pick.is_some()
             || self.harness_reconnect.is_some()
     }
 
@@ -561,6 +568,7 @@ impl AppState {
             | self.harness_aid.take().is_some()
             | self.harness_bend.take().is_some()
             | self.harness_background_placing.take().is_some()
+            | self.harness_cutting_pick.take().is_some()
             | self.harness_reconnect.take().is_some()
             | self.end_hub_placing()
             | self.end_harness_prototype()
@@ -574,6 +582,19 @@ impl AppState {
         }
         if self.harness_aid.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.harness_aid = None;
+            return;
+        }
+        if let Some(m) = self
+            .harness_panel
+            .as_mut()
+            .map(|p| &mut p.measure)
+            .filter(|m| m.active)
+        {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                m.stop();
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
+                m.links.clear();
+            }
             return;
         }
         if self.harness_waits_for_points() {

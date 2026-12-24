@@ -394,6 +394,16 @@ pub fn framed(m: &Mesh, camera: &Camera, a: (f64, f64), b: (f64, f64)) -> bool {
 /// How long the axes of a picked coordinate system are drawn, mm.
 const FRAME: f64 = 15.0;
 
+/// The axes of coordinate system `f`, `length` mm long.
+pub fn axes(f: &Placement, length: f64, width: f32) -> impl Iterator<Item = Mark3d> + use<> {
+    let (t, q) = (f.t, f.q);
+    (0..3).map(move |k| Mark3d::Line {
+        points: vec![t, t + q.rotate(AXES[k]) * length],
+        color: axis_color(k),
+        width,
+    })
+}
+
 /// The face, point or edge an alignment picks, highlighted (HLIB-044, HPRJ-070).
 pub fn picked_marks(out: &mut Vec<Mark3d>, shape: Option<&Shape>, p: &Picked) {
     let color = HOVER;
@@ -409,11 +419,7 @@ pub fn picked_marks(out: &mut Vec<Mark3d>, shape: Option<&Shape>, p: &Picked) {
             width: 4.0,
         }),
         Picked::Frame(f) => {
-            out.extend((0..3).map(|k| Mark3d::Line {
-                points: vec![f.t, f.t + f.q.rotate(AXES[k]) * FRAME],
-                color: axis_color(k),
-                width: 3.0,
-            }));
+            out.extend(axes(f, FRAME, 3.0));
             out.push(Mark3d::Point {
                 at: f.t,
                 color,

@@ -112,8 +112,8 @@ pub fn highlight(doc: &Document, elements: &[ObjectId], color: Option<&str>) -> 
         .collect()
 }
 
-/// What `e` is named by in a view.
-fn named(e: &Object) -> ObjectId {
+/// What `e` is named by in a view: Update makes the elements anew, not what they stand for.
+pub fn named(e: &Object) -> ObjectId {
     hb::source_of(e).unwrap_or(e.id)
 }
 

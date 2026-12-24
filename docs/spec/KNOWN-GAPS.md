@@ -47,7 +47,6 @@ something is missing.
 | Portion | Requirements |
 |---|---|
 | T14.3 | API-001 · API-033 · API-049 · API-055 · AUTO-045 · AUTO-046 · AUTO-047 · AUTO-049 · AUTO-055 |
-| T14.23 | HPRJ-065 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
 
 ## 8. Implementation decisions that deviate from the spec

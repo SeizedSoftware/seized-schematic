@@ -115,6 +115,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
     let mut open = true;
     let mut picked = None;
+    let mut again = false;
     let mut asks: Vec<Ask> = Vec::new();
     let mut asked = Asked::default();
     let document = state.open_harness_document_id();
@@ -147,7 +148,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             .default_size([860.0, 620.0])
             .show(ctx, |ui| {
                 // HPRJ-029, HPRJ-030: placing again without the library.
-                crate::harness_bookmarks_ui::sections(state, ui, &mut nav, &mut asks);
+                again = crate::harness_bookmarks_ui::sections(state, ui, &mut nav, &mut asks);
                 let id = ui.scope_id();
                 egui::Panel::bottom(id.with("placing")).show(ui, |ui| {
                     placing(state, ui, &i, &mut nav, &mut asked, &mut asks);
@@ -198,7 +199,6 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     // HPRJ-087: placing is another command; the measurement goes.
     if nav.armed
         && let Some(p) = &mut state.harness_panel
-        && p.measure.active
     {
         p.measure.stop();
     }
@@ -206,7 +206,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         return;
     }
     state.harness_navigator = Some(nav);
-    if picked.is_some_and(|p| p.double) && document.is_some() {
+    if (again || picked.is_some_and(|p| p.double)) && document.is_some() {
         let r = state.confirm_harness_part();
         if let Some(n) = &mut state.harness_navigator {
             n.message = r.err();

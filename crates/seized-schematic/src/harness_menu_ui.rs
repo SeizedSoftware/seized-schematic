@@ -64,7 +64,9 @@ impl AppState {
         Ok(())
     }
 
-    fn harness_panel_mut(&mut self) -> Result<&mut crate::harness_workspace_ui::Panel, String> {
+    pub(crate) fn harness_panel_mut(
+        &mut self,
+    ) -> Result<&mut crate::harness_workspace_ui::Panel, String> {
         self.harness_panel
             .as_mut()
             .ok_or_else(|| "Open a workspace or workdesk first".into())
@@ -513,11 +515,13 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "harness.show_auxiliary",
             "Show auxiliary objects",
-            "Show or hide the auxiliary objects and annotations",
+            "Show or hide auxiliary objects, annotations and the coordinate systems of parts",
             "V",
             |s| {
                 let f = &mut s.harness_panel_mut()?.find;
-                f.hide_auxiliary = !f.hide_auxiliary;
+                let shown = !f.hide_auxiliary || f.show_frames;
+                f.hide_auxiliary = shown;
+                f.show_frames = !shown;
                 Ok(())
             },
         ),

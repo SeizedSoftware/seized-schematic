@@ -26,6 +26,9 @@ const MARGIN: f64 = 500.0;
 /// The most lines a grid has in a direction; a finer one shows every tenth.
 const MOST_LINES: f64 = 200.0;
 
+/// How long the axes of a part's coordinate systems are, in points on the screen.
+const FRAME_POINTS: f64 = 18.0;
+
 fn line(points: Vec<Vec3>, color: egui::Color32) -> Mark3d {
     Mark3d::Line {
         points,
@@ -87,7 +90,27 @@ impl AppState {
             out.extend(self.dimension_marks(doc, o, &dimension));
         }
         out.extend(self.length_marks(doc, document, annotation));
+        out.extend(self.frame_marks(doc, document));
         out
+    }
+
+    /// The coordinate systems, handles and mounting points of the parts drawn (HPRJ-081), each
+    /// as its three axes.
+    fn frame_marks(&self, doc: &Document, document: ObjectId) -> Vec<Mark3d> {
+        if !self
+            .harness_panel
+            .as_ref()
+            .is_some_and(|p| p.find.show_frames)
+        {
+            return Vec::new();
+        }
+        let size = self.view3d.points(FRAME_POINTS);
+        let looks = self.harness_looks(document);
+        doc.children(document)
+            .filter(|o| o.class == hd::PLACEMENT_CLASS && looks.of(o) != Look::Hidden)
+            .flat_map(|o| seized_core::harness_part_logic::placed_frames(doc, o))
+            .flat_map(|f| crate::handles3d::axes(&f, size, 1.5))
+            .collect()
     }
 
     /// The font and size two settings name, the program's own where it is not installed.

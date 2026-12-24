@@ -467,6 +467,7 @@ fn dimensions(ui: &mut egui::Ui, v: &View<'_>, asks: &mut Vec<Ask>) {
             command(ui, v, BoardTool::Dimension { inner, a, b }, true, asks);
         }
         command(ui, v, BoardTool::Spider { of: None }, true, asks);
+        command(ui, v, BoardTool::Measure(Default::default()), true, asks);
     });
     let set = dc::active(v.doc, v.board);
     for sp in bd::spiders(v.doc, board) {
