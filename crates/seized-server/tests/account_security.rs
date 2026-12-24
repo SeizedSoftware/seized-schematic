@@ -2,7 +2,7 @@
 
 mod people;
 
-use people::{Browser, PASSWORD, Server, id, now};
+use people::{Browser, PASSWORD, Server, id};
 use seized_core::cloud::API;
 use seized_server::Options;
 use serde_json::{Value, json};
@@ -209,7 +209,7 @@ fn mails_come_from_the_operator_and_a_refused_one_waits() {
         .execute(
             "INSERT INTO mail_outbox (organization, recipient, subject, created, sender)
              VALUES ('x', 'ada@example.com', 'Hello', ?1, 'ceo@example.org')",
-            [now()],
+            [people::now()],
         )
         .unwrap();
     let b = s.browser();
