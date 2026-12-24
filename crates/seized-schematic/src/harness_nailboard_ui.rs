@@ -9,6 +9,7 @@ use eframe::egui;
 use seized_core::harness_groups as hg;
 use seized_core::harness_nailboard::{self as nb, Source};
 use seized_core::harness_project::{self as hpj, DocKind};
+use seized_core::harness_translation as ht;
 use seized_core::object::{Document, ObjectId};
 use seized_core::value::Value;
 
@@ -189,7 +190,11 @@ impl AppState {
             page_type: seized_core::page::PageType::Graphics,
             description: None,
             structure: Vec::new(),
-            grid_mm: None,
+            grid_mm: Some(
+                self.settings
+                    .dec(seized_core::harness_project_prefs::GRID_SETTING),
+            )
+            .filter(|g| *g > 0.0),
             plot_frame: None,
             document: None,
             creator: self.editor(),
@@ -256,6 +261,14 @@ impl AppState {
             let changes = seized_core::harness_board_tables::reread_notes(doc, page, &read);
             if !changes.is_empty() {
                 self.harness_project_commit("Drawing notes", changes)?;
+            }
+        }
+        // Without the file the drawing keeps the texts it was last updated with.
+        if let Ok(Some(file)) = self.harness_translations() {
+            let doc = self.project_doc()?;
+            let kept = doc.get(id).and_then(|o| ht::keep(o, &file));
+            if let Some(c) = kept {
+                self.harness_project_commit("Translation", vec![c])?;
             }
         }
         let doc = &self.session().ok_or("No project is open")?.doc;
@@ -327,7 +340,7 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
                     ui.text_edit_singleline(&mut w.template).labelled_by(l.id);
                     if ui.button(i.tr("Browse…")).clicked()
                         && let Some(f) = state.picker.open_file(
-                            &state.projects_dir,
+                            &state.harness_dir(seized_core::harness_prefs::TEMPLATES_DIR_SETTING),
                             crate::picker::FileKind::HarnessTemplate,
                         )
                     {
@@ -1059,8 +1072,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         s.harness_project_commit("configuration", vec![c]).unwrap();
-        let c = opt::set_object_options(s.project_doc().unwrap(), b, &["Winch".into()]).unwrap();
-        s.harness_project_commit("options", vec![c]).unwrap();
+        let cs = opt::set_object_options(s.project_doc().unwrap(), b, &["Winch".into()]).unwrap();
+        s.harness_project_commit("options", cs).unwrap();
         let mut set = seized_core::harness_display::DisplaySet::new("Plain");
         set.set(
             "dimension.prefix",

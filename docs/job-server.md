@@ -27,7 +27,7 @@ process list.
 | `--data DIR` | server | The data directory |
 | `--addr HOST:PORT` | server | Where the server listens (`127.0.0.1:8650` for `serve`, `127.0.0.1:8686` for `job-server`) |
 | `--cleanup-days N` | server | Days finished jobs, their logs and result folders are kept: 1 to 99, anything else 30 |
-| `--results DIR` | server | A folder job results lie below; may be given more than once. Downloads are offered and old results removed only there. The joint process adds `--success` and `--failed` itself |
+| `--results [ORG=]DIR` | server | A folder job results lie below, of the organization named; may be given more than once. A server with one company organization needs no name. Downloads are offered and old results removed only there. The joint process adds `--success` and `--failed` itself |
 | `--callback URL` | server | An address finished jobs' callbacks may go to, as `https://HOST[:PORT]`; may be given more than once. None are sent elsewhere |
 | `--public-alias URL` | job-server | The address users reach the server at (shown at start); behind a reverse proxy, the proxy's |
 | `--private-alias URL` | job-server | The address the joint worker connects to; else the server's own |
@@ -127,8 +127,8 @@ changed: stop it first (it stops once its running jobs are done).
 ## Security
 
 A worker is trusted: it reports which definitions anyone may start, the HTML of their status pages and where its
-results lie. So its token must be an administrator's ([ADR-0311](adr/0311-job-results-and-workers.md)); any other
-role is refused. The server offers downloads from, and cleans up, only folders below the ones it was started with:
+results lie. So its token must be of a member with the role *Worker*, in a company organization
+([ADR-0311](adr/0311-job-results-and-workers.md)); any other is refused. The server offers downloads from, and cleans up, only folders below the ones it was started with:
 name with `--results` every folder the definitions file into (their `outputFolder` and `failedFolder` too). Name
 folders that hold nothing but results, never one that contains the data directory. A job filed elsewhere runs as
 before, but its files are not offered, its folder stays, and the server's log says so.

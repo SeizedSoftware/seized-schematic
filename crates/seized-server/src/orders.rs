@@ -35,7 +35,7 @@ fn conflict(what: impl Into<String>) -> ApiError {
 }
 
 fn may_manage(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role >= Role::Designer {
+    if who.role >= Role::Designer {
         Ok(())
     } else {
         Err(forbidden("manage orders"))
@@ -43,7 +43,7 @@ fn may_manage(who: &Caller) -> Result<(), ApiError> {
 }
 
 fn may_work(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role >= Role::User {
+    if who.role >= Role::User {
         Ok(())
     } else {
         Err(forbidden("open orders"))
@@ -272,7 +272,7 @@ pub(crate) async fn put_model(
     body: axum::body::Body,
 ) -> Result<StatusCode, ApiError> {
     with(s.clone(), h.clone(), |_, who| may_manage(&who)).await?;
-    let (incoming, sha, _) = crate::storage::receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, _) = crate::storage::receive(&s, &h, body).await?;
     if sha != hash {
         return Err(bad("The model is not the one its name says"));
     }
@@ -700,6 +700,9 @@ pub(crate) async fn tags(
     .await
 }
 
+/// Mails with comments one organization sends a day.
+const MAILS: i64 = 500;
+
 /// `POST /orders/{id}/comments/mail`: comments `indexes` mailed with their files (BLD-033),
 /// through the mail server of the settings, so that the sender learns at once when it does not
 /// take the mail.
@@ -711,6 +714,14 @@ pub(crate) async fn mail_comments(
 ) -> Result<StatusCode, ApiError> {
     let (server, mail) = with(s, h, move |c, who| {
         may_work(&who)?;
+        // To any address: for organizations the operator knows, and not without end.
+        crate::accounts::organizations::must_company(c, &who.organization, "mails from orders")?;
+        crate::accounts::limit(
+            c,
+            &format!("order-mails:{}", who.organization),
+            MAILS,
+            crate::accounts::DAY,
+        )?;
         let o = load(c, &who, &id)?;
         let settings = crate::production::settings_of(c, &who.organization)?;
         if settings.mail.address.trim().is_empty() {

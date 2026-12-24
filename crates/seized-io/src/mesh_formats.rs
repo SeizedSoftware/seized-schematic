@@ -14,7 +14,8 @@ mod vrml;
 
 use std::fmt::Write as _;
 
-use seized_core::export3d::{ModelNode, Solid};
+use seized_core::export3d::{Aid, AidKind, ModelNode, Solid, StepVersion};
+use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 use build::Mat;
@@ -55,6 +56,49 @@ const REFUSED: &[(&str, &str)] = &[
     ("sldasm", "SolidWorks"),
     ("stpx", "STEP/XML"),
 ];
+
+/// How 3D model files are read (HLIB-069).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadOptions {
+    /// How finely curved faces become triangles, 1 (coarse) to 5 (fine).
+    pub detail: u8,
+    /// The bodies of one part stay apart, numbered; else they become one.
+    pub split_bodies: bool,
+    /// Surface models are read as parts of their own.
+    pub surfaces: bool,
+    /// The size named coordinate systems and planes are given, mm; `None` leaves them out.
+    pub coordinate_systems: Option<f64>,
+    pub planes: Option<f64>,
+    /// Millimetres in one unit of a VRML file.
+    pub vrml_unit: f64,
+    /// What nodes the file does not name are called: assemblies, bodies, surfaces.
+    pub product: String,
+    pub solid: String,
+    pub surface: String,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        ReadOptions {
+            detail: 3,
+            split_bodies: true,
+            surfaces: true,
+            coordinate_systems: None,
+            planes: None,
+            vrml_unit: 1000.0,
+            product: "Product".into(),
+            solid: "Solid".into(),
+            surface: "Surface".into(),
+        }
+    }
+}
+
+/// How they are written: the STEP protocol, and whether solids of one shape share it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WriteOptions {
+    pub step: StepVersion,
+    pub shared: bool,
+}
 
 /// The message refusing a file of extension `ext`, if it is one of the refused formats.
 pub fn refused(ext: &str) -> Option<String> {
@@ -490,11 +534,17 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
 }
 
 /// STEP through ADR-0120's import, as a tree (HLIB-055): the file node, the assemblies and
-/// parts of its product structure with their custom properties, and one part per solid (the
-/// bodies stay apart, as ADR-0161's round trip needs); and the faces that could not be read.
-pub fn read_step(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
+/// parts of its product structure with their custom properties, one part per solid unless
+/// `o` joins them, its reference objects; and the faces that could not be read.
+pub fn read_step(
+    name: &str,
+    text: &str,
+    o: &ReadOptions,
+) -> Result<(ModelNode, Vec<String>), String> {
     let settings = crate::step::Settings {
         separate: true,
+        detail: o.detail,
+        surfaces: o.surfaces,
         ..crate::step::Settings::default()
     };
     let imp = crate::step::import(text, &settings)?;
@@ -502,8 +552,16 @@ pub fn read_step(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), Str
     let mut loose = Vec::new();
     for it in imp.items {
         let mesh = it.model.to_mesh(&it.placement, [1.0; 4]);
+        let mut name = it.name;
+        // A body without a name of its own came with its product's, as a surface did.
+        let of_product = it.node.is_some_and(|n| imp.nodes[n].name == name);
+        if it.surface && (name.is_empty() || of_product) {
+            name.clone_from(&o.surface);
+        } else if name.is_empty() {
+            name.clone_from(&o.solid);
+        }
         let body = ModelNode {
-            name: it.name,
+            name,
             positions: mesh.positions,
             triangles: mesh.triangles,
             ..ModelNode::default()
@@ -513,18 +571,53 @@ pub fn read_step(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), Str
             None => loose.push(body),
         }
     }
+    let mut aids: Vec<Vec<ModelNode>> = vec![Vec::new(); imp.nodes.len()];
+    for a in imp.aids {
+        let (kind, size, name) = if a.plane {
+            (AidKind::Plane, o.planes, "Plane")
+        } else {
+            let k = AidKind::CoordinateSystem;
+            (k, o.coordinate_systems, "Coordinate system")
+        };
+        let (Some(size), Some(node)) = (size, a.node) else {
+            continue;
+        };
+        let aid = Aid {
+            kind,
+            at: a.at,
+            size,
+        };
+        let mesh = aid.mesh();
+        aids[node].push(ModelNode {
+            name: if a.name.is_empty() {
+                name.into()
+            } else {
+                a.name
+            },
+            positions: mesh.positions,
+            triangles: mesh.triangles,
+            aid: Some(aid),
+            ..ModelNode::default()
+        });
+    }
     // Children come after their parents, so each node is whole when it joins its parent.
     let mut below: Vec<Vec<ModelNode>> = vec![Vec::new(); imp.nodes.len()];
     let mut top = Vec::new();
     for (k, n) in imp.nodes.into_iter().enumerate().rev() {
         let mut inner = std::mem::take(&mut bodies[k]);
+        if o.split_bodies {
+            number_bodies(&mut inner, &n.name, &o.solid);
+        } else if inner.len() > 1 {
+            inner = vec![joined(inner, &n.name)];
+        }
+        inner.append(&mut aids[k]);
         below[k].reverse();
         inner.append(&mut below[k]);
         let node = match inner.len() {
             // A product none of whose geometry could be read.
             0 => continue,
             // A part of one body is that body, by the product's name.
-            1 if inner[0].is_part() => {
+            1 if inner[0].is_part() && inner[0].aid.is_none() => {
                 let mut body = inner.remove(0);
                 if !n.name.is_empty() && imp.assembly {
                     body.name = n.name;
@@ -549,9 +642,104 @@ pub fn read_step(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), Str
     Ok((file_node(name, top), imp.missing))
 }
 
+/// Numbers the `bodies` of product `product` that have no name to tell them apart by: Solid:1,
+/// Solid:2 (HLIB-069).
+fn number_bodies(bodies: &mut [ModelNode], product: &str, solid: &str) {
+    let names: Vec<String> = bodies.iter().map(|b| b.name.clone()).collect();
+    let mut n = std::collections::HashMap::new();
+    for b in bodies {
+        let own = b.name != product && names.iter().filter(|x| **x == b.name).count() == 1;
+        if names.len() == 1 || own {
+            continue;
+        }
+        let base = if b.name == product {
+            solid.to_string()
+        } else {
+            b.name.clone()
+        };
+        let k: &mut usize = n.entry(base.clone()).or_default();
+        *k += 1;
+        b.name = format!("{base}:{k}");
+    }
+}
+
+/// The bodies of one part as one, named after the product.
+fn joined(bodies: Vec<ModelNode>, product: &str) -> ModelNode {
+    let mut bodies = bodies.into_iter();
+    let mut all = bodies.next().unwrap_or_default();
+    if !product.is_empty() {
+        all.name = product.to_string();
+    }
+    for b in bodies {
+        let first = all.positions.len() as u32;
+        all.positions.extend(b.positions);
+        all.triangles
+            .extend(b.triangles.iter().map(|t| t.map(|k| k + first)));
+    }
+    all
+}
+
+/// Gives the nodes the file leaves without a name one.
+fn name_nodes(n: &mut ModelNode, o: &ReadOptions) {
+    if n.name.trim().is_empty() {
+        n.name
+            .clone_from(if n.is_part() { &o.solid } else { &o.product });
+    }
+    n.children.iter_mut().for_each(|c| name_nodes(c, o));
+}
+
+/// For each solid the one before it whose shape it repeats, and how that one is moved onto it;
+/// `None` for the first of a shape (HLIB-069: each geometry written once and referred to).
+pub(crate) fn repeats(solids: &[Solid]) -> Vec<Option<(usize, Rigid)>> {
+    use std::hash::{Hash, Hasher};
+    // A frame of the shape's own: its first corner that is one, and how large it is.
+    let frame = |s: &Solid| {
+        let size = s
+            .bounds()
+            .map_or(1.0, |(lo, hi)| (hi - lo).length())
+            .max(1e-9);
+        s.triangles.iter().enumerate().find_map(|(k, t)| {
+            let [a, b, c] = t.map(|i| s.positions[i as usize]);
+            let (x, n) = (b - a, (b - a).cross(c - a));
+            // A sliver's direction says little, and an error in it grows over the shape.
+            (n.length() > size * size * 1e-4).then(|| {
+                let (x, z) = (x.normalized(), n.normalized());
+                (k, Rigid::from_frame(a, x, z.cross(x), z), size)
+            })
+        })
+    };
+    let mut out: Vec<Option<(usize, Rigid)>> = Vec::with_capacity(solids.len());
+    let mut firsts: std::collections::HashMap<u64, Vec<(usize, Rigid)>> = Default::default();
+    for (k, s) in solids.iter().enumerate() {
+        let Some((corner, at, size)) = frame(s) else {
+            out.push(None);
+            continue;
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (s.positions.len(), corner, &s.triangles).hash(&mut h);
+        let same = firsts.entry(h.finish()).or_default();
+        let found = same.iter().find_map(|(f, from)| {
+            let t = at.then_inner(&from.inverse());
+            let first = &solids[*f];
+            let fits = first.triangles == s.triangles
+                && first
+                    .positions
+                    .iter()
+                    .zip(&s.positions)
+                    .all(|(a, b)| (t.apply(*a) - *b).length() < size * 1e-6);
+            fits.then_some((*f, t))
+        });
+        if found.is_none() {
+            same.push((k, at));
+        }
+        out.push(found);
+    }
+    out
+}
+
 /// Reads a 3D model file by its extension (HLIB-055, HPRJ-042): its tree, and the faces of a
 /// STEP file that could not be read and are missing in it.
-pub fn read(path: &std::path::Path) -> Result<(ModelNode, Vec<String>), String> {
+pub fn read(path: &std::path::Path, o: &ReadOptions) -> Result<(ModelNode, Vec<String>), String> {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -566,7 +754,7 @@ pub fn read(path: &std::path::Path) -> Result<(ModelNode, Vec<String>), String> 
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let whole = |node| (node, Vec::new());
-    let (node, missing) = match ext.as_str() {
+    let (mut node, missing) = match ext.as_str() {
         "stl" => read_stl(&name, &bytes).map(whole),
         "obj" => read_obj(&name, &text(&bytes)).map(whole),
         "gltf" | "glb" => read_gltf(&name, &bytes).map(whole),
@@ -574,9 +762,9 @@ pub fn read(path: &std::path::Path) -> Result<(ModelNode, Vec<String>), String> 
         "3ds" => three_ds::read(&name, &bytes).map(whole),
         "dxf" => dxf3d::read(&name, &bytes),
         "dae" => collada::read(&name, &text(&bytes)).map(whole),
-        "wrl" | "vrml" => vrml::read(&name, &text(&unpacked(bytes, &["wrl"])?)),
-        "stp" | "step" => read_step(&name, &text(&bytes)),
-        "stpz" => read_step(&name, &text(&unpacked(bytes, &["stp", "step", "p21"])?)),
+        "wrl" | "vrml" => vrml::read(&name, &text(&unpacked(bytes, &["wrl"])?), o.vrml_unit),
+        "stp" | "step" => read_step(&name, &text(&bytes), o),
+        "stpz" => read_step(&name, &text(&unpacked(bytes, &["stp", "step", "p21"])?), o),
         "ifc" => crate::ifc_import::read(&name, &text(&bytes)),
         "ifczip" => crate::ifc_import::read(&name, &text(&unpacked(bytes, &["ifc"])?)),
         "igs" | "iges" => crate::iges::read(&name, &text(&bytes)),
@@ -590,6 +778,7 @@ pub fn read(path: &std::path::Path) -> Result<(ModelNode, Vec<String>), String> 
             None => "The file holds no bodies".into(),
         });
     }
+    name_nodes(&mut node, o);
     Ok((node, missing))
 }
 
@@ -619,14 +808,14 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Writes `solids` to a 3D model file by its extension (HLIB-055, HPRJ-041): STEP (in
-/// protocol `ap`), also compressed, 3MF, IGES, glTF, binary STL, OBJ, or VRML with its ID
+/// Writes `solids` to a 3D model file by its extension (HLIB-055, HPRJ-041): STEP,
+/// also compressed, 3MF, IGES, glTF, binary STL, OBJ, or VRML with its ID
 /// side file.
 pub fn write(
     path: &std::path::Path,
     name: &str,
     solids: &[Solid],
-    ap: seized_core::export3d::StepVersion,
+    o: &WriteOptions,
 ) -> Result<(), String> {
     let ext = path
         .extension()
@@ -644,18 +833,21 @@ pub fn write(
     match ext.as_str() {
         "stp" | "step" => put(
             path,
-            crate::export3d::step(name, solids, &[], ap).as_bytes(),
+            crate::export3d::step(name, solids, &[], o.step, o.shared).as_bytes(),
+        ),
+        "gltf" => put(
+            path,
+            crate::export3d::gltf(name, solids, o.shared).as_bytes(),
         ),
         "stpz" => {
             // The one file inside has the archive's name (CAx-IF, STEP file compression).
             let inner = path.with_extension("stp");
             let inner = inner.file_name().unwrap_or_default().to_string_lossy();
-            let step = crate::export3d::step(name, solids, &[], ap);
+            let step = crate::export3d::step(name, solids, &[], o.step, o.shared);
             put(path, &crate::list_file::zip(&[(&inner, step.into_bytes())]))
         }
         "3mf" => put(path, &three_mf::write(name, solids)),
         "igs" | "iges" => put(path, crate::iges::write(name, solids, now()).as_bytes()),
-        "gltf" => put(path, crate::export3d::gltf(name, solids).as_bytes()),
         "stl" => put(path, &stl(name, solids)),
         "obj" => put(path, obj(name, solids).as_bytes()),
         "wrl" | "vrml" => {

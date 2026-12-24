@@ -92,7 +92,7 @@ Underlined terms are explained in the [glossary](glossary.md). Click one to see 
 The current assignment is listed under {table:shortcuts}.
 
 <a id="settings"></a>
-<!-- help: Settings; Settings from an earlier version -->
+<!-- help: Settings; Settings from an earlier version; Import settings -->
 ### Change settings
 
 1. Choose {cmd:settings.open}.
@@ -101,6 +101,8 @@ The current assignment is listed under {table:shortcuts}.
 4. **Restore defaults** resets the page.
 
 To take settings to another computer, click a page or a group in the tree with the right mouse button and choose **Export…**. **Import…** reads it there. **Other settings areas** adds what has no page, such as keyboard shortcuts, the ribbon or favorites. **Extend target file** adds to an existing file, and **Export all** takes every page.
+
+To take single settings along, turn on **Choose settings to export**, tick them on their pages and click **Export chosen…**. A ⚠ marks a setting that may be wrong on another computer, such as a folder. **Choose settings to import…** shows what a file holds beside your own values, and only what you tick there is taken. **Back up the replaced values first** writes your own values to a file before.
 
 Settings have four levels: company, workstation, user and project. A setting made in the startup file is read-only. All settings are listed under {table:settings}.
 

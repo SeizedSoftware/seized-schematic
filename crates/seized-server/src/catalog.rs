@@ -13,7 +13,7 @@ use seized_core::cloud::{
     CatalogPage, CatalogPart, CatalogSearch, DataType, Feedback, PartRequest, PartRequestRow,
     PortalAccess,
 };
-use seized_core::cloud_access::Role;
+use seized_core::cloud_accounts::{Product, ProductRole, Roles};
 use seized_core::command::Session;
 use seized_core::object::Document;
 use seized_core::parts::{self, Part};
@@ -33,9 +33,6 @@ CREATE TABLE IF NOT EXISTS catalog_parts (
     conformant INTEGER NOT NULL, data_sheet TEXT, accessories TEXT NOT NULL,
     package TEXT NOT NULL, macro TEXT, dxf TEXT,
     UNIQUE (number, variant));
-CREATE TABLE IF NOT EXISTS portal_access (
-    account TEXT PRIMARY KEY REFERENCES accounts(id), portal INTEGER NOT NULL,
-    requests INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS download_lists (
     account TEXT NOT NULL REFERENCES accounts(id), part TEXT NOT NULL,
     position INTEGER NOT NULL, PRIMARY KEY (account, part));
@@ -214,24 +211,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogPart> {
     })
 }
 
-/// What `who` may use of the portal (CLD-041); both on unless an administrator turned them off.
+/// What `who` may use of the portal (CLD-041).
 fn access(c: &Connection, who: &Caller) -> Result<PortalAccess, ApiError> {
-    Ok(c.query_row(
-        "SELECT portal, requests FROM portal_access WHERE account = ?1",
-        params![who.account.id],
-        |r| {
-            Ok(PortalAccess {
-                portal: r.get::<_, i64>(0)? != 0,
-                requests: r.get::<_, i64>(1)? != 0,
-            })
-        },
-    )
-    .optional()
-    .map_err(internal)?
-    .unwrap_or(PortalAccess {
-        portal: true,
-        requests: true,
-    }))
+    let has = |p| crate::accounts::role_in(c, &who.account.id, p).map(|r| r.is_some());
+    Ok(PortalAccess {
+        portal: has(Product::Portal)?,
+        requests: has(Product::PartRequests)?,
+    })
 }
 
 fn must_portal(c: &Connection, who: &Caller) -> Result<(), ApiError> {
@@ -257,7 +243,7 @@ pub(crate) async fn put_access(
     axum::Json(a): axum::Json<PortalAccess>,
 ) -> Result<axum::Json<PortalAccess>, ApiError> {
     with(s, h, move |c, who| {
-        if who.account.role != Role::Admin {
+        if !who.manages {
             return Err(forbidden("set portal access"));
         }
         let member = crate::accounts_of(c, &who.organization)?
@@ -266,12 +252,17 @@ pub(crate) async fn put_access(
         if !member {
             return Err(not_found("No such member"));
         }
-        c.execute(
-            "INSERT INTO portal_access (account, portal, requests) VALUES (?1, ?2, ?3)
-             ON CONFLICT (account) DO UPDATE SET portal = ?2, requests = ?3",
-            params![account, a.portal, a.requests],
-        )
-        .map_err(internal)?;
+        for (product, has) in [
+            (Product::Portal, a.portal),
+            (Product::PartRequests, a.requests),
+        ] {
+            if has {
+                let role = Roles::from([(product, ProductRole::User)]);
+                crate::accounts::give_roles(c, &account, &role, "")?;
+            } else {
+                crate::accounts::members::unassign(c, &account, product)?;
+            }
+        }
         Ok(axum::Json(a))
     })
     .await

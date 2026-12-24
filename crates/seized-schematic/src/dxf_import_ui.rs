@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use seized_core::command::Change;
 use seized_core::format::{Choice, Fill};
+use seized_core::groups;
 use seized_core::identifier::Block;
 use seized_core::layers::{self, Layers};
 use seized_core::object::{Object, ObjectId};
@@ -321,6 +322,13 @@ fn layer_ids(
     (ids, changes)
 }
 
+/// The name of `file` without its folder and ending.
+fn stem(file: &std::path::Path) -> String {
+    file.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// The objects of `elements` on `page` (their layers in `ids`).
 pub(crate) fn objects(
     page: ObjectId,
@@ -549,11 +557,14 @@ impl AppState {
         let dr = d.drawings.first().ok_or("no drawing")?;
         let elements = Self::placed(&d, &dr.imported, scale, offset);
         let ids = self.cad_layers(&d)?;
-        let objects = objects(ObjectId::new(), &elements, &ids, &d.values.maps);
+        let mut objects = objects(ObjectId::new(), &elements, &ids, &d.values.maps);
         if objects.is_empty() {
             return Err("the drawing is empty".into());
         }
         let n = objects.len();
+        if self.board_of_page(page).is_some() {
+            groups::block_of(&mut objects, &stem(file));
+        }
         self.inserting = Some(crate::macro_ui::Insertion::drawing(objects));
         self.unattended(|s| s.place_clipboard(page, Point::new(0.0, 0.0)))?;
         Ok(n)
@@ -595,11 +606,7 @@ impl AppState {
         let label = self.i18n.tr("Import drawing").to_string();
         let mut pages = Vec::new();
         for dr in &d.drawings {
-            let description = dr
-                .file
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let description = stem(&dr.file);
             let page = self.create_page_with(
                 &dr.page,
                 PageType::Graphics,
@@ -658,9 +665,17 @@ impl AppState {
         let elements = Self::placed(d, &dr.imported, factor, offset);
         let ids = self.cad_layers(d)?;
         // The page is set when the copies are placed.
-        let objects = objects(ObjectId::new(), &elements, &ids, &d.values.maps);
+        let mut objects = objects(ObjectId::new(), &elements, &ids, &d.values.maps);
         if objects.is_empty() {
             return Err("the drawing is empty".into());
+        }
+        // HDOC-036: on a harness drawing the file is one free symbol of its name.
+        if self
+            .selected_page
+            .and_then(|p| self.board_of_page(p))
+            .is_some()
+        {
+            groups::block_of(&mut objects, &stem(&dr.file));
         }
         let anchor = Point::new(
             limits.0.x * factor.0 + offset.x,

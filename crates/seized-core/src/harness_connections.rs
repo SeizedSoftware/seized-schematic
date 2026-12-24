@@ -53,14 +53,13 @@ pub struct Connections {
 fn end_name(doc: &Document, e: End) -> String {
     match e {
         End::Pin { placement, pin } => match (doc.get(placement), doc.get(pin)) {
-            (Some(p), Some(q)) => format!(
-                "{}:{}",
+            (Some(p), Some(q)) => crate::harness_prefs::device_pin(
                 p.text(hd::NAME_KEY),
-                crate::harness_navigator::placed_pin_name(
+                &crate::harness_navigator::placed_pin_name(
                     hd::item_type(p).unwrap_or(crate::harness_library::ItemType::Connector),
                     p,
-                    q
-                )
+                    q,
+                ),
             ),
             _ => String::new(),
         },

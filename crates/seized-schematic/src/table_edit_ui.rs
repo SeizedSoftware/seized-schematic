@@ -283,7 +283,7 @@ impl AppState {
         }
         let syntax = self.page_structure.syntax.clone();
         let check = seized_core::device_tag::SyntaxCheck::from_settings(&self.settings);
-        let lang = self.lang.clone();
+        let fmt = self.display_format();
         let s = self.session().ok_or("no project is open")?;
         let mut changes: Vec<Change> = Vec::new();
         let mut violations = Vec::new();
@@ -349,7 +349,7 @@ impl AppState {
                         .clone();
                     let current = o.props.get(key, slot).cloned();
                     let value =
-                        seized_core::props::parse_value(&def, text, current.as_ref(), &lang)?;
+                        seized_core::props::parse_typed(&def, text, current.as_ref(), &fmt)?;
                     if value != current {
                         set(&mut changes, *id, column, value);
                         n += 1;

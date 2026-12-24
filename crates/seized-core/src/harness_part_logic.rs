@@ -296,7 +296,15 @@ pub fn is_marker(a: &Aux) -> bool {
 /// The handles of the naming convention the width of a terminal is read between (HLIB-054):
 /// in a generated strip the next terminal's M2 lies on this one's M4, or on W.
 const WIDTH_HANDLES: (&str, &str) = ("M2", "M4");
-const WIDTH_HANDLE: &str = "W";
+/// Its name unless the user has another ([`crate::harness_prefs::WIDTH_HANDLE_SETTING`]).
+pub const WIDTH_HANDLE: &str = "W";
+
+/// The width handle of part `part`, by the user's name for it, or by the usual one: parts
+/// come from others.
+fn find_width_handle(doc: &Document, part: ObjectId) -> Option<(ObjectId, Vec3)> {
+    handle_at(doc, part, &crate::harness_prefs::naming().width_handle)
+        .or_else(|| handle_at(doc, part, WIDTH_HANDLE))
+}
 
 fn handle_at(doc: &Document, part: ObjectId, name: &str) -> Option<(ObjectId, Vec3)> {
     w3::objects(doc, part)
@@ -310,8 +318,7 @@ fn handle_at(doc: &Document, part: ObjectId, name: &str) -> Option<(ObjectId, Ve
 /// to M4 without a width handle.
 pub fn strip_width(doc: &Document, part: ObjectId) -> Option<f64> {
     let (_, from) = handle_at(doc, part, WIDTH_HANDLES.0)?;
-    let (_, to) =
-        handle_at(doc, part, WIDTH_HANDLE).or_else(|| handle_at(doc, part, WIDTH_HANDLES.1))?;
+    let (_, to) = find_width_handle(doc, part).or_else(|| handle_at(doc, part, WIDTH_HANDLES.1))?;
     Some((to - from).length()).filter(|w| *w > 1e-9)
 }
 
@@ -336,7 +343,7 @@ pub fn width_handle(doc: &Document, part: ObjectId) -> Vec<Change> {
     else {
         return Vec::new();
     };
-    match handle_at(doc, part, WIDTH_HANDLE) {
+    match find_width_handle(doc, part) {
         Some((_, p)) if (p - at).length() < 1e-6 => Vec::new(),
         Some((id, p)) => doc.get(id).map_or_else(Vec::new, |o| {
             let motion = Placement {
@@ -350,7 +357,8 @@ pub fn width_handle(doc: &Document, part: ObjectId) -> Vec<Change> {
                 t: at,
                 ..Placement::default()
             };
-            w3::add_aux(doc, part, &Aux::Handle, &at, WIDTH_HANDLE)
+            let name = crate::harness_prefs::naming().width_handle;
+            w3::add_aux(doc, part, &Aux::Handle, &at, &name)
                 .map(|(_, cs)| cs)
                 .unwrap_or_default()
         }

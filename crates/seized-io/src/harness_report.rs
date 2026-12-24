@@ -2,6 +2,7 @@
 //! xml (with the type's style sheet to write beside it) or xlsx. The text formats are the
 //! core's; xlsx goes through the list file workbook writer (ADR-0061).
 
+use crate::list_file::CellValue;
 use seized_core::harness_reports as rep;
 use seized_core::harness_translation::Translations;
 use seized_core::object::{Document, Object};
@@ -65,10 +66,31 @@ pub fn export(
             style_sheet: Some((t.style_sheet_name(), t.style_sheet().to_string())),
         },
         Format::Xlsx => {
-            let mut rows = vec![rep::header(o, tr)];
-            rows.extend(rep::display_rows(doc, o, tr).into_iter().map(|r| r.cells));
+            let mut rows: Vec<Vec<CellValue>> = Vec::new();
+            if rep::with_header(o) {
+                let header = rep::header(doc, o, tr);
+                rows.push(header.into_iter().map(CellValue::Text).collect());
+            }
+            let numeric: Vec<bool> = rep::columns(o)
+                .iter()
+                .map(|c| seized_core::harness_report_cells::numeric(&c.key))
+                .collect();
+            let row = |r: rep::Row| {
+                r.cells
+                    .into_iter()
+                    .zip(&numeric)
+                    .map(|(v, n)| {
+                        if *n {
+                            CellValue::number(v)
+                        } else {
+                            CellValue::Text(v)
+                        }
+                    })
+                    .collect()
+            };
+            rows.extend(rep::display_rows(doc, o, tr).into_iter().map(row));
             Written {
-                bytes: crate::list_file::write_xlsx(&[(t.label(), rows)]),
+                bytes: crate::list_file::write_workbook(&[(t.label(), rows)]),
                 style_sheet: None,
             }
         }
@@ -76,12 +98,13 @@ pub fn export(
 }
 
 /// Writes report `o` to `path` in the format its extension names, with the style sheet
-/// beside an xml file.
+/// beside an xml file: `style_sheet`, else the delivered one (HDOC-072).
 pub fn write(
     doc: &Document,
     o: &Object,
     path: &std::path::Path,
     tr: Option<&Translations>,
+    style_sheet: Option<&std::path::Path>,
 ) -> Result<(), String> {
     let ext = path
         .extension()
@@ -89,7 +112,10 @@ pub fn write(
         .unwrap_or_default();
     let format =
         Format::of(ext).ok_or_else(|| format!("{}: not txt, csv, xml or xlsx", path.display()))?;
-    let w = export(doc, o, format, tr)?;
+    let mut w = export(doc, o, format, tr)?;
+    if let (Some((_, text)), Some(own)) = (&mut w.style_sheet, style_sheet) {
+        *text = std::fs::read_to_string(own).map_err(|e| format!("{}: {e}", own.display()))?;
+    }
     std::fs::write(path, &w.bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     if let Some((name, text)) = w.style_sheet {
         let beside = path.with_file_name(name);

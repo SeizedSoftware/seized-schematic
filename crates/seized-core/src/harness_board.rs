@@ -72,6 +72,7 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
             None => own.push(e),
         }
     }
+    let whole = nodes(doc, board, page);
     let mut groups: BTreeMap<(u8, &'static str), Vec<Row>> = BTreeMap::new();
     for (s, elements) in by_source {
         let (order, label, name) = if s == board.id {
@@ -129,7 +130,28 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
         "" => crate::graphics::kind_name(e).to_string(),
         n => n.to_string(),
     };
-    for e in own {
+    // A symbol or an imported drawing is one row, whatever it is made of.
+    let mut blocks: BTreeMap<ObjectId, (usize, &Object, Vec<ObjectId>)> = BTreeMap::new();
+    let mut alone = Vec::new();
+    for (k, e) in own.into_iter().enumerate() {
+        let block = doc.get(crate::groups::unit_of(doc, e.id, true));
+        match block.filter(|b| b.class == crate::props::class::BLOCK) {
+            Some(b) => blocks
+                .entry(b.id)
+                .or_insert((k, e, Vec::new()))
+                .2
+                .push(e.id),
+            None => alone.push((k, e, None, vec![e.id])),
+        }
+    }
+    let blocks = blocks.into_iter().map(|(b, (k, e, all))| {
+        let name = doc.get(b).map(|b| b.text(crate::groups::BLOCK_NAME_KEY));
+        (k, e, name, all)
+    });
+    let mut own: Vec<_> = alone.into_iter().chain(blocks).collect();
+    own.sort_by_key(|(k, ..)| *k);
+    for (_, e, block, elements) in own {
+        let label = |e: &Object| block.map_or_else(|| label(e), str::to_string);
         let harness = crate::harness_board_bound::bound_to(e).map(|s| {
             let at = doc.get(s.id());
             let path = at.filter(|o| o.class == crate::harness_paths::CONTROL_POINT_CLASS);
@@ -140,21 +162,88 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
         let (group, label) = match harness {
             Some(Some(h)) => ((95, "2D objects"), format!("{}: {}", name(h), label(e))),
             Some(None) => ((95, "2D objects"), label(e)),
+            None if block.is_some() => ((93, "Free symbols"), label(e)),
             None => ((102, "Drawn objects"), label(e)),
         };
         groups.entry(group).or_default().push(Row {
             source: None,
             label,
-            elements: vec![e.id],
+            elements,
         });
     }
-    groups
+    let node = if nb::is_cable_drawing(board) {
+        "Cable units"
+    } else {
+        "Wire harnesses"
+    };
+    (!whole.is_empty())
+        .then_some(((0, node), whole))
         .into_iter()
+        .chain(groups)
         .map(|((_, label), mut rows)| {
             rows.sort_by(|a, b| a.label.cmp(&b.label));
             Group { label, rows }
         })
         .collect()
+}
+
+/// The harnesses or cable units drawing `board` is of, each with all that is drawn of it
+/// (HDOC-031): what is done to the row is done to the whole.
+fn nodes(doc: &Document, board: &Object, page: ObjectId) -> Vec<Row> {
+    let elements = crate::graphics::elements(doc, page);
+    let row = |s: nb::Source| {
+        let members: std::collections::BTreeSet<ObjectId> =
+            nb::source_members(doc, &s).into_iter().collect();
+        let holds = |o: ObjectId| {
+            members.contains(&o)
+                || doc
+                    .get(o)
+                    .filter(|o| o.class == crate::harness_paths::CONTROL_POINT_CLASS)
+                    .and_then(|o| o.parent)
+                    .is_some_and(|p| members.contains(&p))
+        };
+        let of: Vec<ObjectId> = elements
+            .iter()
+            .filter(|e| {
+                source_of(e)
+                    .or_else(|| crate::harness_board_bound::bound_to(e).map(|at| at.id()))
+                    .is_some_and(holds)
+            })
+            .map(|e| e.id)
+            .collect();
+        (!of.is_empty()).then(|| Row {
+            source: Some(s.harness),
+            label: doc
+                .get(s.harness)
+                .map(|h| h.text(hd::NAME_KEY).to_string())
+                .unwrap_or_default(),
+            elements: of,
+        })
+    };
+    nb::sources(board).into_iter().filter_map(row).collect()
+}
+
+/// The harness or cable unit of drawing `board` that `chosen` are all the elements of.
+pub fn node_of(doc: &Document, board: &Object, chosen: &[ObjectId]) -> Option<nb::Source> {
+    let page = ObjectId::parse(board.text(nb::PAGE_KEY))?;
+    let chosen: std::collections::BTreeSet<ObjectId> = chosen.iter().copied().collect();
+    let row = nodes(doc, board, page).into_iter().find(|r| {
+        r.elements.len() == chosen.len() && r.elements.iter().all(|e| chosen.contains(e))
+    })?;
+    nb::sources(board)
+        .into_iter()
+        .find(|s| Some(s.harness) == row.source)
+}
+
+/// All that is drawn of `harness` on drawing `board`.
+pub fn elements_of(doc: &Document, board: &Object, harness: ObjectId) -> Vec<ObjectId> {
+    ObjectId::parse(board.text(nb::PAGE_KEY))
+        .map(|page| nodes(doc, board, page))
+        .unwrap_or_default()
+        .into_iter()
+        .find(|r| r.source == Some(harness))
+        .map(|r| r.elements)
+        .unwrap_or_default()
 }
 
 /// The classes of what stands on a drawing alone: deleted by deleting what shows it.

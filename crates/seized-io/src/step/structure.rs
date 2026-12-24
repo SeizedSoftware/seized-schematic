@@ -19,6 +19,17 @@ pub struct Solid {
     pub id: u64,
     pub name: String,
     pub shells: Vec<u64>,
+    /// A surface model, which need not enclose anything.
+    pub surface: bool,
+}
+
+/// A named coordinate system or plane of the file (HLIB-069).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aid {
+    pub name: String,
+    pub plane: bool,
+    pub at: Rigid,
+    pub node: Option<usize>,
 }
 
 /// A node of the product structure as the file places it: an assembly or a part, once per
@@ -38,6 +49,7 @@ pub struct Placements {
     pub of: HashMap<u64, Vec<(Rigid, Option<usize>)>>,
     pub nodes: Vec<Node>,
     pub assembly: bool,
+    pub aids: Vec<Aid>,
 }
 
 /// The file's entities, its lengths converted to mm and angles to radians.
@@ -246,6 +258,7 @@ impl<'a> File<'a> {
                 id: *id,
                 name: as_text(name),
                 shells,
+                surface: is("SHELL_BASED_SURFACE_MODEL") || is("FACE_BASED_SURFACE_MODEL"),
             });
         }
         out
@@ -455,7 +468,11 @@ impl<'a> File<'a> {
                         }
                     }
                 }
-                if r.name == "SHAPE_REPRESENTATION_RELATIONSHIP"
+                if [
+                    "SHAPE_REPRESENTATION_RELATIONSHIP",
+                    "CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP",
+                ]
+                .contains(&r.name)
                     && let (Some(a), Some(b)) = (as_ref(r.params.get(2)), as_ref(r.params.get(3)))
                 {
                     same.entry(a).or_default().push(b);
@@ -574,6 +591,13 @@ impl<'a> File<'a> {
                     for s in rep_solids.get(&r).into_iter().flatten() {
                         out.of.entry(*s).or_default().push((t, Some(node)));
                     }
+                    out.aids
+                        .extend(self.aids(r).into_iter().map(|(name, plane, at)| Aid {
+                            name,
+                            plane,
+                            at: t.then_inner(&at),
+                            node: Some(node),
+                        }));
                     for (c, ct) in children.get(&r).into_iter().flatten() {
                         stack.push((*c, t.then_inner(ct), depth + 1, Some(node)));
                     }
@@ -589,6 +613,38 @@ impl<'a> File<'a> {
             v.dedup_by(|a, b| a.0 == b.0);
         }
         Ok(out)
+    }
+
+    /// The coordinate systems and planes among representation `rep`'s items (HLIB-069): name,
+    /// whether it is a plane, and where. Every representation has an unnamed placement of its
+    /// own origin, and assemblies the ones they place components by, so a coordinate system
+    /// counts only when the file names it or lists it as constructive geometry.
+    fn aids(&self, rep: u64) -> Vec<(String, bool, Rigid)> {
+        let Some(r) = self.simple(rep) else {
+            return Vec::new();
+        };
+        let constructive = r.name == "CONSTRUCTIVE_GEOMETRY_REPRESENTATION";
+        let mut out = Vec::new();
+        let mut items: Vec<&Param> = as_list(r.params.get(1)).iter().collect();
+        while let Some(p) = items.pop() {
+            let Param::Ref(id) = p else { continue };
+            let Some(i) = self.simple(*id) else { continue };
+            let name = as_text(i.params.first());
+            match i.name {
+                "AXIS2_PLACEMENT_3D" if constructive || !name.trim().is_empty() => {
+                    out.extend(self.rigid(*id).map(|at| (name, false, at)));
+                }
+                "PLANE" => {
+                    let at = as_ref(i.params.get(1)).and_then(|a| self.rigid(a));
+                    out.extend(at.map(|at| (name, true, at)));
+                }
+                "GEOMETRIC_SET" | "GEOMETRIC_CURVE_SET" => items.extend(as_list(i.params.get(1))),
+                _ => {}
+            }
+        }
+        // Popped from the end: back into the file's order.
+        out.reverse();
+        out
     }
 
     /// The representation a mapped item repeats, and where.

@@ -11,7 +11,9 @@ use seized_store::harness_files::{self as hf, Deletion, Restoring};
 use seized_store::project_file::{OpenMode, PROJECT_EXT};
 
 use seized_core::harness_project as hpj;
+use seized_core::harness_project_prefs::TEMPLATE_FREE_SETTING;
 use seized_core::object::ObjectId;
+use seized_core::value::Value;
 
 use crate::harness_project_ui::StructureTab;
 use crate::state::AppState;
@@ -20,8 +22,6 @@ use crate::state::AppState;
 #[derive(Debug, Default)]
 pub struct FilesPanel {
     pub template: String,
-    /// HPRJ-008: the settings option "Save with free properties".
-    pub with_free_properties: bool,
     pub backup: String,
     pub location: String,
     pub name: String,
@@ -291,14 +291,19 @@ pub fn panel(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, f: 
             ui.horizontal(|ui| {
                 ui.label(i.tr("Template"));
                 ui.text_edit_singleline(&mut f.template);
-                ui.checkbox(&mut f.with_free_properties, i.tr("With free properties"));
+                let mut free = state.settings.bool(TEMPLATE_FREE_SETTING);
+                let changed = ui
+                    .checkbox(&mut free, i.tr("With free properties"))
+                    .changed();
+                if changed
+                    && let Err(e) = state.set_setting(TEMPLATE_FREE_SETTING, Value::Bool(free))
+                {
+                    result = Some(Err(e));
+                }
                 if ui.button(i.tr("Save as template")).clicked() {
                     result = Some(
                         state
-                            .save_harness_template(
-                                Path::new(f.template.trim()),
-                                f.with_free_properties,
-                            )
+                            .save_harness_template(Path::new(f.template.trim()), free)
                             .map(|()| i.tr("Template saved").to_string()),
                     );
                 }

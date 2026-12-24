@@ -359,7 +359,10 @@ fn place(
     v: Vec3,
 ) -> (Vec<[f64; 2]>, Vec<Option<usize>>, Vec<f64>) {
     let true_lengths: Vec<f64> = g.segments.iter().map(|s| s.length).collect();
-    let (plain, mut component, _) = spread(g, &true_lengths, &BTreeMap::new(), u, v);
+    let (mut plain, mut component, _) = spread(g, &true_lengths, &BTreeMap::new(), u, v);
+    if adjust.retained {
+        plain = g.nodes.iter().map(|p| [p.dot(u), p.dot(v)]).collect();
+    }
     // Onto the sheet: the lower left corner at the margin.
     let least = |k: usize| plain.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
     let shift = [MARGIN - least(0), MARGIN - least(1)];
@@ -371,7 +374,10 @@ fn place(
     }
     let (mut nodes, mut from) = (plain.clone(), vec![None; plain.len()]);
     if !plain.is_empty() {
-        let (own, c, f) = spread(g, drawn, &angle_at, u, v);
+        let (mut own, c, f) = spread(g, drawn, &angle_at, u, v);
+        if adjust.retained && adjust.shrinks.is_empty() {
+            own.clone_from(&plain);
+        }
         for (n, p) in nodes.iter_mut().enumerate() {
             let first = c[n];
             for k in 0..2 {
@@ -502,10 +508,15 @@ pub fn layout(doc: &Document, board: &Object) -> Layout {
     if is_cable_drawing(board) {
         crate::harness_cable_drawing::layout(doc, board)
     } else {
+        let retained = workdesk(doc, board)
+            && crate::harness_display::active(doc, board).flag("wire_harness.retain_positions");
         flatten(
             doc,
             &sources(board),
-            &crate::harness_board_segments::Adjust::of(board),
+            &crate::harness_board_segments::Adjust {
+                retained,
+                ..crate::harness_board_segments::Adjust::of(board)
+            },
             &drawn_radii(doc, board),
             Some(board.id),
         )
@@ -729,6 +740,31 @@ pub(crate) mod tests {
                 .iter()
                 .all(|p| p[0] >= MARGIN - 1e-9 && p[1] >= MARGIN - 1e-9)
         );
+    }
+
+    #[test]
+    fn retained_positions_are_the_workdesk_s() {
+        // HDOC-013: the drawing has the places, not the lengths, of the 3D document.
+        let mut doc = Document::new();
+        let (document, harness, _) = workspace(&mut doc);
+        let at = doc.get_mut(document).unwrap();
+        let kind = Value::Text(DocKind::Workdesk.key().into());
+        at.props.insert_raw(hpj::KIND_KEY, 0, kind);
+        let nodes = |retained| {
+            let adjust = crate::harness_board_segments::Adjust {
+                retained,
+                ..Default::default()
+            };
+            let source = [Source { document, harness }];
+            let l = flatten(&doc, &source, &adjust, &BTreeMap::new(), None);
+            let [x, y] = l.nodes[0];
+            l.nodes
+                .iter()
+                .map(|p| [(p[0] - x).round(), (p[1] - y).round()])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(nodes(true), [[0.0, 0.0], [300.0, 0.0], [300.0, 300.0]]);
+        assert_eq!(nodes(false), [[0.0, 0.0], [500.0, 0.0], [500.0, 300.0]]);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use seized_core::units::{Quantity, UnitGroup};
 use seized_core::value::{Lang, Value};
 use seized_store::settings_store;
 
+use crate::settings_choice_ui as choice;
 use crate::state::AppState;
 
 /// Transient state of the settings window.
@@ -36,6 +37,8 @@ pub struct SettingsUi {
     pub table: crate::setting_tables_ui::TableEdit,
     /// The name of the next MCP client token (MCP-001).
     pub mcp_client_name: String,
+    /// Single settings chosen to export or import, and the open document's page.
+    pub choice: crate::settings_choice_ui::Choice,
 }
 
 /// Texts of the dialogs a settings page opens (UI-042): a search for them finds the page.
@@ -55,9 +58,10 @@ const FOLLOW_UP: &[(&str, &[&str])] = &[
     ("Master data", &["Symbol libraries…", "Add symbol library…"]),
 ];
 
-/// Whether the shown texts of setting `d` or its page contain `q` (UI-042: in any case,
-/// inside words, in the dialog language only).
-fn is_hit(i: &crate::i18n::I18n, d: &SettingDef, q: &str) -> bool {
+/// Whether the shown texts of setting `d`, its page or its value contain `q` (UI-042,
+/// HDOC-060: in any case, inside words, in the dialog language only).
+fn is_hit(state: &AppState, d: &SettingDef, q: &str) -> bool {
+    let i = &state.i18n;
     let q = q.trim().to_lowercase();
     let has = |text: &str| i.tr(text).to_lowercase().contains(&q);
     let page = d.page_path();
@@ -65,6 +69,13 @@ fn is_hit(i: &crate::i18n::I18n, d: &SettingDef, q: &str) -> bool {
         || has(d.label)
         || has(d.description)
         || page.split('/').any(has)
+        || matches!(
+            d.kind,
+            SettingType::Text | SettingType::Path | SettingType::Choice(_)
+        ) && state.settings.get(d.path).is_ok_and(|v| {
+            let shown = crate::settings_choice_ui::shown(i, d, v);
+            shown.to_lowercase().contains(&q)
+        })
         || FOLLOW_UP
             .iter()
             .any(|(p, texts)| page.ends_with(p) && texts.iter().any(|t| has(t)))
@@ -81,7 +92,7 @@ pub fn visible_pages(state: &AppState) -> Vec<String> {
         .filter(|d| d.layer != Layer::Project || state.has_project())
         // UI-045: pages the user has no right to are not listed.
         .filter(|d| state.may(&seized_core::rights::settings_page(&d.page_path())))
-        .filter(|d| is_hit(&state.i18n, d, q))
+        .filter(|d| is_hit(state, d, q))
         .map(SettingDef::page_path)
         .collect();
     pages.into_iter().collect()
@@ -128,7 +139,13 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         _ => {}
     }
     let pages = visible_pages(state);
-    if !pages.contains(&state.settings_ui.page) {
+    // HDOC-060: the open document's own settings, while there is one and its name is found.
+    let document = choice::document_label(state, &i).filter(|name| {
+        let q = state.settings_ui.search.trim().to_lowercase();
+        name.to_lowercase().contains(&q)
+    });
+    let on_document = document.is_some() && state.settings_ui.page == choice::DOCUMENT_PAGE;
+    if !on_document && !pages.contains(&state.settings_ui.page) {
         state.settings_ui.page = pages.first().cloned().unwrap_or_default();
     }
     let mut open = true;
@@ -154,6 +171,11 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                         .show(ui, |ui| {
                             let mut reset_page = None;
                             let mut exchange = None;
+                            if let Some(name) = &document
+                                && ui.selectable_label(on_document, name).clicked()
+                            {
+                                state.settings_ui.page = choice::DOCUMENT_PAGE.into();
+                            }
                             for page in tree_nodes(&pages) {
                                 let depth = page.matches('/').count();
                                 let name = page.rsplit('/').next().unwrap_or(&page);
@@ -207,29 +229,53 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                 ui.separator();
                 ui.vertical(|ui| {
                     let page = state.settings_ui.page.clone();
-                    ui.heading(
-                        page.split('/')
-                            .map(|s| i.tr(s))
-                            .collect::<Vec<_>>()
-                            .join(" › "),
-                    );
-                    page_editor(state, ui, &page);
-                    // ECA-019: the displayed page back to its defaults. Values take effect as
-                    // they are entered, so there is nothing to apply.
-                    if !defs_on_page(state, &page).is_empty()
-                        && ui.button(i.tr("Restore defaults")).clicked()
-                    {
-                        reset_page_defaults(state, &page, false);
-                    }
-                    ui.separator();
-                    io_row(state, ui, &page);
-                    if let Some(m) = &state.settings_ui.message {
-                        ui.label(m.as_str());
-                    }
+                    let on_document = on_document && page == choice::DOCUMENT_PAGE;
+                    // A long page scrolls; what stands below it keeps its place, as high as
+                    // it was in the last frame.
+                    let foot = egui::Id::unique("settings_foot");
+                    let height = ui.data(|d| d.get_temp::<f32>(foot)).unwrap_or(100.0);
+                    let room = ui.available_height() - height - ui.spacing().item_spacing.y;
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings_page", &page))
+                        .auto_shrink([false, true])
+                        .max_height(room.max(120.0))
+                        .show(ui, |ui| {
+                            if on_document {
+                                ui.heading(document.as_deref().unwrap_or_default());
+                                choice::document_page(state, ui, &i);
+                                return;
+                            }
+                            ui.heading(
+                                page.split('/')
+                                    .map(|s| i.tr(s))
+                                    .collect::<Vec<_>>()
+                                    .join(" › "),
+                            );
+                            page_editor(state, ui, &page);
+                            // ECA-019: the displayed page back to its defaults. Values take
+                            // effect as they are entered, so there is nothing to apply.
+                            if !defs_on_page(state, &page).is_empty()
+                                && ui.button(i.tr("Restore defaults")).clicked()
+                            {
+                                reset_page_defaults(state, &page, false);
+                            }
+                        });
+                    let below = ui.scope(|ui| {
+                        if !on_document {
+                            ui.separator();
+                            io_row(state, ui, &page);
+                        }
+                        if let Some(m) = &state.settings_ui.message {
+                            ui.label(m.as_str());
+                        }
+                    });
+                    let height = below.response.rect.height();
+                    ui.data_mut(|d| d.insert_temp(foot, height));
                 });
             });
         });
     state.settings_ui.open = open;
+    choice::import_window(state, ctx, &i);
 }
 
 fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
@@ -363,6 +409,11 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         let r = ui.max_rect();
         crate::project_groups_ui::paint_edge(ui, r.shrink2(egui::vec2(-6.0, 0.0)), c);
     }
+    // HDOC-062: a list in an order, not a text.
+    if page.ends_with(seized_core::harness_category_tree::PAGE) {
+        choice::category_tree(state, ui, &i);
+        return;
+    }
     settings_grid(state, ui, page);
     let tables: Vec<(&'static str, seized_core::settings::TableOf)> = defs_on_page(state, page)
         .into_iter()
@@ -386,7 +437,11 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         .editing
         .retain(|_, (shown, _)| *shown + 1 >= pass);
     let i = state.i18n.clone();
-    let defs: Vec<SettingDef> = defs_on_page(state, page).into_iter().cloned().collect();
+    let defs: Vec<SettingDef> = defs_on_page(state, page)
+        .into_iter()
+        .filter(|d| seized_core::harness_project_prefs::applies(&state.settings, d.path))
+        .cloned()
+        .collect();
     let read_only_project = state.project.as_ref().is_some_and(|p| p.is_read_only());
     egui::Grid::new(("settings_page", page))
         .num_columns(2)
@@ -397,7 +452,12 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                 if matches!(d.kind, SettingType::Table(_)) {
                     continue;
                 }
-                let label = ui.label(i.tr(d.label)).on_hover_text(i.tr(d.description));
+                let label = ui
+                    .horizontal(|ui| {
+                        choice::tick(state, ui, &i, &d);
+                        ui.label(i.tr(d.label)).on_hover_text(i.tr(d.description))
+                    })
+                    .inner;
                 // A setting another one fixes shows its forced value, locked (CON-009).
                 let forced = state.settings.forced(d.path);
                 let current = forced.clone().unwrap_or_else(|| {
@@ -543,6 +603,36 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                                 new_value = Some(Value::Text(format!("#{r:02x}{g:02x}{b:02x}")));
                             }
                             field
+                        }
+                        SettingType::OptionalColor => {
+                            let stored = current.as_text().unwrap_or_default();
+                            let own = seized_core::config_prefs::parse_colour(stored);
+                            let mut on = own.is_some();
+                            ui.horizontal(|ui| {
+                                let r = ui
+                                    .checkbox(&mut on, "")
+                                    .on_hover_text(i.tr("Off, the program's own colour"));
+                                if r.changed() {
+                                    let start = if on { "#808080" } else { "" };
+                                    new_value = Some(Value::Text(start.into()));
+                                }
+                                if let Some(mut rgb) = own {
+                                    let name = i.tr(d.label);
+                                    let c = ui.color_edit_button_srgb(&mut rgb);
+                                    if c.accessible_name(name).changed() {
+                                        let [r, g, b] = rgb;
+                                        new_value =
+                                            Some(Value::Text(format!("#{r:02x}{g:02x}{b:02x}")));
+                                    }
+                                }
+                                r
+                            })
+                            .inner
+                        }
+                        SettingType::Template { paths } => {
+                            let (r, chosen) = choice::template(state, ui, &i, &d, *paths, &current);
+                            new_value = chosen;
+                            r
                         }
                         // EDT-012: a form of the type, or none; the project keeps a copy.
                         SettingType::Form(form_type) => {
@@ -763,6 +853,27 @@ fn reset_page_defaults(state: &mut AppState, page: &str, below: bool) {
 
 fn io_row(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
     let i = state.i18n.clone();
+    ui.horizontal(|ui| {
+        if let Some(paths) = choice::export_row(state, ui, &i, page)
+            && let Some(file) = state.picker.save_file(
+                &state.projects_dir,
+                "settings.toml",
+                crate::picker::FileKind::SettingsPages,
+            )
+        {
+            export_to(state, &file, &paths, true);
+        }
+        if ui.button(i.tr("Choose settings to import…")).clicked()
+            && let Some(file) = state
+                .picker
+                .open_file(&state.projects_dir, crate::picker::FileKind::SettingsPages)
+        {
+            match choice::read(&state.settings, &file, state.has_project()) {
+                Ok(w) => state.settings_ui.choice.import = Some(w),
+                Err(e) => state.settings_ui.message = Some(e),
+            }
+        }
+    });
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("File"));
         ui.text_edit_singleline(&mut state.settings_ui.io_path)

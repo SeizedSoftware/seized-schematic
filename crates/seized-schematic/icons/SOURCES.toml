@@ -134,6 +134,7 @@
 "draw.image" = { kind = "tabler", from = "photo" }
 "draw.line" = { kind = "tabler", from = "line" }
 "draw.path_function_text" = { kind = "own", from = "path-function-text" }
+"draw.point" = { kind = "own", from = "point" }
 "draw.polygon" = { kind = "tabler", from = "polygon" }
 "draw.polyline" = { kind = "tabler", from = "chart-line" }
 "draw.qr" = { kind = "tabler", from = "qrcode" }

@@ -1104,6 +1104,7 @@ mod tests {
             source: Lang::new("en"),
             date_time: Default::default(),
             unit_blank: false,
+            units: Default::default(),
         };
         let s = Special::of(&o).unwrap();
         assert_eq!(

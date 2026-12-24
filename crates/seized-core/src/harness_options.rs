@@ -210,22 +210,41 @@ pub fn paste_configurations(
     Ok(out)
 }
 
-/// The change giving electrical object `id` the options `names` (HPRJ-021).
+/// The changes giving electrical object `id` the options `names` (HPRJ-021), and with it,
+/// where the document says so, what runs through it when it is a bundle (HDOC-074).
 pub fn set_object_options(
     doc: &Document,
     id: ObjectId,
     names: &[String],
-) -> Result<Change, String> {
-    doc.get(id).ok_or("No such object")?;
+) -> Result<Vec<Change>, String> {
+    use crate::harness_doc_prefs as prefs;
+    let o = doc.get(id).ok_or("No such object")?;
     let known: Vec<&str> = options(doc).iter().map(|o| o.text(NAME_KEY)).collect();
     if let Some(x) = names.iter().find(|x| !known.contains(&x.as_str())) {
         return Err(format!("There is no electrical option {x}"));
     }
-    Ok(Change::set(
-        id,
-        OBJECT_OPTIONS_KEY,
-        Value::Text(names.join("\n")),
-    ))
+    let mut ids = vec![id];
+    if let Some(d) = o.parent.filter(|d| {
+        doc.get(*d)
+            .is_some_and(|d| prefs::on(d, prefs::PROPAGATE_OPTIONS_KEY))
+    }) {
+        // A bundle in a bundle passes them on; nothing runs through itself, however often
+        // two bundles meet.
+        let mut k = 0;
+        while let Some(next) = ids.get(k).copied() {
+            for c in crate::harness_routing::content(doc, d, next) {
+                if !ids.contains(&c) {
+                    ids.push(c);
+                }
+            }
+            k += 1;
+        }
+    }
+    let text = names.join("\n");
+    Ok(ids
+        .into_iter()
+        .map(|id| Change::set(id, OBJECT_OPTIONS_KEY, Value::Text(text.clone())))
+        .collect())
 }
 
 /// The configuration 3D document `document` shows (HPRJ-023), none for "Not specified".
@@ -353,8 +372,8 @@ mod tests {
             let id = o.id;
             s.commit("object", vec![Change::Insert(o)]).unwrap();
             let names: Vec<String> = tags.into_iter().map(String::from).collect();
-            let c = set_object_options(&s.doc, id, &names).unwrap();
-            s.commit("options", vec![c]).unwrap();
+            let cs = set_object_options(&s.doc, id, &names).unwrap();
+            s.commit("options", cs).unwrap();
             ids.push(id);
         }
         assert!(set_object_options(&s.doc, ids[0], &["Nav".into()]).is_err());

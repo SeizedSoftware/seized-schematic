@@ -9,6 +9,9 @@ pub const FILE_SETTING: &str = "user.harness.translation_file";
 /// A report's or drawing's user-defined translation and its language (HDOC-075).
 pub const ENABLED_KEY: &str = "harness_document.user_translation";
 pub const LANGUAGE_KEY: &str = "harness_document.translation_language";
+/// A drawing's copy of the file: its tables are part of the page, which has to come out the
+/// same on a computer without the file.
+pub const TEXTS_KEY: &str = "harness_document.translations";
 
 /// A translation file: its languages and its texts, a cell per language.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -131,6 +134,20 @@ pub fn shown(o: &Object, tr: Option<&Translations>, text: &str) -> String {
         .to_string()
 }
 
+/// The file as drawing `o` was last updated with it.
+pub fn kept(o: &Object) -> Option<Translations> {
+    language_of(o)?;
+    Translations::parse(o.text(TEXTS_KEY)).ok()
+}
+
+/// The change by which drawing `o` takes over `file`, where it translates and holds another.
+pub fn keep(o: &Object, file: &Translations) -> Option<crate::command::Change> {
+    language_of(o)?;
+    let text = file.write();
+    (o.text(TEXTS_KEY) != text)
+        .then(|| crate::command::Change::set(o.id, TEXTS_KEY, Value::Text(text)))
+}
+
 /// The changes switching document `id`'s translation on into `language`, or off.
 pub fn set(id: ObjectId, language: Option<&str>) -> Vec<crate::command::Change> {
     use crate::command::Change;
@@ -187,7 +204,7 @@ mod tests {
         assert_eq!(type_cells(&doc), ["Connector", "Connector"]);
         crate::command::apply_raw(&mut doc, set(r, Some("de")));
         assert_eq!(type_cells(&doc), ["Stecker", "Stecker"]);
-        assert_eq!(rep::header(doc.get(r).unwrap(), Some(&tr))[3], "Typ");
+        assert_eq!(rep::header(&doc, doc.get(r).unwrap(), Some(&tr))[3], "Typ");
         assert_eq!(
             rep::rows(&doc, doc.get(r).unwrap())[0].cells[3],
             "Connector"

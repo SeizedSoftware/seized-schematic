@@ -30,6 +30,10 @@ pub const ROTATION_STEP_KEY: &str = "harness_board.rotation_step";
 pub const ROTATION_MODE_KEY: &str = "harness_board.rotation_mode";
 pub const GAP_DISTANCE_KEY: &str = "harness_board.gap_distance";
 pub const GAP_SEGMENTS_KEY: &str = "harness_board.gap_segments";
+/// Instead of the distance: percent of the shrunk segment's length; and the angle between the
+/// grid's rays (HDOC-072).
+pub const GAP_PERCENT_KEY: &str = "harness_board.gap_percent";
+pub const GAP_ANGLE_KEY: &str = "harness_board.gap_angle";
 pub const ROTATION_STEP: f64 = 15.0;
 pub const GAP_DISTANCE: f64 = 20.0;
 pub const GAP_SEGMENTS: i64 = 1;
@@ -337,6 +341,17 @@ pub fn environment(board: &Object, key: &str) -> f64 {
         (_, GAP_SEGMENTS_KEY) => GAP_SEGMENTS as f64,
         _ => 0.0,
     }
+}
+
+/// The gap grid's step (mm) along a segment `length` long (HDOC-010, HDOC-072).
+pub fn gap_step(board: &Object, length: f64) -> f64 {
+    let percent = environment(board, GAP_PERCENT_KEY);
+    let distance = if percent > 0.0 {
+        length * percent / 100.0
+    } else {
+        environment(board, GAP_DISTANCE_KEY)
+    };
+    distance / environment(board, GAP_SEGMENTS_KEY).max(1.0)
 }
 
 /// Whether 2D document `board` shows its global grid (HDOC-010): not until it is switched on.

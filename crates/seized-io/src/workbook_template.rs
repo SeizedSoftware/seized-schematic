@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::list_file::{unzip, xml_escape, xml_unescape, zip};
+use crate::list_file::{CellValue, unzip, xml_escape, xml_unescape, zip};
 
 /// The marker of the header's first cell.
 pub const HEADER_MARKER: &str = "#header";
@@ -346,20 +346,19 @@ impl Rows {
     /// `values` from `(r, c)` rightwards, each cell keeping its style, else `style`.
     fn put(&mut self, r: u32, c: u32, values: &[String], style: Option<&str>) {
         for (k, v) in values.iter().enumerate() {
-            let col = c + k as u32;
-            let s = self.style(r, col).or_else(|| style.map(str::to_string));
-            let s = s.map_or_else(String::new, |s| format!(" s=\"{s}\""));
-            let xml = format!(
-                "<c r=\"{}{r}\"{s} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-                col_name(col),
-                xml_escape(v)
-            );
-            let row = self
-                .rows
-                .entry(r)
-                .or_insert_with(|| (format!("<row r=\"{r}\""), BTreeMap::new()));
-            row.1.insert(col, xml);
+            self.put_cell(r, c + k as u32, &CellValue::Text(v.clone()), style);
         }
+    }
+
+    fn put_cell(&mut self, r: u32, col: u32, v: &CellValue, style: Option<&str>) {
+        let s = self.style(r, col).or_else(|| style.map(str::to_string));
+        let s = s.map_or_else(String::new, |s| format!(" s=\"{s}\""));
+        let xml = v.to_xml(&format!("{}{r}", col_name(col)), &s);
+        let row = self
+            .rows
+            .entry(r)
+            .or_insert_with(|| (format!("<row r=\"{r}\""), BTreeMap::new()));
+        row.1.insert(col, xml);
     }
 
     /// Moves row `from` to row `to`, its cells' references with it; `to` must be free.
@@ -870,12 +869,18 @@ pub fn fill_report(template: &[u8], data: &ReportData) -> Result<Vec<u8>, String
     for (k, row) in data.rows.iter().enumerate() {
         let r = data_row + k as u32;
         for (c, text, style) in &cells {
-            s.rows.put(
-                r,
-                *c,
-                &[substitute(text, data, Some(row))],
-                style.as_deref(),
-            );
+            let v = substitute(text, data, Some(row));
+            // A cell of one keyword that is a number can be reckoned with in the workbook.
+            let alone = text
+                .strip_prefix('$')
+                .and_then(|t| t.strip_suffix('$'))
+                .is_some_and(seized_core::harness_report_cells::numeric);
+            let v = if alone {
+                CellValue::number(v)
+            } else {
+                CellValue::Text(v)
+            };
+            s.rows.put_cell(r, *c, &v, style.as_deref());
         }
     }
     let filled = format!("{}{}{}", s.before, s.rows.to_xml(), s.after);
@@ -922,6 +927,26 @@ mod tests {
         assert_eq!(out[3], ["", "", "0.5 mm²"]);
         assert_eq!(out[4], ["", "", "0.75 mm²"]);
         assert_eq!(out[5], ["Price in $", "End"], "the rows below move down");
+        // HDOC-052: a keyword alone in its cell is a number there, a part number is text.
+        let row = |cells: [&str; 3]| cells.map(String::from).to_vec();
+        let plain = write_xlsx(&[(
+            "BOM",
+            vec![
+                row([START_MARKER, "", END_MARKER]),
+                row(["$cross_section$", "$part_number$", "$cross_section$ mm²"]),
+            ],
+        )]);
+        let digits = xml.replace("C-2", "4711");
+        let filled = fill_report(&plain, &report_data(&digits).unwrap()).unwrap();
+        let files = unzip(&filled).unwrap();
+        let sheet = files
+            .iter()
+            .find(|(n, _)| n.ends_with("sheet1.xml"))
+            .unwrap();
+        let sheet = String::from_utf8_lossy(&sheet.1);
+        assert!(sheet.contains("<c r=\"A3\"><v>0.5</v></c>"), "{sheet}");
+        assert!(sheet.contains(">4711</t>"), "{sheet}");
+        assert!(sheet.contains(">0.5 mm²</t>"), "{sheet}");
         let none = write_xlsx(&[("BOM", vec![vec!["$project$".to_string()]])]);
         assert!(fill_report(&none, &data).is_err());
     }

@@ -576,6 +576,7 @@ mod tests {
             target: v3(50.0, 50.0, 0.0),
             view: Viewpoint::Top.view(),
             scale: 1.0,
+            ..Camera::default()
         };
         let framed = |a, b, touching| s.framed(&camera, a, b, touching);
         assert_eq!(framed((-15.0, -15.0), (15.0, 15.0), false), [2]);

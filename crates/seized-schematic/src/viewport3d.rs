@@ -123,9 +123,21 @@ pub struct Viewport3d {
     pub confirm_view: Option<(i64, bool)>,
     /// How long the drawn axes are (mm): a part's window is far smaller than a cabinet.
     pub axis_length: f64,
+    /// The coordinate axes are part of the scene (HDOC-064).
+    axes_shown: bool,
+    /// The edge of the reference planes drawn through the origin (mm), while they are.
+    pub planes: Option<f64>,
+    /// The mouse turns the view.
+    orbits: bool,
+    /// The squares points are marked with (screen points).
+    pub point_size: f32,
+    /// The font of the lengths and names drawn over the scene.
+    pub label_font: egui::FontId,
     /// The tile the saved views' commands are for, and the tiles' pictures (P3D-010).
     pub view_tile: i64,
     pub previews: crate::saved_views_ui::Previews,
+    /// The pixels below which objects are left out while the view moves (HDOC-064).
+    moving_culling: f32,
     /// The camera's pixels per point of the screen.
     pixels_per_point: f64,
     /// The middle of the view on the screen.
@@ -178,6 +190,13 @@ pub enum Mark3d {
     Text {
         at: Vec3,
         text: String,
+    },
+    /// A text in a chosen font over the middle of `at`.
+    Label {
+        at: Vec3,
+        text: String,
+        font: egui::FontId,
+        color: egui::Color32,
     },
     /// An annotation's text in its own font (HLIB-051).
     Note {
@@ -311,8 +330,14 @@ impl Default for Viewport3d {
             only: None,
             confirm_view: None,
             axis_length: AXIS_LENGTH,
+            axes_shown: true,
+            planes: None,
+            orbits: false,
+            point_size: 9.0,
+            label_font: egui::FontId::proportional(13.0),
             view_tile: 1,
             previews: Default::default(),
+            moving_culling: 0.0,
             pixels_per_point: 1.0,
             centre: egui::Pos2::ZERO,
         }
@@ -359,6 +384,7 @@ impl Viewport3d {
                 };
                 // Navigating by hand ends a running viewpoint change.
                 self.animation = None;
+                self.orbits = orbit;
                 if orbit && let Some(p) = self.pivot {
                     self.camera.orbit_about(p, dx, dy);
                 } else if orbit {
@@ -414,7 +440,7 @@ impl Viewport3d {
     pub fn open_scaled(&mut self, id: ObjectId, length: f64) {
         let revision = self.scene.revision + 1;
         self.axis_length = length;
-        self.scene = Arc::new(Scene::new(axes(length), Vec::new(), revision));
+        self.scene = Arc::new(Scene::new(self.axes(), Vec::new(), revision));
         self.layout_space = Some(id);
         self.forget_items();
         self.camera.view = Viewpoint::SouthWest.view();
@@ -432,6 +458,30 @@ impl Viewport3d {
         self.zoom_request = Some((lo, hi));
     }
 
+    fn axes(&self) -> Vec<Mesh> {
+        if self.axes_shown {
+            axes(self.axis_length)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Shows or hides the coordinate axes (HDOC-064).
+    fn show_axes(&mut self, on: bool) {
+        if on == self.axes_shown {
+            return;
+        }
+        let old = self.axes().len();
+        self.axes_shown = on;
+        let mut meshes = self.axes();
+        meshes.extend(self.scene.meshes.iter().skip(old).cloned());
+        self.scene = Arc::new(Scene::new(
+            meshes,
+            self.scene.models.clone(),
+            self.scene.revision + 1,
+        ));
+    }
+
     /// Whether the scene was built from items `key`.
     pub fn shows(&self, key: &[ItemKey]) -> bool {
         self.items_key == key
@@ -441,7 +491,7 @@ impl Viewport3d {
     /// drawn with the axes. The camera keeps its view.
     pub fn set_items(&mut self, key: Vec<ItemKey>, meshes: Vec<Mesh>, models: Vec<Placed>) {
         let revision = self.scene.revision + 1;
-        let mut all = axes(self.axis_length);
+        let mut all = self.axes();
         all.extend(meshes);
         self.scene = Arc::new(Scene::new(all, models, revision));
         self.items_key = key;
@@ -487,13 +537,13 @@ impl Viewport3d {
         &self,
         key: egui::Id,
         size_px: [u32; 2],
-        samples: u32,
+        quality: vs::Quality,
         background: [[f32; 4]; 2],
     ) -> Frame3d {
         Frame3d {
             key,
             size_px,
-            samples,
+            quality,
             camera: self.camera,
             depth: self.scene.depth(&self.camera),
             background,
@@ -507,6 +557,12 @@ pub fn parse_color(text: &str) -> [f32; 4] {
     let [r, g, b] = seized_core::config_prefs::parse_colour(text)
         .map_or([0.5; 3], |c| c.map(|b| f32::from(b) / 255.0));
     [r, g, b, 1.0]
+}
+
+/// `#rrggbb` as the screen's colour; grey when it does not read.
+pub fn color32(text: &str) -> egui::Color32 {
+    let [r, g, b] = seized_core::config_prefs::parse_colour(text).unwrap_or([128; 3]);
+    egui::Color32::from_rgb(r, g, b)
 }
 
 /// The background's top and bottom colour (P3D-008): a gradient when they differ.
@@ -660,6 +716,30 @@ impl Viewport3d {
         }
     }
 
+    /// The reference planes through the origin (HDOC-064), see-through.
+    fn draw_planes(&self, painter: &egui::Painter) {
+        let Some(h) = self.planes.map(|e| e / 2.0) else {
+            return;
+        };
+        for (u, v, [r, g, b]) in [
+            (v3(h, 0.0, 0.0), v3(0.0, h, 0.0), [50, 100, 220]),
+            (v3(h, 0.0, 0.0), v3(0.0, 0.0, h), [50, 170, 65]),
+            (v3(0.0, h, 0.0), v3(0.0, 0.0, h), [220, 50, 45]),
+        ] {
+            let corners = [-u - v, u - v, u + v, v - u].map(|p| self.on_screen(p));
+            let color = |a| egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            // A plane seen on its edge has no area to fill.
+            let area = (corners[1] - corners[0]).x * (corners[3] - corners[0]).y
+                - (corners[1] - corners[0]).y * (corners[3] - corners[0]).x;
+            let fill = if area.abs() > 1.0 { 28 } else { 0 };
+            painter.add(egui::Shape::convex_polygon(
+                corners.to_vec(),
+                color(fill),
+                egui::Stroke::new(1.0, color(140)),
+            ));
+        }
+    }
+
     /// Draws the marks over the scene.
     fn draw_overlay(&self, painter: &egui::Painter) {
         let on_screen = |p: &Vec3| self.on_screen(*p);
@@ -683,7 +763,10 @@ impl Viewport3d {
                     ));
                 }
                 Mark3d::Point { at, color, filled } => {
-                    let r = egui::Rect::from_center_size(on_screen(at), egui::vec2(9.0, 9.0));
+                    let r = egui::Rect::from_center_size(
+                        on_screen(at),
+                        egui::Vec2::splat(self.point_size),
+                    );
                     if *filled {
                         painter.rect_filled(r, 0.0, *color);
                     }
@@ -716,8 +799,23 @@ impl Viewport3d {
                     let at = on_screen(at) - egui::vec2(0.0, galley.size().y);
                     painter.galley(at, galley, *color);
                 }
+                Mark3d::Label {
+                    at,
+                    text,
+                    font,
+                    color,
+                } => {
+                    let galley = painter.layout_no_wrap(text.clone(), font.clone(), *color);
+                    let r = egui::Rect::from_center_size(on_screen(at), galley.size());
+                    painter.rect_filled(
+                        r.expand(2.0),
+                        2.0,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                    );
+                    painter.galley(r.min, galley, *color);
+                }
                 Mark3d::Text { at, text } => {
-                    let font = egui::FontId::proportional(13.0);
+                    let font = self.label_font.clone();
                     let galley =
                         painter.layout_no_wrap(text.clone(), font, egui::Color32::from_gray(20));
                     let r = egui::Rect::from_min_size(
@@ -740,6 +838,11 @@ impl Viewport3d {
         let (x, y) = self.camera.to_screen(p);
         let ppp = self.pixels_per_point;
         self.centre + egui::vec2((x / ppp) as f32, (y / ppp) as f32)
+    }
+
+    /// `n` points of the screen in the scene (mm).
+    pub fn points(&self, n: f64) -> f64 {
+        n * self.pixels_per_point * self.camera.scale
     }
 
     /// How far beside the mouse a point or an edge is still taken (mm).
@@ -773,9 +876,11 @@ impl Viewport3d {
             size.0.round().max(1.0) as u32,
             size.1.round().max(1.0) as u32,
         );
-        if !self.fitted
-            && let Some((lo, hi)) = self.scene.bounds
-        {
+        self.show_axes(settings.bool(vs::TRIAD_SETTING));
+        if !self.fitted && self.layout_space.is_some() {
+            // Nothing drawn and no axes: as with them.
+            let l = self.axis_length;
+            let (lo, hi) = self.scene.bounds.unwrap_or((Vec3::default(), v3(l, l, l)));
             // While the view turns: as it will be seen at the end.
             let now = self.camera.view;
             if let Some(a) = &self.animation {
@@ -812,6 +917,7 @@ impl Viewport3d {
                 self.go_to(p.view(), animate);
             }
         }
+        self.orbits = false;
         // Navigation (P3D-008, GED-050): pixels, as the camera counts them.
         let (delta, shift, scroll, hover) = ui.input(|inp| {
             (
@@ -842,10 +948,12 @@ impl Viewport3d {
             && let Some(p) = hover
         {
             let c = rect.center();
+            let inverted = settings.bool(seized_core::settings::INVERT_ZOOM_SETTING);
+            let steps = f64::from(scroll) / SCROLL_PER_STEP;
             self.gesture(
                 Gesture::Scroll {
                     cursor: (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp),
-                    steps: f64::from(scroll) / SCROLL_PER_STEP,
+                    steps: if inverted { -steps } else { steps },
                 },
                 false,
             );
@@ -870,15 +978,43 @@ impl Viewport3d {
         if self.tick(f64::from(ui.input(|inp| inp.stable_dt))) {
             ui.ctx().request_repaint();
         }
+        // HDOC-064: small things are left out while the view moves too slowly.
+        let moving = self.animation.is_some()
+            || (resp.hovered() && scroll != 0.0)
+            || resp.dragged_by(egui::PointerButton::Middle)
+            || (self.rotate_mode && resp.dragged_by(egui::PointerButton::Primary));
+        let seconds = ui.input(|inp| inp.stable_dt);
+        let before = self.moving_culling;
+        self.moving_culling = vs::frame_rate_culling(settings, before, moving, seconds);
+        if before > 0.0 && !moving {
+            ui.ctx().request_repaint();
+        }
+        let mut quality = vs::quality(settings);
+        quality.culling = quality.culling.max(self.moving_culling);
         let frame = self.frame(
             resp.id,
             [size.0.round() as u32, size.1.round() as u32],
-            vs::samples(settings),
+            quality,
             self.background.unwrap_or_else(|| background(settings)),
         );
         ui.painter()
             .add(eframe::egui_wgpu::Callback::new_paint_callback(rect, frame));
-        self.draw_overlay(&ui.painter_at(rect));
+        let painter = ui.painter_at(rect);
+        self.draw_planes(&painter);
+        self.draw_overlay(&painter);
+        if self.orbits && settings.bool(vs::ROTATION_CENTRE_SETTING) {
+            let c = self.on_screen(self.pivot.unwrap_or(self.camera.target));
+            let stroke = egui::Stroke::new(1.5, egui::Color32::from_rgb(220, 60, 40));
+            painter.circle_stroke(c, 6.0, stroke);
+            painter.line_segment(
+                [c - egui::vec2(10.0, 0.0), c + egui::vec2(10.0, 0.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [c - egui::vec2(0.0, 10.0), c + egui::vec2(0.0, 10.0)],
+                stroke,
+            );
+        }
         // The status bar below the view first: the overlays placed after it do not move it.
         if self.layout_space.is_none() && !self.own_scene {
             ui.painter().text(
