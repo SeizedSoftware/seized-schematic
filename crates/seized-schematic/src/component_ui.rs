@@ -1110,9 +1110,9 @@ impl AppState {
             filled.sort();
             keys.extend(filled);
         }
-        // P3D-045: what the placement tab shows is held here whatever the configuration.
+        // P3D-045: what the tabs of a 3D item show is held here whatever the configuration.
         if seized_core::placement3d::is_item(o) {
-            for k in crate::devices3d_ui::PLACEMENT_TAB_KEYS {
+            for k in crate::devices3d_ui::ITEM_TAB_KEYS {
                 if o.get(k).is_some() && !keys.iter().any(|x| x == k) {
                     keys.push(k.to_string());
                 }
@@ -2398,6 +2398,31 @@ pub fn dialog_ui(
                         .response
                         .labelled_by(l.id);
                     ui.end_row();
+                    // DEV-058: only a 3D item can be seen through.
+                    let item = state
+                        .session()
+                        .and_then(|s| s.doc.get(d.id))
+                        .is_some_and(seized_core::placement3d::is_item);
+                    if item {
+                        use seized_core::mechanics3d::TRANSPARENCY_KEY;
+                        let l = ui.label(i.tr("Transparency (%)"));
+                        let mut percent: u8 = crate::terminal_ui::get(d, TRANSPARENCY_KEY)
+                            .parse()
+                            .unwrap_or(0);
+                        if ui
+                            .add(egui::DragValue::new(&mut percent).range(0..=100))
+                            .labelled_by(l.id)
+                            .changed()
+                        {
+                            // Opaque is the default and is not stored.
+                            let text = match percent {
+                                0 => String::new(),
+                                p => p.to_string(),
+                            };
+                            crate::terminal_ui::set(d, TRANSPARENCY_KEY, text);
+                        }
+                        ui.end_row();
+                    }
                     if let Some(fill) = d.fill.as_mut() {
                         ui.label("");
                         ui.checkbox(fill, i.tr("Fill in the line colour"));

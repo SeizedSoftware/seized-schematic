@@ -5554,6 +5554,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::standard_change_ui::register(&mut r);
     crate::sequence_ui::register(&mut r);
     crate::viewport3d::register(&mut r);
+    crate::saved_views_ui::register(&mut r);
     crate::rights_ui::register(&mut r);
     crate::net_ui::register(&mut r);
     crate::placeholder_actions::register(&mut r);
@@ -5762,6 +5763,7 @@ pub fn default_ribbon() -> Ribbon {
                         vec![
                             labelled("view.view3d", "3D view"),
                             labelled("data.layout_spaces_navigator", "Layout spaces"),
+                            button("view.layout_space_views"),
                             labelled("layout_space.import_step", "Import 3D data"),
                             labelled("layout_space.import_design_space", "Import design space"),
                         ],

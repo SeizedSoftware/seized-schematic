@@ -6124,6 +6124,12 @@ Layer management: Show or hide the layer management panel
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.layout_space_views`
+
+Layout space views: Show or hide the ten saved views of the open layout space
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.minimize_ribbon`
 
 Minimize the ribbon: Show only the tab headers; a tab's commands open on click

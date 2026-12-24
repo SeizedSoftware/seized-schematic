@@ -599,6 +599,7 @@
 "insert.connected_functions" = { kind = "own", from = "device + connected devices" }
 "data.segment_template_navigator" = { kind = "own", from = "segment + dashed template box" }
 "data.pipings_navigator" = { kind = "own", from = "bent pipe + flange" }
+"view.layout_space_views" = { kind = "own", from = "a box in a picture frame" }
 "data.layout_spaces_navigator" = { kind = "own", from = "box over floor plane" }
 "layout_space.import_design_space" = { kind = "own", from = "a cube in a frame with an incoming arrow" }
 "layout_space.import_step" = { kind = "own", from = "box with incoming arrow" }
