@@ -11,6 +11,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::route3d;
 use seized_core::routing3d as r3;
 use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
@@ -301,6 +302,10 @@ pub struct Tools3d {
     /// asking (P3D-041).
     pub updating: Option<Vec<ObjectId>>,
     pub update_unasked: bool,
+    /// Where the connections of the devices in hand end on those placed already, by device
+    /// (P3D-006), and whether they are not to be shown.
+    ends: std::collections::HashMap<ObjectId, Vec<Vec3>>,
+    pub hide_connections: bool,
     /// Panels and enclosures are hung below the item they are put on, else they stand free in
     /// the layout space (P3D-013).
     pub in_hierarchy: bool,
@@ -952,6 +957,7 @@ impl AppState {
                 .is_some_and(|s| items.iter().any(|id| hangs(&s.doc, *id)));
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
+        self.connections_in_hand(&devices);
         self.tools3d.running = Some(Running {
             command,
             picks: Vec::new(),
@@ -1141,6 +1147,7 @@ impl AppState {
                     // The next side is one of the same surface.
                     r.picks.truncate(usize::from(r.command.moves_sides()));
                     r.picks.extend(last);
+                    self.connections_in_hand(&r.devices);
                     self.tools3d.running = Some(r);
                 }
             }
@@ -1644,6 +1651,16 @@ impl AppState {
         Ok(())
     }
 
+    /// Finds where the connections of `devices` end in the open layout space.
+    fn connections_in_hand(&mut self, devices: &[ObjectId]) {
+        let (Some(s), Some(space)) = (self.session(), self.view3d.layout_space) else {
+            return;
+        };
+        let c = self.completion();
+        let ends = |f: &ObjectId| (*f, route3d::connected_ends(&s.doc, *f, space, &c));
+        self.tools3d.ends = devices.iter().map(ends).collect();
+    }
+
     /// What the running command would do with pick `p`, drawn over the scene.
     fn preview_3d(&self, r: &Running, p: Option<&Pick>) -> Vec<Mark3d> {
         let Some(doc) = self.session().map(|s| &s.doc) else {
@@ -1696,6 +1713,13 @@ impl AppState {
                         })
                         .collect();
                 out.extend(self.placed_marks(doc, &boxes, s.parent, &[]));
+                if !self.tools3d.hide_connections {
+                    for ((t, lo, hi), d) in boxes.iter().zip(&devices) {
+                        let from = t.apply((*lo + *hi) * 0.5);
+                        let ends = self.tools3d.ends.get(&d.function).into_iter().flatten();
+                        out.extend(ends.map(|to| line(vec![from, *to], PREVIEW_COLOR, 1.5)));
+                    }
+                }
             }
             (Command::Length(kind), Some(s), Some(w)) => {
                 let Some((_, a)) = first.and_then(|p| p.surface) else {
@@ -2960,6 +2984,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
                 ui.add(egui::DragValue::new(v));
             }
+            let mut shown = !state.tools3d.hide_connections;
+            ui.checkbox(&mut shown, i.tr("Connection preview"));
+            state.tools3d.hide_connections = !shown;
             pattern_options(state, ui, i);
             grid_options(state, ui, i);
         }

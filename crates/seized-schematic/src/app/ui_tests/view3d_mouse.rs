@@ -808,6 +808,37 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     let s = &h.state().state;
     assert_eq!(s.devices_to_place(&ids), [ids[1]]);
 
+    // While the second is in hand a line leads to the first, which it is wired to.
+    use seized_core::connection as cn;
+    let mut wire = Object::new(cn::CLASS);
+    let project = h.state_mut().state.project.as_mut().unwrap();
+    wire.parent = Some(project.root);
+    for (key, value) in [
+        (cn::SOURCE_FUNCTION_KEY, Value::Text(ids[0].to_string())),
+        (cn::SOURCE_POINT_KEY, Value::Int(1)),
+        (cn::TARGET_FUNCTION_KEY, Value::Text(ids[1].to_string())),
+        (cn::TARGET_POINT_KEY, Value::Int(1)),
+    ] {
+        wire.props.insert_raw(key, 0, value);
+    }
+    project
+        .session
+        .commit_system("w", vec![seized_core::command::Change::Insert(wire)])
+        .unwrap();
+    h.get_by_role_and_label(Role::Button, "Place devices")
+        .click();
+    h.run_steps(3);
+    let there = on(&h, panel, (500.0, 300.0));
+    point(&mut h, there);
+    let marks = h.state().state.view3d.overlay.len();
+    h.get_by_label("Connection preview").click();
+    h.run_steps(3);
+    assert!(h.state().state.tools3d.hide_connections);
+    point(&mut h, there);
+    assert_eq!(h.state().state.view3d.overlay.len(), marks - 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
     h.state_mut().state.selection3d.clear();
     h.state_mut().state.go_to_mounted(&ids).unwrap();
     assert_eq!(h.state().state.selection3d.len(), 1);
