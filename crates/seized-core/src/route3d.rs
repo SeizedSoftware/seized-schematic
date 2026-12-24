@@ -210,7 +210,13 @@ pub fn filter_value(doc: &Document, k: &Object, key: &str) -> String {
     } else {
         Some(k)
     };
-    o.and_then(|o| o.get(key))
+    o.map(|o| property_text(o, key, 0)).unwrap_or_default()
+}
+
+/// Property `key` of `o` in `slot` as text, empty without one.
+pub(crate) fn property_text(o: &Object, key: &str, slot: u16) -> String {
+    o.props
+        .get(key, slot)
         .map(|v| match v {
             Value::Text(t) => t.trim().to_string(),
             v => v

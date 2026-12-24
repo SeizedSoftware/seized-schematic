@@ -41,6 +41,7 @@ fn data() -> OrderData {
         min,
         max,
         item,
+        model: None,
     };
     d.layout = vec![
         b(BoxKind::Panel, "MP1", [0.0; 3], [700.0, 900.0, 2.0], None),
@@ -621,4 +622,217 @@ fn orders_are_managed_and_monitored_in_the_window() {
     b.s().monitor_order(&id).unwrap();
     b.h.run_steps(3);
     assert!(b.sees("Overall") && b.sees("Processing time: 0:00"));
+}
+
+#[test]
+fn a_series_is_created_while_the_window_goes_on() {
+    // BLD-029.
+    use crate::prod_client_ui::admin::{Dialog, Source};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Bench::new(tmp.path(), data());
+    let table = tmp.path().join("order.csv");
+    let rows: Vec<String> = template().iter().map(|r| r.join(";")).collect();
+    std::fs::write(&table, rows.join("\n")).unwrap();
+    b.s().production_unlock(INITIAL_ACCESS_CODE).unwrap();
+    b.s().open_order_management().unwrap();
+    let mut d = Dialog::New {
+        name: "Row".into(),
+        source: Source::Spreadsheet(Some(table)),
+        series: true,
+        count: 3,
+        names: String::new(),
+        workplaces: vec![],
+        stored: vec![],
+    };
+    assert!(b.s().production_confirm(&mut d).unwrap());
+    let begun = std::time::Instant::now();
+    while b.message() != "The series was created" {
+        assert!(begun.elapsed().as_secs() < 20, "never finished");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        b.h.run_steps(1);
+    }
+    assert_eq!(b.client.orders().unwrap().len(), 4);
+}
+
+/// The connections of `data` led through +CAB, the component a real part model, and a hole.
+fn routed(dir: &std::path::Path) -> (OrderData, std::path::PathBuf) {
+    use seized_core::prod_order::{Hole3d, ModelAt, Point3d, Route3d};
+    use seized_geom::{model3d::Model, view3d::v3};
+    // A wedge, so that it is told from the part's box.
+    let part = Model {
+        positions: vec![
+            v3(0.0, 0.0, 0.0),
+            v3(45.0, 0.0, 0.0),
+            v3(0.0, 80.0, 0.0),
+            v3(0.0, 0.0, 58.0),
+        ],
+        triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+        ..Model::default()
+    };
+    let project = dir.join("sent.ssch");
+    let hash = seized_store::models::store(&project, &part).unwrap();
+    let models = seized_store::models::models_dir(&project);
+    let mut d = data();
+    d.layout[1].model = Some(ModelAt {
+        hash,
+        at: [100.0, 200.0, 2.0],
+        turn: [1.0, 0.0, 0.0, 0.0],
+    });
+    let space = || "+CAB".to_string();
+    d.connections[0].color = "BK".into();
+    d.connections[0].route = Some(Route3d {
+        space: space(),
+        points: vec![
+            [120.0, 280.0, 40.0],
+            [120.0, 400.0, 40.0],
+            [500.0, 400.0, 40.0],
+        ],
+        diameter: 3.0,
+    });
+    d.connections[0].ends = [
+        Some(Point3d {
+            space: space(),
+            at: [120.0, 280.0, 40.0],
+        }),
+        None,
+    ];
+    d.connections[1].route = Some(Route3d {
+        space: space(),
+        points: vec![[300.0, 100.0, 40.0], [600.0, 100.0, 40.0]],
+        diameter: 3.0,
+    });
+    d.holes = vec![Hole3d {
+        space: space(),
+        from: [110.0, 210.0, 0.0],
+        to: [110.0, 210.0, 2.0],
+        diameter: 4.0,
+        item: Some((WorkStep::Components, 0)),
+    }];
+    (d, models)
+}
+
+#[test]
+fn the_3d_view_shows_the_parts_own_models_the_wires_and_the_holes() {
+    // BLD-037, BLD-042.
+    use crate::prod_scene::{DARK_WIRE, SELECTED, Side, send_models};
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, models) = routed(tmp.path());
+    let mut b = Bench::new(tmp.path(), data.clone());
+    send_models(&b.client, &data, &models).unwrap();
+    b.enter(WorkStep::Connections);
+    let loaded = std::time::Instant::now();
+    while b.s().production_scene().1.is_empty() {
+        assert!(loaded.elapsed().as_secs() < 20, "the model never came");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        b.h.run_steps(1);
+    }
+    // The panel is a box, the part its own model.
+    let (meshes, placed) = b.s().production_scene();
+    assert_eq!(placed.len(), 1);
+    assert!(placed[0].own_colors);
+    let count =
+        |m: &[seized_geom::view3d::Mesh], c: [f32; 4]| m.iter().filter(|m| m.color == c).count();
+    assert_eq!(count(&meshes, SELECTED), 0);
+    // Cut open, the model is cut as well.
+    b.s().production3d.clip = 0.5;
+    let (cut, placed) = b.s().production_scene();
+    assert!(placed.is_empty());
+    let top = cut
+        .iter()
+        .flat_map(|m| &m.positions)
+        .fold(0.0_f64, |t, p| t.max(p.z));
+    assert!(top <= 30.0 + 1e-6, "{top}");
+    b.s().production3d.clip = 0.0;
+
+    // The black wire turns red once selected, unless switched off.
+    b.select(0);
+    assert_eq!(count(&b.s().production_scene().0, DARK_WIRE), 2);
+    b.s().production3d.dark_wires = false;
+    assert_eq!(count(&b.s().production_scene().0, DARK_WIRE), 0);
+    b.s().production3d.dark_wires = true;
+
+    // Both ends are marked: the first by its point, the second by the end of the route.
+    let names: Vec<String> = b
+        .s()
+        .production_connection_marks(0.0)
+        .into_iter()
+        .filter_map(|m| match m {
+            crate::viewport3d::Mark3d::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    let w = &data.connections[0];
+    assert_eq!(names, [w.from.clone(), w.to.clone()]);
+    b.click("Go to source");
+    b.click("Animation");
+    assert!(b.s().production3d.animated.is_some());
+    b.s().production_zoom_end(Side::Target).unwrap();
+
+    // The holes show on demand, those of the selected component highlighted.
+    b.enter(WorkStep::Components);
+    b.select(0);
+    let before = count(&b.s().production_scene().0, SELECTED);
+    b.click("Drill holes");
+    assert_eq!(count(&b.s().production_scene().0, SELECTED), before + 1);
+}
+
+#[test]
+fn a_connection_without_a_route_is_shown_between_its_devices() {
+    // BLD-037: orders from a table have no routes; the source -K1 is in the layout.
+    use crate::prod_scene::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut d = data();
+    d.connections[0].from = format!("{}:13", d.components[0].device_tag);
+    let mut b = Bench::new(tmp.path(), d);
+    b.enter(WorkStep::Connections);
+    b.select(0);
+    let w = b.s().production_wire().unwrap().clone();
+    let at = b.s().production_end(&w, Side::Source).unwrap();
+    assert_eq!([at.x, at.y, at.z], [122.5, 240.0, 60.0]);
+    assert!(b.s().production_end(&w, Side::Target).is_none());
+    let refused = b.s().production_zoom_end(Side::Target).unwrap_err();
+    assert_eq!(refused, "This end is not in the layout space shown");
+}
+
+#[test]
+fn the_workshop_looks_at_the_page_an_item_is_drawn_on() {
+    // BLD-036: the page as the project drew it, for an order made from the open project.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut b = Bench::new(tmp.path(), data());
+    b.enter(WorkStep::Components);
+    b.select(0);
+    assert!(!b.sees("Show schematic page"), "a spreadsheet has none");
+    let s = b.s();
+    crate::config_generate_ui::tests::macros(s, tmp.path());
+    let page = s.page_order()[0];
+    let mut f = seized_core::object::Object::new(seized_core::function::CLASS);
+    f.parent = Some(page);
+    let tag = seized_core::identifier::Block::Device.key();
+    f.props
+        .insert_raw(tag, 0, seized_core::value::Value::Text("K9".into()));
+    f.props.insert_raw(
+        seized_core::function::MAIN_KEY,
+        0,
+        seized_core::value::Value::Bool(true),
+    );
+    let session = &mut s.project.as_mut().unwrap().session;
+    session
+        .commit_system("k9", vec![seized_core::command::Change::Insert(f)])
+        .unwrap();
+    let id = s.create_production_order("Drawn", vec![]).unwrap();
+    let order = b.client.order(&id).unwrap();
+    assert_eq!(order.data.pages.len(), 1);
+    b.order = id;
+    b.enter(WorkStep::Components);
+    b.select(0);
+    b.click("Show schematic page");
+    // The picture comes from the server on a thread of its own.
+    for _ in 0..100 {
+        b.h.run_steps(1);
+        if b.sees("Whole page") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(b.sees("Whole page"));
 }

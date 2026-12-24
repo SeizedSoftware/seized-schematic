@@ -3012,6 +3012,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::copper_ui::tables_window(&mut self.state, &ctx);
         crate::thermal_ui::window(&mut self.state, &ctx);
         crate::thermal_ui::production_window(&mut self.state, &ctx);
+        crate::production_package_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);
         crate::cloud_ui::window(&mut self.state, &ctx);

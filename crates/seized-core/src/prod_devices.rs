@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::prod_order::{ConnectionKind, Order};
+use crate::prod_order::{ConnectionKind, Order, WorkStep};
 
 /// What a scan did (BLD-043).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +89,20 @@ impl Separator {
     }
 }
 
-/// The user's labelling settings (BLD-039).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The user's labelling settings (BLD-039). The font and the size are for the labels this
+/// program draws itself, for a printer of the system: a label printer's software lays out its
+/// own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LabelSettings {
     pub fields: Vec<LabelField>,
     pub separator: Separator,
+    /// The font family; empty takes the built-in one.
+    pub font: String,
+    /// The height of the letters, mm.
+    pub letters: f64,
+    /// The width and height of a label, mm.
+    pub label: (f64, f64),
 }
 
 impl Default for LabelSettings {
@@ -101,13 +110,61 @@ impl Default for LabelSettings {
         LabelSettings {
             fields: vec![LabelField::From, LabelField::To],
             separator: Separator::Semicolon,
+            font: String::new(),
+            letters: 2.5,
+            label: (50.0, 12.0),
         }
     }
 }
 
-/// The label data of connections `indexes` (BLD-039 AC): a line per connection, its chosen
-/// fields joined by the separator, for the printer vendor's software, which owns the layout.
-pub fn label_data(o: &Order, indexes: &[usize], s: &LabelSettings) -> Result<String, String> {
+/// The labels of `count` that `range` names (BLD-039): numbers and ranges from 1, `1-3, 7`;
+/// all of them when it is empty.
+pub fn label_range(range: &str, count: usize) -> Result<Vec<usize>, String> {
+    if range.trim().is_empty() {
+        return Ok((0..count).collect());
+    }
+    let mut out = Vec::new();
+    for part in range.split(',') {
+        let number = |t: &str| {
+            t.trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=count).contains(n))
+                .ok_or_else(|| format!("{}: give labels from 1 to {count}, as in 1-3, 7", t.trim()))
+        };
+        let (from, to) = match part.split_once('-') {
+            Some((a, b)) => (number(a)?, number(b)?),
+            None => (number(part)?, number(part)?),
+        };
+        if from > to {
+            return Err(format!("{}: the range runs backwards", part.trim()));
+        }
+        out.extend(from - 1..to);
+    }
+    Ok(out)
+}
+
+/// The label data of items `indexes` of `step` (BLD-039 AC): a line per connection, its chosen
+/// fields joined by the separator, for the printer vendor's software, which owns the layout; a
+/// rail's or component's label is its tag (BLD-035, BLD-036).
+pub fn label_data(
+    o: &Order,
+    step: WorkStep,
+    indexes: &[usize],
+    s: &LabelSettings,
+) -> Result<String, String> {
+    if step != WorkStep::Connections {
+        return Ok(indexes
+            .iter()
+            .map(|index| {
+                let r = crate::prod_work::ItemRef {
+                    step,
+                    index: *index,
+                };
+                format!("{}\n", crate::prod_notes::item_label(o, r))
+            })
+            .collect());
+    }
     if s.fields.is_empty() {
         return Err("Choose what the labels carry".into());
     }
@@ -154,6 +211,33 @@ pub struct Device {
     pub interface: Interface,
     pub name: String,
     pub address: String,
+}
+
+/// Where a device takes its data (BLD-048).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    /// `name:9100`: over the network.
+    Network(String),
+    /// A folder its software watches.
+    Folder(std::path::PathBuf),
+}
+
+impl Device {
+    /// What the device's address means: a host and port, else a folder.
+    pub fn address(&self) -> Result<Address, String> {
+        let text = self.address.trim();
+        if text.is_empty() {
+            return Err(format!("{} has no address", self.name));
+        }
+        let network = text.rsplit_once(':').is_some_and(|(host, port)| {
+            !host.is_empty() && !host.contains(['/', '\\']) && port.parse::<u16>().is_ok()
+        });
+        Ok(if network {
+            Address::Network(text.to_string())
+        } else {
+            Address::Folder(text.into())
+        })
+    }
 }
 
 /// A workplace (BLD-048): an id of at most three digits, a name, a PIN of four digits when
@@ -275,6 +359,52 @@ impl From<&Workplace> for SignedIn {
     }
 }
 
+/// The wires of connections `indexes` for a wire-fabrication machine (BLD-048): a header and
+/// a line per wire, separated by semicolons. Cables are not fabricated.
+pub fn machine_data(o: &Order, indexes: &[usize]) -> Result<String, String> {
+    const EXTRA: [&str; 5] = [
+        "Length",
+        "Stripping length source",
+        "Stripping length target",
+        "Wire termination source",
+        "Wire termination target",
+    ];
+    let cell = |t: &str| {
+        if t.contains([';', '"', '\n', '\r']) {
+            format!("\"{}\"", t.replace('"', "\"\""))
+        } else {
+            t.to_string()
+        }
+    };
+    let mut out = format!(
+        "Wire;Source;Target;Colour;Cross-section;{}\n",
+        EXTRA.join(";")
+    );
+    let mut wires = 0;
+    for w in indexes
+        .iter()
+        .filter_map(|k| o.data.connections.get(*k))
+        .filter(|w| w.kind == ConnectionKind::Wire)
+    {
+        let line: Vec<String> = [&w.designation, &w.from, &w.to, &w.color, &w.cross_section]
+            .into_iter()
+            .map(|t| cell(t))
+            .chain(
+                EXTRA
+                    .iter()
+                    .map(|k| cell(w.extra.get(*k).map_or("", String::as_str))),
+            )
+            .collect();
+        out.push_str(&line.join(";"));
+        out.push('\n');
+        wires += 1;
+    }
+    if wires == 0 {
+        return Err(format!("{}: there is no wire to fabricate", o.name));
+    }
+    Ok(out)
+}
+
 /// The wire-fabrication machine's CSV sent for an order (BLD-048).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineFile {
@@ -389,6 +519,7 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
+            groups: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
@@ -437,20 +568,25 @@ mod tests {
         let s = LabelSettings {
             fields: vec![LabelField::Designation, LabelField::From, LabelField::To],
             separator: Separator::Custom('|'),
+            ..LabelSettings::default()
         };
         assert_eq!(
-            label_data(&o, &[0, 1], &s).unwrap(),
+            label_data(&o, WorkStep::Connections, &[0, 1], &s).unwrap(),
             "W1|-K1:A1|-X1:1\nW2|-K1:A2|-X1:2\n"
         );
         let tab = LabelSettings {
             separator: Separator::Tab,
             ..s.clone()
         };
-        assert_eq!(label_data(&o, &[0], &tab).unwrap(), "W1\t-K1:A1\t-X1:1\n");
-        assert!(label_data(&o, &[9], &s).is_err());
+        assert_eq!(
+            label_data(&o, WorkStep::Connections, &[0], &tab).unwrap(),
+            "W1\t-K1:A1\t-X1:1\n"
+        );
+        assert!(label_data(&o, WorkStep::Connections, &[9], &s).is_err());
         assert!(
             label_data(
                 &o,
+                WorkStep::Connections,
                 &[0],
                 &LabelSettings {
                     fields: vec![],
@@ -459,6 +595,58 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_range_picks_labels() {
+        // BLD-039: page range.
+        assert_eq!(label_range("", 3).unwrap(), [0, 1, 2]);
+        assert_eq!(label_range("1-2, 4", 4).unwrap(), [0, 1, 3]);
+        for bad in ["0", "5", "3-1", "x", "1,"] {
+            assert!(label_range(bad, 4).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_a_network_device_or_a_folder() {
+        let at = |a: &str| {
+            Device {
+                interface: Interface::Printer,
+                name: "P".into(),
+                address: a.into(),
+            }
+            .address()
+        };
+        let net = |a: &str| Ok(Address::Network(a.into()));
+        let folder = |a: &str| Ok(Address::Folder(a.into()));
+        assert_eq!(at("printer-1:9100"), net("printer-1:9100"));
+        assert_eq!(at("[::1]:9100"), net("[::1]:9100"));
+        for f in [
+            "/srv/labels",
+            "C:\\labels",
+            "\\\\server\\labels",
+            "C:/labels:1",
+        ] {
+            assert_eq!(at(f), folder(f));
+        }
+        assert!(at(" ").is_err());
+    }
+
+    #[test]
+    fn a_machine_gets_the_wires_and_no_cables() {
+        // BLD-048.
+        let mut o = order();
+        o.data.connections[0].from = "-K1;x".into();
+        o.data.connections[0]
+            .extra
+            .insert("Length".into(), "420".into());
+        o.data.connections[1].kind = ConnectionKind::Cable;
+        let text = machine_data(&o, &[0, 1]).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].starts_with("W1;\"-K1;x\";-X1:1;"), "{}", lines[1]);
+        assert!(lines[1].ends_with(";420;;;;"), "{}", lines[1]);
+        assert!(machine_data(&o, &[1]).is_err());
     }
 
     #[test]

@@ -5592,6 +5592,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_nailboard_ui::register(&mut r);
     crate::harness_report_ui::register(&mut r);
     crate::export3d_ui::register(&mut r);
+    crate::production_package_ui::register(&mut r);
     crate::subprojects_ui::register(&mut r);
     crate::project_actions::register(&mut r);
     crate::output_actions::register(&mut r);

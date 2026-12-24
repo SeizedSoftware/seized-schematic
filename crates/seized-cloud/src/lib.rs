@@ -384,6 +384,23 @@ impl Client {
         self.get("/orders")
     }
 
+    /// Which of the 3D models `hashes` the server lacks for an order's layout (BLD-042).
+    pub fn missing_order_models(&self, hashes: &[&str]) -> Result<Vec<String>, String> {
+        self.post("/order-models/missing", &hashes)
+    }
+
+    /// Sends 3D model `hash` in `file`.
+    pub fn send_order_model(&self, hash: &str, file: &Path) -> Result<(), String> {
+        let path = format!("/order-models/{}", segment(hash));
+        Self::done(self.transport.upload("PUT", &path, &self.token, file)?)
+    }
+
+    /// Fetches 3D model `hash` of an order's layout into file `to`.
+    pub fn order_model(&self, hash: &str, to: &Path) -> Result<(), String> {
+        let path = format!("/order-models/{}", segment(hash));
+        Self::done(self.transport.download(&path, &self.token, to)?)
+    }
+
     /// Creates an order (BLD-029).
     pub fn create_order(
         &self,
