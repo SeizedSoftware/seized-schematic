@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A usage report of the seat server: what happened, a line for each event. -->
+<logfile name="seats-{from:%Y-%m-%d}" extension="csv" encoding="utf8" separator="semicolon"
+         dateformat="%Y-%m-%d" timeformat="%H:%M:%S">
+  <head linespacing="1">
+    <line>Seat usage of {server}, {from:%Y-%m-%d %H:%M:%S} to {to:%Y-%m-%d %H:%M:%S} ({zone})</line>
+  </head>
+  <list value="action">
+    <time header="Time"/>
+    <eventid header="Number"/>
+    <username header="User"/>
+    <computer header="Computer"/>
+    <action header="Action"/>
+    <state header="State"/>
+    <reason header="Reason"/>
+    <bundle header="Bundle"/>
+    <module header="Module"/>
+    <changing header="New"/>
+    <server header="Server"/>
+    <expiry header="Borrowed until"/>
+  </list>
+</logfile>

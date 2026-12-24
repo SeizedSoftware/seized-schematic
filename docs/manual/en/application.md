@@ -173,6 +173,42 @@ Open the archive first if you want to take something out.
 
 **Earlier versions** lists what came before. **Add-ons** switches the optional features and installs add-ons; if one has a licence, you **Accept** it first. **Compatibility** shows the operating systems and other programs this version was tested with.
 
+<a id="seats"></a>
+<!-- help: #seats -->
+### Choose a module bundle
+
+Every module of the program is available to everyone. Only if your company runs a *seat server*, or has put a module policy beside the program, are there limits: commands of modules you do not have are missing, and data made with them can only be looked at.
+
+1. At the first start with a seat server the window **Seats** opens. {cmd:tools.seats} opens it at any time, and so does holding Shift while the program starts.
+2. Choose one of the **Bundles for you**. A bundle in use elsewhere, or not permitted to you, says so.
+3. Check **Always use this bundle, without asking** if you like, and click **Start with this bundle**.
+
+If a module is missing, choose it under **Ask for modules** and click **Send the request**. The administrator of the seat server sees it.
+
+When the server does not answer for a longer time, the window opens by itself and stays until there is a seat again. Your work is saved.
+
+<a id="borrow-seat"></a>
+### Work without the seat server
+
+A borrowed seat works without a connection until its period ends, for example at a construction site.
+
+* With a connection: choose the bundle and the days, and click **Borrow**.
+* Without one: open **Borrow without a connection** and click **Write request file…**. Send the file to the administrator, and load the file you get back with **Load confirmation file…**. It works once, and only on this computer.
+
+**Extend from today** begins the period anew, **Return the seat** ends it. Both need a connection. In a remote desktop session you cannot borrow.
+
+<a id="seat-administration"></a>
+<!-- help: #seat_administration; #seat_monitor -->
+### Manage a seat server
+
+{cmd:tools.seat_administration} is for administrators. Enter the address of the server and its password.
+
+1. **Module bundles**: click **New bundle…**, select modules on the right and add them. A static bundle sets its modules aside, a variable one takes them when it is started.
+2. **Rights management**: choose who may use and borrow each bundle. Whom one entry does not permit it may not, whatever another entry allows.
+3. **Apply** keeps your changes. They count only after **Update service**.
+
+**Confirm a request file…** answers people who borrow without a connection. {cmd:tools.seat_monitor} shows who uses what now, and **Create report…** writes the usage of a period to a file. How to install the server, a standby server and the ports is described in `docs/seat-server.md` of the program's source.
+
 <a id="exit"></a>
 <!-- help: Exit -->
 ### Close the program

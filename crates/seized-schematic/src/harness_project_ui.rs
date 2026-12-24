@@ -77,6 +77,8 @@ impl AppState {
         what: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        // ADR-0307: also for the mouse and the dialogs, which run no command.
+        self.need_module(seized_core::features::HARNESS)?;
         let p = self.project.as_mut().ok_or("No project is open")?;
         let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
         p.session
@@ -93,6 +95,8 @@ impl AppState {
         what: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        // ADR-0307: also for the mouse and the dialogs, which run no command.
+        self.need_module(seized_core::features::HARNESS)?;
         let p = self.project.as_mut().ok_or("No project is open")?;
         let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
         p.session

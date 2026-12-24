@@ -59,7 +59,12 @@ pub const NAMED: [(&str, &str, &str); 8] = [
 
 /// The commands that lead to the server and its sign-in: everybody may run them, since with
 /// the cloud sign-in nobody has a right before it.
-pub const SIGN_IN_ACTIONS: [&str; 3] = ["data.cloud", "data.dashboard", "tools.network"];
+pub const SIGN_IN_ACTIONS: [&str; 4] = [
+    "data.cloud",
+    "data.dashboard",
+    "tools.network",
+    "tools.seats",
+];
 
 /// Commands also used where nothing is protected, such as on text (PART-043): they stay
 /// visible without their right.

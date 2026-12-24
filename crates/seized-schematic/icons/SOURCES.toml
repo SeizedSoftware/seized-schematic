@@ -416,6 +416,9 @@
 "tools.model_views" = { kind = "own", from = "frame with an isometric cube" }
 "tools.production_client" = { kind = "own", from = "a cabinet with rails and a tick" }
 "tools.project_generator" = { kind = "own", from = "a template box branching into three pages" }
+"tools.seats" = { kind = "own", from = "a chair" }
+"tools.seat_administration" = { kind = "own", from = "chair + cog" }
+"tools.seat_monitor" = { kind = "own", from = "chair + eye" }
 "tools.reports" = { kind = "tabler", from = "report" }
 "tools.translate" = { kind = "tabler", from = "language" }
 "tools.remove_translation" = { kind = "own", from = "language + x" }

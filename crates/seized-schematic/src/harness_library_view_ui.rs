@@ -110,6 +110,8 @@ impl AppState {
         what: &str,
         changes: Vec<seized_core::command::Change>,
     ) -> Result<(), String> {
+        // ADR-0307: also for the mouse and the dialogs, which run no command.
+        self.need_module(seized_core::features::HARNESS)?;
         self.harness_library
             .as_mut()
             .ok_or("Open a harness library first")?

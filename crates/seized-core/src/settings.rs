@@ -505,6 +505,15 @@ impl SettingsRegistry {
                 "Name used for the company settings store",
             ),
             def(
+                "company.seats.server",
+                Layer::Company,
+                "General",
+                Text,
+                t(""),
+                "Seat server",
+                "Where workstations get their modules (name:port); empty: every module is available to everyone (SYS-022)",
+            ),
+            def(
                 crate::working_section::SETTING,
                 Layer::Project,
                 "",

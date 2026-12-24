@@ -702,6 +702,9 @@ pub struct AppState {
     pub(crate) usage: crate::improvement::Usage,
     /// The network settings tool while it is open (SYS-016).
     pub network_tool: Option<Box<crate::network_ui::NetworkTool>>,
+    /// Which modules may be used, and the seat that gives them (ADR-0307).
+    pub seats: crate::seats::Seats,
+    pub seat_tools: crate::seat_admin_ui::Tools,
     /// How the data-management client reaches the server: HTTP to the connection's URL when
     /// none; tests set the server in-process (ADR-0146).
     pub cloud_transport: Option<std::sync::Arc<dyn seized_core::cloud::Transport>>,
@@ -1506,6 +1509,8 @@ impl AppState {
             services: Default::default(),
             open_page: crate::session::open_page,
             network_tool: None,
+            seats: Default::default(),
+            seat_tools: Default::default(),
             cloud_transport: None,
             cloud_parts_prompt: None,
             cloud_master_data_prompt: None,
@@ -1823,6 +1828,8 @@ impl AppState {
     ) -> seized_core::action::ActionResult {
         crate::crash::note_action(id);
         self.usage.ran(id, channel);
+        // ADR-0307: a module that is not available, or a seat that is lost.
+        self.need_command(id).map_err(crate::actions::fail)?;
         let logged = self
             .settings
             .bool(EXTENDED_LOG_SETTING)
@@ -2213,6 +2220,10 @@ impl AppState {
             .lang_override
             .clone()
             .unwrap_or_else(|| self.settings.text("user.gui.language"));
+        let ui_lang = match seized_core::features::language(&ui_lang) {
+            Some(m) if !self.permits(m) => "en".into(),
+            _ => ui_lang,
+        };
         if self.i18n.lang() != ui_lang {
             self.i18n = Rc::new(I18n::new(&ui_lang));
         }

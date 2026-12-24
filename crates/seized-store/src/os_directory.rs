@@ -51,7 +51,7 @@ fn matching(mut all: Vec<Entry>, find: &str) -> Vec<Entry> {
     all
 }
 
-pub use system::{entries, identity};
+pub use system::{domain, entries, groups_of, identity, members_of};
 
 #[cfg(windows)]
 mod system {
@@ -90,6 +90,58 @@ mod system {
         })
     }
 
+    /// The groups of account `user` (`DOMAIN\\name`), those within groups too; empty for one the
+    /// directory does not know.
+    pub fn groups_of(user: &str) -> Result<Vec<String>, String> {
+        let mut c = powershell(
+            "$short = $env:SEIZED_USER.Split('\\')[-1]; \
+             if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { \
+             $r = ([adsisearcher]('(&(objectCategory=person)(objectClass=user)(samAccountName=' + $env:SEIZED_FIND + '))')).FindOne(); \
+             if ($r) { $e = $r.GetDirectoryEntry(); $e.RefreshCache(@('tokenGroups')); \
+             foreach ($s in $e.Properties['tokenGroups']) { \
+             try { (New-Object Security.Principal.SecurityIdentifier([byte[]]$s, 0)).Translate([Security.Principal.NTAccount]).Value } catch { } } } }; \
+             foreach ($g in Get-LocalGroup) { \
+             if (Get-LocalGroupMember $g -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $env:SEIZED_USER -or $_.Name.Split('\\')[-1] -eq $short }) { \
+             $g.SID.Translate([Security.Principal.NTAccount]).Value } }",
+        );
+        let short = user.rsplit('\\').next().unwrap_or(user);
+        c.env("SEIZED_USER", user);
+        c.env("SEIZED_FIND", ldap_escaped(short));
+        Ok(lines(&output(&mut c)?))
+    }
+
+    /// The accounts in group `group`, those of groups within it too.
+    pub fn members_of(group: &str) -> Result<Vec<String>, String> {
+        let mut c = powershell(
+            "$name = { param($sid) $sid.Translate([Security.Principal.NTAccount]).Value }; \
+             $l = Get-LocalGroup $env:SEIZED_GROUP -ErrorAction SilentlyContinue; \
+             if ($l) { Get-LocalGroupMember $l | ForEach-Object { $_.Name } } \
+             elseif ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { \
+             $g = ([adsisearcher]('(&(objectCategory=group)(samAccountName=' + $env:SEIZED_FIND + '))')).FindOne(); \
+             if ($g) { \
+             $s = [adsisearcher]''; \
+             $dn = [string]$g.Properties['distinguishedname'][0]; \
+             $dn = $dn.Replace('\\', '\\5c').Replace('*', '\\2a').Replace('(', '\\28').Replace(')', '\\29'); \
+             $s.Filter = '(&(objectCategory=person)(objectClass=user)(memberOf:1.2.840.113556.1.4.1941:=' + $dn + '))'; \
+             $s.PageSize = 500; \
+             foreach ($r in $s.FindAll()) { \
+             & $name (New-Object Security.Principal.SecurityIdentifier([byte[]]$r.Properties['objectsid'][0], 0)) } } }",
+        );
+        let short = group.rsplit('\\').next().unwrap_or(group);
+        c.env("SEIZED_GROUP", short);
+        c.env("SEIZED_FIND", ldap_escaped(short));
+        Ok(lines(&output(&mut c)?))
+    }
+
+    /// The domain in front of the names of this computer's domain; none outside of one.
+    pub fn domain() -> Option<String> {
+        let mut c = powershell(
+            "Get-CimInstance Win32_NTDomain | Where-Object { $_.DnsForestName } | \
+             Select-Object -First 1 | ForEach-Object { $_.DomainName }",
+        );
+        lines(&output(&mut c).ok()?).into_iter().next()
+    }
+
     /// The computer's users and groups and, on a computer of a domain, up to 200 of each of
     /// the domain's whose account name contains `find`.
     pub fn entries(find: &str) -> Result<Vec<Entry>, String> {
@@ -110,6 +162,23 @@ mod system {
         c.env("SEIZED_FIND", ldap_escaped(find.trim()));
         Ok(matching(tabbed(&output(&mut c)?), find))
     }
+}
+
+/// The lines of `text` that say something.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether the system's tools take `name` for a name: one that begins with a dash is an option
+/// to them.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && !name.contains(['\0', '\n', ':'])
 }
 
 /// `text` inside an LDAP filter (RFC 4515): what the filter's own syntax uses, escaped.
@@ -153,6 +222,43 @@ mod system {
         })
     }
 
+    pub fn groups_of(user: &str) -> Result<Vec<String>, String> {
+        if !is_name(user) {
+            return Ok(Vec::new());
+        }
+        // An account the system does not know is an error of the tool and no fault.
+        let known = output(Command::new("/usr/bin/id").args(["-Gn", user]));
+        Ok(known
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect())
+    }
+
+    pub fn members_of(group: &str) -> Result<Vec<String>, String> {
+        if !is_name(group) {
+            return Ok(Vec::new());
+        }
+        let path = format!("/Groups/{group}");
+        let list = output(Command::new("/usr/bin/dscl").args([
+            "/Search",
+            "-read",
+            &path,
+            "GroupMembership",
+        ]));
+        Ok(list
+            .unwrap_or_default()
+            .split_whitespace()
+            .skip(1)
+            .map(String::from)
+            .collect())
+    }
+
+    /// Names have no domain here.
+    pub fn domain() -> Option<String> {
+        None
+    }
+
     pub fn entries(find: &str) -> Result<Vec<Entry>, String> {
         let list = |what: &str, key: &str| {
             output(Command::new("/usr/bin/dscl").args([".", "-list", what, key]))
@@ -193,6 +299,53 @@ mod system {
                 .map(String::from)
                 .collect(),
         })
+    }
+
+    pub fn groups_of(user: &str) -> Result<Vec<String>, String> {
+        if !is_name(user) {
+            return Ok(Vec::new());
+        }
+        // An account the system does not know is an error of the tool and no fault.
+        let known = output(Command::new("/usr/bin/id").args(["-Gnz", "--", user]));
+        Ok(known
+            .unwrap_or_default()
+            .split('\0')
+            .filter(|g| !g.trim().is_empty())
+            .map(String::from)
+            .collect())
+    }
+
+    pub fn members_of(group: &str) -> Result<Vec<String>, String> {
+        if !is_name(group) {
+            return Ok(Vec::new());
+        }
+        let get = |list: &str, name: &str| {
+            output(Command::new("/usr/bin/getent").args([list, "--", name])).unwrap_or_default()
+        };
+        let entry = get("group", group);
+        let f: Vec<&str> = entry.trim().split(':').collect();
+        let (Some(number), Some(members)) = (f.get(2), f.get(3)) else {
+            return Ok(Vec::new());
+        };
+        let mut all: Vec<String> = members
+            .split(',')
+            .filter(|m| !m.is_empty())
+            .map(String::from)
+            .collect();
+        // Those whose own group it is are not named in it.
+        let users = output(Command::new("/usr/bin/getent").arg("passwd")).unwrap_or_default();
+        all.extend(users.lines().filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            (f.get(3) == Some(number)).then(|| f[0].to_string())
+        }));
+        all.sort();
+        all.dedup();
+        Ok(all)
+    }
+
+    /// Names have no domain here.
+    pub fn domain() -> Option<String> {
+        None
     }
 
     pub fn entries(find: &str) -> Result<Vec<Entry>, String> {
@@ -247,6 +400,15 @@ mod tests {
         assert!(!me.groups.is_empty(), "{me:?}");
         assert!(entries("").unwrap().iter().any(|e| e.group));
         assert_eq!(entries("no such account *)(").unwrap(), []);
+        // Asked by name, the system says the same.
+        let groups = groups_of(&me.name).unwrap();
+        assert!(!groups.is_empty());
+        #[cfg(not(windows))]
+        assert!(groups.iter().all(|g| me.groups.contains(g)), "{groups:?}");
+        let some = groups.iter().map(|g| members_of(g).unwrap());
+        assert!(some.flatten().any(|m| m.eq_ignore_ascii_case(&me.name)));
+        assert_eq!(groups_of("no such account").unwrap(), Vec::<String>::new());
+        assert_eq!(members_of("--help").unwrap(), Vec::<String>::new());
     }
 
     #[test]
