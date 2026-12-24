@@ -310,7 +310,10 @@ mod support_ui;
 pub mod web_config;
 /// The plug-in conformance checklist (ECT-004), for `seized-schematic-cli plugin check`.
 pub use plugins::{Check as PluginCheck, check_plugin_file};
+mod bundling3d_ui;
+mod busbar3d_ui;
 mod loop_symbol_ui;
+mod net3d_ui;
 mod potential_ui;
 mod preplanning_import_ui;
 mod preplanning_ui;
@@ -397,7 +400,6 @@ mod wirefab_machine_ui;
 mod wirefab_ui;
 mod wiring3d_ui;
 mod wiring_commands3d_ui;
-mod wiring_tools3d_ui;
 mod working_sections_ui;
 mod workspace_ui;
 

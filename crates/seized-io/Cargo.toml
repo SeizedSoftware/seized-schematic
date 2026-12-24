@@ -38,7 +38,7 @@ serde_json = "1.0.154"
 # Reading reviewed PDFs back (PRJ-072): their annotations become comments. Viewers save
 # with object and cross-reference streams, which only a real parser reads.
 lopdf = { version = "0.47.0", default-features = false }
-# STEP import (T14.11, ADR-0244): the Delaunay triangulation of faces.
+# STEP import (T14.11, ADR-0241): the Delaunay triangulation of faces.
 spade = "2.15.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff"] }
 

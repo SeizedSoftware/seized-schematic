@@ -233,7 +233,7 @@ pub struct FilterEdit {
 }
 
 impl FilterEdit {
-    fn of(state: &AppState, path: Option<&Object>) -> FilterEdit {
+    pub(crate) fn of(state: &AppState, path: Option<&Object>) -> FilterEdit {
         let chosen = path.map_or_else(Vec::new, |o| tn::chosen_filter_values(o, filter_keys(o).0));
         let mut values: Vec<(String, bool)> = rt::offered_filter_values(&state.settings)
             .into_iter()
@@ -253,7 +253,7 @@ impl FilterEdit {
         }
     }
 
-    fn changes(&self, o: &Object) -> Vec<Change> {
+    pub(crate) fn changes(&self, o: &Object) -> Vec<Change> {
         let chosen: Vec<&str> = self
             .values
             .iter()
@@ -277,7 +277,7 @@ impl FilterEdit {
         out
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, i: &I18n) {
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, i: &I18n) {
         ui.checkbox(&mut self.active, i.tr("Filter active"));
         if self.values.is_empty() {
             ui.weak(i.tr("The project settings list no filter values"));

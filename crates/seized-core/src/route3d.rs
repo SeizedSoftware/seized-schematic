@@ -743,6 +743,47 @@ fn route_one(
     })
 }
 
+/// The length a connection with the data of `like` would have between `a` and `b` (RTE-029),
+/// through the `networks` found so far; none when no track joins them.
+pub(crate) fn length_between(
+    doc: &Document,
+    like: &Object,
+    [a, b]: [connection::End; 2],
+    networks: &mut BTreeMap<ObjectId, Network>,
+    o: &Options,
+    c: &Completion,
+) -> Option<f64> {
+    // One of its own, so the track specification and entry points of `like` stay behind.
+    let mut k = Object::new(connection::CLASS);
+    k.parent = like.parent;
+    for key in cd::INHERITED
+        .into_iter()
+        .chain([connection::DEFINITION_KEY])
+    {
+        if let Some(v) = like.get(key) {
+            k.props.insert_raw(key, 0, v.clone());
+        }
+    }
+    for (e, function, point) in [
+        (
+            a,
+            connection::SOURCE_FUNCTION_KEY,
+            connection::SOURCE_POINT_KEY,
+        ),
+        (
+            b,
+            connection::TARGET_FUNCTION_KEY,
+            connection::TARGET_POINT_KEY,
+        ),
+    ] {
+        let id = Value::Text(e.function.to_string());
+        k.props.insert_raw(function, 0, id);
+        k.props.insert_raw(point, 0, Value::Int(e.point as i64));
+    }
+    let r = route_one(doc, &connection::ConnectionRef(&k), networks, o, c)?;
+    (!r.points.is_empty()).then_some(r.length)
+}
+
 /// What finding a connection's way through a network needs.
 struct Ways<'a> {
     doc: &'a Document,
@@ -1682,12 +1723,7 @@ pub(crate) mod tests {
         let c = Completion::default();
         let rows = crate::wiring3d::rows(&p.s.doc, None, &Default::default(), &c);
         assert_eq!(rows[0].status, crate::wiring3d::Status::Routed);
-        let wires = crate::wirefab::wires(
-            &p.s.doc,
-            None,
-            crate::wirefab_machine::DualSleeves::default(),
-            &c,
-        );
+        let wires = crate::wirefab::wires(&p.s.doc, None, Default::default(), &c);
         assert_eq!(wires.len(), 1);
     }
 
@@ -1866,7 +1902,14 @@ pub(crate) mod tests {
         let wires = wf::wires(&p.s.doc, None, Default::default(), &c);
         assert_eq!(wires.iter().map(|w| w.number).collect::<Vec<_>>(), [1, 2]);
         assert!(wires.iter().all(|w| ks.contains(&w.connection)));
-        assert!(wires[0].columns().iter().filter(|c| !c.is_empty()).count() >= 8);
+        assert!(
+            wires[0]
+                .columns(&wf::Scheme::shipped(wf::Machine::Generic))
+                .iter()
+                .filter(|c| !c.is_empty())
+                .count()
+                >= 8
+        );
         let generic = Scheme::shipped(Machine::Generic);
         let first = wf::export(&p.s.doc, &wires, &generic, false);
         assert_eq!(first.rows.len(), 2);
@@ -1918,7 +1961,11 @@ pub(crate) mod tests {
         p.route(None, &Options::default());
         let c = Completion::default();
         let dual = |p: &P, policy| {
-            wf::wires(&p.s.doc, None, policy, &c)
+            let rules = wf::Rules {
+                dual: policy,
+                ..wf::Rules::default()
+            };
+            wf::wires(&p.s.doc, None, rules, &c)
                 .iter()
                 .map(|w| w.dual_sleeve_source)
                 .collect::<Vec<_>>()
@@ -1956,7 +2003,7 @@ pub(crate) mod tests {
                 command: "T".into(),
             },
         ];
-        let wires = wf::wires(&p.s.doc, None, DualSleeves::WhenPrescribed, &c);
+        let wires = wf::wires(&p.s.doc, None, wf::Rules::default(), &c);
         let out = wf::export(&p.s.doc, &wires, &scheme, false);
         assert!(
             out.rows.iter().all(|w| w.command_source == "T"),
@@ -2271,34 +2318,63 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
-        let cutout = ol::comb_cutout(&comb_outline);
-        assert_eq!(cutout, Some((20.0, 25.0)));
+        let comb = ol::comb(&comb_outline).unwrap();
+        assert_eq!(
+            (comb.profile, comb.cutout),
+            ((30.0, 40.0), (0.0, 20.0, 25.0))
+        );
         let mut p = P::new();
         let mut st = p.store();
         let surface = p.s.doc.get(p.surface).unwrap().clone();
-        let (comb, c) = ra::wiring_comb(
-            &p.s.doc,
-            &surface,
-            (30.0, 40.0),
-            cutout,
-            ((0.0, 700.0), (200.0, 700.0)),
-            &mut st,
-        )
-        .unwrap();
+        let points = ((0.0, 700.0), (200.0, 700.0));
+        let center = crate::mechanics3d::LengthHandle::Center;
+        let (comb, mut c) =
+            crate::mechanics3d::wiring_comb(&surface, &comb, points, center, &mut st).unwrap();
+        c.extend(ra::tag_cutouts(&p.s.doc, &c, &Completion::default()).unwrap());
         p.s.commit("comb", c).unwrap();
-        let size = |p: &P| {
-            let cut =
-                p.s.doc
-                    .children(comb)
-                    .find(|o| o.class == ra::CUTOUT_CLASS)
-                    .unwrap();
-            ra::Cuboid::of(cut).unwrap().size
+        let cut = |p: &P| {
+            p.s.doc
+                .get(ra::cutouts_of(&p.s.doc, comb)[0])
+                .unwrap()
+                .clone()
         };
+        let size = |p: &P| ra::Cuboid::of(&cut(p)).unwrap().size;
+        // RTE-011: a device of its own, under the comb's front in the navigator.
+        let front = |p: &P| {
+            let on = p.s.doc.get(cut(p).parent.unwrap()).unwrap();
+            assert_eq!(on.text(lg::NAME_KEY), "Wiring comb front");
+            crate::devices3d::on_surface(&p.s.doc, on.id)[0].2.clone()
+        };
+        assert_eq!(front(&p), "U1 200 × 20 mm");
+        let place = |p: &P| ra::cuboid_of(&p.s.doc, &cut(p)).unwrap().frame.translation;
+        let before = place(&p);
+        assert!(
+            (before - v3(0.0, 685.0, 18.0)).length() < 1e-9,
+            "{before:?}"
+        );
         assert_eq!((size(&p).x, size(&p).y, size(&p).z), (200.0, 20.0, 25.0));
         let mut st = p.store();
         let ch = crate::mechanics3d::set_length(&p.s.doc, comb, 350.0, &mut st).unwrap();
         p.s.commit_system("length", ch).unwrap();
         assert_eq!(size(&p).x, 350.0);
+        assert_eq!(front(&p), "U1 350 × 20 mm");
+        // The cut-out goes with its comb, and a copy of the comb has one of its own.
+        let by = Rigid {
+            translation: v3(0.0, -100.0, 0.0),
+            rotation: seized_geom::model3d::Quat::IDENTITY,
+        };
+        let o = p.s.doc.get(comb).unwrap();
+        let moved = p3::set_placement(comb, &p3::placement(o).then_inner(&by));
+        p.s.commit("move", moved).unwrap();
+        assert!((place(&p) - before - by.translation).length() < 1e-9);
+        let mut st = p.store();
+        let o = p.s.doc.get(comb).unwrap();
+        let (second, c) = crate::mechanics3d::adopt_length(&p.s.doc, o, -50.0, &mut st).unwrap();
+        p.s.commit("adopt", c).unwrap();
+        assert_eq!(
+            ra::comb_cutout_of(&p.s.doc, second),
+            Some((0.0, 20.0, 25.0))
+        );
     }
 
     #[test]
@@ -2308,26 +2384,22 @@ pub(crate) mod tests {
         let a = p.device("-K1", (100.0, 600.0));
         let b = p.device("-K2", (600.0, 600.0));
         let k = p.wire(a, b, "BK");
-        let mut cuts = Vec::new();
+        let (mut combs, mut cuts) = (Vec::new(), Vec::new());
         for (x0, x1) in [(50.0, 250.0), (550.0, 750.0)] {
             let mut st = p.store();
             let surface = p.s.doc.get(p.surface).unwrap().clone();
-            let (comb, c) = ra::wiring_comb(
-                &p.s.doc,
+            let (comb, c) = m3::length_item(
                 &surface,
+                LengthKind::WiringComb,
                 (30.0, 30.0),
-                None,
                 ((x0, 700.0), (x1, 700.0)),
+                LengthHandle::Center,
                 &mut st,
             )
             .unwrap();
             p.s.commit("comb", c).unwrap();
-            let cut =
-                p.s.doc
-                    .children(comb)
-                    .find(|o| o.class == ra::CUTOUT_CLASS)
-                    .unwrap()
-                    .id;
+            combs.push(comb);
+            let cut = ra::cutouts_of(&p.s.doc, comb)[0];
             cuts.push(cut);
         }
         let r = ra::range(p.space, &cuboid((0.0, 600.0, -60.0), (800.0, 200.0, 55.0))).unwrap();
@@ -2365,10 +2437,9 @@ pub(crate) mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].number, crate::check::numbers::RANGE_INTRUSION);
         // Deleting a comb deletes its cut-out.
-        let comb = p.s.doc.get(cuts[0]).unwrap().parent.unwrap();
         p.s.commit(
             "del",
-            crate::devices3d::delete_with_subordinates(&p.s.doc, comb),
+            crate::devices3d::delete_with_subordinates(&p.s.doc, combs[0]),
         )
         .unwrap();
         assert!(p.s.doc.get(cuts[0]).is_none());

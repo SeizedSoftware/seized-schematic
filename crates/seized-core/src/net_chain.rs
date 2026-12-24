@@ -1,5 +1,8 @@
 //! Net optimisation (T8.19, ADR-0135; spec RTE-029, RTE-030): the nets of the 3D wiring
-//! rebuilt as shortest daisy chains, automatically or in clicked order. The schematic stays
+//! rebuilt as shortest daisy chains, automatically or in clicked order. Points that a
+//! net-connecting function, potential transmission or a fixed connection (a jumper, a direct
+//! or internal connection, a phase busbar) joins stay joined and are wired once (ADR-0243).
+//! The schematic stays
 //! as drawn: the chain is unplaced connections flagged as a net chain, and the connections
 //! it replaces are flagged superseded, which takes them out of routing.
 
@@ -8,8 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::command::Change;
 use crate::connection::{self, ConnectionRef, End};
 use crate::device_tag::Completion;
+use crate::function::{Flag, Function};
 use crate::object::{Document, Object, ObjectId};
 use crate::potential::Nets;
+use crate::route3d;
 use crate::value::Value;
 use seized_geom::view3d::Vec3;
 
@@ -17,6 +22,10 @@ use seized_geom::view3d::Vec3;
 pub const SUPERSEDED_KEY: &str = "routing3d_net_superseded";
 /// On an unplaced connection: part of a daisy chain net optimisation made.
 pub const CHAIN_KEY: &str = "routing3d_net_chain";
+
+/// The largest net whose lengths are those of the routed tracks; between the points of a
+/// larger one the straight distances count.
+const ROUTED_LIMIT: usize = 40;
 
 /// The largest net solved exactly; larger ones are solved heuristically.
 const EXACT_LIMIT: usize = 10;
@@ -68,6 +77,87 @@ pub struct Net {
     pub connections: Vec<ObjectId>,
     /// The points' 3D positions; none when a point is not placed in the net's layout space.
     pub positions: Option<Vec<Vec3>>,
+    /// The block each point is in: those of one block are joined without a wire of the net.
+    pub blocks: Vec<usize>,
+}
+
+impl Net {
+    /// The block point `e` is in; none when it is not in the net.
+    pub fn block_of(&self, e: &End) -> Option<usize> {
+        let k = self.points.iter().position(|p| p == e)?;
+        Some(self.blocks[k])
+    }
+
+    /// How many blocks its wires have to join.
+    fn block_count(&self) -> usize {
+        self.blocks.iter().max().map_or(0, |b| b + 1)
+    }
+}
+
+/// The wire lengths between the points of a net: the routed ones where a track joins them.
+struct Lengths(Vec<Vec<f64>>);
+
+impl Lengths {
+    fn of(doc: &Document, net: &Net, o: &route3d::Options, c: &Completion) -> Option<Lengths> {
+        let at = net.positions.as_ref()?;
+        let like = net.connections.first().and_then(|id| doc.get(*id))?;
+        let n = at.len();
+        let mut networks = BTreeMap::new();
+        let mut out = vec![vec![0.0; n]; n];
+        for a in 0..n {
+            for b in a + 1..n {
+                let ends = [net.points[a], net.points[b]];
+                let length = (n <= ROUTED_LIMIT && net.blocks[a] != net.blocks[b])
+                    .then(|| route3d::length_between(doc, like, ends, &mut networks, o, c))
+                    .flatten()
+                    .unwrap_or_else(|| (at[a] - at[b]).length());
+                out[a][b] = length;
+                out[b][a] = length;
+            }
+        }
+        Some(Lengths(out))
+    }
+
+    fn between(&self, net: &Net, a: &End, b: &End) -> f64 {
+        let at = |e: &End| net.points.iter().position(|p| p == e);
+        at(a).zip(at(b)).map_or(0.0, |(a, b)| self.0[a][b])
+    }
+
+    fn total(&self, net: &Net, pairs: &[(End, End)]) -> f64 {
+        pairs.iter().map(|(a, b)| self.between(net, a, b)).sum()
+    }
+
+    /// The nearest points of blocks `a` and `b`.
+    fn nearest(&self, net: &Net, a: usize, b: usize) -> (usize, usize) {
+        let of = |block: usize| (0..net.points.len()).filter(move |k| net.blocks[*k] == block);
+        of(a)
+            .flat_map(|x| of(b).map(move |y| (x, y)))
+            .min_by(|p, q| self.0[p.0][p.1].total_cmp(&self.0[q.0][q.1]))
+            .expect("a block has a point")
+    }
+
+    /// The wires along the shortest chain (or ring) through the blocks of `net`.
+    fn chain(&self, net: &Net, ring: bool) -> Vec<(End, End)> {
+        let n = net.block_count();
+        let nearest = |a: usize, b: usize| {
+            let (x, y) = self.nearest(net, a, b);
+            self.0[x][y]
+        };
+        let dist: Vec<Vec<f64>> = (0..n)
+            .map(|a| {
+                (0..n)
+                    .map(|b| if a == b { 0.0 } else { nearest(a, b) })
+                    .collect()
+            })
+            .collect();
+        pairs_of(&shortest_order(&dist, ring), ring)
+            .into_iter()
+            .map(|(a, b)| {
+                let (x, y) = self.nearest(net, a, b);
+                (net.points[x], net.points[y])
+            })
+            .collect()
+    }
 }
 
 /// The preview status (RTE-029).
@@ -86,7 +176,7 @@ pub struct Plan {
     pub status: Status,
     /// The new connections' ends, in chain order.
     pub pairs: Vec<(End, End)>,
-    /// The straight-line length of the net now and with the chain, mm.
+    /// The wire length of the net now and with the chain, mm.
     pub before: f64,
     pub after: f64,
 }
@@ -95,18 +185,52 @@ pub struct Plan {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
     pub plans: Vec<Plan>,
-    /// Nets above the maximum, skipped (RTE-029: logged in the system messages).
-    pub skipped: usize,
+    /// Nets above the maximum, skipped (RTE-029): a point of each and its number of
+    /// connections.
+    pub skipped: Vec<(End, usize)>,
 }
 
 /// Whether `k` is a connection of the 3D wiring: routed, not single-line, not superseded.
 fn wired(k: &ConnectionRef<'_>) -> bool {
-    crate::route3d::routable(k)
+    route3d::routable(k)
 }
 
-/// The nets of the 3D wiring: its connections joined at their end points.
+/// What joins points without a wire of the 3D wiring (RTE-030).
+fn bridges(doc: &Document) -> Nets {
+    let mut out = Nets::new();
+    let fixed = |k: &ConnectionRef<'_>| {
+        !wired(k)
+            && !superseded(k.0)
+            && k.representation() != connection::ConnectionRepresentation::SingleLine
+    };
+    let mut functions = BTreeSet::new();
+    for k in connection::connections(doc) {
+        let ends = k.source().zip(k.target());
+        functions.extend(ends.iter().flat_map(|(s, t)| [s.function, t.function]));
+        if let Some((s, t)) = ends.filter(|_| fixed(&k)) {
+            out.union(s, t);
+        }
+    }
+    for function in functions {
+        // What isolates the signal (a contact, a fuse) may be open: its sides stay apart.
+        let Some(o) = doc
+            .get(function)
+            .filter(|o| !Function(o).flag(Flag::SignalIsolation))
+        else {
+            continue;
+        };
+        for (a, b) in crate::potential::internal_links(o) {
+            out.union(End { function, point: a }, End { function, point: b });
+        }
+    }
+    out
+}
+
+/// The nets of the 3D wiring: its connections joined at their end points and over what
+/// bridges them.
 pub fn nets(doc: &Document, c: &Completion) -> Vec<Net> {
-    let mut joined = Nets::new();
+    let mut bridged = bridges(doc);
+    let mut joined = bridged.clone();
     let mut members: Vec<(ObjectId, End, End)> = Vec::new();
     for k in connection::connections(doc).filter(wired) {
         if let (Some(s), Some(t)) = (k.source(), k.target()) {
@@ -127,10 +251,20 @@ pub fn nets(doc: &Document, c: &Completion) -> Vec<Net> {
         .map(|(points, connections)| {
             let points: Vec<End> = points.into_iter().collect();
             let positions = positions(doc, &points, c);
+            let mut roots: Vec<End> = Vec::new();
+            let mut block = |e: &End| {
+                let root = bridged.find(*e);
+                roots.iter().position(|r| *r == root).unwrap_or_else(|| {
+                    roots.push(root);
+                    roots.len() - 1
+                })
+            };
+            let blocks = points.iter().map(&mut block).collect();
             Net {
                 points,
                 connections,
                 positions,
+                blocks,
             }
         })
         .collect()
@@ -142,45 +276,41 @@ fn positions(doc: &Document, points: &[End], c: &Completion) -> Option<Vec<Vec3>
     let mut out = Vec::new();
     for e in points {
         let f = doc.get(e.function)?;
-        let (item, s) = crate::route3d::placement_of(doc, e.function, c)?;
+        let (item, s) = route3d::placement_of(doc, e.function, c)?;
         if space.is_some_and(|x| x != s) {
             return None;
         }
         space = Some(s);
         let designation = crate::routing::designation(f, e.point);
-        out.push(crate::route3d::end_point(doc, item, &designation, c).position);
+        out.push(route3d::end_point(doc, item, &designation, c).position);
     }
     Some(out)
 }
 
-fn length(net: &Net, pairs: &[(End, End)]) -> f64 {
-    let Some(pos) = &net.positions else {
-        return 0.0;
-    };
-    let at = |e: &End| net.points.iter().position(|p| p == e).map(|i| pos[i]);
-    pairs
-        .iter()
-        .filter_map(|(a, b)| Some((at(a)? - at(b)?).length()))
-        .sum()
+/// Whether `pairs` make one daisy chain of `net` (or ring, when `ring`): every point in at
+/// most two pairs, all blocks joined, no cycle unless a ring.
+fn is_chain_of(net: &Net, pairs: &[(End, End)], ring: bool) -> bool {
+    let n = net.block_count();
+    let expected = if ring && n > 2 { n } else { n - 1 };
+    let mut degree: BTreeMap<End, usize> = BTreeMap::new();
+    for e in pairs.iter().flat_map(|(a, b)| [*a, *b]) {
+        *degree.entry(e).or_default() += 1;
+    }
+    pairs.len() == expected && degree.values().all(|d| *d <= 2) && is_joined(net, pairs)
 }
 
-/// Whether `pairs` over `n` points form one daisy chain (or ring, when `ring`): every point
-/// in at most two pairs, all joined, no cycle unless a ring.
-fn is_chain_of(points: &[End], pairs: &[(End, End)], ring: bool) -> bool {
-    let n = points.len();
-    let expected = if ring && n > 2 { n } else { n - 1 };
-    if pairs.len() != expected {
-        return false;
-    }
-    let mut degree: BTreeMap<End, usize> = BTreeMap::new();
+/// Whether `pairs` join `net` into one block.
+fn is_joined(net: &Net, pairs: &[(End, End)]) -> bool {
     let mut joined = Nets::new();
+    let first = |block: usize| net.points[net.blocks.iter().position(|b| *b == block).unwrap()];
+    for (e, block) in net.points.iter().zip(&net.blocks) {
+        joined.union(first(*block), *e);
+    }
     for (a, b) in pairs {
-        *degree.entry(*a).or_default() += 1;
-        *degree.entry(*b).or_default() += 1;
         joined.union(*a, *b);
     }
-    let root = joined.find(points[0]);
-    degree.values().all(|d| *d <= 2) && points.iter().all(|p| joined.find(*p) == root)
+    let root = joined.find(net.points[0]);
+    net.points.iter().all(|p| joined.find(*p) == root)
 }
 
 /// The order of the shortest path (or ring) through the points of `dist`.
@@ -286,8 +416,8 @@ fn held_karp(dist: &[Vec<f64>], ring: bool) -> Vec<usize> {
     order
 }
 
-fn pairs_of(chain: &[End], ring: bool) -> Vec<(End, End)> {
-    let mut out: Vec<(End, End)> = chain.windows(2).map(|w| (w[0], w[1])).collect();
+fn pairs_of<T: Copy>(chain: &[T], ring: bool) -> Vec<(T, T)> {
+    let mut out: Vec<(T, T)> = chain.windows(2).map(|w| (w[0], w[1])).collect();
     if ring && chain.len() > 2 {
         out.push((chain[chain.len() - 1], chain[0]));
     }
@@ -311,6 +441,7 @@ pub fn optimise(
     doc: &Document,
     only: Option<&[ObjectId]>,
     options: &Options,
+    routing: &route3d::Options,
     c: &Completion,
 ) -> Preview {
     let mut out = Preview::default();
@@ -326,32 +457,25 @@ pub fn optimise(
             continue;
         }
         if count > options.max.min(2000) {
-            out.skipped += 1;
+            out.skipped.push((net.points[0], count));
             continue;
         }
         let now = pairs_now(doc, &net);
-        let before = length(&net, &now);
-        let Some(pos) = net.positions.clone() else {
+        let lengths = Lengths::of(doc, &net, routing, c).filter(|_| net.block_count() > 1);
+        let Some(lengths) = lengths else {
             out.plans.push(Plan {
                 net,
                 status: Status::CannotBeOptimized,
                 pairs: Vec::new(),
-                before,
-                after: before,
+                before: 0.0,
+                after: 0.0,
             });
             continue;
         };
-        let dist: Vec<Vec<f64>> = pos
-            .iter()
-            .map(|a| pos.iter().map(|b| (*a - *b).length()).collect())
-            .collect();
-        let chain: Vec<End> = shortest_order(&dist, options.ring)
-            .into_iter()
-            .map(|i| net.points[i])
-            .collect();
-        let pairs = pairs_of(&chain, options.ring);
-        let after = length(&net, &pairs);
-        let optimal = is_chain_of(&net.points, &now, options.ring) && before <= after + 1e-6;
+        let before = lengths.total(&net, &now);
+        let pairs = lengths.chain(&net, options.ring);
+        let after = lengths.total(&net, &pairs);
+        let optimal = is_chain_of(&net, &now, options.ring) && before <= after + 1e-6;
         out.plans.push(Plan {
             net,
             status: if optimal {
@@ -368,14 +492,14 @@ pub fn optimise(
 }
 
 /// Manual net optimisation (RTE-030): the net of connection `seed` rewired as `chains`, the
-/// points in click order (each further chain begun with N), closed into rings when `ring`.
-/// Refused unless every point of the net is clicked and the chains join them into one
-/// block.
+/// points in click order (each further chain begun with N), the last one closed into a ring
+/// when `ring`. Refused unless the chains join the net into one block.
 pub fn manual(
     doc: &Document,
     seed: ObjectId,
     chains: &[Vec<End>],
     ring: bool,
+    routing: &route3d::Options,
     c: &Completion,
 ) -> Result<Plan, String> {
     let net = nets(doc, c)
@@ -389,28 +513,23 @@ pub fn manual(
             e.point, e.function
         ));
     }
-    if clicked.len() < net.points.len() {
-        return Err("Click every point of the net".into());
-    }
     let mut pairs: Vec<(End, End)> = Vec::new();
-    for chain in chains {
-        for p in pairs_of(chain, ring) {
-            if p.0 == p.1 || pairs.iter().any(|q| *q == p || (q.1, q.0) == p) {
+    for (k, chain) in chains.iter().enumerate() {
+        for p in pairs_of(chain, ring && k + 1 == chains.len()) {
+            if net.block_of(&p.0) == net.block_of(&p.1)
+                || pairs.iter().any(|q| *q == p || (q.1, q.0) == p)
+            {
                 return Err("A point is joined to itself or a pair twice".into());
             }
             pairs.push(p);
         }
     }
-    let mut joined = Nets::new();
-    for (a, b) in &pairs {
-        joined.union(*a, *b);
-    }
-    let root = joined.find(net.points[0]);
-    if !net.points.iter().all(|p| joined.find(*p) == root) {
+    if !is_joined(&net, &pairs) {
         return Err("The chains do not join the net into one block".into());
     }
-    let before = length(&net, &pairs_now(doc, &net));
-    let after = length(&net, &pairs);
+    let lengths = Lengths::of(doc, &net, routing, c);
+    let total = |pairs: &[(End, End)]| lengths.as_ref().map_or(0.0, |l| l.total(&net, pairs));
+    let (before, after) = (total(&pairs_now(doc, &net)), total(&pairs));
     Ok(Plan {
         net,
         status: Status::New,
@@ -446,7 +565,7 @@ pub fn apply(
         for id in &plan.net.connections {
             let Some(o) = doc.get(*id) else { continue };
             if is_chain(o) {
-                out.extend(crate::route3d::delete_routes(doc, &[*id]));
+                out.extend(route3d::delete_routes(doc, &[*id]));
                 out.push(Change::Remove(*id));
             } else if !superseded(o) {
                 out.push(Change::set(*id, SUPERSEDED_KEY, Value::Bool(true)));
@@ -464,13 +583,19 @@ pub fn apply(
     Ok((out, new))
 }
 
+/// Whether daisy chains through `chains`' points join the whole of `net` (RTE-030).
+pub fn is_complete(net: &Net, chains: &[Vec<End>]) -> bool {
+    let pairs: Vec<(End, End)> = chains.iter().flat_map(|c| pairs_of(c, false)).collect();
+    is_joined(net, &pairs)
+}
+
 /// Undo net optimisation (ADR-0135): every chain connection removed and every superseded
 /// connection routed again.
 pub fn undo(doc: &Document) -> Vec<Change> {
     let mut out = Vec::new();
     for k in connection::connections(doc) {
         if is_chain(k.0) {
-            out.extend(crate::route3d::delete_routes(doc, &[k.0.id]));
+            out.extend(route3d::delete_routes(doc, &[k.0.id]));
             out.push(Change::Remove(k.0.id));
         } else if superseded(k.0) {
             out.push(Change::SetProp {
@@ -488,6 +613,7 @@ pub fn undo(doc: &Document) -> Vec<Change> {
 mod tests {
     use super::*;
     use crate::phase_busbar::tests::{coils_page, unplaced};
+    use crate::route3d::Options as R;
     use crate::route3d::tests::P;
 
     /// The fixture's devices along y = 600 with unplaced conductors from the first to each
@@ -533,9 +659,9 @@ mod tests {
         p.duct((0.0, 500.0), (900.0, 500.0));
         let (devices, wires) = star(&mut p, &[100.0, 300.0, 500.0, 700.0]);
         let (c, co) = (Completion::default(), connection::Options::default());
-        let o3 = crate::route3d::Options::default();
+        let o3 = route3d::Options::default();
         assert_eq!(p.route(None, &o3).routed, 3);
-        let preview = optimise(&p.s.doc, None, &Options::default(), &c);
+        let preview = optimise(&p.s.doc, None, &Options::default(), &R::default(), &c);
         assert_eq!(preview.plans.len(), 1);
         let plan = &preview.plans[0];
         assert_eq!(plan.status, Status::New);
@@ -543,7 +669,7 @@ mod tests {
         assert_eq!(plan.pairs.len(), 3);
         let points: BTreeSet<End> = devices.iter().map(|d| end(*d)).collect();
         assert_eq!(joined(&plan.pairs), points, "the same connectivity");
-        assert!(is_chain_of(&plan.net.points, &plan.pairs, false));
+        assert!(is_chain_of(&plan.net, &plan.pairs, false));
         // The chain runs along the row: K1-K2-K3-K4.
         let mut degree: BTreeMap<End, usize> = BTreeMap::new();
         for (a, b) in &plan.pairs {
@@ -557,7 +683,11 @@ mod tests {
             min: 4,
             ..Options::default()
         };
-        assert!(optimise(&p.s.doc, None, &few, &c).plans.is_empty());
+        assert!(
+            optimise(&p.s.doc, None, &few, &R::default(), &c)
+                .plans
+                .is_empty()
+        );
         let (ch, new) = apply(&p.s.doc, &preview.plans, &co).unwrap();
         p.s.commit_system("optimise", ch).unwrap();
         assert_eq!(new.len(), 3);
@@ -579,13 +709,13 @@ mod tests {
             assert!(crate::routing::routing_connection_of(&p.s.doc, *k).is_none());
         }
         // Optimal now; as a ring it is not.
-        let again = optimise(&p.s.doc, None, &Options::default(), &c);
+        let again = optimise(&p.s.doc, None, &Options::default(), &R::default(), &c);
         assert_eq!(again.plans[0].status, Status::CannotBeOptimized);
         let ring = Options {
             ring: true,
             ..Options::default()
         };
-        let as_ring = optimise(&p.s.doc, None, &ring, &c);
+        let as_ring = optimise(&p.s.doc, None, &ring, &R::default(), &c);
         assert_eq!(as_ring.plans[0].status, Status::New);
         assert_eq!(as_ring.plans[0].pairs.len(), 4);
         // Undo: the chain goes, the wires are routed again.
@@ -606,12 +736,18 @@ mod tests {
             ..Options::default()
         };
         assert!(
-            optimise(&p.s.doc, Some(&wires[..1]), &Options::default(), &c)
-                .plans
-                .is_empty()
+            optimise(
+                &p.s.doc,
+                Some(&wires[..1]),
+                &Options::default(),
+                &R::default(),
+                &c
+            )
+            .plans
+            .is_empty()
         );
         assert_eq!(
-            optimise(&p.s.doc, Some(&wires[..1]), &partial, &c)
+            optimise(&p.s.doc, Some(&wires[..1]), &partial, &R::default(), &c)
                 .plans
                 .len(),
             1
@@ -630,7 +766,7 @@ mod tests {
             .unwrap();
         let k = p.wire(first.function, fid, "BK");
         unplaced(&mut p, k);
-        let plans = optimise(&p.s.doc, None, &Options::default(), &c).plans;
+        let plans = optimise(&p.s.doc, None, &Options::default(), &R::default(), &c).plans;
         assert_eq!(plans[0].status, Status::CannotBeOptimized);
         assert!(plans[0].net.positions.is_none());
     }
@@ -642,18 +778,42 @@ mod tests {
         let (d, wires) = star(&mut p, &[100.0, 300.0, 500.0]);
         let c = Completion::default();
         let (a, b, cc) = (end(d[0]), end(d[1]), end(d[2]));
-        let plan = manual(&p.s.doc, wires[0], &[vec![a, cc, b]], false, &c).unwrap();
+        let plan = manual(
+            &p.s.doc,
+            wires[0],
+            &[vec![a, cc, b]],
+            false,
+            &R::default(),
+            &c,
+        )
+        .unwrap();
         assert_eq!(plan.pairs, [(a, cc), (cc, b)]);
         assert!(
-            manual(&p.s.doc, wires[0], &[vec![a, cc]], false, &c).is_err(),
+            manual(&p.s.doc, wires[0], &[vec![a, cc]], false, &R::default(), &c).is_err(),
             "B missing"
         );
         assert!(
-            manual(&p.s.doc, wires[0], &[vec![a, cc], vec![b]], false, &c).is_err(),
+            manual(
+                &p.s.doc,
+                wires[0],
+                &[vec![a, cc], vec![b]],
+                false,
+                &R::default(),
+                &c
+            )
+            .is_err(),
             "two blocks"
         );
         // N starts a new chain at a clicked point: one block again.
-        let branched = manual(&p.s.doc, wires[0], &[vec![a, cc], vec![a, b]], false, &c).unwrap();
+        let branched = manual(
+            &p.s.doc,
+            wires[0],
+            &[vec![a, cc], vec![a, b]],
+            false,
+            &R::default(),
+            &c,
+        )
+        .unwrap();
         assert_eq!(branched.pairs, [(a, cc), (a, b)]);
         let (ch, new) = apply(&p.s.doc, &[plan], &connection::Options::default()).unwrap();
         p.s.commit_system("manual", ch).unwrap();
@@ -701,5 +861,61 @@ mod tests {
         let ch = connection::update_pages(&s.doc, &pages, &options);
         s.commit_system("update", ch).unwrap();
         assert!(superseded(s.doc.get(k).unwrap()));
+    }
+
+    #[test]
+    fn what_a_jumper_joins_is_wired_once_from_its_nearest_point() {
+        // RTE-030: -K2 and -K3 are jumpered, the wires cross: -K1 to -K3 and -K2 to -K4.
+        let mut p = P::new();
+        p.duct((0.0, 500.0), (900.0, 500.0));
+        let d: Vec<ObjectId> = [100.0, 300.0, 500.0, 700.0]
+            .iter()
+            .enumerate()
+            .map(|(n, x)| p.device(&format!("-K{}", n + 1), (*x, 600.0)))
+            .collect();
+        for (a, b) in [(0, 2), (1, 3)] {
+            let k = p.wire(d[a], d[b], "BK");
+            unplaced(&mut p, k);
+        }
+        let jumper = p.wire(d[1], d[2], "BK");
+        let c = Completion::default();
+        let options = Options::default();
+        // As a wire it is one more to lay.
+        let plans = optimise(&p.s.doc, None, &options, &R::default(), &c).plans;
+        assert_eq!(plans[0].pairs.len(), 3);
+        let definition = crate::jumper::definition(crate::jumper::WIRE);
+        let fixed = Change::set(jumper, connection::DEFINITION_KEY, Value::Text(definition));
+        p.s.commit_system("jumper", vec![fixed]).unwrap();
+        let plans = optimise(&p.s.doc, None, &options, &R::default(), &c).plans;
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].net.connections.len(), 2, "the jumper stays");
+        let wanted = BTreeSet::from([(end(d[0]), end(d[1])), (end(d[2]), end(d[3]))]);
+        let sorted = |(a, b): &(End, End)| (*a.min(b), *a.max(b));
+        let got: BTreeSet<(End, End)> = plans[0].pairs.iter().map(sorted).collect();
+        assert_eq!(got, wanted.iter().map(sorted).collect());
+        assert!(plans[0].after < plans[0].before);
+    }
+
+    #[test]
+    fn the_lengths_are_those_of_the_routed_tracks() {
+        // RTE-029: -K2 lies nearest to -K1 in the air, but no duct leads there directly.
+        let mut p = P::new();
+        p.duct((0.0, 500.0), (900.0, 500.0));
+        star(&mut p, &[100.0, 300.0, 500.0]);
+        let c = Completion::default();
+        let plan = |r: &R| {
+            optimise(&p.s.doc, None, &Options::default(), r, &c)
+                .plans
+                .remove(0)
+        };
+        let short = plan(&R::default());
+        let straight = 2.0 * 200.0 + 400.0;
+        assert!(short.before > straight - 200.0 && short.after < short.before);
+        let straight_after = 400.0;
+        assert!(
+            short.after > straight_after,
+            "by way of the duct: {}",
+            short.after
+        );
     }
 }

@@ -26,7 +26,8 @@ pub(super) fn command(h: &mut Checked, menu: &str, label: &str) {
             .last()
             .map(|n| n.click())
     };
-    buttons(&|l| l == label)
+    // A button without a shortcut ends in the blank before it.
+    buttons(&|l| l.trim_end() == label)
         .or_else(|| buttons(&|l| l.starts_with(&with_key)))
         .unwrap_or_else(|| panic!("no command {label}"));
     h.run_steps(4);

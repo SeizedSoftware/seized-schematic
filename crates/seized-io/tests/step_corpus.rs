@@ -1,4 +1,4 @@
-//! Reads a folder of STEP files and reports what the import makes of them (T14.11, ADR-0244).
+//! Reads a folder of STEP files and reports what the import makes of them (T14.11, ADR-0241).
 //!
 //! The files are not in the repository: they are large, and most free ones carry a share-alike
 //! licence. Point `SEIZED_STEP_CORPUS` at a folder and run

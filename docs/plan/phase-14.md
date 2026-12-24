@@ -153,7 +153,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
 | [ ] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
 | [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
-| [ ] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
+| [x] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
 | [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
@@ -178,7 +178,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
 | [x] T14.34 | Exchange formats checked with free tools | – | T14.1 | 2 |
-| [ ] T14.35 | Formats and systems that need outside material | ECA-015 MFG-044 P3D-047~ P3D-048~ | D4 | 4 |
+| [ ] T14.35 | Formats and systems that need outside material | ECA-015 MFG-044 P3D-047~ P3D-048~ RTE-033~ | D4 | 4 |
 | [ ] T14.36 | Release candidate and acceptance | – | all others | 5 |
 
 ## Briefs
@@ -303,9 +303,9 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Scope.** The remaining routing rows: routing a selection, drawing curves, ranges, cut-outs and free routes with the pick service of T14.8, the wiring manager's columns, context menu and live updates, termination matching by technical data, filter tables, bundling dialogs, and the export scheme dialogs. Native machine files wait for T14.35.
 
-**Owns.** `seized-schematic`: routing3d_ui, routing_aids_ui, wiring3d_ui, wiring_tools3d_ui, wirefab_ui, wirefab_machine_ui; `seized-core`: wiring3d, wirefab, wirefab_machine, routing_aids3d, route_control3d, free_route3d, phase_busbar, net_chain, wire_bundles; `seized-io`: wirefab.
+**Owns.** `seized-schematic`: routing3d_ui, routing_aids_ui, wiring3d_ui, wiring_commands3d_ui, busbar3d_ui, net3d_ui, bundling3d_ui, wirefab_ui, wirefab_machine_ui; `seized-core`: wiring3d, wirefab, wirefab_machine, routing_aids3d, route_control3d, free_route3d, phase_busbar, net_chain, wire_bundles; `seized-io`: wirefab.
 
-**Gap rows.** 8, marked `Open T14.10` in section 8 of KNOWN-GAPS.
+**Gap rows.** 8, all settled. The machines' own file formats wait for T14.35.
 
 **Done when.** Every row is closed; the wiring manager follows changes without reopening. The common rules hold.
 
@@ -684,8 +684,6 @@ T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
   P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..029~ P3D-031..033~
   P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
-T14.10: API-052~ FLU-034~ FLU-044~ MFG-046~ RTE-005~ RTE-007~ RTE-009..011~ RTE-017..018~ RTE-021~
-  RTE-029..039~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
 T14.12: API-044~ AUTO-045~ GED-065~ MFG-034~ MFG-035~ P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051~ P3D-053~
   P3D-054~ P3D-056..058~ PAGE-045~ PAGE-046~ PART-017~
@@ -727,5 +725,5 @@ T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ 
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~
 T14.32: CLD-015 ECA-017 HWS-044 SYS-018..034 AUTO-009~
 T14.33: SYS-010
-T14.35: ECA-015 MFG-044 P3D-047~ P3D-048~
+T14.35: ECA-015 MFG-044 P3D-047~ P3D-048~ RTE-033~
 ```

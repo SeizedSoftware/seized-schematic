@@ -475,7 +475,7 @@ pub fn compress(
 }
 
 /// [`apply_to`] for each of `changes`, in order.
-pub(crate) fn apply_all(doc: &mut Document, changes: &[Change]) {
+pub fn apply_all(doc: &mut Document, changes: &[Change]) {
     for c in changes {
         apply_to(doc, c);
     }

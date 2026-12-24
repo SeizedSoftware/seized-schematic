@@ -189,7 +189,7 @@ pub(crate) fn auxiliary(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<
         .of_class(aids::CUTOUT_CLASS)
         .filter(|o| p3::layout_space_of(doc, o) == Some(space))
     {
-        if let Some(c) = aids::Cuboid::of(o) {
+        if let Some(c) = aids::cuboid_of(doc, o) {
             out.extend(frame_curves("Wiring cut-out", &c));
         }
     }

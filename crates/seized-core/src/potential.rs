@@ -174,6 +174,7 @@ pub fn place_point(
 
 /// Union-find over connection ends.
 /// A union-find over connection points (CON-048; ADR-0112 nets).
+#[derive(Clone)]
 pub(crate) struct Nets {
     parent: HashMap<End, End>,
 }

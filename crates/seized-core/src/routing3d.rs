@@ -343,13 +343,40 @@ impl Path {
 
 /// The manual paths of layout space `space`.
 pub fn manual_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
-    doc.children(space)
-        .filter(|o| o.class == PATH_CLASS)
-        .map(manual_path_of)
+    doc.of_class(PATH_CLASS)
+        .filter(|o| crate::routing_aids3d::in_space(doc, o, space))
+        .map(|o| manual_path_of(o).within(&p3::carrier(doc, o)))
         .collect()
 }
 
-/// Stored manual path `o`.
+impl Path {
+    /// It in the coordinates that `frame` is given in: a path that a 3D macro brought is
+    /// stored in those of its item, and goes with it.
+    fn within(mut self, frame: &Rigid) -> Path {
+        self.a = frame.apply(self.a);
+        self.b = frame.apply(self.b);
+        self
+    }
+}
+
+/// Manual path `o` of a layout space as part of item `item` (RTE-007), so that it goes with
+/// it into a 3D macro.
+pub(crate) fn path_on(doc: &Document, o: &Object, item: &Object) -> Object {
+    let to_item = p3::world(doc, item)
+        .inverse()
+        .then_inner(&p3::carrier(doc, o));
+    let p = manual_path_of(o).within(&to_item);
+    let mut o = o.clone();
+    o.parent = Some(item.id);
+    for (keys, p) in [(PATH_START_KEYS, p.a), (PATH_END_KEYS, p.b)] {
+        for (k, v) in keys.iter().zip([p.x, p.y, p.z]) {
+            o.props.insert_raw(k, 0, Value::Dec(v));
+        }
+    }
+    o
+}
+
+/// Stored manual path `o`, in the coordinates of what it belongs to.
 fn manual_path_of(o: &Object) -> Path {
     Path {
         a: vec_of(o, PATH_START_KEYS),

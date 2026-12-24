@@ -202,38 +202,6 @@ impl AppState {
     }
 }
 
-/// The function point `text` (`DT:point`, e.g. `-K1:A1`) names.
-pub(crate) fn end_of(
-    doc: &Document,
-    c: &seized_core::device_tag::Completion,
-    text: &str,
-) -> Result<seized_core::connection::End, String> {
-    let (dt, point) = text
-        .trim()
-        .rsplit_once(':')
-        .ok_or_else(|| format!("{text}: write the device tag and the point as DT:point"))?;
-    doc.of_class(seized_core::function::CLASS)
-        .filter(|f| {
-            seized_core::device_tag::full(&seized_core::device_tag::blocks_of(f), &c.syntax)
-                == dt.trim()
-        })
-        .find_map(|f| {
-            let n = seized_core::function::Function(f).point_count();
-            (1..=n.max(1))
-                .find(|k| {
-                    f.props
-                        .get(seized_core::symbol::POINT_DESIGNATION, *k as u16)
-                        .and_then(seized_core::value::Value::as_text)
-                        == Some(point.trim())
-                })
-                .map(|k| seized_core::connection::End {
-                    function: f.id,
-                    point: k,
-                })
-        })
-        .ok_or_else(|| format!("{text}: no such device connection point"))
-}
-
 impl AidShape {
     fn of(o: &Object) -> Option<AidShape> {
         match o.class.as_str() {
@@ -527,9 +495,19 @@ pub fn label(i: &I18n, doc: &Document, o: &Object) -> Option<String> {
 
 /// The aids and routing paths of layout space `space` with their labels.
 pub fn listed(i: &I18n, doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
-    let aids = doc.children(space);
-    aids.filter_map(|o| Some((o.id, label(i, doc, o)?)))
-        .collect()
+    let paths = r3::manual_paths(doc, space).into_iter();
+    let paths = paths.filter_map(|p| doc.get(p.source));
+    let aids = ra::aids_in(doc, space).into_iter().chain(paths);
+    aids.filter_map(|o| {
+        let text = label(i, doc, o)?;
+        // RTE-007, RTE-011: accessories with a part and the cut-outs of combs are devices.
+        let text = match ra::tag_of(doc, o) {
+            Some(tag) => format!("{tag} {text}"),
+            None => text,
+        };
+        Some((o.id, text))
+    })
+    .collect()
 }
 
 #[cfg(test)]

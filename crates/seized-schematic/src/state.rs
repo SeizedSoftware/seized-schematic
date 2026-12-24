@@ -950,12 +950,14 @@ pub struct AppState {
     /// The routing aids inputs of the layout space navigator (ADR-0133).
     /// The shape of the routing aid whose properties are open.
     pub aid_properties: Option<crate::routing_aids_ui::AidProperties>,
-    /// T8.19: phase busbars, net optimisation and bundling.
-    pub wiring_tools: crate::wiring_tools3d_ui::WiringToolsUi,
+    /// The dialogs of phase busbars, net optimisation and bundling (T14.10).
+    pub busbar_ui: crate::busbar3d_ui::BusbarUi,
+    pub net_ui: crate::net3d_ui::NetUi,
+    pub bundling_ui: crate::bundling3d_ui::BundlingUi,
     /// T8.23: the cut-out dialog's values (P3D-019).
     pub cutout_ui: crate::drilling3d_ui::CutoutUi,
     /// T8.21: wire fabrication machine settings.
-    pub machine_ui: crate::wirefab_machine_ui::MachineUi,
+    pub wirefab_ui: crate::wirefab_ui::WirefabUi,
     pub models3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::model3d::Model>>,
     /// Those a 3D view has drawn, made ready for it (ADR-0245).
     pub drawn3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::drawn::Drawn>>,
@@ -1381,9 +1383,11 @@ impl AppState {
             macro3d_ui: Default::default(),
             interpret_results: Vec::new(),
             aid_properties: None,
-            wiring_tools: Default::default(),
+            busbar_ui: Default::default(),
+            net_ui: Default::default(),
+            bundling_ui: Default::default(),
             cutout_ui: Default::default(),
-            machine_ui: Default::default(),
+            wirefab_ui: Default::default(),
             net_point: None,
             segment_import: None,
             list_import: None,

@@ -31,6 +31,10 @@ pub struct NcExport {
     pub selection: Vec<ObjectId>,
     /// The material number's index (Perforex, MFG-007); the first when none.
     pub material: Option<usize>,
+    /// Copper NC: the one file written, over the scheme's name (API-052).
+    pub target_file: Option<PathBuf>,
+    /// Copper NC: the material written, over the scheme's (AUTO-035).
+    pub copper_material: Option<String>,
 }
 
 /// The header fields of a Perforex file (MFG-011): each row of the field description from
@@ -122,7 +126,10 @@ impl AppState {
     /// A machining export (MFG-001, MFG-002, MFG-016): the checks, one file per machined
     /// field, and the summary. Nothing is written to the project.
     pub fn export_nc_data(&mut self, req: &NcExport) -> Result<Summary, String> {
-        let scheme = self.machining_scheme(req.kind, &req.scheme)?;
+        let mut scheme = self.machining_scheme(req.kind, &req.scheme)?;
+        if let (Scheme::CopperNc(s), Some(m)) = (&mut scheme, &req.copper_material) {
+            s.material.clone_from(m);
+        }
         scheme.check()?;
         if matches!(
             scheme,
@@ -260,7 +267,7 @@ impl AppState {
                     unreachable!("the bending exports return before the fields")
                 }
             };
-            let file = base.join(name);
+            let file = base.join(req.target_file.as_deref().unwrap_or(Path::new(name)));
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
@@ -355,6 +362,9 @@ impl AppState {
             },
             ..Summary::default()
         };
+        if req.target_file.is_some() && objects.len() > 1 {
+            return Err("TargetFile takes one busbar: select it, or leave the file out".into());
+        }
         for ((id, label), name) in objects.iter().zip(&names) {
             let Some(o) = doc.get(*id) else { continue };
             let bytes = match scheme {
@@ -419,14 +429,32 @@ impl AppState {
             whole_project: c.get("USESELECTION") != Some("1"),
             selection: self.selection3d.clone(),
             material: None,
+            copper_material: None,
+            target_file: c
+                .get("TARGETFILE")
+                .filter(|f| !f.trim().is_empty())
+                .map(|f| PathBuf::from(f.trim())),
         };
+        if req.target_file.is_some() && kind != ExportKind::CopperNc {
+            return Err(fail("TargetFile applies to copper NC only".into()));
+        }
+        // API-052: a project named is exported as a whole or by scheme, not by selection.
+        if !req.whole_project && c.get("PROJECTNAME").is_some_and(|p| !p.trim().is_empty()) {
+            return Err(fail(
+                "UseSelection applies to the open project only: leave out ProjectName".into(),
+            ));
+        }
         let mut req = req;
         // MaterialName (AUTO-035): a material of the Perforex scheme, by name or number.
         if let Some(m) = c.get("MATERIALNAME").filter(|m| !m.trim().is_empty()) {
             let scheme = self.machining_scheme(kind, &req.scheme).map_err(fail)?;
+            if kind == ExportKind::CopperNc {
+                req.copper_material = Some(m.trim().to_string());
+                return self.finish_nc_export(&req);
+            }
             let (Scheme::PerforexBc(ps) | Scheme::PerforexLc(ps)) = &scheme else {
                 return Err(fail(
-                    "MaterialName applies to Perforex machines only".into(),
+                    "MaterialName applies to Perforex machines and copper NC only".into(),
                 ));
             };
             let k = ps
@@ -442,7 +470,12 @@ impl AppState {
                 .ok_or_else(|| fail(format!("The scheme has no material {m}")))?;
             req.material = Some(k);
         }
-        let s = self.export_nc_data(&req).map_err(fail)?;
+        self.finish_nc_export(&req)
+    }
+
+    /// Runs `req` for the action and says how many files it wrote.
+    fn finish_nc_export(&mut self, req: &NcExport) -> Result<(), ActionError> {
+        let s = self.export_nc_data(req).map_err(crate::actions::fail)?;
         self.status = format!(
             "{}: {} {}",
             s.kind,
@@ -1127,6 +1160,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             whole_project: d.whole_project,
             selection: state.selection3d.clone(),
             material: Some(d.material),
+            target_file: None,
+            copper_material: None,
         };
         match state.export_nc_data(&req) {
             Ok(s) => {
@@ -1162,7 +1197,13 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         ),
         Param::optional(
             "MATERIALNAME",
-            "Perforex: the material of the scheme, by name or number",
+            "Perforex: the material of the scheme, by name or number; copper NC: the material written",
+            "",
+        ),
+        Param::optional("PROJECTNAME", "The project; the open one when empty", ""),
+        Param::optional(
+            "TARGETFILE",
+            "Copper NC: the file for the one busbar exported, in the output directory",
             "",
         ),
         Param::optional("MACHINENAME", "The machine scheme; Default when empty", ""),
@@ -1237,6 +1278,8 @@ mod tests {
             whole_project: true,
             selection: Vec::new(),
             material: None,
+            target_file: None,
+            copper_material: None,
         };
         let a = s.export_nc_data(&req).unwrap();
         assert_eq!((a.fields, a.features), (1, 2), "{a:?}");
@@ -1339,6 +1382,8 @@ mod tests {
                 whole_project: true,
                 selection: Vec::new(),
                 material: None,
+                target_file: None,
+                copper_material: None,
             })
             .unwrap();
         assert_eq!(summary.alternatives.len(), 1, "{summary:?}");
@@ -1474,6 +1519,8 @@ mod tests {
                 whole_project: true,
                 selection: Vec::new(),
                 material: None,
+                target_file: None,
+                copper_material: None,
             })
             .unwrap()
         };
