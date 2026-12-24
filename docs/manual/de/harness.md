@@ -82,6 +82,34 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 
 {cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden. Es stellt dieselben Fragen.
 
+<a id="nailboard-objects"></a>
+### Objekte auf einer Zeichnung finden, verschieben und hervorheben
+
+Das Nagelbrettfenster steht neben einem geöffneten Nagelbrett oder einer Kabelzeichnung. Es folgt der Seite, an der Sie arbeiten. Haben Sie es geschlossen, zeigt {cmd:harness.drawing_window} es wieder.
+
+1. Der Baum zeigt alles auf der Zeichnung. Klicken Sie auf eine Zeile, um sie auszuwählen, mit Strg oder Umschalt für mehrere. **Filter** behält nur die passenden Zeilen. Die Zeichen in einer Zeile blenden das Objekt aus, sperren es oder heben es hervor.
+2. **Eigenschaften** zeigt die ausgewählten Objekte. Geben Sie eine Position ein, oder verschieben, drehen und skalieren Sie mit den Schaltflächen um einen Schritt. Die Längen des Kabelbaums bleiben.
+3. **Umgebung** im Baum enthält die Raster. Ist das globale Raster sichtbar, fangen Punkte darauf, solange **Am Raster fangen** eingeschaltet ist.
+4. Unter **Ansichten** merkt sich **Ansicht speichern** den Ausschnitt, den Sie sehen. Eine Ansicht kann auch die Hervorhebungen zurückbringen, mit denen sie gespeichert wurde.
+5. **Hervorhebungsfarben** gehören dem Projekt. Sie stehen überall zur Wahl, wo Sie etwas dauerhaft hervorheben.
+
+Drücken Sie H, um die ausgewählten Objekte auszublenden.
+
+<a id="nailboard-sheet"></a>
+### Rahmen und Schriftfeld hinzufügen und drucken
+
+1. Wählen Sie unter **Rahmen und Schriftfelder** einen Rahmen oder ein Schriftfeld aus der Bibliothek, klicken Sie auf **Rahmen platzieren** oder **Schriftfeld platzieren** und dann auf die linke untere Ecke auf der Seite.
+2. Öffnen Sie ein Schriftfeld in der Liste, um seine Felder zu sehen. Sie zeigen die allgemeinen Angaben der Zeichnung. Schalten Sie **Wert sperren** aus, um einen eigenen Text einzugeben. Das Schriftfeld in der Bibliothek bleibt unverändert.
+3. Klicken Sie unter **Druckbereiche** auf **Druckbereich platzieren** und dann auf die linke untere Ecke dessen, was Sie drucken möchten. Legen Sie Papier und Maßstab fest und bei einer großen Zeichnung die Anzahl der Spalten und Zeilen. Jedes Feld des Bereichs wird auf ein Blatt gedruckt.
+4. Wählen Sie einen Drucker für den Bereich und klicken Sie auf **Drucken**. Auch {cmd:project.print} druckt die Bereiche einer Zeichnung.
+
+Ohne Druckbereich wird die Seite auf ein Blatt gedruckt. Der Bereich selbst wird nie gedruckt.
+
+<a id="nailboard-template"></a>
+### Eine Zeichnung als Vorlage verwenden
+
+Wählen Sie unter **Zeichnungsvorlage**, was eine Vorlage behält, und klicken Sie auf **Als Vorlage speichern…**. Eine neue Zeichnung übernimmt eine Vorlage in ihren ersten Schritten, eine bestehende mit **Vorlage anwenden…**. Die Tabellen füllen sich aus den Kabelbäumen der neuen Zeichnung.
+
 <a id="harness-display"></a>
 ### Das Aussehen der Zeichnungen festlegen
 
@@ -94,7 +122,7 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 
 **Drahtsymbole** zeichnet für jede Ader ein Symbol der Bibliothek, in dem 2D-Pin, an den die Ader anschließt. **Aus Bibliothek wählen…** wählt es.
 
-**2D-Zeichnung platzieren…** im Nagelbrettfenster setzt ein Schriftfeld, einen Rahmen, einen Nagel oder ein Symbol der Bibliothek dorthin, wo Sie klicken. Seine Texte mit Formel folgen dem Dokument. **Gebundenes Symbol platzieren…** hält das Symbol neben dem gewählten Kontrollpunkt.
+**2D-Zeichnung platzieren…** im Nagelbrettfenster setzt ein Schriftfeld, einen Rahmen, einen Nagel oder ein Symbol der Bibliothek dorthin, wo Sie klicken. Seine Texte mit Formel folgen dem Dokument. Ist **An einem Kontrollpunkt** angehakt, wählen Sie zuerst einen Kontrollpunkt, und die Zeichnung bleibt neben ihm.
 
 Eine Zeichnung ändert sich, wenn Sie die Konfiguration im Nagelbrettfenster wählen und auf **Anwenden** klicken. Mit **Darstellungskonfiguration vermeiden** behalten die ausgewählten Objekte ihr eigenes Aussehen.
 

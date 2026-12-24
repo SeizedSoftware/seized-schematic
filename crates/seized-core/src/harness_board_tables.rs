@@ -1080,6 +1080,11 @@ fn size_of(t: &Table, had: Option<((f64, f64), usize)>, scale: f64) -> (f64, f64
     }
 }
 
+/// The width and height a new table of `spec` takes on `board`.
+pub fn size(doc: &Document, board: &Object, spec: &Spec) -> (f64, f64) {
+    size_of(&table(doc, board, spec), None, spec.scale.unwrap_or(1.0))
+}
+
 /// Place a board table (HDOC-026, HDOC-027, HDOC-028) of `spec` with its top left corner at
 /// `at`.
 pub fn place(
@@ -1095,8 +1100,8 @@ pub fn place(
         return Err("Choose the notes file".into());
     }
     let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
+    let (w, h) = size(doc, board, spec);
     let t = table(doc, board, spec);
-    let (w, h) = size_of(&t, None, spec.scale.unwrap_or(1.0));
     let (g, mut out) = ht::add(page, &t, at, pt(at.x + w, at.y - h));
     out.extend(spec.store(g));
     Ok(out)
@@ -1122,6 +1127,45 @@ pub fn redraw(doc: &Document, board: &Object, g: ObjectId, spec: &Spec) -> Vec<C
     let mut out = ht::redraw(doc, g, &t, at, pt(at.x + w, at.y - h));
     out.extend(spec.store(g));
     out
+}
+
+/// Board table `g` moved or scaled by `t` (HDOC-023, HDOC-042): scaled, its texts and cells
+/// grow with it and stay so when it is filled again. A table is always read level.
+pub fn transform(
+    doc: &Document,
+    board: &Object,
+    g: ObjectId,
+    t: &seized_geom::Transform,
+) -> Result<Vec<Change>, String> {
+    let (Some(r), Some(mut spec)) = (ht::bounds(doc, g), doc.get(g).and_then(Spec::of)) else {
+        return Err("The table is gone".into());
+    };
+    if t.turns() {
+        return Err("Tables stay level".into());
+    }
+    let k = t.scale_factor();
+    if (k - 1.0).abs() < 1e-12 {
+        let by = t.parts().1;
+        return Ok(crate::groups::members(doc, g)
+            .into_iter()
+            .filter_map(|m| {
+                let s = crate::graphics::shape_of(doc.get(m)?)?;
+                let s = s.transform(&seized_geom::Transform::translate(by));
+                Some(crate::graphics::set_shape(m, s))
+            })
+            .collect());
+    }
+    spec.scale = Some(spec.scale.unwrap_or(1.0) * k);
+    let at = t.apply(pt(r.min.x, r.max.y));
+    let new = table(doc, board, &spec);
+    let (w, h) = if new.look.auto_fit {
+        new.fitted_size()
+    } else {
+        (r.width() * k, r.height() * k)
+    };
+    let mut out = ht::redraw(doc, g, &new, at, pt(at.x + w, at.y - h));
+    out.extend(spec.store(g));
+    Ok(out)
 }
 
 /// Update (HDOC-050): every board table of `board`'s page filled again, one whose subject

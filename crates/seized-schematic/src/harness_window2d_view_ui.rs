@@ -461,6 +461,8 @@ pub fn draw(state: &AppState, ui: &mut egui::Ui, w: &mut Window2d) -> Option<Inp
         selected: &resolved,
         marked: &from_tree,
         unit_of: &|id| groups::unit_of(doc, id, true),
+        along: &|_| Default::default(),
+        pointed: &[],
         highlightable: &highlightable,
         handles: one && hover,
         window: frame,

@@ -232,7 +232,7 @@ impl AppState {
             dy: 0.0,
             angle: 0.0,
             length: 0.0,
-            snap: graphical_page && self.canvas.snap_grid,
+            snap: graphical_page && self.canvas.snaps(),
         }));
         Ok(())
     }

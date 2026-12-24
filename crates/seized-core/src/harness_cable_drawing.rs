@@ -17,6 +17,7 @@ use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_drawing_layout::{self as hl, Graph, Layout, Unit};
 use crate::harness_nailboard::{self as nb, Source};
+use crate::harness_spot::Spot;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -73,6 +74,29 @@ pub fn members(doc: &Document, s: &Source) -> Vec<ObjectId> {
     out
 }
 
+/// Why cable unit `s` is not valid (HDOC-003), empty when it is or `s` is none.
+pub fn problems(doc: &Document, s: &Source) -> Vec<String> {
+    doc.get(s.harness)
+        .filter(|u| u.class == crate::harness_cable_units::CLASS)
+        .map(|u| crate::harness_cable_units::problems(doc, s.document, u))
+        .unwrap_or_default()
+}
+
+/// The objects Update leaves as they are drawn (HDOC-050): what only cable units of drawing
+/// `cd` hold that are not valid now.
+pub fn skipped(doc: &Document, cd: &Object) -> BTreeSet<ObjectId> {
+    let (valid, not): (Vec<Source>, Vec<Source>) = nb::sources(cd)
+        .into_iter()
+        .partition(|s| problems(doc, s).is_empty());
+    let of =
+        |v: &[Source]| -> BTreeSet<ObjectId> { v.iter().flat_map(|s| members(doc, s)).collect() };
+    let drawn = of(&valid);
+    of(&not)
+        .into_iter()
+        .filter(|o| !drawn.contains(o))
+        .collect()
+}
+
 /// The cable units of every workspace and workdesk (HDOC-003~: they mix).
 pub fn offered(doc: &Document, cd: &Object) -> Vec<Source> {
     let have = nb::sources(cd);
@@ -106,36 +130,34 @@ pub fn check_sources(doc: &Document, want: &[Source]) -> Result<(), String> {
     Ok(())
 }
 
-/// The signature of `sources` for a cable drawing: what its units read.
-pub fn signature(doc: &Document, sources: &[Source]) -> String {
+/// The signature of source `s` for a cable drawing: what its unit reads.
+pub(crate) fn signature(doc: &Document, s: &Source) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for s in sources {
-        doc.get(s.harness)
-            .map(|u| u.text(hd::NAME_KEY))
-            .hash(&mut h);
-        let g = hl::graph(doc, &members(doc, s), None, true);
-        hl::hash_graph(doc, &g, &mut h);
-        for (pl, ..) in &g.symbols {
-            connector_length(doc, *pl).to_bits().hash(&mut h);
-        }
+    doc.get(s.harness)
+        .map(|u| u.text(hd::NAME_KEY))
+        .hash(&mut h);
+    let g = hl::graph(doc, &members(doc, s), None, true);
+    hl::hash_graph(doc, &g, &mut h);
+    for (pl, ..) in &g.symbols {
+        connector_length(doc, *pl).to_bits().hash(&mut h);
     }
     format!("{:016x}", h.finish())
 }
 
-fn drawn_lengths(cd: &Object) -> BTreeMap<ObjectId, f64> {
+fn drawn_lengths(cd: &Object) -> BTreeMap<Spot, f64> {
     cd.text(DRAWN_KEY)
         .lines()
         .filter_map(|l| {
             let (id, v) = l.split_once(' ')?;
-            Some((ObjectId::parse(id)?, v.trim().parse().ok()?))
+            Some((Spot::parse(id)?, v.trim().parse().ok()?))
         })
         .collect()
 }
 
 /// Shorten or extend (HDOC-001): the drawn segment ending at point `cp` `by` mm longer, with
 /// all that lies beyond following. The dimensions keep the true lengths.
-pub fn stretch(doc: &Document, cd: &Object, cp: ObjectId, by: f64) -> Result<Change, String> {
+pub fn stretch(doc: &Document, cd: &Object, cp: Spot, by: f64) -> Result<Change, String> {
     let l = layout(doc, cd);
     let n = l
         .node_of(cp)
@@ -147,7 +169,7 @@ pub fn stretch(doc: &Document, cd: &Object, cp: ObjectId, by: f64) -> Result<Cha
     let len = ((l.nodes[s.b][0] - l.nodes[s.a][0]).abs() + by).max(least);
     let mut all = drawn_lengths(cd);
     all.insert(cp, len);
-    let lines: Vec<String> = all.iter().map(|(k, v)| format!("{} {v}", k.0)).collect();
+    let lines: Vec<String> = all.iter().map(|(k, v)| format!("{k} {v}")).collect();
     Ok(Change::set(cd.id, DRAWN_KEY, Value::Text(lines.join("\n"))))
 }
 
@@ -175,6 +197,9 @@ fn merge_wires(g: &mut Graph) {
                 let keep = if s.a == from { s.b } else { s.a };
                 g.segments[j].length = g.segments[j].length.max(g.segments[k].length);
                 g.pins[p].node = keep;
+                for x in g.points.iter_mut().filter(|x| x.0 == n) {
+                    x.0 = keep;
+                }
                 gone.insert(k);
             }
             Some(_) => {}
@@ -406,6 +431,21 @@ pub fn layout(doc: &Document, cd: &Object) -> Layout {
         });
         row -= ROW / 2.0;
     }
+    // Onto the sheet: the lowest row a row's height above its edge. Before the
+    // moves, so moving one unit never shifts the others.
+    let low = out.nodes.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    if low.is_finite() {
+        let up = ROW - low;
+        for p in &mut out.nodes {
+            p[1] += up;
+        }
+        for v in out.segments.iter_mut().filter_map(|s| s.via.as_mut()) {
+            v[1] += up;
+        }
+        for u in &mut out.units {
+            u.at[1] += up;
+        }
+    }
     // HDOC-043: a moved unit or sub-unit.
     for (cp, d) in &offsets {
         let Some(n) = out.node_of(*cp) else { continue };
@@ -427,21 +467,6 @@ pub fn layout(doc: &Document, cd: &Object) -> Layout {
                 u.at = [u.at[0] + d[0], u.at[1] + d[1]];
                 u.right += d[0];
             }
-        }
-    }
-    // Onto the sheet: the lowest row a row's height above its edge. Units have only moved
-    // down from 0 so far, so later units never shift the ones above on the sheet's top.
-    let low = out.nodes.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
-    if low.is_finite() {
-        let up = ROW - low;
-        for p in &mut out.nodes {
-            p[1] += up;
-        }
-        for v in out.segments.iter_mut().filter_map(|s| s.via.as_mut()) {
-            v[1] += up;
-        }
-        for u in &mut out.units {
-            u.at[1] += up;
         }
     }
     out

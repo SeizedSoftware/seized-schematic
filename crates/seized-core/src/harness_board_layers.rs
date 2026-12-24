@@ -25,6 +25,9 @@ pub const TYPES_KEY: &str = "harness_board_layer.types";
 /// grid's distance (mm) and segmentation.
 pub const GLOBAL_GRID_KEY: &str = "harness_board.global_grid";
 pub const ROTATION_STEP_KEY: &str = "harness_board.rotation_step";
+/// How Move segment uses the rotation grid: a [`crate::harness_board_segments::GridMode`]'s
+/// label.
+pub const ROTATION_MODE_KEY: &str = "harness_board.rotation_mode";
 pub const GAP_DISTANCE_KEY: &str = "harness_board.gap_distance";
 pub const GAP_SEGMENTS_KEY: &str = "harness_board.gap_segments";
 pub const ROTATION_STEP: f64 = 15.0;
@@ -145,7 +148,7 @@ pub fn shown(doc: &Document, e: &Object) -> bool {
 }
 
 pub fn reachable(doc: &Document, e: &Object) -> bool {
-    layer_of(doc, e).is_none_or(selectable)
+    layer_of(doc, e).is_none_or(selectable) && !crate::harness_board_print::passed_over(doc, e)
 }
 
 /// The layer an element of type `t` goes on in `board`: the one associated with `t`, else
@@ -279,6 +282,29 @@ pub fn sort(doc: &Document, board: ObjectId) -> Vec<Change> {
         .collect()
 }
 
+/// The derived elements of `page` the user put on another layer than their type's, by slot
+/// (HDOC-006: a manual assignment, which Update keeps).
+pub(crate) fn assigned(
+    doc: &Document,
+    board: ObjectId,
+    page: ObjectId,
+) -> std::collections::BTreeMap<crate::harness_display::Slot, ObjectId> {
+    let elements = crate::graphics::elements(doc, page);
+    let usual: Vec<(ElementType, Option<ObjectId>)> = ElementType::ALL
+        .into_iter()
+        .map(|t| (t, layer_for(doc, board, t)))
+        .collect();
+    crate::harness_display::slots(elements.into_iter())
+        .into_iter()
+        .filter_map(|(id, slot)| {
+            let e = doc.get(id)?;
+            let l = layer_of(doc, e)?.id;
+            let t = element_type(doc, e);
+            (!usual.contains(&(t, Some(l)))).then_some((slot, l))
+        })
+        .collect()
+}
+
 /// The commit's derived stage (ADR-0166): elements just inserted on a 2D document's page
 /// without a board layer go on their type's.
 pub fn assign_new(doc: &Document, applied: &[Change]) -> Vec<Change> {
@@ -311,6 +337,11 @@ pub fn environment(board: &Object, key: &str) -> f64 {
         (_, GAP_SEGMENTS_KEY) => GAP_SEGMENTS as f64,
         _ => 0.0,
     }
+}
+
+/// Whether 2D document `board` shows its global grid (HDOC-010): not until it is switched on.
+pub fn global_grid(board: &Object) -> bool {
+    board.get(GLOBAL_GRID_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 #[cfg(test)]
