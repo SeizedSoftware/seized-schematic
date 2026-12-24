@@ -237,10 +237,12 @@ fn run_order(
         Some(dir) => Ok(Engine::init_in(dir)),
         None => Engine::init(""),
     };
-    let report = engine.and_then(|mut e| {
+    let file = order.file.as_deref().map(Path::new);
+    let allowed = file.map_or(Ok(()), |f| may_start(o, &definition, f));
+    let report = allowed.and(engine).and_then(|mut e| {
         e.run_server_job(
             &definition,
-            order.file.as_deref().map(Path::new),
+            file,
             &o.folders,
             JobStart {
                 identity: Some(identity),
@@ -277,6 +279,23 @@ fn run_order(
     // A report that does not arrive leaves the job running in the server's list until the
     // worker counts as unavailable; the server then queues the job again.
     let _ = client.finish_job(worker, &order.id, &finished);
+}
+
+/// Refuses file `f` as what started a job of `definition`, unless the definition's file trigger
+/// waits for it: whoever may start jobs names the file, and the job files it with its results
+/// or deletes it.
+fn may_start(o: &WorkerOptions, definition: &Path, f: &Path) -> Result<(), String> {
+    let refused = || format!("{}: no file this job waits for", f.display());
+    let job = seized_io::job_definition::parse_file(definition)?;
+    let t = job.file_trigger.ok_or_else(refused)?;
+    let incoming = resolve(&o.base(definition), &t.incoming).canonicalize();
+    let folder = f.parent().and_then(|p| p.canonicalize().ok());
+    let name = f.file_name().ok_or_else(refused)?.to_string_lossy();
+    if incoming.is_ok_and(|i| Some(i) == folder) && cj::matches_filter(&t.filter, &name) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
 }
 
 /// The files that started a job and are still waiting in their incoming folder.
@@ -575,6 +594,68 @@ pub(crate) mod tests {
         let model = s.jobs.join("m.sscm");
         assert_eq!(value(&model, "A"), Datum::Int(3));
         assert_eq!(value(&model, "B"), Datum::Int(2));
+    }
+
+    #[test]
+    fn a_job_takes_no_file_its_trigger_does_not_wait_for() {
+        let s = setup();
+        let trigger = |name: &str, output: &str| {
+            std::fs::write(
+                s.jobs.join(name),
+                format!(
+                    "{HEADER}<jobdefinition name=\"Feed\" model=\"m.sscm\">
+  <fileTrigger><incomingFolder value=\"in\"/>{output}<filter value=\"*.txt\"/></fileTrigger>
+  <actions><action name=\"config.save\" arguments=\"\"/></actions>
+</jobdefinition>"
+                ),
+            )
+            .unwrap();
+        };
+        trigger("deletes.jmx", "");
+        trigger("files.jmx", "<outputFolder value=\"out\"/>");
+        let incoming = s.jobs.join("in");
+        std::fs::create_dir(&incoming).unwrap();
+        let other = s.tmp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let file = |p: PathBuf| {
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        let elsewhere = [
+            file(other.join("a.txt")),
+            incoming.join("../../other/a.txt"),
+            // In the folder, but not what the trigger looks for.
+            file(incoming.join("a.key")),
+        ];
+        let worker = register(&s.client, &options(&s)).unwrap();
+        let run = |definition: &str, f: &Path| {
+            let new = NewJob {
+                definition: definition.into(),
+                file: Some(f.display().to_string()),
+            };
+            let id = s.client.submit_job(&new).unwrap().id;
+            let order = s.client.take_job(&worker).unwrap().unwrap();
+            run_order(&s.client, &worker, &options(&s), &order, Arc::default());
+            s.client.job(&id).unwrap()
+        };
+        for definition in ["update.jmx", "deletes.jmx", "files.jmx"] {
+            for f in &elsewhere {
+                let j = run(definition, f);
+                assert_eq!(j.state, JobState::Failed, "{definition} {}", f.display());
+                assert!(f.is_file(), "{definition} {}", f.display());
+                assert!(
+                    j.log[0].contains("no file this job waits for"),
+                    "{:?}",
+                    j.log
+                );
+            }
+        }
+        for definition in ["deletes.jmx", "files.jmx"] {
+            let f = file(incoming.join("b.txt"));
+            let j = run(definition, &f);
+            assert_eq!(j.state, JobState::Succeeded, "{:?}", j.log);
+            assert!(!f.exists());
+        }
     }
 
     /// A model with class L.Motor (the OrderedMap parameter Order) and instance P.M1, and
