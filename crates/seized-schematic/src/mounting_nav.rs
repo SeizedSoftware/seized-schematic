@@ -263,17 +263,6 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ask: &mut Option<
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(i.tr("Dimensions"));
-        let (w, h, d) = &mut state.place_ui.dimensions;
-        for (label, v) in [("Width", w), ("Height", h), ("Depth", d)] {
-            let l = ui.label(i.tr(label));
-            ui.add(egui::DragValue::new(v).range(1.0..=5000.0))
-                .labelled_by(l.id);
-        }
-    })
-    .response
-    .on_hover_text(i.tr("Width, height and depth of devices whose part has none"));
-    ui.horizontal_wrapped(|ui| {
         let selected = &state.mounting_nav.selected;
         if ui
             .add_enabled(

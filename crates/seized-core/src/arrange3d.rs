@@ -281,9 +281,13 @@ pub fn surface_at(doc: &Document, item: ObjectId, p: Vec3, normal: Vec3) -> Opti
 /// The mounting surface item `o` stands on: the one of its superior item in whose plane its
 /// origin lies; none for an item standing free in the layout space.
 pub fn carrier<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    let t = p3::placement(o);
-    let local = |s: &Object| p3::placement(s).inverse().apply(t.translation);
-    surfaces(doc, o.parent?)
+    carrier_at(doc, o.parent?, p3::placement(o).translation)
+}
+
+/// The mounting surface of item `item` on which point `at` of the item's coordinates lies.
+pub fn carrier_at(doc: &Document, item: ObjectId, at: Vec3) -> Option<&Object> {
+    let local = |s: &Object| p3::placement(s).inverse().apply(at);
+    surfaces(doc, item)
         .into_iter()
         .filter(|s| local(s).z.abs() < 0.5)
         .min_by_key(|s| {
@@ -444,13 +448,14 @@ pub fn move_items(
 }
 
 /// Duplicate (P3D-022): copies of items `ids`, `total` of each in all, the first copy put
-/// down as [`moved`] puts the items, each next one as much farther.
+/// down as [`moved`] puts the items, each next one as much farther, numbered as `mode` says.
 pub fn copy_items(
     doc: &Document,
     ids: &[ObjectId],
     base: Vec3,
     target: Target,
     total: u32,
+    mode: crate::numbering::CopyMode,
 ) -> Result<Vec<Change>, String> {
     if total < 2 {
         return Err("The total must be at least 2".into());
@@ -470,9 +475,12 @@ pub fn copy_items(
                 )
             }
         };
+        let mut copies = Vec::new();
         for (id, parent, t) in moved(doc, ids, base, target)? {
-            out.extend(crate::edit3d::copy_to(doc, id, parent, &t));
+            copies.extend(crate::edit3d::copy_to(doc, id, parent, &t));
         }
+        crate::layout_space::renumber(doc, &out, &mut copies, mode);
+        out.extend(copies.into_iter().map(Change::Insert));
     }
     Ok(out)
 }

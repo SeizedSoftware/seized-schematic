@@ -7,6 +7,7 @@ use seized_core::layout_space;
 use seized_core::object::ObjectId;
 
 use crate::filter_ui::NavList;
+use crate::panel_layout_ui::PartsFrom;
 use crate::state::AppState;
 use crate::{icons, nav_commands};
 
@@ -34,6 +35,11 @@ impl AppState {
         doc.get(id)
             .filter(|o| o.class == layout_space::CLASS)
             .ok_or("the layout space no longer exists")?;
+        // Its own window shows it (P3D-004), else the 3D view of the workspace.
+        if crate::dock::contains(&self.dock, crate::dock::Tab::LayoutSpace(id)) {
+            return self.open_layout_space_window(id);
+        }
+        self.activate_view3d(None);
         self.view3d.open(id);
         // PRJ-054: one user at a time changes a layout space.
         self.lock_opened_page(id, "layout space");
@@ -107,9 +113,11 @@ fn representation_menu(state: &mut AppState, ui: &mut eframe::egui::Ui, i: &crat
 enum Ask {
     New,
     Open(ObjectId),
+    OpenWindow(ObjectId),
     /// A layout space ctrl-clicked for the production-planning export (NEWS-019).
     ChooseSpace(ObjectId),
     Properties(ObjectId),
+    MainElements(Vec<ObjectId>),
     /// Of the main function of an item's device and all its representations (P3D-004).
     PropertiesGlobal(ObjectId),
     GoTo(Vec<ObjectId>),
@@ -143,7 +151,9 @@ enum Ask {
     GeneratePattern(ObjectId),
     Track(Option<ObjectId>),
     /// T8.12.
-    UpdatePlacement(ObjectId),
+    UpdatePlacement(Vec<ObjectId>),
+    /// P3D-042.
+    ExchangeParts(Vec<ObjectId>),
     EditLegend,
     /// T8.13.
     Copy(ObjectId),
@@ -312,7 +322,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut cui.overwrite, i.tr("Overwrite"));
-            ui.checkbox(&mut cui.number, i.tr("Number"));
             if ui
                 .add_enabled(edit, egui::Button::new(i.tr("Paste")))
                 .clicked()
@@ -417,6 +426,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ask = Some(Ask::Open(o.id));
                     ui.close();
                 }
+                if ui.button(i.tr("Open in new window")).clicked() {
+                    ask = Some(Ask::OpenWindow(o.id));
+                    ui.close();
+                }
                 if ui.button(i.tr("Properties")).clicked() {
                     ask = Some(Ask::Properties(o.id));
                     ui.close();
@@ -451,6 +464,18 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     .clicked()
                 {
                     ask = Some(Ask::Cut(o.id));
+                    ui.close();
+                }
+                // P3D-041: of the layout spaces chosen, else this one.
+                if ui
+                    .add_enabled(edit, egui::Button::new(i.tr("Update main elements")))
+                    .clicked()
+                {
+                    let these = match chosen {
+                        true => state.layout_space_selection.clone(),
+                        false => vec![o.id],
+                    };
+                    ask = Some(Ask::MainElements(these));
                     ui.close();
                 }
                 // RTE-019: of the layout spaces chosen, each its own network.
@@ -575,7 +600,15 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         .add_enabled(edit, egui::Button::new(i.tr("Update part placement")))
                         .clicked()
                     {
-                        ask = Some(Ask::UpdatePlacement(item.id));
+                        ask = Some(Ask::UpdatePlacement(these.clone()));
+                        ui.close();
+                    }
+                    if seized_core::exchange3d::is_enclosure(item)
+                        && ui
+                            .add_enabled(edit, egui::Button::new(i.tr("Exchange parts…")))
+                            .clicked()
+                    {
+                        ask = Some(Ask::ExchangeParts(these.clone()));
                         ui.close();
                     }
                     // P3D-046: a mounting list of its own.
@@ -821,6 +854,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             .new_layout_space()
             .map(|id| state.layout_space_properties(id)),
         Some(Ask::Open(id)) => state.open_layout_space(id),
+        Some(Ask::OpenWindow(id)) => state.open_layout_space_window(id),
         Some(Ask::ChooseSpace(id)) => {
             let chosen = &mut state.layout_space_selection;
             match chosen.iter().position(|x| *x == id) {
@@ -899,7 +933,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             state.pending_action = Some((id.into(), seized_core::action::ActionContext::new()));
             Ok(())
         }
-        Some(Ask::UpdatePlacement(id)) => state.update_part_placement(id),
+        Some(Ask::MainElements(spaces)) => {
+            state.ask_update_main_elements(PartsFrom::LayoutSpaces(spaces));
+            Ok(())
+        }
+        Some(Ask::UpdatePlacement(ids)) => state.ask_update_placements(&ids),
+        Some(Ask::ExchangeParts(ids)) => state.ask_exchange_enclosures(&ids),
         Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
         Some(Ask::Activate(surface)) => {
             state.activate_surface(surface);
@@ -919,7 +958,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::ApplyInterpretation(t)) => state.apply_interpretation(t).map(|_| ()),
         Some(Ask::Copy(id)) => state.copy_layout_space(id),
         Some(Ask::Cut(id)) => state.cut_layout_space(id),
-        Some(Ask::Paste) => state.paste_layout_space().map(|_| ()),
+        Some(Ask::Paste) => state.duplicate(crate::element_edit::Copying::LayoutSpace),
         Some(Ask::View(a)) => a(state),
         Some(Ask::ToggleClearances) => {
             state.view3d.clearances = !state.view3d.clearances;

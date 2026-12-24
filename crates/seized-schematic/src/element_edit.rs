@@ -66,7 +66,7 @@ impl Copied {
 }
 
 /// What an answered insertion mode dialog goes on to make (NUM-027, NUM-028).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Copying {
     /// The clipboard or the macro at the cursor, moved by `offset`.
     Paste { page: ObjectId, offset: Point },
@@ -78,14 +78,20 @@ pub enum Copying {
     },
     /// One copy of the selection, moved, turned or mirrored by `by`.
     Transformed { page: ObjectId, by: Transform },
+    /// Items of a layout space (P3D-022).
+    Items(crate::edit3d_ui::Items3d),
+    /// The layout space on the clipboard (P3D-007).
+    LayoutSpace,
 }
 
 impl Copying {
-    fn page(self) -> ObjectId {
+    /// The page copied on; none in 3D.
+    pub(crate) fn page(&self) -> Option<ObjectId> {
         match self {
             Copying::Paste { page, .. }
             | Copying::Duplicate { page, .. }
-            | Copying::Transformed { page, .. } => page,
+            | Copying::Transformed { page, .. } => Some(*page),
+            Copying::Items(_) | Copying::LayoutSpace => None,
         }
     }
 }
@@ -293,14 +299,7 @@ impl AppState {
         let completion = self.completion();
         // The mode chosen for this paste, or set by the command placing (an updated macro
         // or a generated PLC overview keeps its DTs), wins over the project's.
-        let copy_mode = self
-            .paste_mode
-            .unwrap_or(match completion.online.copy_mode {
-                seized_core::numbering::CopyMode::Prompt => {
-                    seized_core::numbering::CopyMode::Number
-                }
-                m => m,
-            });
+        let copy_mode = self.copy_mode();
         let settings = &self.settings;
         let p = self.project.as_mut().ok_or("no project is open")?;
         // ADR-0021: displayed DTs stay, full DTs follow pages and boxes, the same way.
@@ -1761,17 +1760,47 @@ impl AppState {
     /// not the last paste's; "with prompt" asks first when devices are among the elements.
     pub(crate) fn duplicate(&mut self, copy: Copying) -> Result<(), String> {
         self.paste_mode = None;
-        let page = copy.page();
         if self.completion().online.copy_mode == seized_core::numbering::CopyMode::Prompt
-            && self
-                .selected_elements(page)
-                .iter()
-                .any(|o| o.class == seized_core::function::CLASS)
+            && self.copies_devices(&copy)
         {
             self.ask_insertion_mode(copy);
             return Ok(());
         }
         self.make_copy(copy)
+    }
+
+    /// Whether `copy` has something to number.
+    fn copies_devices(&self, copy: &Copying) -> bool {
+        use seized_core::layout_space::is_numbered;
+        match copy {
+            Copying::Paste { page, .. }
+            | Copying::Duplicate { page, .. }
+            | Copying::Transformed { page, .. } => self
+                .selected_elements(*page)
+                .iter()
+                .any(|o| o.class == seized_core::function::CLASS),
+            Copying::Items(items) => self.session().is_some_and(|s| {
+                let mut all = items
+                    .ids
+                    .iter()
+                    .flat_map(|id| s.doc.copy_subtree(*id, None));
+                all.any(|o| is_numbered(&o))
+            }),
+            Copying::LayoutSpace => self
+                .layout_clipboard
+                .as_ref()
+                .is_some_and(|c| c.copy.objects.iter().any(is_numbered)),
+        }
+    }
+
+    /// How the copies being made are numbered: as chosen for them, else as the project says.
+    pub(crate) fn copy_mode(&self) -> seized_core::numbering::CopyMode {
+        use seized_core::numbering::CopyMode;
+        self.paste_mode
+            .unwrap_or_else(|| match self.completion().online.copy_mode {
+                CopyMode::Prompt => CopyMode::Number,
+                mode => mode,
+            })
     }
 
     /// Makes `copy`, numbered in the mode chosen.
@@ -1785,6 +1814,8 @@ impl AppState {
                 total,
             } => self.duplicate_elements(page, offset, total),
             Copying::Transformed { page, by } => self.transform_elements(page, &by, true),
+            Copying::Items(items) => self.copy_items_3d(&items),
+            Copying::LayoutSpace => self.paste_layout_space().map(|_| ()),
         };
         self.paste_mode = None;
         done
@@ -2116,7 +2147,7 @@ mod tests {
             total: 2,
         };
         s.element_selection.ids = [coil].into_iter().collect();
-        s.duplicate(copy).unwrap();
+        s.duplicate(copy.clone()).unwrap();
         assert!(
             matches!(&s.dialog, Some(Dialog::InsertionMode { copy: c, .. }) if *c == copy),
             "asked before duplicating"

@@ -2012,21 +2012,24 @@ impl SeizedSchematicApp {
                     ] {
                         ui.radio_value(mode, m, i.tr(label));
                     }
-                    ui.add_enabled(
-                        *mode != CopyMode::Keep,
-                        egui::Checkbox::new(number_prefix, i.tr("Number prefix if existing")),
-                    );
-                    ui.add_enabled(
-                        *mode != CopyMode::Keep,
-                        egui::Checkbox::new(
-                            number_circuit,
-                            i.tr("Number circuit number if existing"),
-                        ),
-                    );
+                    // Copies in 3D only count the number at the end up.
+                    if copy.page().is_some() {
+                        ui.add_enabled(
+                            *mode != CopyMode::Keep,
+                            egui::Checkbox::new(number_prefix, i.tr("Number prefix if existing")),
+                        );
+                        ui.add_enabled(
+                            *mode != CopyMode::Keep,
+                            egui::Checkbox::new(
+                                number_circuit,
+                                i.tr("Number circuit number if existing"),
+                            ),
+                        );
+                    }
                     ui.checkbox(always, i.tr("Always use this insertion mode"));
                     match ok_cancel(ui, &i, "OK") {
                         Some(true) => {
-                            let copy = *copy;
+                            let copy = copy.clone();
                             if let Err(e) =
                                 self.state.choose_insertion_mode(
                                     *mode,
@@ -2585,6 +2588,12 @@ impl egui_stack::TabViewer for DockViewer<'_> {
         {
             return title.into();
         }
+        if let Tab::LayoutSpace(id) = tab
+            && let Some(o) = self.state.session().and_then(|s| s.doc.get(*id))
+        {
+            let name = seized_core::layout_space::label(o);
+            return format!("{} – {name}", self.state.i18n.tr(tab.title())).into();
+        }
         // UI-046: an additional navigator names its project group.
         if let Tab::Navigator(n) = tab
             && let Some(nav) = self.state.project_groups().navigators.get(usize::from(*n))
@@ -2778,10 +2787,14 @@ impl eframe::App for SeizedSchematicApp {
         // element points, switching area corners; GED-005, GED-023). egui picks a focus
         // direction from Tab when the pass begins and hands focus to the next widget as
         // widgets are laid out, so the direction is withdrawn before any widget is.
-        if self.state.canvas.has_keys
+        // In the 3D view it goes through the mounting surfaces to exchange (P3D-042).
+        let held = ctx.input(|i| i.modifiers);
+        let tab_taken = self.state.canvas.has_keys && !held.any()
+            || self.state.exchanges_surfaces() && !held.command && !held.alt;
+        if tab_taken
             && self.state.dialog.is_none()
             && ctx.memory(|m| m.focused().is_none())
-            && ctx.input(|i| i.key_pressed(egui::Key::Tab) && !i.modifiers.any())
+            && ctx.input(|i| i.key_pressed(egui::Key::Tab))
         {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
@@ -2870,6 +2883,7 @@ impl eframe::App for SeizedSchematicApp {
             if !gone.is_empty() {
                 crate::dock::prune_pages(&mut s.dock, |id| !gone.contains(&id));
             }
+            s.settle_views3d();
             s.refresh_edited_report();
             s.ask_unexplained();
             s.prune_element_selection();
@@ -2932,6 +2946,7 @@ impl eframe::App for SeizedSchematicApp {
             {
                 s.focus_page(id);
             }
+            s.follow_focused_view3d();
             s.dock = layout;
             s.remember_layout(ui.ctx());
         });
@@ -2996,6 +3011,9 @@ impl eframe::App for SeizedSchematicApp {
         crate::filter_ui::dialog(&mut self.state, &ctx);
         crate::connection_numbering_ui::settings_window(&mut self.state, &ctx);
         crate::panel_layout_nav::windows(&mut self.state, &ctx);
+        crate::collision3d_ui::window(&mut self.state, &ctx);
+        crate::devices3d_ui::window(&mut self.state, &ctx);
+        crate::exchange3d_ui::window(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);

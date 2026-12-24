@@ -27,7 +27,7 @@ const SUPPORT_DEFINITION: &str = "mechanics/current_distribution/busbar/support/
 const FRAME_PROFILE_DEFINITION: &str =
     "mechanics/enclosure_system/enclosure/frame_profile/frame_profile";
 
-const PART_DEPTH_KEY: &str = "part.depth";
+pub const PART_DEPTH_KEY: &str = "part.depth";
 /// A busbar system's geometry, kept on it so its supports can be changed later (P3D-017):
 /// poles, length, spacing, profile width and thickness, support height.
 pub const BUSBAR_KEYS: [&str; 6] = [
@@ -52,13 +52,43 @@ fn number(o: &Object, key: &str) -> Option<f64> {
 /// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
 /// asks for them.
 pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    let part = p3::part_of(doc, doc.get(f)?)?;
-    let dims = (
-        number(part, crate::part_data::WIDTH_KEY)?,
-        number(part, crate::part_data::HEIGHT_KEY)?,
-        number(part, PART_DEPTH_KEY)?,
-    );
-    (dims.0 > 0.0 && dims.1 > 0.0 && dims.2 > 0.0).then_some(dims)
+    let [w, h, d] = known_dimensions(doc, f);
+    Some((w?, h?, d?))
+}
+
+/// Which of width, height and depth function `f`'s first part has: what the Dimensions
+/// dialog is filled with (P3D-018).
+pub fn known_dimensions(doc: &Document, f: ObjectId) -> [Option<f64>; 3] {
+    doc.get(f)
+        .and_then(|o| p3::part_of(doc, o))
+        .map_or([None; 3], dimensions)
+}
+
+/// The width, height and depth of part `part`, as far as it has them.
+pub fn dimensions(part: &Object) -> [Option<f64>; 3] {
+    [
+        crate::part_data::WIDTH_KEY,
+        crate::part_data::HEIGHT_KEY,
+        PART_DEPTH_KEY,
+    ]
+    .map(|k| number(part, k).filter(|v| *v > 0.0))
+}
+
+/// The mechanical devices whose missing dimensions are asked for.
+const ASKED_MECHANICS: [&str; 5] = [
+    "mechanics/current_distribution/busbar/adapter/adapter",
+    "mechanics/current_distribution/busbar/adapter/connection_adapter",
+    "mechanics/current_distribution/busbar/adapter/device_adapter",
+    "mechanics/system_accessories/system_accessories/general/cable_gland",
+    "mechanics/system_accessories/system_accessories/general/enclosure_component",
+];
+
+/// Whether the Dimensions dialog asks for the size of a device with function definition
+/// `definition` whose part has none (P3D-018): not for other mechanics, nor for process
+/// engineering.
+pub fn asks_dimensions(definition: &str) -> bool {
+    !(definition.starts_with("mechanics/") || definition.starts_with("process_engineering/"))
+        || ASKED_MECHANICS.contains(&definition)
 }
 
 /// The cuboid of a device `w` × `h` × `d` (X width, Y height, Z depth off its surface) with
@@ -136,11 +166,11 @@ pub struct Body {
     pub source: (String, char),
 }
 
-/// The changes placing `body` with its lower left corner at `at` of `surface`, and the item
-/// that is the device: the macro's first one, which carries any others.
+/// The changes placing `body` below `parent` with its lower left corner at `at` there, and the
+/// item that is the device: the macro's first one, which carries any others.
 fn place_body(
     doc: &Document,
-    surface: &Object,
+    parent: ObjectId,
     body: &Body,
     at: &Rigid,
 ) -> Result<(ObjectId, Vec<Change>), String> {
@@ -150,7 +180,7 @@ fn place_body(
     });
     let source = (body.source.0.as_str(), body.source.1);
     let (tops, mut changes) =
-        crate::macro3d::place_at(doc, &body.elements, surface, &handle, source)?;
+        crate::macro3d::place_in(doc, &body.elements, parent, &handle, source);
     let id = *tops.first().ok_or("The 3D macro is empty")?;
     let frames: Vec<(ObjectId, Rigid)> = changes
         .iter()
@@ -171,6 +201,37 @@ fn place_body(
         }
     }
     Ok((id, changes))
+}
+
+/// The changes standing enclosure `body` free below `parent`, the front left corner of its
+/// base at `at` there (P3D-042); its first item is the enclosure.
+pub(crate) fn stand_body(
+    doc: &Document,
+    parent: ObjectId,
+    body: &Body,
+    at: &Rigid,
+) -> Result<Vec<Change>, String> {
+    let (_, mut placed) = place_body(doc, parent, body, at)?;
+    mark_corner(&mut placed, at);
+    Ok(placed)
+}
+
+/// Notes on each item of a drawing where its corner is, `corner` seen from what it is placed
+/// below; parents come first.
+fn mark_corner(placed: &mut [Change], corner: &Rigid) {
+    let mut above: std::collections::HashMap<ObjectId, Rigid> = Default::default();
+    for c in placed {
+        let Change::Insert(o) = c else { continue };
+        if !p3::is_item(o) {
+            continue;
+        }
+        let from = o.parent.and_then(|p| above.get(&p)).copied();
+        let t = from
+            .unwrap_or(Rigid::IDENTITY)
+            .then_inner(&p3::placement(o));
+        above.insert(o.id, t);
+        p3::put_corner(o, &t.inverse().then_inner(corner));
+    }
 }
 
 /// Places devices `devices` on mounting surface `surface` one after another from `start`
@@ -232,7 +293,7 @@ pub fn place_devices_at(
         let name = f.text(crate::identifier::Block::Device.key());
         let definition = f.text(function::DEFINITION_KEY);
         let (id, mut placed) = if let Some(body) = &d.body {
-            place_body(doc, surface, body, at)?
+            place_body(doc, parent, body, &p3::placement(surface).then_inner(at))?
         } else {
             let frame = p3::placement(surface).then_inner(at);
             let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
@@ -267,10 +328,188 @@ pub fn place_devices_at(
                 }
             }
         }
+        mark_corner(&mut placed, &p3::placement(surface).then_inner(at));
         changes.append(&mut placed);
         ids.push(id);
     }
     Ok((ids, changes))
+}
+
+/// The items below device `o` that draw it, with their transforms relative to it: those
+/// that share its corner, not what was mounted on them later.
+pub(crate) fn drawing_of(doc: &Document, o: &Object) -> Vec<(ObjectId, Rigid)> {
+    let mut out = vec![(o.id, Rigid::IDENTITY)];
+    let Some(corner) = p3::corner(o) else {
+        return out;
+    };
+    let near = |a: &Rigid, b: &Rigid| {
+        [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)]
+            .iter()
+            .all(|p| (a.apply(*p) - b.apply(*p)).length() < 1e-6)
+    };
+    let mut k = 0;
+    while let Some((id, t)) = out.get(k).copied() {
+        k += 1;
+        for c in doc.children(id).filter(|c| p3::is_item(c)) {
+            let at = t.then_inner(&p3::placement(c));
+            if p3::corner(c).is_some_and(|own| near(&at.then_inner(&own), &corner)) {
+                out.push((c.id, at));
+            }
+        }
+    }
+    out
+}
+
+/// Update part placement (P3D-041): device `id` drawn anew as `to` says, on the corner it
+/// stands on. What is mounted on it keeps its place, and it keeps its own properties.
+/// Read-only sizes: commit as a system change.
+pub fn update_placement(
+    doc: &Document,
+    id: ObjectId,
+    to: &ToPlace,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let o = doc
+        .get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or("Select a 3D placement")?;
+    let from_macro = !o.text(crate::macros::INSTANCE_KEY).is_empty();
+    let corner = match p3::corner(o) {
+        Some(c) => c,
+        // A cuboid starts at its corner.
+        None if !from_macro => Rigid::IDENTITY,
+        None => return Err("The device was placed without its corner: place it again".into()),
+    };
+    let was = p3::placement(o);
+    let corner = was.then_inner(&corner);
+    let surface = o
+        .parent
+        .and_then(|p| crate::arrange3d::carrier_at(doc, p, corner.translation))
+        .ok_or("The device does not stand on a mounting surface")?;
+    let at = p3::placement(surface).inverse().then_inner(&corner);
+    let (ids, placed) = place_devices_at(doc, surface, std::slice::from_ref(to), &[at], store)?;
+    let new = ids[0];
+    let device = placed
+        .iter()
+        .find_map(|c| match c {
+            Change::Insert(n) if n.id == new => Some(n),
+            _ => None,
+        })
+        .ok_or("the device is not placed")?;
+    let now = p3::placement(device);
+
+    let mut out = Vec::new();
+    let drawing = drawing_of(doc, o);
+    let old: Vec<ObjectId> = drawing.iter().map(|(id, _)| *id).collect();
+    for (item, t) in &drawing {
+        for c in doc.children(*item) {
+            if old.contains(&c.id) {
+                continue;
+            }
+            // The logic of a macro is the macro's; on a cuboid all but its two is the user's.
+            let drawn = match lg::kind(c) {
+                Some(Kind::PlacementArea | Kind::MountingSurface) => true,
+                Some(_) => from_macro,
+                None => false,
+            };
+            if drawn {
+                out.extend(crate::command::remove_subtree(doc, c.id));
+            } else if p3::is_item(c) || lg::kind(c).is_some() {
+                out.push(Change::SetParent {
+                    id: c.id,
+                    parent: Some(id),
+                });
+                let kept = was.then_inner(t).then_inner(&p3::placement(c));
+                out.extend(p3::set_placement(c.id, &now.inverse().then_inner(&kept)));
+            }
+        }
+    }
+    out.extend(old.iter().skip(1).rev().map(|id| Change::Remove(*id)));
+    out.extend(p3::set_placement(id, &now));
+    for key in [
+        p3::MODEL_KEY,
+        p3::CORNER_KEY,
+        crate::macros::INSTANCE_KEY,
+        crate::macros::SOURCE_FILE_KEY,
+    ] {
+        out.push(Change::SetProp {
+            id,
+            key: key.into(),
+            slot: 0,
+            value: device.get(key).cloned(),
+        });
+    }
+    out.extend(placed.into_iter().filter_map(|c| match c {
+        Change::Insert(n) if n.id == new => None,
+        Change::Insert(mut n) => {
+            if n.parent == Some(new) {
+                n.parent = Some(id);
+            }
+            Some(Change::Insert(n))
+        }
+        c => Some(c),
+    }));
+    Ok(out)
+}
+
+/// Update main elements (P3D-041): the parts given to the 3D placements of layout spaces
+/// `spaces` go to the main functions on the pages that have the same full device tag, in
+/// place of theirs. The placements give theirs up, since they show their device's from then
+/// on ([`p3::part_holder`]) and the lists would count both. Refused for a protected device.
+pub fn update_main_elements(doc: &Document, spaces: &[ObjectId]) -> Result<Vec<Change>, String> {
+    use crate::part_reference as pr;
+    let mut rows: Vec<(ObjectId, Vec<pr::Row>)> = Vec::new();
+    let mut out = Vec::new();
+    let items = spaces.iter().flat_map(|s| p3::items_in(doc, *s));
+    for o in items.filter(|o| is_mounted(doc, o)) {
+        let own = pr::rows(doc, o.id);
+        let Some(main) = main_on_page(doc, o).filter(|_| !own.is_empty()) else {
+            continue;
+        };
+        out.extend(
+            pr::references(doc, o.id)
+                .iter()
+                .map(|r| Change::Remove(r.id)),
+        );
+        match rows.iter_mut().find(|(id, _)| *id == main) {
+            None => rows.push((main, own)),
+            Some((_, all)) => {
+                for r in own {
+                    let same = |x: &&mut pr::Row| x.number == r.number && x.variant == r.variant;
+                    match all.iter_mut().find(same) {
+                        Some(x) => x.count += r.count,
+                        None => all.push(r),
+                    }
+                }
+            }
+        }
+    }
+    for (main, rows) in rows {
+        out.extend(pr::set_rows(doc, main, &rows)?);
+    }
+    Ok(out)
+}
+
+/// Whether item `o` stands on another one, not free in the layout space.
+fn is_mounted(doc: &Document, o: &Object) -> bool {
+    o.parent.and_then(|p| doc.get(p)).is_some_and(p3::is_item)
+}
+
+/// The main function on a page with the full device tag of 3D item `o`.
+fn main_on_page(doc: &Document, o: &Object) -> Option<ObjectId> {
+    let tag = o.text(crate::identifier::Block::Device.key());
+    if tag.is_empty() {
+        return None;
+    }
+    function::with_identifier(doc, tag)
+        .into_iter()
+        .filter(|f| function::Function(f).is_main() && crate::find::page_of(doc, f).is_some())
+        .find(|f| {
+            DEVICE_BLOCKS
+                .iter()
+                .all(|b| f.text(b.key()) == o.text(b.key()))
+        })
+        .map(|f| f.id)
 }
 
 /// The navigator's label of item `o` (P3D-003): its designation after the nearest grouping
@@ -901,6 +1140,58 @@ mod tests {
     }
 
     #[test]
+    fn main_functions_take_the_parts_given_to_their_3d_placements() {
+        // P3D-041.
+        use crate::part_reference as pr;
+        let (mut s, root, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let mut page = Object::new(class::PAGE);
+        page.parent = Some(root);
+        let on_page = page.id;
+        s.commit_system("page", vec![Change::Insert(page)]).unwrap();
+        let definition = crate::panel_layout::PLACEMENT;
+        let drawn = function(&mut s, on_page, "K1", definition);
+        let undrawn = function(&mut s, root, "K2", definition);
+        for id in [drawn, undrawn] {
+            let main = Change::set(id, function::MAIN_KEY, Value::Bool(true));
+            s.commit_system("main", vec![main]).unwrap();
+        }
+        let old = pr::set_rows(&s.doc, drawn, &[pr::Row::new("OLD", "")]).unwrap();
+        s.commit("old", old).unwrap();
+        let devices = [drawn, undrawn].map(|function| ToPlace {
+            function,
+            size: (40.0, 60.0, 50.0),
+            body: None,
+            pattern: None,
+        });
+        let on = s.doc.get(surface).unwrap();
+        let gap = (10.0, m3::DistanceReference::Edges);
+        let (ids, c) = place_devices(&s.doc, on, (50.0, 50.0), &devices, gap, &mut st).unwrap();
+        s.commit("place", c).unwrap();
+        assert!(update_main_elements(&s.doc, &[space]).unwrap().is_empty());
+        for id in &ids {
+            let c = pr::new_references(*id, &[pr::Row::new("NEW", "")]).unwrap();
+            s.commit("part", c).unwrap();
+        }
+        let c = update_main_elements(&s.doc, &[space]).unwrap();
+        s.commit("update", c).unwrap();
+        let parts = |id: ObjectId| -> Vec<(String, i64)> {
+            let rows = pr::rows(&s.doc, id).into_iter();
+            rows.map(|r| (r.number, r.count)).collect()
+        };
+        assert_eq!(parts(drawn), [("NEW".to_string(), 1)]);
+        assert!(parts(ids[0]).is_empty(), "shown from its device");
+        assert_eq!(
+            p3::part_holder(&s.doc, s.doc.get(ids[0]).unwrap()).id,
+            drawn
+        );
+        // Not drawn on a page: left as it is.
+        assert!(parts(undrawn).is_empty());
+        assert_eq!(parts(ids[1]).len(), 1);
+    }
+
+    #[test]
     fn three_devices_are_placed_one_after_another() {
         // P3D-006 AC; P3D-018 AC: a device without dimensions is a cuboid of typed values.
         let (mut s, root, space) = project();
@@ -915,6 +1206,11 @@ mod tests {
             None,
             "the Dimensions dialog asks"
         );
+        // Not for every part: each definition named is one there is.
+        let known = crate::function_definitions::library();
+        assert!(ASKED_MECHANICS.iter().all(|k| known.get(k).is_some()));
+        let panel = "mechanics/system_accessories/housings/mounting_panel/mounting_panel";
+        assert!(asks_dimensions(crate::panel_layout::PLACEMENT) && !asks_dimensions(panel));
         let devices: Vec<ToPlace> = fs
             .iter()
             .map(|f| ToPlace {

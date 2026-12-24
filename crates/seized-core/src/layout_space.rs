@@ -3,6 +3,7 @@
 
 use crate::command::Change;
 use crate::identifier::{Block, DEVICE_BLOCKS};
+use crate::numbering::CopyMode;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -134,13 +135,13 @@ pub fn copy(doc: &Document, id: ObjectId) -> Option<LayoutSpaceCopy> {
 }
 
 /// How a copy is pasted (P3D-007): its target name, whether a namesake is replaced and
-/// whether device tags and grouping signs are renumbered.
+/// how device tags and grouping signs are numbered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paste {
     /// None: automatic, the number after the highest.
     pub name: Option<String>,
     pub overwrite: bool,
-    pub number: bool,
+    pub mode: CopyMode,
 }
 
 /// The number at the end of `tag` and the text before it.
@@ -206,6 +207,70 @@ fn fresh_tag(
     )
 }
 
+/// Numbers the device tags and grouping signs of copies `objects` anew as `mode` says
+/// (ADR-0129): the same tag gets one new number throughout the copy. `pending` are the copies
+/// made with them.
+pub fn renumber(doc: &Document, pending: &[Change], objects: &mut [Object], mode: CopyMode) {
+    if mode == CopyMode::Keep {
+        return;
+    }
+    let device = Block::Device.key();
+    // A flagged tag has its number too.
+    let plain = |t: &str| t.strip_prefix('?').unwrap_or(t).to_string();
+    let copied = pending.iter().filter_map(|c| match c {
+        Change::Insert(o) => Some(o),
+        _ => None,
+    });
+    let mut taken: Vec<String> = doc
+        .iter()
+        .chain(copied)
+        .map(|o| plain(o.text(device)))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut tags: std::collections::HashMap<String, String> = Default::default();
+    for o in objects.iter_mut() {
+        let t = plain(o.text(device));
+        if t.is_empty() {
+            continue;
+        }
+        let new = tags.entry(t).or_insert_with_key(|t| {
+            let (stem, _) = split_number(t);
+            let highest = taken
+                .iter()
+                .filter_map(|x| match split_number(x) {
+                    (s, n) if s == stem => n,
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            let n = format!("{stem}{}", highest + 1);
+            taken.push(n.clone());
+            match mode {
+                CopyMode::Flag => format!("?{n}"),
+                _ => n,
+            }
+        });
+        o.props.insert_raw(device, 0, Value::Text(new.clone()));
+    }
+    let mut signed = pending.to_vec();
+    for o in objects.iter_mut() {
+        let sign = o.text(crate::mechanics3d::GROUPING_KEY).to_string();
+        if sign.is_empty() {
+            continue;
+        }
+        let (prefix, _) = split_number(&sign);
+        let new = crate::mechanics3d::next_sign(doc, &signed, prefix);
+        let key = crate::mechanics3d::GROUPING_KEY;
+        o.props.insert_raw(key, 0, Value::Text(new));
+        signed.push(Change::Insert(o.clone()));
+    }
+}
+
+/// Whether [`renumber`] would change `o`.
+pub fn is_numbered(o: &Object) -> bool {
+    !o.text(Block::Device.key()).is_empty() || !o.text(crate::mechanics3d::GROUPING_KEY).is_empty()
+}
+
 /// Pastes `copy` under project `root` as `how` says (P3D-007, ADR-0129): fresh ids, the
 /// references inside it remapped, a namesake replaced only with `overwrite`.
 pub fn paste(
@@ -230,53 +295,7 @@ pub fn paste(
         changes.extend(delete(doc, old));
     }
     let mut out = clone_objects(doc, &copy.objects, root);
-    // Renumbered device tags, one per distinct source tag (ADR-0129).
-    if how.number {
-        let device = Block::Device.key();
-        let mut taken: Vec<String> = doc
-            .iter()
-            .map(|o| o.text(device).to_string())
-            .filter(|t| !t.is_empty())
-            .collect();
-        let mut tags: std::collections::HashMap<String, String> = Default::default();
-        for o in &mut out {
-            let t = o.text(device).to_string();
-            if t.is_empty() {
-                continue;
-            }
-            let new = match tags.get(&t) {
-                Some(n) => n.clone(),
-                None => {
-                    let (stem, _) = split_number(&t);
-                    let highest = taken
-                        .iter()
-                        .filter_map(|x| match split_number(x) {
-                            (s, n) if s == stem => n,
-                            _ => None,
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    let n = format!("{stem}{}", highest + 1);
-                    taken.push(n.clone());
-                    tags.insert(t.clone(), n.clone());
-                    n
-                }
-            };
-            o.props.insert_raw(device, 0, Value::Text(new));
-        }
-        for k in 0..out.len() {
-            let sign = out[k].text(crate::mechanics3d::GROUPING_KEY).to_string();
-            if sign.is_empty() {
-                continue;
-            }
-            let (prefix, _) = split_number(&sign);
-            let pending: Vec<Change> = out[..k].iter().cloned().map(Change::Insert).collect();
-            let new = crate::mechanics3d::next_sign(doc, &pending, prefix);
-            out[k]
-                .props
-                .insert_raw(crate::mechanics3d::GROUPING_KEY, 0, Value::Text(new));
-        }
-    }
+    renumber(doc, &[], &mut out, how.mode);
     out[0]
         .props
         .insert_raw(NAME_KEY, 0, Value::Text(name.clone()));
@@ -385,6 +404,30 @@ mod tests {
     }
 
     #[test]
+    fn a_flagged_copy_takes_the_next_number_and_a_question_mark() {
+        let (mut s, root, _) = project();
+        let (space, c) = create(&s.doc, root, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        for dt in ["K1", "K1", "K2"] {
+            item(&mut s, space, dt, "");
+        }
+        let mut copies = copy(&s.doc, space).unwrap().objects;
+        let device = Block::Device.key();
+        let tags = |o: &[Object]| -> Vec<String> {
+            let all = o.iter().map(|o| o.text(device).to_string());
+            let mut all: Vec<String> = all.filter(|t| !t.is_empty()).collect();
+            all.sort();
+            all
+        };
+        renumber(&s.doc, &[], &mut copies, CopyMode::Flag);
+        assert_eq!(tags(&copies), ["?K3", "?K3", "?K4"], "one number a device");
+        // The next copies count on from there, also from a flagged one.
+        let pending: Vec<Change> = copies.iter().cloned().map(Change::Insert).collect();
+        renumber(&s.doc, &pending, &mut copies, CopyMode::Number);
+        assert_eq!(tags(&copies), ["K5", "K5", "K6"]);
+    }
+
+    #[test]
     fn copying_space_1_of_three_gives_space_4_with_renumbered_tags() {
         // P3D-007 AC.
         let (mut s, root, _) = project();
@@ -408,7 +451,7 @@ mod tests {
         let how = Paste {
             name: None,
             overwrite: false,
-            number: true,
+            mode: CopyMode::Number,
         };
         let (new, c) = paste(&s.doc, root, &copy, &how).unwrap();
         s.commit("paste", c).unwrap();
@@ -428,7 +471,7 @@ mod tests {
         let named = Paste {
             name: Some("2".into()),
             overwrite: false,
-            number: false,
+            mode: CopyMode::Keep,
         };
         assert!(paste(&s.doc, root, &copy, &named).is_err());
         let (over, c) = paste(

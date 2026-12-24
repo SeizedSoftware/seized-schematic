@@ -828,6 +828,13 @@ fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) 
     h.get_by_role_and_label(Role::Button, "Place devices")
         .click();
     h.run_steps(4);
+    // The terminal strips have no part, so their size is asked for.
+    let asked = h.state().state.tools3d.asking.is_some();
+    assert_eq!(asked, tags.iter().any(|t| t.contains("-X")));
+    if asked {
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+    }
     super::view3d_mouse::option(h, "Distance", gap);
     super::view3d_mouse::click_on(h, surface, (x, 17.5));
     let groups = h.state().state.mounting_devices();

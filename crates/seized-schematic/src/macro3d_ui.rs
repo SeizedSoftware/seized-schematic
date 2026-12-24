@@ -83,7 +83,7 @@ pub(crate) fn read_macro(path: &Path, letter: Option<char>) -> Result<Stored, St
 }
 
 /// Reads variant `letter` (else the first one) of 3D macro `path` as a device's body.
-fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
+pub(crate) fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
     let Stored {
         letter,
         objects,
@@ -495,7 +495,7 @@ pub(crate) mod tests {
         let at = (300.0, 400.0);
         let none = (0.0, 0.0, 0.0);
         let placed = s
-            .place_devices_3d(on, &[device], at, &Default::default(), none)
+            .place_devices_3d(on, &[device], at, &Default::default(), |_| none)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let item = doc.get(placed[0]).unwrap();
@@ -524,7 +524,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let other = s
-            .place_devices_3d(on, &[device], (140.0, 617.5), &a, none)
+            .place_devices_3d(on, &[device], (140.0, 617.5), &a, |_| none)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let lowest = doc
@@ -535,21 +535,42 @@ pub(crate) mod tests {
             .min_by(|a, b| a.y.total_cmp(&b.y))
             .unwrap();
         assert!((lowest.x - 100.0).abs() < 1e-6 && (lowest.y - 600.0).abs() < 1e-6);
+        // P3D-041: turned and drawn anew, it keeps its place and stays one device.
+        let corner = |s: &crate::state::AppState, id: ObjectId| {
+            let doc = &s.session().unwrap().doc;
+            let o = doc.get(id).unwrap();
+            let c = p3::world(doc, o).then_inner(&p3::corner(o).unwrap());
+            (c.translation, doc.subtree(id).len())
+        };
+        let at = corner(&s, placed[0]).0;
+        let axis = at + seized_geom::view3d::v3(0.0, 0.0, 1.0);
+        s.rotate_3d(&placed, &[], at, axis, 90.0).unwrap();
+        let before = corner(&s, placed[0]);
+        s.update_placements(&placed).unwrap();
+        let after = corner(&s, placed[0]);
+        assert!((after.0 - before.0).length() < 1e-6 && after.1 == before.1);
         // Without its macro file it is a cuboid of the given dimensions, and that is said.
+        let bytes = std::fs::read(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
         s.status.clear();
         let cuboid = s
-            .place_devices_3d(
-                on,
-                &[device],
-                (50.0, 50.0),
-                &Default::default(),
-                (40.0, 60.0, 50.0),
-            )
+            .place_devices_3d(on, &[device], (50.0, 50.0), &Default::default(), |_| {
+                (40.0, 60.0, 50.0)
+            })
             .unwrap();
         assert!(s.status.contains("Relay"), "{}", s.status);
         let doc = &s.session().unwrap().doc;
         let bounds = s.item_bounds(doc, doc.get(cuboid[0]).unwrap()).unwrap();
         assert_eq!(bounds.1.x, 40.0);
+        assert!(s.update_placements(&cuboid).unwrap_err().contains("(K)"));
+        // With the macro back, the update draws it.
+        std::fs::write(&file, bytes).unwrap();
+        let before = corner(&s, cuboid[0]).0;
+        s.ask_update_placements(&cuboid).unwrap();
+        let asked = s.tools3d.updating.take().unwrap();
+        s.update_placements(&asked).unwrap();
+        let (after, drawn) = corner(&s, cuboid[0]);
+        assert!((after - before).length() < 1e-6);
+        assert_eq!(drawn, corner(&s, placed[0]).1);
     }
 }

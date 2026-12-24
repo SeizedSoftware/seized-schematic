@@ -5,11 +5,11 @@
 
 use crate::command::{Change, Session};
 use crate::logic3d::{self as lg, Kind};
-use crate::mechanics3d::{self as m3, Store};
+use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
 use crate::value::Value;
-use seized_geom::model3d::{Model, Rigid};
+use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 /// Faces closer than this only touch (ADR-0123).
@@ -224,15 +224,9 @@ pub fn collisions(
     out
 }
 
-/// The collisions `changes` would cause (P3D-037): applied to a copy, the items they insert
-/// or move tested against the rest of their layout space.
-pub fn check_changes(
-    doc: &Document,
-    changes: &[Change],
-    bounds: &dyn Fn(&Object) -> Option<(Vec3, Vec3)>,
-    with_clearances: bool,
-) -> Vec<(ObjectId, ObjectId)> {
-    let mut copy = doc.clone();
+/// Applies `changes` to `copy`, a document nothing is stored from; the objects they insert or
+/// change.
+pub fn apply(copy: &mut Document, changes: &[Change]) -> Vec<ObjectId> {
     let mut touched = Vec::new();
     for c in changes {
         match c {
@@ -272,6 +266,19 @@ pub fn check_changes(
             }
         }
     }
+    touched
+}
+
+/// The collisions `changes` would cause (P3D-037): applied to a copy, the items they insert
+/// or move tested against the rest of their layout space.
+pub fn check_changes(
+    doc: &Document,
+    changes: &[Change],
+    bounds: &dyn Fn(&Object) -> Option<(Vec3, Vec3)>,
+    with_clearances: bool,
+) -> Vec<(ObjectId, ObjectId)> {
+    let mut copy = doc.clone();
+    let touched = apply(&mut copy, changes);
     let spaces: std::collections::BTreeSet<ObjectId> = touched
         .iter()
         .filter_map(|id| copy.get(*id))
@@ -394,47 +401,7 @@ pub fn in_locked_area(
         })
 }
 
-// --- Updates and exchanges (P3D-041, P3D-042) ------------------------------------------
-
-/// Update part placement (P3D-041): cuboid device `id` resized to its part's current
-/// dimensions, its model and logic with it. Read-only sizes: commit as a system change.
-pub fn update_placement(
-    doc: &Document,
-    id: ObjectId,
-    store: &mut Store<'_>,
-) -> Result<Vec<Change>, String> {
-    let o = doc
-        .get(id)
-        .filter(|o| p3::is_item(o))
-        .ok_or("Select a 3D placement")?;
-    if !o.text(crate::macros::INSTANCE_KEY).is_empty() {
-        return Err(
-            "Updating of part placement not possible: the item comes from a 3D macro".into(),
-        );
-    }
-    let size = crate::devices3d::part_dimensions(doc, id).ok_or(
-        "Updating of part placement not possible: the part has no width, height and depth",
-    )?;
-    let hash = store(&Model::cuboid(
-        v3(0.0, 0.0, 0.0),
-        v3(size.0, size.1, size.2),
-    ))?;
-    let mut changes = vec![Change::set(o.id, p3::MODEL_KEY, Value::Text(hash))];
-    for l in lg::of_item(doc, id) {
-        if matches!(
-            lg::kind(l),
-            Some(Kind::PlacementArea | Kind::MountingSurface)
-        ) {
-            changes.extend(crate::command::remove_subtree(doc, l.id));
-        }
-    }
-    changes.extend(
-        crate::devices3d::device_logic(id, size)
-            .into_iter()
-            .map(Change::Insert),
-    );
-    Ok(changes)
-}
+// --- Exchanges (P3D-042) ---------------------------------------------------------
 
 /// The items on mounting surface `surface`: mounted on its item with their placement's
 /// origin in the surface's plane.
@@ -450,30 +417,49 @@ pub fn items_on(doc: &Document, surface: &Object) -> Vec<ObjectId> {
         .collect()
 }
 
-/// Exchange mounting surface (P3D-042): the items on surfaces `a` and `b` swapped, each
-/// keeping its place relative to its surface.
-pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec<Change>, String> {
-    let (sa, sb) = (
-        doc.get(a)
-            .filter(|o| lg::kind(o) == Some(Kind::MountingSurface)),
-        doc.get(b)
-            .filter(|o| lg::kind(o) == Some(Kind::MountingSurface)),
-    );
-    let (Some(sa), Some(sb)) = (sa, sb) else {
+/// Exchange mounting surface (P3D-042): where the items on surfaces `a` and `b` stand once
+/// swapped, each keeping its place relative to its surface: the superior item and the
+/// placement on it.
+pub fn exchanged(
+    doc: &Document,
+    a: ObjectId,
+    b: ObjectId,
+) -> Result<Vec<(ObjectId, ObjectId, Rigid)>, String> {
+    let surface = |id: ObjectId| {
+        let o = doc.get(id);
+        o.filter(|o| lg::kind(o) == Some(Kind::MountingSurface))
+    };
+    let (Some(sa), Some(sb)) = (surface(a).filter(|_| a != b), surface(b)) else {
         return Err("Pick two mounting surfaces".into());
     };
-    let (fa, fb) = (p3::placement(sa), p3::placement(sb));
-    let mut changes = Vec::new();
-    for (from, to, items) in [
-        (fa, (fb, sb.parent), items_on(doc, sa)),
-        (fb, (fa, sa.parent), items_on(doc, sb)),
-    ] {
-        for id in items {
+    let mut out = Vec::new();
+    for (from, to) in [(sa, sb), (sb, sa)] {
+        let parent = to.parent.ok_or("Pick two mounting surfaces")?;
+        for id in items_on(doc, from) {
             let o = doc.get(id).ok_or("the item no longer exists")?;
-            let relative = from.inverse().then_inner(&p3::placement(o));
-            changes.push(Change::SetParent { id, parent: to.1 });
-            changes.extend(p3::set_placement(id, &to.0.then_inner(&relative)));
+            // Of two surfaces in one plane it stands on one only.
+            if crate::arrange3d::carrier(doc, o).is_none_or(|c| c.id != from.id) {
+                continue;
+            }
+            if doc.subtree(id).contains(&to.id) {
+                return Err("One of the mounting surfaces stands on the other".into());
+            }
+            let relative = p3::placement(from).inverse().then_inner(&p3::placement(o));
+            out.push((id, parent, p3::placement(to).then_inner(&relative)));
         }
+    }
+    Ok(out)
+}
+
+/// The changes that swap what stands on surfaces `a` and `b`.
+pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec<Change>, String> {
+    let mut changes = Vec::new();
+    for (id, parent, at) in exchanged(doc, a, b)? {
+        changes.push(Change::SetParent {
+            id,
+            parent: Some(parent),
+        });
+        changes.extend(p3::set_placement(id, &at));
     }
     Ok(changes)
 }
@@ -500,9 +486,9 @@ mod tests {
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::Quat;
 
-    fn store() -> impl FnMut(&Model) -> Result<String, String> {
+    fn store() -> impl FnMut(&seized_geom::model3d::Model) -> Result<String, String> {
         let mut n = 0;
-        move |_m: &Model| {
+        move |_m: &seized_geom::model3d::Model| {
             n += 1;
             Ok(format!("{n:064x}"))
         }
@@ -714,15 +700,27 @@ mod tests {
         p.s.commit_system("ref", refs).unwrap();
         let width = |s: &Session| stored_bounds(&s.doc, s.doc.get(dev).unwrap()).unwrap().1.x;
         assert_eq!(width(&p.s), 45.0);
-        let c = update_placement(&p.s.doc, dev, &mut store()).unwrap();
+        let update = |s: &Session, id: ObjectId| {
+            let size = crate::devices3d::part_dimensions(&s.doc, id).unwrap();
+            let to = ToPlace {
+                function: id,
+                size,
+                body: None,
+                pattern: None,
+            };
+            crate::devices3d::update_placement(&s.doc, id, &to, &mut store())
+        };
+        // What stands on it stays where it is.
+        let front = crate::arrange3d::surfaces(&p.s.doc, dev)[0].clone();
+        let at = lg::world(&p.s.doc, &front).translation;
+        let top = p3::new_item(dev, "-K9", "", &p3::placement(&front), "");
+        let top_id = top.id;
+        p.s.commit("top", vec![Change::Insert(top)]).unwrap();
+        let c = update(&p.s, dev).unwrap();
         p.s.commit_system("update", c).unwrap();
+        let top = p.s.doc.get(top_id).unwrap();
+        assert!((p3::world(&p.s.doc, top).translation - at).length() < 1e-9);
         assert_eq!(width(&p.s), 90.0);
-        let bare = device(&mut p, "-K2", (300.0, 100.0));
-        assert!(
-            update_placement(&p.s.doc, bare, &mut store())
-                .unwrap_err()
-                .contains("not possible")
-        );
     }
 
     #[test]
@@ -758,6 +756,14 @@ mod tests {
             (after - before - v3(1000.0, 0.0, 0.0)).length() < 1e-9,
             "{after:?}"
         );
+        // The device has a mounting surface on its front: not to be put on itself.
+        let front = lg::of_item(&p.s.doc, dev)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .unwrap()
+            .id;
+        assert!(exchange_surfaces(&p.s.doc, surface2, front).is_err());
+        assert!(exchange_surfaces(&p.s.doc, surface2, surface2).is_err());
         // Legend items from 10.
         let dev2 = device(&mut p, "-K2", (200.0, 100.0));
         p.s.commit(
