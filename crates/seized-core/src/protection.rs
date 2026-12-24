@@ -507,7 +507,10 @@ mod tests {
         )
         .unwrap();
         assert!(s.commit("new", vec![ch]).is_err(), "no new child");
-        assert!(s.commit("delete", sg::delete(&s.doc, &[po])).is_err());
+        assert!(
+            s.commit("delete", crate::segment_tree::delete(&s.doc, &[po]))
+                .is_err()
+        );
         // Lifted, the edit goes through.
         let o = s.doc.get(area).unwrap().clone();
         s.commit_system("lift", vec![set_source(&o, Source::Manual, false)])
@@ -519,7 +522,6 @@ mod tests {
     fn a_device_protected_segment_keeps_its_parts_and_its_branch() {
         // PRE-033: parts fixed, no deletion of it, its superiors or subordinates, no move;
         // other properties stay editable.
-        use crate::segments as sg;
         let (mut s, root, area, po) = segments();
         s.commit_system("device", vec![set_device(po, true)])
             .unwrap();
@@ -539,8 +541,14 @@ mod tests {
         )
         .unwrap();
         assert!(s.commit("parts", more).is_err());
-        assert!(s.commit("delete", sg::delete(&s.doc, &[area])).is_err());
-        assert!(s.commit("delete", sg::delete(&s.doc, &[po])).is_err());
+        assert!(
+            s.commit("delete", crate::segment_tree::delete(&s.doc, &[area]))
+                .is_err()
+        );
+        assert!(
+            s.commit("delete", crate::segment_tree::delete(&s.doc, &[po]))
+                .is_err()
+        );
         assert!(
             s.commit(
                 "move",
@@ -553,7 +561,7 @@ mod tests {
         );
         // Removing the protection first allows it.
         let mut ch = vec![set_device(po, false)];
-        ch.extend(sg::delete(&s.doc, &[area]));
+        ch.extend(crate::segment_tree::delete(&s.doc, &[area]));
         s.commit_system("delete", ch).unwrap();
     }
 

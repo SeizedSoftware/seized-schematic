@@ -166,7 +166,10 @@ impl AppState {
             seized_core::bundle::CLASS => self.open_bundle_points(&[id]),
             potential::CLASS => self.open_potential_point(id),
             seized_core::net::CLASS => self.open_net_point(id),
+            seized_core::piping::CLASS => self.open_piping_point(id),
             definition_point::CLASS => self.open_definition_point(id),
+            seized_core::segment_graphics::CLASS => self.open_placed_segment(id),
+            seized_core::segments::CLASS => self.open_segment(id),
             seized_core::props::class::PAGE => {
                 self.dialog = self.page_properties_for(vec![id]);
             }

@@ -373,6 +373,18 @@ Channels: menus, scripts.
 | `PropertyIdentName` | A user-defined property's identifying name (instead of PropertyId) | yes |  |  |
 | `PropertyIndex` | The index of a multi-valued property | yes | 0 |  |
 
+## `GetPlaceholderValue`
+
+Get placeholder value: The value of a variable in the value set a placeholder object or a segment has selected; the set's name comes back in ValueSet
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `ObjectId` | The placeholder object's or segment's identifier, or the segment's full designation | no |  |  |
+| `Placeholder` | For a segment: the placeholder object of its macro, by name | yes |  |  |
+| `Variable` | The variable by name | no |  |  |
+
 ## `GetProjectProperty`
 
 Get project property: A property of the current project, as PropertyValue
@@ -396,6 +408,16 @@ Channels: menus, scripts.
 | `PropertyId` | The property's key, e.g. function_text | yes |  |  |
 | `PropertyIdentName` | A user-defined property's identifying name (instead of PropertyId) | yes |  |  |
 | `PropertyIndex` | The index of a multi-valued property | yes | 0 |  |
+
+## `GetSubordinateTemplates`
+
+Get subordinate segment templates: The names of the segment templates below a segment template, separated by semicolons
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Name` | The segment template by name | no |  |  |
 
 ## `GraphicalLayerTable`
 
@@ -466,12 +488,15 @@ Channels: menus, command line, scripts.
 | `PROJECTNAME` | The project; the open one when empty | yes |  |  |
 | `FILE` | The data source | no |  |  |
 | `SCHEME` | The field assignment scheme | no |  |  |
+| `TABLE` | The sheet or named range of a workbook; empty: its first sheet | yes |  |  |
+| `FILTERED` | 1: only the rows the filter of sheet TABLE shows | yes | 0 |  |
 | `DELIMITER` | The separator of a text source | yes | ; |  |
-| `HEADER` | 1: the first row holds the column names | yes | 0 |  |
+| `HEADER` | 1: the first row of a workbook's table holds the column names; a text's always does | yes | 0 |  |
 | `TARGET` | The target segment's full designation; empty: the project | yes |  |  |
 | `SKIPERRORS` | 1: rows that fail are skipped | yes | 1 |  |
 | `OVERWRITE` | 1: existing planning objects of the same name are overwritten | yes | 1 |  |
 | `UPDATEONLY` | 1: only existing structure segments and planning objects are updated | yes | 0 |  |
+| `UPDATETEMPLATES` | 1: segments with a segment template are updated from it afterwards | yes | 0 |  |
 
 ## `ImportRibbon`
 
@@ -915,6 +940,20 @@ Channels: menus, command line, scripts.
 | `ContainerName` | The cloud parts database's name (type 3) | yes |  |  |
 | `ContainerId` | The cloud parts database's id (type 3) | yes |  |  |
 
+## `SetPlaceholderValue`
+
+Set placeholder value: Select a value set of a placeholder object, or plan placeholder values at a segment
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `ObjectId` | The placeholder object's or segment's identifier, or the segment's full designation | no |  |  |
+| `Placeholder` | For a segment: the placeholder object of its macro, by name | yes |  |  |
+| `ValueSet` | The value set to select | yes |  |  |
+| `Variable` | For a segment without a value set: the variable to set | yes |  |  |
+| `Value` | The variable's value | yes |  |  |
+
 ## `SetProjectLanguage`
 
 Set project language: Set the project's display, monolingual and source languages
@@ -991,6 +1030,17 @@ Channels: menus, command line, scripts, ribbon customization.
 | `set` | The setting's path, e.g. user.gui.language | no |  |  |
 | `Index` | The value's index in an indexed setting | yes | 0 |  |
 | `value` | The new value, as text | no |  |  |
+
+## `SetSubordinateTemplates`
+
+Set subordinate segment templates: Give a segment template the segment templates below it
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Name` | The segment template by name | no |  |  |
+| `Templates` | The names of its subordinate templates in their order, separated by semicolons | yes |  |  |
 
 ## `StartInteraction`
 
@@ -1963,6 +2013,12 @@ Import externally edited data…: Read a file exported for external editing back
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.function_list_properties`
+
+Function list properties: Add the properties of the VDI 3814 function list and of the BACnet object list to the segments of the project
+
+Channels: menus, command line, scripts.
+
 ## `data.harness_navigator`
 
 Wire harnesses: Open the wire harness navigator: wire harnesses and cable units with their parts and components
@@ -2773,6 +2829,12 @@ Edit legend item…: Order and number the legend items of the selected mounting 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.linked_segment`
+
+Properties (pre-planning): Open the properties of the segment the selected component is linked to
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `edit.macro_box_assign`
 
 Assign objects to macro box: The other selected objects become the content of the one selected macro box
@@ -2907,7 +2969,7 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+V.
 
 Edit piping route: Highlight the piping of the selected piping definition point; clicks on lines take them out of it or back in
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.placeholder_assign_macro`
 
@@ -3656,6 +3718,24 @@ Connection definition point: Give connections their data: click a line, or drag 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.container`
+
+Container: Insert containers; Backspace chooses another container symbol
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.container_box`
+
+Container box: Draw a container of any size on a P&I diagram page
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.container_connection_point`
+
+Container connection point: Insert the connection points of containers: inside a container they belong to it
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.copper_busbar`
 
 Busbar (bending): Place a bent copper busbar from a busbar part and a form on a mounting surface
@@ -3677,6 +3757,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.diagonal_connection`
 
 Diagonal connection: Connect two points over the diagonal: a start point, then an end point
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.direction_arrow`
+
+Direction arrow: Insert arrows that show which way a piping flows, in place of the automatic ones of the line
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3836,6 +3922,12 @@ Jumper: Insert jumpers: one point distributed to its neighbours
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+F8.
 
+## `insert.junction_gap`
+
+Gap: Interrupt one of two pipings that cross without a junction; Ctrl and mouse movement choose which
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.locked_area`
 
 Locked area: Draw a locked area on a panel layout page: no part is placed in it
@@ -3904,9 +3996,27 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `insert.piping_definition_point`
 
-Piping definition point: Place a piping definition point on a line: the piping's name, pipe class, substance and state
+Piping definition point: Give a piping its name, pipe class, substance, state and diameter: click a line, or drag across lines for one point on each
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.piping_interruption`
+
+Interrupt piping: Hide a piping between two points of its line; the connection stays
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.piping_junction`
+
+Piping junction: Insert junctions of pipings: the piping runs straight through and a branch starts
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.piping_junction_angular`
+
+Piping junction (angular): Insert junctions of pipings: the piping turns the corner and a branch starts
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `insert.piping_planning_object`
 
@@ -3937,6 +4047,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Planning object box: Draw a planning object as a box on a pre-planning page: it goes below the box around it
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.planning_object_polygon`
+
+Planning object box (polygon): Draw a planning object point by point on a pre-planning page; Space completes it
+
+Channels: menus, command line, scripts.
 
 ## `insert.plc_box`
 
@@ -4075,6 +4191,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Structure segment box: Draw a structure segment as a box on a pre-planning page: it goes below the box around it
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.structure_segment_polygon`
+
+Structure segment box (polygon): Draw a structure segment point by point on a pre-planning page; Space completes it
+
+Channels: menus, command line, scripts.
 
 ## `insert.symbol`
 

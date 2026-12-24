@@ -114,7 +114,7 @@ Platzhaltertexte in einem Bereich werden mit den Eigenschaften des Eintrags gef�
 
 1. Kopieren Sie eines mit {cmd:master.copy_plot_frame}, oder beginnen Sie mit {cmd:master.new_plot_frame}.
 2. {cmd:master.plot_frame_properties} legt die Blattgröße und die Spalten und Zeilen fest. Das sind die Pfade, die [Querverweise](glossary.md#cross-reference) nennen.
-3. Zeichnen Sie das Schriftfeld und platzieren Sie seine Felder mit {cmd:insert.frame_field}, zum Beispiel den Projektnamen oder die Seitenbeschreibung.
+3. Zeichnen Sie das Schriftfeld und platzieren Sie seine Felder mit {cmd:insert.frame_field}, zum Beispiel den Projektnamen oder die Seitenbeschreibung. **Segmenteigenschaft** zeigt Daten des Segments der [Vorplanung](preplanning.md), zu dem die Seite gehört.
 4. {cmd:edit.replace_path_texts} setzt die Spalten- und Zeilentexte nach einer Änderung neu an die Ränder.
 5. {cmd:master.save_plot_frames}.
 

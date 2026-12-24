@@ -1770,7 +1770,7 @@ fn node(
             asks.push(Box::new(move |s: &mut AppState| s.open_config_editor(id)));
         }
         context_menu(&r, i, look, doc, id, asks);
-        if drop_target && let Some(p) = r.dnd_release_payload::<DraggedClass>() {
+        if drop_target && let Some(p) = crate::widgets::dropped::<DraggedClass>(&r) {
             let class = p.0.clone();
             asks.push(Box::new(move |s: &mut AppState| {
                 s.drop_config_class(id, &class).map(drop)

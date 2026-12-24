@@ -39,6 +39,10 @@ and reads documented results. No export and no host request is added, so the ABI
 **The plugin API is version 2.** An older program would ignore the new manifest keys without a word. With the
 version it refuses the plugin and names both versions. Plugins of version 1 load unchanged.
 
+**Version 3 adds richer ribbon controls** (NEWS-028). An entry of `ribbon` may be `large`, and may carry `items`: with
+an `action` of its own it is a split button, without one a drop-down button. An older program would have shown such an
+entry as a plain button without its list, hence the version.
+
 **A plugin's memory is limited** to 256 MB, and every pointer and length a plugin passes is checked against its
 memory before anything is allocated. ADR-0096 limited run time only.
 

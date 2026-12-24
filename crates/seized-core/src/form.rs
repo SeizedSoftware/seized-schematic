@@ -430,6 +430,8 @@ pub enum GraphicSource {
     Property(u8),
     /// "Symbol graphic" (MD-045): the graphic of the reported component's own symbol.
     Symbol,
+    /// The schematic macro of the reported part (PRE-035: the drawing of a hook-up).
+    PartMacro,
 }
 
 /// A row of "index to graphic" (MD-041: indexes 1 to 100).
@@ -945,6 +947,8 @@ impl Form {
         display: &crate::value::DisplayFormat,
     ) -> Option<GraphicRef> {
         match p.graphic? {
+            // No symbol: the report draws the macro ([`form_fill::Graphic::PartMacro`]).
+            GraphicSource::PartMacro => None,
             GraphicSource::Symbol => crate::component::SymbolRef::of(o).map(|r| GraphicRef {
                 library: r.library,
                 symbol: r.number,

@@ -4,7 +4,7 @@
 
 use crate::derived::Context;
 use crate::form_fill::Record;
-use crate::object::{Document, Object};
+use crate::object::{Document, Object, ObjectId};
 use crate::part_reference as pr;
 use crate::planning as pl;
 use crate::report::Item;
@@ -20,6 +20,9 @@ pub const TEMPLATE_PLAN: &str = "pre_planning_segment_template_plan";
 pub const PIPE_CLASS_OVERVIEW: &str = "pre_planning_pipe_class_overview";
 pub const SUBSTANCE_OVERVIEW: &str = "pre_planning_substance_overview";
 
+/// The P&I diagram's piping overview (FDEF-053): a row per piping.
+pub const PIPING_OVERVIEW: &str = "pandi_diagram_piping_overview";
+
 pub const TYPES: [&str; 8] = [
     STRUCTURE_OVERVIEW,
     STRUCTURE_PLAN,
@@ -34,6 +37,18 @@ pub const TYPES: [&str; 8] = [
 /// The class a data element of a pre-planning form type reports (FDEF-053), `None` where
 /// the general rules apply (parts, part references, pages, functions).
 pub fn element_class(form_type: &str, element: &str) -> Option<&'static str> {
+    // PRE-034: the planning objects of other reports' devices, and a piping's.
+    if element.starts_with("pct_loop") || element.starts_with("pre_planning_segment") {
+        return Some(sg::CLASS);
+    }
+    if form_type == PIPING_OVERVIEW {
+        return match element {
+            "record" | "piping" => Some(crate::piping::CLASS),
+            "pipe_class" | "substance" => Some(st::CLASS),
+            "piping_planning_object" => Some(sg::CLASS),
+            _ => None,
+        };
+    }
     if !TYPES.contains(&form_type) {
         return None;
     }
@@ -51,14 +66,10 @@ pub fn element_class(form_type: &str, element: &str) -> Option<&'static str> {
         {
             st::CLASS
         }
-        e if e.starts_with("plc_addresses") || e.starts_with("sps_anschluss") => pl::PLC_CLASS,
-        e if e.starts_with("placement_pre_planning") => crate::segment_graphics::CLASS,
-        e if e.contains("segment")
-            || e.contains("planning_object")
-            || e.starts_with("pct_loop") =>
-        {
-            sg::CLASS
-        }
+        e if e.starts_with("plc_addresses") => pl::PLC_CLASS,
+        e if e.starts_with("placement_") => crate::segment_graphics::CLASS,
+        e if e.starts_with("piping_definition") => crate::piping::CLASS,
+        e if e.contains("segment") || e.contains("planning_object") => sg::CLASS,
         _ => return None,
     })
 }
@@ -112,17 +123,59 @@ fn segment_into<'a>(doc: &'a Document, r: &mut Record<'a>, o: &'a Object, header
     );
     put("part_reference", refs);
     put("plc_addresses", pl::plc_rows(doc, o.id));
+    let functions: Vec<&Object> = pl::linked_functions(doc, o.id)
+        .into_iter()
+        .filter_map(|id| doc.get(id))
+        .collect();
+    // The device is the main function's, else that of whichever is linked.
     put(
-        "function",
-        pl::linked_functions(doc, o.id)
+        "device",
+        functions
+            .iter()
+            .find(|f| crate::function::Function(f).is_main())
+            .or(functions.first())
+            .copied()
             .into_iter()
-            .filter_map(|id| doc.get(id))
             .collect(),
     );
+    let plc_points = functions
+        .iter()
+        .copied()
+        .filter(|f| crate::plc::is_point(f))
+        .collect();
+    put("function", functions);
+    // The element's name is the catalogue's own, with a suffix of its own.
+    if header {
+        r.objects
+            .insert("sps_anschluss_kopfobjekt".into(), plc_points);
+    } else {
+        r.objects.insert("sps_anschluss".into(), plc_points);
+    }
+    let mut put = |key: &str, objs: Vec<&'a Object>| {
+        if !objs.is_empty() {
+            r.objects.insert(format!("{key}{suffix}"), objs);
+        }
+    };
+    let (process, planning): (Vec<_>, Vec<_>) = crate::segment_graphics::placements_of(doc, o.id)
+        .into_iter()
+        .partition(|p| on_process_page(doc, p));
+    put("placement_pandi_diagram", process);
+    put("placement_pre_planning", planning);
+    let (loops, functions) = loops_of(doc, o);
+    put("pct_loop", loops);
+    put("pct_loop_function", functions);
     put(
-        "placement_pre_planning",
-        crate::segment_graphics::placements_of(doc, o.id),
+        "piping_definition",
+        doc.of_class(crate::piping::CLASS)
+            .filter(|p| p.text(crate::piping::PLANNING_OBJECT_KEY).parse().ok() == Some(o.id.0))
+            .collect(),
     );
+    for (key, basic) in [
+        ("cable_planning_object", Basic::CablePlanningObject),
+        ("piping_planning_object", Basic::PipingPlanningObject),
+    ] {
+        put(key, connections_at(doc, o, basic));
+    }
     let chain = sg::chain(doc, o);
     put(
         "structure_segment_hierarchical",
@@ -185,6 +238,194 @@ fn segment_into<'a>(doc: &'a Document, r: &mut Record<'a>, o: &'a Object, header
     if !pages.is_empty() {
         r.objects.insert("page".into(), pages);
     }
+}
+
+/// Whether placement `p` lies on a P&I diagram page.
+fn on_process_page(doc: &Document, p: &Object) -> bool {
+    crate::segment_graphics::page_type(doc, p.parent)
+        == Some(crate::PageType::ProcessInstrumentation)
+}
+
+/// The PCT loop and the PCT loop function segment `o` is or lies in.
+fn loops_of<'a>(doc: &'a Document, o: &'a Object) -> (Vec<&'a Object>, Vec<&'a Object>) {
+    if crate::pct::is_loop(doc, o) {
+        (vec![o], Vec::new())
+    } else if crate::pct::is_loop_function(doc, o) {
+        (crate::pct::loop_of(doc, o).into_iter().collect(), vec![o])
+    } else {
+        (Vec::new(), Vec::new())
+    }
+}
+
+/// The connection planning objects of kind `basic` at segment `o`: itself, or those it is
+/// the source or target of.
+fn connections_at<'a>(doc: &'a Document, o: &'a Object, basic: Basic) -> Vec<&'a Object> {
+    use crate::segment_graphics::{SOURCE_KEY, TARGET_KEY, end_of};
+    if sg::basic_of(doc, o) == Some(basic) {
+        return vec![o];
+    }
+    doc.of_class(sg::CLASS)
+        .filter(|c| {
+            [SOURCE_KEY, TARGET_KEY]
+                .iter()
+                .any(|k| end_of(c, k) == Some(o.id))
+        })
+        .filter(|c| sg::basic_of(doc, c) == Some(basic))
+        .collect()
+}
+
+/// PRE-034: the planning objects linked to the devices other reports show. Every element
+/// `pct_loop…` and `pre_planning_segment…` of `report_type` reads the segments the functions
+/// of the record's device are linked to, those of its main function first; a header element
+/// those of the header's device.
+pub fn add_linked<'a>(ctx: &Context<'a>, report_type: &str, items: &mut [Item<'a>]) {
+    let doc = ctx.doc;
+    if TYPES.contains(&report_type) {
+        return;
+    }
+    let elements: Vec<&crate::form::Element> = crate::form::form_type(report_type)
+        .map(|t| {
+            t.elements
+                .iter()
+                .filter(|e| {
+                    e.key.starts_with("pct_loop") || e.key.starts_with("pre_planning_segment")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if elements.is_empty()
+        || !doc
+            .of_class(crate::function::CLASS)
+            .any(|f| pl::linked_segment(f).is_some())
+    {
+        return;
+    }
+    // Per function, the segments its device's functions are linked to.
+    let mut linked: std::collections::HashMap<ObjectId, std::rc::Rc<Vec<&'a Object>>> =
+        Default::default();
+    for d in crate::function::devices(doc, &ctx.completion) {
+        let mut segments: Vec<&Object> = Vec::new();
+        for f in d.main.iter().chain(&d.functions) {
+            let s = doc
+                .get(*f)
+                .and_then(pl::linked_segment)
+                .and_then(|s| doc.get(s));
+            if let Some(s) = s
+                && !segments.iter().any(|x| x.id == s.id)
+            {
+                segments.push(s);
+            }
+        }
+        if !segments.is_empty() {
+            let segments = std::rc::Rc::new(segments);
+            linked.extend(d.functions.iter().map(|f| (*f, segments.clone())));
+        }
+    }
+    // A part reference stands for the function holding it.
+    let of = |o: &Object| {
+        linked
+            .get(&o.id)
+            .or_else(|| linked.get(&o.parent?))
+            .cloned()
+    };
+    for item in items {
+        let r = &mut item.record;
+        let header = r.header.and_then(of);
+        let own = ["record", "device", "function"]
+            .iter()
+            .filter_map(|k| r.objects.get(*k)?.first())
+            .find_map(|o| of(o))
+            .or_else(|| header.clone());
+        for e in &elements {
+            let from = if e.header {
+                header.as_ref().or(own.as_ref())
+            } else {
+                own.as_ref()
+            };
+            let Some(from) = from else { continue };
+            let found: Vec<&Object> = if e.key.starts_with("pct_loop_function") {
+                from.iter().flat_map(|s| loops_of(doc, s).1).collect()
+            } else if e.key.starts_with("pct_loop") {
+                from.iter().flat_map(|s| loops_of(doc, s).0).collect()
+            } else {
+                from.to_vec()
+            };
+            if !found.is_empty() {
+                r.objects.insert(e.key.clone(), found);
+            }
+        }
+    }
+}
+
+/// The piping overview (FDEF-053): a row per piping, of its first definition point, with
+/// the devices its connections reach. Its source and target are where the flow enters and
+/// leaves it (PRE-049).
+fn pipings<'a>(doc: &'a Document) -> Vec<Record<'a>> {
+    use crate::piping as pi;
+    let options = &crate::connection::Options::default();
+    let mut members: std::collections::BTreeMap<ObjectId, Vec<ObjectId>> = Default::default();
+    for (c, d) in pi::pipings(doc, options) {
+        if let Some(p) = d.pdp {
+            members.entry(p).or_default().push(c);
+        }
+    }
+    let flows = pi::flows(doc, options);
+    let mut out = Vec::new();
+    for p in doc.of_class(pi::CLASS) {
+        let Some(connections) = members.get(&p.id) else {
+            continue;
+        };
+        let (from, to) = pi::ends(&flows, connections);
+        let mut all: Vec<ObjectId> = connections
+            .iter()
+            .filter_map(|c| flows.direction.get(c))
+            .flat_map(|(a, b)| [a.function, b.function])
+            .collect();
+        all.sort();
+        all.dedup();
+        let get = |ids: Vec<ObjectId>| -> Vec<&'a Object> {
+            ids.into_iter().filter_map(|id| doc.get(id)).collect()
+        };
+        let mut r = Record::with("record", p);
+        for (key, objs) in [
+            ("piping", vec![p]),
+            ("device", get(all)),
+            ("device_source", get(from)),
+            ("device_target", get(to)),
+            (
+                "pipe_class",
+                st::find_kind(doc, Kind::PipeClass, p.text(pi::PIPE_CLASS_KEY).trim())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "substance",
+                st::find_kind(doc, Kind::Substance, p.text(pi::SUBSTANCE_KEY).trim())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "piping_planning_object",
+                p.text(pi::PLANNING_OBJECT_KEY)
+                    .parse()
+                    .ok()
+                    .and_then(|id| doc.get(ObjectId(id)))
+                    .into_iter()
+                    .collect(),
+            ),
+        ] {
+            if !objs.is_empty() {
+                r.objects.insert(key.into(), objs);
+            }
+        }
+        r.name = p.text(pi::NAME_KEY).to_string();
+        r.device.clone_from(&r.name);
+        out.push(r);
+    }
+    out.sort_by(|a, b| {
+        crate::page::NaturalKey::new(&a.name).cmp(&crate::page::NaturalKey::new(&b.name))
+    });
+    out
 }
 
 fn named<'a>(doc: &Document, mut r: Record<'a>, o: &'a Object) -> Record<'a> {
@@ -288,17 +529,9 @@ pub fn records<'a>(ctx: &Context<'a>, report_type: &str) -> Option<Vec<Item<'a>>
                     template_parts(doc, &mut r, t);
                     if let Some(u) = u {
                         r.objects.insert("planning_object".into(), vec![u]);
-                        r.objects
-                            .insert("part_reference".into(), pr::references(doc, u.id));
-                        r.objects
-                            .insert("plc_addresses".into(), pl::plc_rows(doc, u.id));
-                        r.objects.insert(
-                            "function".into(),
-                            pl::linked_functions(doc, u.id)
-                                .into_iter()
-                                .filter_map(|id| doc.get(id))
-                                .collect(),
-                        );
+                        segment_into(doc, &mut r, u, false);
+                        // The parts are the template's (FDEF-053: header data).
+                        template_parts(doc, &mut r, t);
                     }
                     r.header = Some(t);
                     r.group.clone_from(&name);
@@ -324,6 +557,7 @@ pub fn records<'a>(ctx: &Context<'a>, report_type: &str) -> Option<Vec<Item<'a>>
                 out.push(r);
             }
         }
+        PIPING_OVERVIEW => out = pipings(doc),
         _ => return None,
     }
     Some(
@@ -583,5 +817,182 @@ mod tests {
         pages.dedup();
         assert_eq!(pages, ["H1", "H2"]);
         assert_eq!(items.len(), 3, "H1 once, H2, ASM");
+    }
+
+    fn motor_definition() -> String {
+        let library = crate::function_definitions::library();
+        let d = library
+            .definitions
+            .iter()
+            .find(|d| d.name().contains("Three-phase motor"));
+        d.expect("a motor").key.clone()
+    }
+
+    /// Function `-M1` linked to segment `seg`, on a page of its own.
+    fn linked_motor(p: &mut Project, seg: ObjectId) -> ObjectId {
+        let root = p.s.doc.of_class(class::PROJECT).next().unwrap().id;
+        let mut page = Object::new(class::PAGE);
+        page.parent = Some(root);
+        let mut f = Object::new(crate::function::CLASS);
+        f.parent = Some(page.id);
+        let id = f.id;
+        f.props.insert_raw(
+            crate::identifier::Block::Device.key(),
+            0,
+            Value::Text("M1".into()),
+        );
+        f.props.insert_raw(
+            crate::function::DEFINITION_KEY,
+            0,
+            Value::Text(motor_definition()),
+        );
+        f.props
+            .insert_raw(crate::function::MAIN_KEY, 0, Value::Bool(true));
+        p.s.commit("page", vec![Change::Insert(page), Change::Insert(f)])
+            .unwrap();
+        p.s.commit("link", vec![pl::link(id, seg)]).unwrap();
+        id
+    }
+
+    #[test]
+    fn other_reports_show_the_planning_objects_of_their_devices() {
+        // PRE-034: the dedicated elements of the device tag list and the parts list.
+        let mut p = project();
+        let m1 = p.objects[0];
+        let motor = linked_motor(&mut p, m1);
+        let ch = pr::new_references(motor, &[pr::Row::new("P.1", "")]).unwrap();
+        p.s.commit("part", ch).unwrap();
+        let (settings, fmt) = context(&p.s.doc);
+        let ctx = crate::derived::Context::new(&p.s.doc, &settings, fmt);
+        for t in [crate::report::DEVICE_TAG_LIST, crate::report::PARTS_LIST] {
+            let form = crate::form::Form::new("f", t);
+            let items = crate::report::records(&ctx, t, &Default::default(), &form);
+            assert_eq!(items.len(), 1, "{t}");
+            assert_eq!(
+                items[0].record.objects["pre_planning_segment"][0].id, m1,
+                "{t}"
+            );
+        }
+        assert_eq!(
+            crate::form::element_class(crate::report::PARTS_LIST, "pct_loop"),
+            sg::CLASS
+        );
+        // The planning object's own record names the device it became.
+        let items = records(&ctx, PLANNING_OVERVIEW).unwrap();
+        assert_eq!(items[0].record.objects["device"][0].id, motor);
+    }
+
+    #[test]
+    fn parts_entered_only_at_planning_objects_count_with_the_option() {
+        // PRE-034: a part the linked function holds as well counts once.
+        let mut p = project();
+        let (m1, m2) = (p.objects[0], p.objects[1]);
+        let motor = linked_motor(&mut p, m1);
+        for (owner, part) in [(m1, "P.1"), (motor, "P.1"), (m1, "P.2"), (m2, "P.3")] {
+            let ch = pr::new_references(owner, &[pr::Row::new(part, "")]).unwrap();
+            p.s.commit("part", ch).unwrap();
+        }
+        let (settings, fmt) = context(&p.s.doc);
+        let ctx = crate::derived::Context::new(&p.s.doc, &settings, fmt);
+        let numbers = |on: bool| {
+            let mut include = crate::bom::Include::default();
+            if !on {
+                include
+                    .categories
+                    .retain(|c| *c != crate::bom::Category::PrePlanning);
+            }
+            let mut bom: Vec<String> = crate::bom::entries(&p.s.doc, &ctx.completion, &include)
+                .into_iter()
+                .filter(|e| !e.number.is_empty())
+                .map(|e| e.number)
+                .collect();
+            bom.sort();
+            let settings = crate::report::RecordSettings {
+                include,
+                ..Default::default()
+            };
+            let t = crate::report::PARTS_LIST;
+            let mut list: Vec<String> =
+                crate::report::records(&ctx, t, &settings, &crate::form::Form::new("f", t))
+                    .into_iter()
+                    .map(|i| i.record.name)
+                    .collect();
+            list.sort();
+            assert_eq!(bom, list);
+            bom
+        };
+        assert_eq!(numbers(true), ["P.1", "P.2", "P.3"]);
+        assert_eq!(numbers(false), ["P.1"]);
+    }
+
+    #[test]
+    fn the_function_list_shows_the_counts_of_every_section() {
+        // PRE-036 acceptance with the delivered form and the sample's planning objects.
+        use crate::building_automation as ba;
+        let root = Object::new(class::PROJECT);
+        let id = root.id;
+        let mut page = Object::new(class::PAGE);
+        page.parent = Some(id);
+        page.props
+            .insert_raw("page_type", 0, Value::Text("pid".into()));
+        let page_id = page.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root), Change::Insert(page)])
+            .unwrap();
+        let ch = ba::missing(&s.doc, id).unwrap();
+        s.commit("properties", ch).unwrap();
+        let ch = ba::sample(&s.doc, id, page_id).unwrap();
+        s.commit("sample", ch).unwrap();
+        let (settings, fmt) = context(&s.doc);
+        let ctx = crate::derived::Context::new(&s.doc, &settings, fmt);
+        let recs: Vec<Record> = records(&ctx, PLANNING_OVERVIEW)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.record)
+            .collect();
+        let form = crate::form_starter::named(ba::FUNCTION_LIST).unwrap();
+        let options = crate::form_fill::Options {
+            ctx: &ctx,
+            identical: String::new(),
+            min_rows: 0,
+            replace_connections: Default::default(),
+            variable_values: None,
+            hide_identical: crate::form_fill::Against::Nothing,
+        };
+        let pages = crate::form_fill::fill(form, &recs, &options, |_, _| String::new());
+        assert_eq!(pages.len(), 1);
+        let row = |name: &str| -> Vec<&str> {
+            let y = pages[0].texts.iter().find(|t| t.text == name).unwrap().at.y;
+            pages[0]
+                .texts
+                .iter()
+                .filter(|t| t.at.y == y)
+                .skip(2)
+                .map(|t| t.text.as_str())
+                .collect()
+        };
+        // Zeros stay blank: one binary output, one analog output, two binary inputs, then
+        // the sections of properties.
+        assert_eq!(
+            row("Supply fan"),
+            ["1", "1", "2", "1", "1", "1", "1", "2", "4"]
+        );
+        assert_eq!(row("Heat meter"), ["1", "1", "1", "1"]);
+        // The totals below: section 1.
+        let totals: Vec<&str> = {
+            let y = pages[0]
+                .texts
+                .iter()
+                .map(|t| t.at.y)
+                .fold(f64::MAX, f64::min);
+            pages[0]
+                .texts
+                .iter()
+                .filter(|t| t.at.y == y)
+                .take(5)
+                .map(|t| t.text.as_str())
+                .collect()
+        };
+        assert_eq!(totals, ["3", "3", "5", "1", "1"]);
     }
 }

@@ -132,6 +132,9 @@ pub const BLOCK_PROPERTY_TEXTS: i64 = 303;
 pub const CONNECTION_TEXTS: i64 = 304;
 /// Cross-references and contact images (EDT-003, EDT-007, ADR-0048, ADR-0049).
 pub const CROSS_REFERENCE_TEXTS: i64 = 305;
+/// The texts of PCT loops and loop functions drawn from the half-size symbols (NEWS-026).
+pub const PCT_LOOP_HALF_TEXTS: i64 = 306;
+pub const PCT_FUNCTION_HALF_TEXTS: i64 = 307;
 /// The block property layer's colour: a blue (palette hue 244°).
 const BLOCK_PROPERTY_COLOR: u8 = 22;
 /// Special texts showing a page or a project property (GED-009).
@@ -172,7 +175,7 @@ const fn std_layer(id: i64, description: &'static str) -> Standard {
     }
 }
 
-const STANDARD: [Standard; 40] = [
+const STANDARD: [Standard; 42] = [
     std_layer(GRAPHICS, "Graphic.General"),
     std_layer(DIMENSIONS, "Graphic.Dimensions"),
     Standard {
@@ -280,6 +283,20 @@ const STANDARD: [Standard; 40] = [
     Standard {
         font_size: 2.0,
         ..std_layer(CROSS_REFERENCE_TEXTS, "Property placement.Cross-reference")
+    },
+    Standard {
+        font_size: 1.8,
+        ..std_layer(
+            PCT_LOOP_HALF_TEXTS,
+            "Property placement.PCT loop (50 percent)",
+        )
+    },
+    Standard {
+        font_size: 1.8,
+        ..std_layer(
+            PCT_FUNCTION_HALF_TEXTS,
+            "Property placement.PCT loop function (50 percent)",
+        )
     },
     std_layer(SPECIAL_PAGE, "Special text.Page"),
     std_layer(SPECIAL_PROJECT, "Special text.Project"),

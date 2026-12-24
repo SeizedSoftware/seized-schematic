@@ -325,6 +325,8 @@ pub enum Owner {
     Connection,
     SourceFunction,
     TargetFunction,
+    /// The piping the connection lies in: its definition point (PRE-048).
+    Piping,
 }
 
 /// The order counters follow (NUM-012).
@@ -478,6 +480,7 @@ impl Element {
                     Owner::Connection => "W",
                     Owner::SourceFunction => "B",
                     Owner::TargetFunction => "E",
+                    Owner::Piping => "Pi",
                 };
                 format!("{o}:{key}")
             }
@@ -1324,6 +1327,10 @@ fn element_value(doc: &Document, item: &Item, e: &Element) -> String {
                 Owner::Connection => doc.get(item.id),
                 Owner::SourceFunction => ends.function(Origin::Source),
                 Owner::TargetFunction => ends.function(Origin::Target),
+                Owner::Piping => doc
+                    .get(item.id)
+                    .and_then(|c| ObjectId::parse(c.text(crate::piping::PDP_KEY)))
+                    .and_then(|p| doc.get(p)),
             };
             let v = o
                 .and_then(|o| o.get(key))
@@ -2093,7 +2100,7 @@ pub fn delete(doc: &Document, items: &[&Item], mode: Delete, keep_manual: bool) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::Session;
     use crate::page::PageStructure;
@@ -2180,7 +2187,7 @@ mod tests {
         placed
     }
 
-    fn proposals(s: &Session, scheme: &Scheme, options: &Options) -> Vec<Proposal> {
+    pub(crate) fn proposals(s: &Session, scheme: &Scheme, options: &Options) -> Vec<Proposal> {
         let c = all(s);
         let items = selection(&s.doc, &c, &[], &[], &scheme.filter);
         designate(&s.doc, &c, &items, scheme, options, &Default::default())

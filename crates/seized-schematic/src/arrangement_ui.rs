@@ -171,6 +171,19 @@ impl AppState {
         Some(d)
     }
 
+    /// The Display tab for segment placement `o` (PRE-036): the properties of its segment.
+    pub(crate) fn segment_display(&self, o: &Object) -> Option<Display> {
+        use seized_core::segment_graphics as sg;
+        let doc = &self.session()?.doc;
+        let a = sg::arrangements(doc, o);
+        let named = seized_core::project_arrangements::for_symbol(doc, &a.symbol);
+        let mut d = Display::new(a, named);
+        d.class = seized_core::segments::CLASS;
+        let segment = doc.get(sg::segment_of(o)?)?;
+        d.values = self.placed_values(segment, d.class, 0, |_, slot| Some(slot));
+        Some(d)
+    }
+
     /// What `o` holds in each property its arrangement can place.
     fn placed_values(
         &self,

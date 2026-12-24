@@ -341,10 +341,28 @@ columns = [
 name = "Planning object overview"
 type = "pre_planning_planning_object_overview"
 columns = [
-  ["Planning object", 80, "planning_object", "designation"],
-  ["Description", 140, "planning_object", "description_segment"],
-  ["Superior segment", 80, "superior_segment", "designation"],
-  ["Part number", 80, "part:1", "part.part_number"],
+  ["Planning object", 55, "planning_object", "designation"],
+  ["Description", 85, "planning_object", "description_segment"],
+  ["Superior segment", 50, "superior_segment", "designation"],
+  ["Part number", 55, "part:1", "part.part_number"],
+  ["PLC address", 35, "plc_addresses:1", "plc_address_address"],
+  ["Planning", 25, "planning_object", "expenditure_planning", "sum"],
+  ["Construction", 25, "planning_object", "expenditure_construction", "sum"],
+  ["Software", 25, "planning_object", "expenditure_software", "sum"],
+  ["Costs", 25, "planning_object", "calculation_value", "sum"],
+]
+
+[[form]]
+name = "Cable and piping planning objects"
+type = "pre_planning_planning_object_overview"
+columns = [
+  ["Planning object", 60, "planning_object", "designation"],
+  ["Description", 80, "planning_object", "description_segment"],
+  ["Source", 60, "source_segment", "designation"],
+  ["Target", 60, "target_segment", "designation"],
+  ["Pipe class", 40, "pipe_class", "segment_template.name"],
+  ["Substance", 40, "substance", "segment_template.name"],
+  ["Length", 40, "planning_object", "cable_length", "sum"],
 ]
 
 [[form]]
@@ -380,8 +398,13 @@ columns = [
 name = "Structure segment overview"
 type = "pre_planning_structure_segment_overview"
 columns = [
-  ["Structure segment", 120, "structure_segment", "designation"],
-  ["Description", 260, "structure_segment", "description_segment"],
+  ["Structure segment", 80, "structure_segment", "designation"],
+  ["Description", 125, "structure_segment", "description_segment"],
+  ["Power consumption", 35, "structure_segment", "total_power_consumption"],
+  ["Planning", 35, "structure_segment", "total_expenditure_planning"],
+  ["Construction", 35, "structure_segment", "total_expenditure_construction"],
+  ["Software", 35, "structure_segment", "total_expenditure_software"],
+  ["Costs", 35, "structure_segment", "total_calculation_value"],
 ]
 
 [[form]]
@@ -513,4 +536,22 @@ columns = [
   ["Description", 130, "placeholder_object", "placeholder.description"],
   ["Last value set", 60, "placeholder_object", "placeholder.last_value_set"],
   ["Page", 90, "page", "page_name_full"],
+]
+
+[[form]]
+name = "BACnet object list"
+type = "pre_planning_planning_object_overview"
+columns = [
+  ["PCT loop", 40, "pct_loop", "designation"],
+  ["Software function", 45, "planning_object", "designation"],
+  ["Description", 65, "planning_object", "description_segment"],
+  ["PLC address", 30, "plc_addresses:1", "plc_address_address"],
+  ["Data type", 20, "plc_addresses:1", "plc_address_data_type"],
+  ["Object type", 20, "planning_object", "BACnet.object_type"],
+  ["Instance", 20, "planning_object", "BACnet.object_instance"],
+  ["Object name", 60, "planning_object", "BACnet.object_name"],
+  ["Commandable", 20, "planning_object", "BACnet.commandable"],
+  ["COV", 20, "planning_object", "BACnet.change_of_value_reporting"],
+  ["Event", 20, "planning_object", "BACnet.event_reporting"],
+  ["Trend log", 20, "planning_object", "BACnet.trend_log"],
 ]

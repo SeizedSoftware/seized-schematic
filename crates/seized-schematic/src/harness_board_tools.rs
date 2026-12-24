@@ -282,26 +282,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Runs `f` as one undo step named `label`; what it did is taken back when it fails.
-    pub(crate) fn one_step<T>(
-        &mut self,
-        label: &str,
-        f: impl FnOnce(&mut AppState) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let session = self.session().ok_or("No project is open")?;
-        let mark = session.history.mark();
-        let done = f(self);
-        let label = self.i18n.tr(label).to_string();
-        if let Some(p) = &mut self.project {
-            if done.is_ok() {
-                p.session.history.squash_since(mark, &label);
-            } else {
-                p.session.roll_back_since(mark).map_err(|e| e.to_string())?;
-            }
-        }
-        done
-    }
-
     /// The changes `f` finds for drawing `board`, then the drawing derived again: one undo
     /// step named `label`.
     pub fn board_step(

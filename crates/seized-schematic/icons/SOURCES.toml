@@ -467,6 +467,23 @@
 "ui/project" = { kind = "tabler", from = "briefcase" }
 "ui/remove" = { kind = "tabler", from = "x" }
 "ui/safety" = { kind = "tabler", from = "shield-check" }
+"ui/segment-structure" = { kind = "own", from = "segment-structure" }
+"ui/segment-planning-object" = { kind = "own", from = "segment-planning-object" }
+"ui/segment-pct-loop" = { kind = "own", from = "segment-pct-loop" }
+"ui/segment-pct-function" = { kind = "own", from = "segment-pct-function" }
+"ui/segment-container" = { kind = "own", from = "segment-container" }
+"ui/segment-piping" = { kind = "own", from = "segment-piping" }
+"ui/segment-cable" = { kind = "own", from = "segment-cable" }
+"ui/segment-pipe-class" = { kind = "own", from = "segment-pipe-class" }
+"ui/segment-substance" = { kind = "own", from = "segment-substance" }
+"ui/segment-link" = { kind = "own", from = "segment-link" }
+"ui/segment-placed-several" = { kind = "own", from = "segment-placed-several" }
+"ui/segment-macro" = { kind = "own", from = "segment-macro" }
+"ui/template-main" = { kind = "own", from = "template-main" }
+"ui/template-auxiliary" = { kind = "own", from = "template-auxiliary" }
+"ui/segment-plc-address" = { kind = "own", from = "segment-plc-address" }
+"ui/segment-unassigned" = { kind = "own", from = "segment-unassigned" }
+"ui/piping-definition" = { kind = "own", from = "piping-definition" }
 "ui/unplaced" = { kind = "tabler", from = "circle-dashed" }
 "ui/warning" = { kind = "tabler", from = "alert-triangle" }
 "edit.assign_to_form_area" = { kind = "own", from = "assign-to-area" }
@@ -543,6 +560,7 @@
 "data.harness_navigator" = { kind = "own", from = "bundled wires + tree" }
 "insert.net_definition_point" = { kind = "own", from = "line + small square + net dots" }
 "data.segment_definitions" = { kind = "own", from = "segment + settings" }
+"edit.linked_segment" = { kind = "own", from = "segment + device + link" }
 "insert.structure_segment_box" = { kind = "own", from = "nested boxes" }
 "insert.planning_object_box" = { kind = "own", from = "box + device square" }
 "insert.connected_functions" = { kind = "own", from = "device + connected devices" }
@@ -591,3 +609,13 @@
 "insert.window_legends" = { kind = "own", from = "mounting panel + list" }
 "edit.legend_items" = { kind = "own", from = "list + pencil" }
 "edit.update_main_elements" = { kind = "own", from = "device + arrow back" }
+"insert.piping_definition_point" = { kind = "own", from = "piping-definition-point" }
+"edit.piping_route" = { kind = "own", from = "piping-route" }
+"insert.direction_arrow" = { kind = "own", from = "direction-arrow" }
+"insert.junction_gap" = { kind = "own", from = "junction-gap" }
+"insert.piping_interruption" = { kind = "own", from = "piping-interruption" }
+"insert.piping_junction" = { kind = "own", from = "piping-junction" }
+"insert.piping_junction_angular" = { kind = "own", from = "piping-junction-angular" }
+"insert.container" = { kind = "own", from = "container" }
+"insert.container_box" = { kind = "own", from = "container-box" }
+"insert.container_connection_point" = { kind = "own", from = "container-connection-point" }

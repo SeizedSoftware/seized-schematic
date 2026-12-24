@@ -919,8 +919,11 @@ impl Session {
     ) -> Result<(Vec<Change>, Vec<Change>), CommitError> {
         let mut applied: Vec<Change> = parts.iter().flat_map(|(_, c)| c.iter().cloned()).collect();
         // ADR-0034: nothing changes a change-protected object or deletes a device-protected
-        // function, whoever asks.
-        crate::protection::guard(&self.doc, &applied).map_err(CommitError::Rule)?;
+        // function, whoever asks. Undo and redo go back to a state that was allowed: the step
+        // that made something may have protected it as well (PRE-038).
+        if !matches!(kind, UnitKind::Replay) {
+            crate::protection::guard(&self.doc, &applied).map_err(CommitError::Rule)?;
+        }
         // ADR-0098: an edit stays inside the user's working section.
         if edit && let Some(scope) = &self.scope {
             out_of_scope(&self.doc, scope, &applied).map_err(CommitError::Rule)?;

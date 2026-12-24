@@ -59,6 +59,42 @@ What exists:
   or an analog or digital sensor must be in the pair cross-reference representation (FLU-024); check 19004 reports
   it otherwise.
 
+## Pipings as drawn and edited (T14.22; PRE-042, PRE-046 to PRE-052, PRE-058, 2026-12-23)
+
+* **Direction is the connection's own source and target.** With the setting "Piping-oriented connection logic" on, a
+  connection update turns every connection of a piping into its flow direction; off, the general rule by device tags
+  holds. The settings that need it (arrows and their symbol, side and distance) are locked while it is off, and
+  switching it offers to regenerate the connections. What decides the flow: pumps, then the piping planning object's
+  planned source and target, then the exchange flag of the definition point, then the graphically first point.
+* **A junction starts a connection of its own.** The piping's straight course passes a junction; its branch is a
+  separate connection, so that substance, arrows and diameters can differ. "Separate substance" keeps the data of
+  the trunk off the branch.
+* **Containers are derived.** This replaces "moving the container later does not silently reassign it" above: every
+  page step links each flange to the smallest container it lies in. A container is a symbol or a box of any size
+  (PRE-052).
+* **Arrows, gaps and interruptions are special-library symbols on lines** when placed by hand, and computed at drawing
+  time when automatic; a computed one is never stored. An arrow placed on a line replaces the automatic one there,
+  also one without a graphic. Arrows closer than the minimum distance go, at angles and junctions first; those at
+  the ends stay.
+* **Crossing lines** get an automatic gap by EN ISO 10628-1: the vertical of two equal ones, else the thinner one.
+* **A planned diameter is a length**, a connection's cross-section a text with a unit. Handing it over writes the
+  value in millimetres with that unit. The unit setting is for diameters typed at a definition point.
+* **Route editing** offers the lines next to the piping only, so that a piping stays in one piece; Shift goes on past
+  a component.
+
+## Loop symbols and additional references (T14.22; PRE-044, PRE-054, EDT-006, 2026-12-23)
+
+* **A loop's symbol follows its PCT type.** The placement stores the library, not the symbol; the symbol drawn is the
+  one of that library with the loop's type (implementation and site). So changing the type anywhere, in the symbol
+  data tab or in a report's editing table, changes the drawing, and no placement can contradict its loop. A symbol
+  says which type it draws in one field of the symbol, a cell of the four by five matrix.
+* **Half-size symbols have two layers of their own** for their texts, one for loops and one for loop functions, with
+  smaller letters (NEWS-026). The layer follows the placement's library; nothing is stored.
+* **The markers of the three relevance flags are symbols of the Special library too**, locked against placing: forms
+  assign them to property values (MD-041).
+* **Additional representation types are directed pairs in one table** in place of one setting per type: a row says
+  that a function of the first type refers to its counterpart of the second. Without a row there is no reference.
+
 ## Alternatives considered
 
 * *Pipings as nets:* nets stop at every function that is not net-connecting; pipings pass components by their

@@ -270,9 +270,14 @@ impl AppState {
 
     /// What resting on element `id` shows, beyond its kind and size: a QR code its content
     /// (GED-047), a hyperlink its document and description (GED-045), an image its file
-    /// with the folder it is in and, when stored, how (GED-043).
+    /// with the folder it is in and, when stored, how (GED-043), a placed segment its full
+    /// designation (PRE-022).
     pub fn element_tooltip(&self, id: ObjectId) -> Option<String> {
-        let o = self.session()?.doc.get(id)?;
+        let doc = &self.session()?.doc;
+        let o = doc.get(id)?;
+        if let Some(s) = seized_core::segment_graphics::segment_of(o).and_then(|s| doc.get(s)) {
+            return Some(seized_core::segments::full_designation(doc, s));
+        }
         if let Some(t) = self.qr_text(id) {
             return Some(t);
         }

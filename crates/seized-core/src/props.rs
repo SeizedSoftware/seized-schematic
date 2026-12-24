@@ -42,6 +42,8 @@ pub enum Editor {
     Suggest(Vec<String>),
     /// A calendar date typed as `YYYY-MM-DD`, stored as a date-time (EDT-057).
     Date,
+    /// A structure segment of the project, stored by its id (PRE-043).
+    Segment,
 }
 
 /// Definition of one property of an object class.
@@ -309,7 +311,6 @@ impl PropertyRegistry {
         let c = st::CLASS;
         for (k, n) in [
             (st::NAME_KEY, "Identifying name"),
-            (st::DESCRIPTION_KEY, "Description"),
             (st::KIND_KEY, "Template kind"),
             (st::VALUES_KEY, "Template values"),
             (st::CHILDREN_KEY, "Subordinate templates"),
@@ -318,6 +319,21 @@ impl PropertyRegistry {
             self.define(
                 c,
                 PropertyDef::new(k, n, ValueType::Text).category("Segment template"),
+            );
+        }
+        self.define(
+            c,
+            PropertyDef::new(st::DESCRIPTION_KEY, "Description", ValueType::MlText)
+                .category("Segment template"),
+        );
+        for (k, n) in [
+            (st::NOMINAL_PRESSURE_KEY, "Nominal pressure level"),
+            (st::MATERIAL_KEY, "Material"),
+            (st::STANDARD_KEY, "Standard"),
+        ] {
+            self.define(
+                crate::segments::CLASS,
+                PropertyDef::new(k, n, ValueType::Text).category("Pipe class"),
             );
         }
         self.define(
@@ -333,9 +349,9 @@ impl PropertyRegistry {
         self.define(
             crate::segments::CLASS,
             PropertyDef::new(
-                st::PARTS_FILLED_KEY,
-                "Parts from the segment template",
-                ValueType::Bool,
+                st::HELD_FILLED_KEY,
+                "Data from the segment template",
+                ValueType::Text,
             )
             .read_only()
             .category("Segment template"),
@@ -3774,13 +3790,20 @@ impl PropertyRegistry {
             (sg::NAME_KEY, "Identifying name", ValueType::Text),
             (sg::BASIC_KEY, "Basic segment definition", ValueType::Int),
             (sg::INSERT_IN_KEY, "Can be inserted in", ValueType::Text),
-            (sg::PROPERTIES_KEY, "Segment properties", ValueType::Text),
+            (sg::CONFIGURATION_KEY, "Configuration", ValueType::Text),
             (sg::DO_NOT_USE_KEY, "Do not use anymore", ValueType::Bool),
         ] {
             self.define(
                 sg::DEFINITION_CLASS,
                 PropertyDef::new(key, name, t).internal(),
             );
+        }
+        if let Some(d) = self
+            .classes
+            .get_mut(class::PAGE)
+            .and_then(|m| m.get_mut(crate::segment_graphics::PAGE_SEGMENT_KEY))
+        {
+            d.editor = Editor::Segment;
         }
         // PRE-013: the planned PLC rows carry the segment's PLC address keys.
         use crate::planning as pl;
@@ -3795,6 +3818,22 @@ impl PropertyRegistry {
         // On a segment they are indexed rows; a row object holds one of each.
         for mut d in rows {
             d.slots = Slots::Single;
+            match d.key.as_str() {
+                pl::DIRECTION_KEY => {
+                    let names = ["Undefined", "Input", "Output"];
+                    d.editor = Editor::Choice(
+                        (0..)
+                            .zip(names)
+                            .map(|(n, name)| (Value::Int(n), name.to_string()))
+                            .collect(),
+                    );
+                }
+                pl::DATA_TYPE_KEY => {
+                    let types = crate::plc_address::DATA_TYPES;
+                    d.editor = Editor::Suggest(types.iter().map(|t| t.to_string()).collect());
+                }
+                _ => {}
+            }
             self.define(pl::PLC_CLASS, d);
         }
         self.define(
@@ -3804,32 +3843,35 @@ impl PropertyRegistry {
         for (key, name) in [
             (pl::DOCUMENTS_KEY, "Documents"),
             (pl::PAGES_KEY, "Pages"),
-            (pl::VALUES_KEY, "Placeholder values"),
+            (crate::planning_macro::VALUES_KEY, "Placeholder values"),
         ] {
             self.define(
                 sg::CLASS,
                 PropertyDef::new(key, name, ValueType::Text).internal(),
             );
         }
-        // PRE-020, PRE-026: a function's linked segment; a template's macro ID.
-        self.define(
-            crate::function::CLASS,
-            PropertyDef::new(pl::LINK_KEY, "Linked segment", ValueType::Text).internal(),
-        );
+        // PRE-020, PRE-021: the segment a function or structure box is linked to.
+        for class in [crate::function::CLASS, crate::boxes::STRUCTURE_BOX_CLASS] {
+            for (key, name) in [
+                (pl::LINK_KEY, "Linked segment"),
+                (
+                    crate::planning_place::ITEM_KEY,
+                    "Linked template or PLC address",
+                ),
+            ] {
+                self.define(
+                    class,
+                    PropertyDef::new(key, name, ValueType::Text).internal(),
+                );
+            }
+        }
+        // PRE-026: a template's macro ID.
         if let Some(d) = self
             .get(crate::function::CLASS, pl::MACRO_ID_FUNCTION_KEY)
             .cloned()
         {
             self.define(crate::function_template::CLASS, d);
         }
-        self.define(
-            crate::placeholder::CLASS,
-            PropertyDef::new(
-                pl::NOT_IN_PRE_PLANNING_KEY,
-                "Not considered in pre-planning",
-                ValueType::Bool,
-            ),
-        );
         // PRE-018: a link names the segment it stands for.
         self.define(
             sg::LINK_CLASS,
@@ -4060,6 +4102,16 @@ impl PropertyRegistry {
                 self.define(crate::net::CLASS, Self::writable(d));
             }
         }
+        // PRE-046, PRE-055: a piping definition point gives its piping the cross-section or
+        // diameter and the graphic of its lines.
+        for key in crate::connection_data::FORMAT.into_iter().chain([
+            crate::connection_data::CROSS_SECTION_KEY,
+            crate::connection_data::CROSS_SECTION_UNIT_KEY,
+        ]) {
+            if let Some(d) = self.get(c::CLASS, key).cloned() {
+                self.define(crate::piping::CLASS, Self::writable(d));
+            }
+        }
         // EDT-048: block properties and their formats on the connection objects, as on
         // functions.
         for key in [
@@ -4233,6 +4285,20 @@ impl PropertyRegistry {
             )
             .read_only()
             .category("Macro"),
+            // PRE-025: pages made from the macros of planning objects.
+            PropertyDef::new(
+                crate::planning_place::GENERATED_PAGE_KEY,
+                "Automatically generated by pre-planning",
+                Bool,
+            )
+            .read_only()
+            .category("Macro"),
+            PropertyDef::new(
+                crate::planning_place::MACRO_OF_KEY,
+                "Page macro of segment",
+                Text,
+            )
+            .internal(),
             storage_def(),
             source_def(),
             PropertyDef::new("creator", "Creator", Text).category("Lifecycle"),
@@ -6163,7 +6229,17 @@ impl PropertyRegistry {
                         .read_only()
                         .internal(),
                     PropertyDef::new(sg::MAIN_KEY, "Main placement", Bool).read_only(),
+                    // PRE-044: changed on the symbol data tab.
+                    PropertyDef::new(crate::pct::LIBRARY_KEY, "Symbol library", Text).read_only(),
                     PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
+                    PropertyDef::new(crate::arrangement::KEY, "Property arrangement", Text)
+                        .category("Display"),
+                    PropertyDef::new(
+                        crate::project_arrangements::REF_KEY,
+                        "Property arrangement name",
+                        Text,
+                    )
+                    .category("Display"),
                 ] {
                     r.define(sg::CLASS, d);
                 }
@@ -6274,10 +6350,27 @@ impl PropertyRegistry {
                         .category("Piping definition"),
                 );
                 r.define(
-                    c::CLASS,
+                    crate::connection_symbol::CLASS,
                     PropertyDef::new(pp::SEPARATE_KEY, "Separate substance at junction", Bool)
                         .category("Piping definition"),
                 );
+                r.define(
+                    pp::CLASS,
+                    PropertyDef::new(pp::EXCHANGE_KEY, "Exchange source and target", Bool)
+                        .category("Piping definition"),
+                );
+                for (key, kind) in [
+                    (pp::TRANSFERRED_KEY, Text),
+                    (pp::SIZE_KEY, Text),
+                    (pp::FLOW_KEY, Bool),
+                ] {
+                    r.define(
+                        c::CLASS,
+                        PropertyDef::new(key, "Data of the piping", kind)
+                            .read_only()
+                            .internal(),
+                    );
+                }
             }
             // ADR-0045: interruption points carry a DT and their pairing data.
             {

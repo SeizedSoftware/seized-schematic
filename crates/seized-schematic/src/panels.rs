@@ -40,7 +40,7 @@ fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::Macros => crate::macro_nav::show(state, ui),
         Tab::Placeholders => crate::placeholder_nav::show(state, ui),
         Tab::PanelLayout => crate::panel_layout_nav::show(state, ui),
-        Tab::Preplanning => crate::preplanning_ui::show(state, ui),
+        Tab::Preplanning => crate::segment_nav_ui::show(state, ui),
         Tab::Topology => crate::topology_nav::show(state, ui),
         Tab::Harnesses => crate::harness_nav::show(state, ui),
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),
@@ -243,6 +243,18 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 {
                     v
                 }
+                // PRE-047: whether the click adds the line or takes it out.
+                Some(c) if let Some(v) = state.route_sign(id, geom(c), view.tolerance_mm()) => v,
+                // PRE-021: the component the click would take.
+                Some(c) if state.tools.active == crate::tools::Tool::AssignSegment => {
+                    let target = state.segment_target(id, geom(c), view.tolerance_mm());
+                    content
+                        .items
+                        .iter()
+                        .filter(|it| Some(it.id) == target)
+                        .map(|it| it.outline().into_owned())
+                        .collect()
+                }
                 Some(c) if state.tools.active.is_running() => {
                     let cursor = state.constrain(geom(c));
                     let construct = state
@@ -317,7 +329,8 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let background = seized_core::color::Background::from_key(
             &state.settings.text("user.graphics.background"),
         );
-        let (tracked, tracked_color) = state.tracking_preview(id, background);
+        let mut tracked = vec![state.tracking_preview(id, background)];
+        tracked.extend(state.route_preview(id, background));
         // MCP-002: what an agent changed stays marked for three seconds.
         let agent_marked: &[seized_core::object::ObjectId] = match &state.agent_marks {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
@@ -329,7 +342,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let scene = crate::canvas::Scene {
             content: &content,
             overlay: &overlay,
-            tracked: (&tracked, tracked_color),
+            tracked: &tracked,
             selected,
             marked: agent_marked,
             unit_of: &unit_of,
@@ -398,13 +411,35 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         // The editing frame first: Enter and Esc in it are its own (GED-070).
         crate::text_ui::direct_edit_ui(state, ui, &view, id);
         // UI-022: functions dropped from the device navigator are placed here.
-        if let Some(dragged) = response.dnd_release_payload::<crate::device_nav::DraggedFunctions>()
+        if let Some(dragged) =
+            crate::widgets::dropped::<crate::device_nav::DraggedFunctions>(&response)
         {
             state.drop_functions(id, dragged.0.clone());
         }
+        // PRE-020: rows of the pre-planning navigator are placed here.
+        if let Some(d) =
+            crate::widgets::dropped::<crate::segment_nav_ui::DraggedSegments>(&response)
+        {
+            state.focus_page(id);
+            if let Err(e) = state.drop_preplanned(&d.items) {
+                state.status = e;
+            }
+        }
+        // PRE-030: a segment template dropped here makes a segment and places it.
+        if let Some(t) =
+            crate::widgets::dropped::<crate::segment_template_ui::DraggedTemplates>(&response)
+            && let Some(t) = t.0.first()
+        {
+            state.focus_page(id);
+            if let Err(e) = state.drop_template_on_page(*t) {
+                state.status = e;
+            }
+        }
         // UI-022, FUN-027: a part dropped here inserts its device; with Ctrl+Shift held it
         // starts assigning the part to devices (FUN-016).
-        if let Some(part) = response.dnd_release_payload::<crate::device_insert_ui::DraggedPart>() {
+        if let Some(part) =
+            crate::widgets::dropped::<crate::device_insert_ui::DraggedPart>(&response)
+        {
             let assign = ui.input(|i| i.modifiers.command && i.modifiers.shift);
             if assign {
                 state.start_tool(crate::tools::Tool::AssignPart {
@@ -413,6 +448,18 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             } else if let Err(e) = state.insert_device(&part.0, &part.1) {
                 state.status = e;
             }
+        }
+        // PRE-021: the segment being assigned hangs on the cursor.
+        if state.tools.active == crate::tools::Tool::AssignSegment
+            && let (Some(at), Some(text)) = (view.cursor_mm, state.assigning_text())
+        {
+            ui.painter().text(
+                view.screen_of(at) + egui::vec2(12.0, 12.0),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::proportional(13.0),
+                ui.visuals().strong_text_color(),
+            );
         }
         editor_input(state, ui, &response, &mut view, id, current, step);
         // GED-008: a window zoom shows its area here; GED-007: zoom changes are steps in
@@ -672,6 +719,20 @@ fn editor_input(
         let doc = &state.session()?.doc;
         seized_core::macro_box::is(doc.get(id)?).then_some(id)
     });
+    // PRE-022: a double-click on a placed segment opens its properties.
+    let segment_hit = view.cursor_mm.and_then(|p| {
+        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+        let doc = &state.session()?.doc;
+        seized_core::segment_graphics::is(doc.get(id)?).then_some(id)
+    });
+    if !running
+        && !on_block
+        && response.double_clicked()
+        && let Some(id) = segment_hit
+    {
+        state.pending_direct_edit = None;
+        state.open_placed_segment(id);
+    }
     // MAC-019: a double-click on a placeholder object opens its tab.
     let placeholder_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
@@ -710,9 +771,9 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_component(id);
     }
-    // CON-015, CON-017, CON-027, CON-047, CON-049: a double-click on an interruption point,
-    // a bundle connection point or a connection, net or potential definition point opens
-    // its properties.
+    // CON-015, CON-017, CON-027, CON-047, CON-049, PRE-046: a double-click on an
+    // interruption point, a bundle connection point or a connection, net, potential or
+    // piping definition point opens its properties.
     let connection_point_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
         let o = state.session()?.doc.get(id)?;
@@ -720,7 +781,8 @@ fn editor_input(
             || seized_core::net::is(o)
             || seized_core::potential::is(o)
             || seized_core::bundle::is(o)
-            || seized_core::interruption::is(o))
+            || seized_core::interruption::is(o)
+            || seized_core::piping::is(o))
         .then_some(id)
     });
     if !running
@@ -903,6 +965,7 @@ fn editor_input(
         && (state.can_multi_connect()
             || state.drags_definition_points()
             || state.drags_potential_points()
+            || state.drags_piping_points()
             || state.drags_net_points())
     {
         if response.drag_started_by(egui::PointerButton::Primary) {
@@ -918,6 +981,8 @@ fn editor_input(
                 state.place_definition_points_across(page, from, to)
             } else if state.drags_potential_points() {
                 state.place_potential_points_across(page, from, to)
+            } else if state.drags_piping_points() {
+                state.place_piping_points_across(page, from, to)
             } else if state.drags_net_points() {
                 state.place_net_points_across(page, from, to)
             } else {
@@ -1005,10 +1070,16 @@ fn editor_input(
             state.next_path_kind();
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
-        if key(egui::Key::Backspace)
-            && let Some(d) = state.insert_device_options()
-        {
-            state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
+        // PRE-052: placing a symbol otherwise, the symbols of its function category.
+        if key(egui::Key::Backspace) {
+            if let Some(d) = state.insert_device_options() {
+                state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
+            } else if let Some(d) = state
+                .other_symbols_dialog()
+                .or_else(|| state.loop_symbols_dialog())
+            {
+                state.dialog = Some(crate::state::Dialog::SymbolSelect(d));
+            }
         }
         // FUN-027: Shift+Tab gives the device's function in hand the next representation
         // type (before Tab, which it would otherwise also match).
@@ -1044,6 +1115,14 @@ fn editor_input(
                 0.0
             }
         });
+        // PRE-049: over a piping, Tab steps through the variants that fit it.
+        if state.fits_a_line()
+            && key(egui::Key::Tab)
+            && let Some(p) = view.cursor_mm
+        {
+            let at = state.constrain(view.mouse_point(p));
+            state.align_to_line(page, at, true);
+        }
         let doc = state.project.as_ref().map(|p| &p.session.doc);
         if let crate::tools::Tool::PlaceSymbol {
             library,
@@ -1066,6 +1145,11 @@ fn editor_input(
                     *variant = seized_core::component::next_variant(&s, *variant);
                 }
             }
+        }
+        // PRE-049: over a line of a P&I diagram the symbol takes a variant that fits.
+        if let Some(p) = view.cursor_mm {
+            let at = state.constrain(view.mouse_point(p));
+            state.align_to_line(page, at, false);
         }
         // CON-007, CON-011: connection symbols page their variants the same way.
         state.page_connection_symbol(ctrl_move);

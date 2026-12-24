@@ -779,6 +779,7 @@ pub fn records<'a>(
                 .any(|o| hidden.hides(ctx.doc, o))
         });
     }
+    crate::report_preplanning::add_linked(ctx, report_type, &mut items);
     items
 }
 
@@ -940,6 +941,9 @@ fn assembly_module_overview<'a>(
         .filter(|p| crate::part_structure::has_positions(p)) else {
             continue;
         };
+        if f.class == crate::segment_template::CLASS {
+            continue;
+        }
         let segment = f.class == crate::segments::CLASS;
         if segment {
             if hook_ups.contains(&assembly.id) {
@@ -1398,10 +1402,8 @@ pub fn parts_list<'a>(
             continue;
         };
         // PDAT-029: the categories the project includes.
-        let category = if f.class == class::PROJECT {
-            crate::bom::Category::Other
-        } else {
-            crate::bom::Category::of(f)
+        let Some(category) = crate::bom::Category::of_reference(doc, r, f) else {
+            continue;
         };
         if !include.wants(category) {
             continue;
@@ -1417,7 +1419,11 @@ pub fn parts_list<'a>(
         if !wanted {
             continue;
         }
-        let dt = crate::device_tag::shown(doc, f, c);
+        let dt = if f.class == crate::segments::CLASS {
+            crate::segments::full_designation(doc, f)
+        } else {
+            crate::device_tag::shown(doc, f, c)
+        };
         let row = r
             .get(crate::part_reference::POSITION_KEY)
             .and_then(Value::as_int)
@@ -1582,6 +1588,8 @@ pub struct Stamp {
     pub replace_connections: (String, String),
     /// What stands for a value set's value in summarized parts lists (RPT-021).
     pub variable_values: String,
+    /// The macros of parts the forms draw (PRE-035).
+    pub part_graphics: PartGraphics,
 }
 
 /// The block's output group, for a block of an output group report.
@@ -1788,6 +1796,8 @@ pub struct Request<'f> {
     pub identical: String,
     /// The start page's increment from the second output group on (RPT-021).
     pub group_offset: u32,
+    /// The macros of parts the forms draw (PRE-035).
+    pub part_graphics: &'f PartGraphics,
     pub record_settings: RecordSettings,
     /// RPT-021: what stands for individual and for cable connections; empty: nothing.
     pub replace_connections: (String, String),
@@ -1797,6 +1807,10 @@ pub struct Request<'f> {
     pub now: i64,
     pub lang: Lang,
 }
+
+/// The schematic macros of parts as plain graphics, by
+/// [`form_fill::part_graphic_key`]: macros are files, which the caller reads.
+pub type PartGraphics = BTreeMap<String, crate::symbol::Variant>;
 
 fn lines(v: &[(Block, String)]) -> String {
     v.iter()
@@ -2055,7 +2069,15 @@ fn block_pages(
         }
         out.extend(ch);
         for (form, page, shift) in sheet {
-            let content = page_content(doc, pid, form, page, &req.lang, &mut symbols);
+            let content = page_content(
+                doc,
+                pid,
+                form,
+                page,
+                &req.lang,
+                req.part_graphics,
+                &mut symbols,
+            );
             out.extend(content.into_iter().map(|c| shifted(c, *shift)));
         }
     }
@@ -2286,6 +2308,7 @@ fn page_content(
     form: &Form,
     filled: &form_fill::Page,
     lang: &Lang,
+    part_graphics: &PartGraphics,
     symbols: &mut Symbols,
 ) -> Vec<Change> {
     use crate::format::Choice;
@@ -2395,10 +2418,15 @@ fn page_content(
             continue;
         }
         if let Some(g) = &t.graphic {
-            let symbol = symbols
-                .entry((g.library.clone(), g.symbol))
-                .or_insert_with(|| crate::project_symbols::find(doc, &g.library, g.symbol));
-            let Some(v) = symbol.as_ref().and_then(|s| s.variants.get(&g.variant)) else {
+            let found = match g {
+                form_fill::Graphic::Symbol(g) => symbols
+                    .entry((g.library.clone(), g.symbol))
+                    .or_insert_with(|| crate::project_symbols::find(doc, &g.library, g.symbol))
+                    .as_ref()
+                    .and_then(|s| s.variants.get(&g.variant)),
+                form_fill::Graphic::PartMacro(key) => part_graphics.get(key),
+            };
+            let Some(v) = found else {
                 continue;
             };
             // RPT-015: with an alignment box the graphic is reduced to it and centred in it.
@@ -2667,7 +2695,15 @@ fn embedded_content(
     };
     let mut symbols = Symbols::new();
     let shift = seized_geom::Transform::translate(at);
-    let mut out = page_content(doc, page, req.form, first, &req.lang, &mut symbols);
+    let mut out = page_content(
+        doc,
+        page,
+        req.form,
+        first,
+        &req.lang,
+        req.part_graphics,
+        &mut symbols,
+    );
     for c in &mut out {
         if let Change::Insert(o) = c {
             if let Some(Value::Shape(s)) = o.get(crate::graphics::GEOMETRY_KEY).cloned() {
@@ -2857,6 +2893,7 @@ pub fn update(
         group_offset: 0,
         record_settings: stamp.record_settings.clone(),
         replace_connections: stamp.replace_connections.clone(),
+        part_graphics: &stamp.part_graphics,
         variable_values: stamp.variable_values.clone(),
         creator: stamp.creator.clone(),
         now: stamp.now,
@@ -3328,6 +3365,7 @@ mod tests {
                 settings: ReportSettings::default(),
                 identical: "=".into(),
                 group_offset: 0,
+                part_graphics: &Default::default(),
                 record_settings: RecordSettings::default(),
                 replace_connections: Default::default(),
                 variable_values: Default::default(),
@@ -3393,6 +3431,7 @@ mod tests {
                         ..Default::default()
                     },
                     &Stamp {
+                        part_graphics: Default::default(),
                         creator: "me".into(),
                         now,
                         lang: Lang::new("en"),
@@ -3485,6 +3524,7 @@ mod tests {
                 default_arrangements: Default::default(),
                 block_formats: Vec::new(),
                 connection: None,
+                pct_type: None,
                 topology: None,
                 variants: [(VariantName::A, v)].into_iter().collect(),
             },
@@ -3599,6 +3639,7 @@ mod tests {
             settings: ReportSettings::default(),
             identical: "=".into(),
             group_offset: 0,
+            part_graphics: &Default::default(),
             record_settings: RecordSettings::default(),
             replace_connections: Default::default(),
             variable_values: Default::default(),
@@ -3766,6 +3807,7 @@ mod tests {
             settings: report_settings.clone(),
             identical: "=".into(),
             group_offset: 0,
+            part_graphics: &Default::default(),
             record_settings: RecordSettings::default(),
             replace_connections: Default::default(),
             variable_values: Default::default(),
@@ -4433,6 +4475,7 @@ mod tests {
             settings: ReportSettings::default(),
             identical: String::new(),
             group_offset: 0,
+            part_graphics: &Default::default(),
             record_settings: RecordSettings::default(),
             replace_connections: Default::default(),
             variable_values: Default::default(),
@@ -4634,6 +4677,7 @@ mod tests {
                 settings: ReportSettings::default(),
                 identical: String::new(),
                 group_offset: 0,
+                part_graphics: &Default::default(),
                 record_settings: RecordSettings::default(),
                 replace_connections: Default::default(),
                 variable_values: Default::default(),
@@ -4738,6 +4782,7 @@ mod tests {
                 settings: ReportSettings::default(),
                 identical: String::new(),
                 group_offset: 0,
+                part_graphics: &Default::default(),
                 record_settings: RecordSettings::default(),
                 replace_connections: Default::default(),
                 variable_values: Default::default(),
