@@ -581,6 +581,9 @@ pub struct Ask {
     /// The secret of the invitation link the person came with.
     #[serde(default)]
     pub invitation: Option<String>,
+    /// Sign in with the account the browser is signed in with, without asking which one.
+    #[serde(default)]
+    pub single: bool,
 }
 
 /// The address to send the browser to.

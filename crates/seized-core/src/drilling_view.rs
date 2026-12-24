@@ -146,6 +146,7 @@ pub fn generate(
     let fw = frame.max.x - frame.min.x;
     let fh = frame.max.y - frame.min.y;
     let n = mv::scale_for(s, (width, height), (fw, fh));
+    let mut changes = vec![mv::drawn_at(id, n)];
     let mid = (
         (frame.min.x + frame.max.x) / 2.0 + offset.0,
         (frame.min.y + frame.max.y) / 2.0 + offset.1,
@@ -166,7 +167,6 @@ pub fn generate(
         c
     };
     let tag = |c: Change| drawn(c, ctx.look.line, s.edge_width);
-    let mut changes = Vec::new();
     let mut left = 0.0;
     let mut position = 0i64;
     for f in &fields {

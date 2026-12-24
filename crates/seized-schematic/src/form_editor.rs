@@ -1230,7 +1230,15 @@ pub fn properties_dialog_ui(
     egui::CollapsingHeader::new(i.tr("Format for automatic page description"))
         .id_salt("form_page_description")
         .show(ui, |ui| {
-            description_ui(ui, i, &mut d.description_selected, &mut d.form)
+            use seized_core::form::DescriptionElement;
+            let elements = &mut d.form.page_description;
+            let kinds = DescriptionElement::kinds();
+            description_ui(ui, i, &mut d.description_selected, elements, &kinds);
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Separator between header objects"));
+                let text = egui::TextEdit::singleline(&mut d.form.header_separator);
+                ui.add(text.desired_width(60.0)).labelled_by(l.id);
+            });
         });
     sub_forms_ui(state, ui, i, &mut d.form);
     conductors_ui(ui, i, &mut d.form);
@@ -1478,20 +1486,28 @@ fn conductors_ui(ui: &mut egui::Ui, i: &I18n, f: &mut Form) {
         });
 }
 
-fn description_ui(ui: &mut egui::Ui, i: &I18n, selected: &mut Option<usize>, f: &mut Form) {
+/// A description put together from elements: those of `kinds` to choose from, and `elements`,
+/// the ones chosen (MD-041).
+pub(crate) fn description_ui(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    selected: &mut Option<usize>,
+    elements: &mut Vec<seized_core::form::DescriptionElement>,
+    kinds: &[seized_core::form::DescriptionElement],
+) {
     use seized_core::form::DescriptionElement as E;
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
         ui.label(i.tr("Available"));
-        for e in E::kinds() {
+        for e in kinds {
             if ui.button(format!("{} ▶", i.tr(e.name()))).clicked() {
-                f.page_description.push(e);
-                *selected = Some(f.page_description.len() - 1);
+                elements.push(e.clone());
+                *selected = Some(elements.len() - 1);
             }
         }
         let ui = &mut cols[1];
         ui.label(i.tr("Selected"));
-        for (k, e) in f.page_description.iter_mut().enumerate() {
+        for (k, e) in elements.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 if ui
                     .selectable_label(*selected == Some(k), i.tr(e.name()))
@@ -1539,19 +1555,14 @@ fn description_ui(ui: &mut egui::Ui, i: &I18n, selected: &mut Option<usize>, f: 
             });
         }
         ui.horizontal(|ui| {
-            let ui_label = i.tr("Separator between header objects");
-            ui.label(ui_label);
-            ui.add(egui::TextEdit::singleline(&mut f.header_separator).desired_width(60.0));
-        });
-        ui.horizontal(|ui| {
-            let n = f.page_description.len();
+            let n = elements.len();
             let at = selected.filter(|k| *k < n);
             if ui
                 .add_enabled(at.is_some_and(|k| k > 0), egui::Button::new("⏶"))
                 .clicked()
                 && let Some(k) = at
             {
-                f.page_description.swap(k, k - 1);
+                elements.swap(k, k - 1);
                 *selected = Some(k - 1);
             }
             if ui
@@ -1559,7 +1570,7 @@ fn description_ui(ui: &mut egui::Ui, i: &I18n, selected: &mut Option<usize>, f: 
                 .clicked()
                 && let Some(k) = at
             {
-                f.page_description.swap(k, k + 1);
+                elements.swap(k, k + 1);
                 *selected = Some(k + 1);
             }
             if ui
@@ -1570,7 +1581,7 @@ fn description_ui(ui: &mut egui::Ui, i: &I18n, selected: &mut Option<usize>, f: 
                 .clicked()
                 && let Some(k) = at
             {
-                f.page_description.remove(k);
+                elements.remove(k);
                 *selected = None;
             }
         });

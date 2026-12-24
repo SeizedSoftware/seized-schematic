@@ -441,6 +441,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         }
                     });
                 }
+                // PAGE-045.
+                if open == Some(o.id) || chosen {
+                    action(state, ui, &i, "file.export_3d_pdf", &mut ask);
+                }
                 // P3D-007.
                 if ui.button(i.tr("Copy")).clicked() {
                     ask = Some(Ask::Copy(these()));

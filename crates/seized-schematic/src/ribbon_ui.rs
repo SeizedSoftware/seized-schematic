@@ -13,6 +13,7 @@ use seized_core::value::Value;
 
 use crate::actions::{category, default_quick_access, default_ribbon, found_only};
 use crate::app::SeizedSchematicApp;
+use crate::cloud_services::SERVICES_TAB;
 use crate::plugin_contributions::EXTENSIONS_TAB;
 use crate::state::AppState;
 
@@ -109,6 +110,12 @@ impl AppState {
         self.actions.get(id).is_some()
     }
 
+    /// Whether a stored layout or toolbar may hold action `id`: the services are generated
+    /// only (UI-026).
+    pub(crate) fn may_be_placed(&self, id: &str) -> bool {
+        self.knows_action(id) && id != crate::cloud_services::OPEN
+    }
+
     /// Applies the stored customization when it changed since it was last applied (called
     /// from `apply_settings`, so imports, workspaces and resets take effect too).
     pub fn load_ribbon(&mut self) {
@@ -123,14 +130,14 @@ impl AppState {
                 Customization::default()
             }
         };
-        let (layout, warnings) = custom.apply(&self.ribbon.defaults, |id| self.knows_action(id));
+        let (layout, warnings) = custom.apply(&self.ribbon.defaults, |id| self.may_be_placed(id));
         if !warnings.is_empty() {
             self.status = format!("Ribbon customization: {}", warnings.join("; "));
         }
         let mut qat = custom
             .quick_access
             .unwrap_or_else(|| self.ribbon.default_quick_access.clone());
-        qat.items.retain(|q| self.knows_action(&q.id));
+        qat.items.retain(|q| self.may_be_placed(&q.id));
         self.ribbon.set_layout(layout);
         self.ribbon.quick_access = qat;
         self.ribbon.loaded = Some(text);
@@ -310,8 +317,11 @@ impl SeizedSchematicApp {
 
     pub(crate) fn run_command(&mut self, c: &Command) {
         let mut args: ActionContext = c.args.clone().into_iter().collect();
-        // ADR-0092: a customized command runs only what ribbon customization offers.
-        self.run_via(Some(seized_core::action::Channel::Ribbon), &c.id, &mut args);
+        // ADR-0092: a customized command runs only what ribbon customization offers. That does
+        // not include the services, which only the generated tab names (UI-026).
+        let channel =
+            (c.id != crate::cloud_services::OPEN).then_some(seized_core::action::Channel::Ribbon);
+        self.run_via(channel, &c.id, &mut args);
     }
 
     /// Runs a command chosen in the find-command field, which offers more than ribbon
@@ -353,6 +363,7 @@ impl SeizedSchematicApp {
             .tabs
             .iter()
             .filter(|t| !t.hidden && (!context_rule || !t.context || editor || filled(t)))
+            .chain(&self.state.services_tab())
             .chain(&self.state.extension_tab())
             .map(|t| (t.id.clone(), t.title.clone()))
             .collect()
@@ -369,12 +380,16 @@ impl SeizedSchematicApp {
 
     /// Tab `id` with the commands offered now.
     fn shown_tab(&self, id: &str, context_rule: bool) -> Option<Tab> {
-        let extensions = self.state.extension_tab().filter(|_| id == EXTENSIONS_TAB);
+        let generated = match id {
+            EXTENSIONS_TAB => self.state.extension_tab(),
+            SERVICES_TAB => self.state.services_tab(),
+            _ => None,
+        };
         self.state
             .ribbon
             .layout
             .tab(id)
-            .or(extensions.as_ref())
+            .or(generated.as_ref())
             .map(|t| self.offered_now(t, context_rule))
     }
 
@@ -402,6 +417,7 @@ impl SeizedSchematicApp {
                 });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.dashboard_button(ui);
                 self.find_field(ui);
             });
         });
@@ -511,7 +527,7 @@ impl SeizedSchematicApp {
         if resp.clicked() {
             self.pending_command = Some(e.command.clone());
         }
-        if !in_menu {
+        if !in_menu && e.command.id != crate::cloud_services::OPEN {
             resp.context_menu(|ui| {
                 let present = self.state.ribbon.quick_access.contains(&e.command);
                 if ui
@@ -656,6 +672,7 @@ impl SeizedSchematicApp {
                 if ui.small_button(arrow).on_hover_text(tip).clicked() {
                     self.pending_command = Some(Command::new("view.minimize_ribbon"));
                 }
+                self.dashboard_button(ui);
                 self.find_field(ui);
             });
         });
@@ -780,7 +797,7 @@ impl SeizedSchematicApp {
 
     /// The command groups of a tab. When they do not fit, groups collapse into drop-down
     /// buttons from the right; if even that is too wide, arrows scroll the strip (UI-010).
-    fn group_strip(&mut self, ui: &mut egui::Ui, groups: &[Group]) {
+    pub(crate) fn group_strip(&mut self, ui: &mut egui::Ui, groups: &[Group]) {
         let gap = ui.spacing().item_spacing.x * 2.0 + 1.0; // separator between groups
         let widths: Vec<(f32, f32)> = groups.iter().map(|g| self.group_widths(ui, g)).collect();
         // What is visible, not what the panel grew to: a wide tab row can stretch the panel

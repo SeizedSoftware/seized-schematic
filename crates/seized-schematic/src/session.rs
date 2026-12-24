@@ -350,6 +350,23 @@ pub fn open_with_system(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("{opener} {}: {e}", path.display()))
 }
 
+/// Opens web page `url` in `browser`, the default browser without one.
+pub fn open_page(browser: &str, url: &str) -> Result<(), String> {
+    if browser.is_empty() {
+        return open_with_system(Path::new(url));
+    }
+    let mut cmd = std::process::Command::new(browser);
+    // An application of macOS is a folder, which `open` starts.
+    if cfg!(target_os = "macos") && Path::new(browser).is_dir() {
+        cmd = std::process::Command::new("open");
+        cmd.args(["-a", browser]);
+    }
+    cmd.arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("{browser}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

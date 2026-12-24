@@ -30,6 +30,9 @@ pub struct Request {
     pub form: Option<Vec<(String, String)>>,
     /// The `Authorization` header.
     pub authorization: Option<String>,
+    /// A document to post, to an AI service (ADR-0323), with the headers it wants.
+    pub json: Option<serde_json::Value>,
+    pub headers: Vec<(&'static str, String)>,
 }
 
 /// How the server reaches providers: the status and the body. Tests answer it themselves.
@@ -47,6 +50,9 @@ pub(crate) fn network() -> Web {
         .build()
         .into();
     Arc::new(move |r| {
+        if let Some(document) = &r.json {
+            return post(&agent, r, document);
+        }
         let answer = match &r.form {
             None => {
                 let mut q = agent.get(&r.url).header("Accept", "application/json");
@@ -63,16 +69,42 @@ pub(crate) fn network() -> Web {
                 q.send_form(form.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             }
         };
-        let mut answer = answer.map_err(|e| e.to_string())?;
-        let status = answer.status().as_u16();
-        let body = answer
-            .body_mut()
-            .with_config()
-            .limit(LARGEST)
-            .read_to_vec()
-            .map_err(|e| e.to_string())?;
-        Ok((status, body))
+        read(answer)
     })
+}
+
+/// How long an AI service may think.
+const THINKING: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn post(
+    agent: &ureq::Agent,
+    r: &Request,
+    document: &serde_json::Value,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut q = agent.post(&r.url);
+    for (name, value) in &r.headers {
+        q = q.header(*name, value);
+    }
+    read(
+        q.config()
+            .timeout_global(Some(THINKING))
+            .build()
+            .send_json(document),
+    )
+}
+
+fn read(
+    answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut answer = answer.map_err(|e| e.to_string())?;
+    let status = answer.status().as_u16();
+    let body = answer
+        .body_mut()
+        .with_config()
+        .limit(LARGEST)
+        .read_to_vec()
+        .map_err(|e| e.to_string())?;
+    Ok((status, body))
 }
 
 /// A provider as the operator registered it.
@@ -531,6 +563,8 @@ pub(crate) async fn ask(
     match purpose {
         Purpose::Prove => fields.extend([("prompt", "login"), ("max_age", PROVED)]),
         Purpose::Users | Purpose::Groups => {}
+        // Whoever wants it so is signed in with the account the browser knows (SYS-016).
+        Purpose::SignIn if n.single => {}
         Purpose::SignIn | Purpose::Link => fields.push(("prompt", "select_account")),
     }
     let url = with_query(&d.authorization_endpoint, &fields);
@@ -635,6 +669,7 @@ fn exchange(s: &Shared, f: &Flow, code: &str) -> Result<(Person, Tokens), String
         url: d.token_endpoint.clone(),
         form: Some(form),
         authorization,
+        ..Request::default()
     })?;
     if status != 200 {
         return Err(format!("the code was refused ({status})"));

@@ -148,6 +148,7 @@ sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 
 | `--registration` | `invited` (the default) or `open`: anybody may register and make free organizations of their own |
 | `--proxy` | the network address of a reverse proxy on another computer; may be given more than once |
 | `--free-storage` | the megabytes a free organization may store, 1024 by default |
+| `--assistant` | the address of an AI service that organizations may use for the assistant, for example `https://api.anthropic.com`; may be given more than once |
 | `--contact` | whom members write to, to rename or delete a company organization |
 
 The reverse proxy must offer HTTPS, pass requests on unchanged and add the client's address to `X-Forwarded-For`. The
@@ -196,6 +197,24 @@ seized-server provider --data DIR --key own --kind openid --name "Our sign-in" -
 * Google: an OAuth client of the type web application. Only Google Workspace accounts are taken.
 
 A running server knows a new provider at once.
+
+### Offer the assistant
+
+Without `--assistant` there is no assistant. With it, an administrator of a company organization opens
+`https://SERVER/assistant/`, chooses one of the services you named under **Settings…**, and enters a model and the
+organization's key. The service bills the organization. It must offer the Messages API (`/v1/messages`), and its address
+must begin with `https://`, except on the same computer.
+
+The service gets the members' messages and what the assistant reads for them, with their rights. `server.db` holds the
+keys and the chats: keep it and copies of it secret (ADR-0323).
+
+### Watch the server and read usage reports
+
+`GET /api/v1/health` answers `{"status": "ok"}` while the server and its database work; it needs no sign-in.
+
+People who take part in the improvement program send a report of counts when their program ends (ADR-0322).
+`seized-server usage --data DIR` prints the last 50,000, a line of JSON each. The server keeps no name and no address
+with them, and they cannot be read over the network.
 
 ## The library synchronizer as a service
 

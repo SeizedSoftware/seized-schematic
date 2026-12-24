@@ -3,7 +3,12 @@
 //! Requests go through a [`Transport`]: [`Http`] over the network, or any other (the server's
 //! in-process transport in tests).
 
+mod assistant;
 pub mod fetch;
+mod identity;
+pub use identity::browser_step;
+pub mod network;
+pub mod private_file;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -73,19 +78,16 @@ fn path_segments(path: &str) -> String {
 /// The network transport: HTTP(S) to the server at a URL.
 pub struct Http {
     base: String,
-    agent: ureq::Agent,
+    /// Or why the network settings give none.
+    agent: Result<ureq::Agent, String>,
 }
 
 impl Http {
     /// How the server at `url` is asked.
-    fn config(url: &str) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
-        let mut config = ureq::Agent::config_builder();
-        // A server on this machine is reached directly: a proxy from the environment cannot
-        // reach the loopback interface (and must not see the token).
-        if loopback(url) {
-            config = config.proxy(None);
-        }
-        config
+    fn config(
+        url: &str,
+    ) -> Result<ureq::config::ConfigBuilder<ureq::typestate::AgentScope>, String> {
+        Ok(network::agent(url)?
             // SYS-012: parts data is served to the newest versions only.
             .middleware(
                 |mut request: ureq::http::Request<ureq::SendBody>,
@@ -100,14 +102,13 @@ impl Http {
             .http_status_as_error(false)
             // A connection that goes quiet is given up; a transfer that keeps moving is not,
             // since a 2 GB archive takes as long as the line needs (ADR-0148).
-            .timeout_connect(Some(std::time::Duration::from_secs(30)))
-            .timeout_recv_response(Some(std::time::Duration::from_secs(120)))
+            .timeout_recv_response(Some(std::time::Duration::from_secs(120))))
     }
 
     pub fn new(url: &str) -> Http {
         Http {
             base: url.trim().trim_end_matches('/').to_string(),
-            agent: Http::config(url).build().new_agent(),
+            agent: Http::config(url).map(|c| c.build().new_agent()),
         }
     }
 }
@@ -141,25 +142,20 @@ impl Transport for Http {
         token: &str,
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String> {
+        let agent = self.agent.as_ref().map_err(Clone::clone)?;
         let url = self.url(path);
         let auth = format!("Bearer {token}");
         let json = "application/json";
         let b = body.unwrap_or_default();
         let r = match method {
-            "GET" => self.agent.get(&url).header("Authorization", &auth).call(),
-            "DELETE" => self
-                .agent
-                .delete(&url)
-                .header("Authorization", &auth)
-                .call(),
-            "POST" => self
-                .agent
+            "GET" => agent.get(&url).header("Authorization", &auth).call(),
+            "DELETE" => agent.delete(&url).header("Authorization", &auth).call(),
+            "POST" => agent
                 .post(&url)
                 .header("Authorization", &auth)
                 .header("Content-Type", json)
                 .send(b),
-            "PUT" => self
-                .agent
+            "PUT" => agent
                 .put(&url)
                 .header("Authorization", &auth)
                 .header("Content-Type", json)
@@ -182,6 +178,8 @@ impl Transport for Http {
         let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let r = self
             .agent
+            .as_ref()
+            .map_err(Clone::clone)?
             .put(self.url(path))
             .header("Authorization", &format!("Bearer {token}"))
             .header("Content-Type", "application/octet-stream")
@@ -192,6 +190,8 @@ impl Transport for Http {
     fn download(&self, path: &str, token: &str, to: &Path) -> Result<(u16, Vec<u8>), String> {
         let r = self
             .agent
+            .as_ref()
+            .map_err(Clone::clone)?
             .get(self.url(path))
             .header("Authorization", &format!("Bearer {token}"))
             .call();
@@ -1465,6 +1465,7 @@ mod tests {
     fn every_request_names_this_version() {
         // SYS-012: answered before it reaches the network.
         let agent = super::Http::config("https://acme.example")
+            .unwrap()
             .middleware(
                 |request: ureq::http::Request<ureq::SendBody>,
                  _: ureq::middleware::MiddlewareNext| {

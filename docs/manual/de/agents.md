@@ -9,7 +9,7 @@ Ein KI-Agent ist ein Programm außerhalb von Seized Schematic, zum Beispiel ein 
 
 Der Agent sieht das Projekt wie Sie: Seiten, Betriebsmittel, Verbindungen und Meldungen. Was er ändert, erscheint sofort auf Ihrem Bildschirm. Jeder Aufruf ist ein Schritt zum Rückgängigmachen und trägt den Namen des Agenten.
 
-Das Programm selbst enthält keine KI und sendet nichts. Was der Agent liest, geht aber an den Dienst, den der Agent benutzt. Klären Sie, ob Ihr Projekt dorthin darf, bevor Sie einen verbinden.
+Das Programm selbst enthält keine KI und sendet nichts, außer Ihre Organisation hat [den Assistenten](collaboration.md#assistant) eingerichtet. Was der Agent liest, geht aber an den Dienst, den der Agent benutzt. Klären Sie, ob Ihr Projekt dorthin darf, bevor Sie einen verbinden.
 
 <a id="agent-rights"></a>
 ### Was ein Agent darf

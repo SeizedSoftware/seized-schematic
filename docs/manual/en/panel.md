@@ -88,12 +88,12 @@ A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends
 The keys with Ctrl, and those of the home view, can be changed in {cmd:settings.keys}.
 
 <a id="panel-3d"></a>
-<!-- help: panel:Layout spaces; panel:Layout space views; panel:3D mounting layout; Device dimensions -->
+<!-- help: panel:Layout spaces; panel:Layout space views; panel:3D mounting layout; Device dimensions; #part3d -->
 ### Build a cabinet in 3D
 
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
-2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
-3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
+2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands. Or click **Part…** there and choose a part of the parts database: an enclosure then comes with the doors, mounting panels and locked areas its part has, or as its 3D macro draws it.
+3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc. **Part…** gives rails, ducts and mounting panels the size of a part, too. {cmd:view3d.adopt_length} and {cmd:view3d.place_centred} make one as long as another, beside it or half way to a second one.
 4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set, between their edges or **Centre to centre**. With a smaller **Quantity** one click places only so many; change the distance if you like and click near the end of the row, where the rest goes on. You can also drag them onto the surface. When a part has no width, height or depth, the program asks for them first. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. If a part can be mounted in several ways, **Used drilling pattern** above the view chooses which holes it needs. The preview turns red where items would collide, and the program refuses such a place.
@@ -101,7 +101,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
-* {cmd:view3d.next_handle} changes the handle the item hangs on. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
+* {cmd:view3d.next_handle} changes the handle the item hangs on, for an enclosure or a mounting panel its corner. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
 * Lines lead from the device in hand to the devices it is connected with, as far as they are placed. **Connection preview** above the view hides them.
@@ -298,9 +298,11 @@ To change a view, double-click its frame. With a view selected, these commands h
 
 A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a kind of 3D object, a function definition, or both. The first row that fits an object counts, so put the special ones above the general ones. **From layout space** takes the texts the layout space shows.
 
-A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours.
+A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours. A dimension you draw in a view shows the true length, not the one on paper. Hold Ctrl and pick two points to measure from their middle.
 
 {cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
+
+On the tab **Templates**, a template says which pages to generate. The **Filter** takes a scheme of the layout space navigator: each item that passes gets a page. Without a filter each layout space gets one. The format comes from the fields below, or from a **Macro**: draw one page the way you want it, save it as a window or page macro and choose the file here. The pages take their identifiers from **Start page** and, where **Page sorting** says so, from the item. Generating the project reports updates these views too and adds the missing ones.
 
 {cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
 
@@ -358,6 +360,7 @@ The values come from the parts. A part without a value counts as nothing. An ass
 * {cmd:tools.machining_export} writes holes and cut-outs of panels and doors as DXF or for a machine. A machine scheme assigns drills to diameters. The export uses the values in the window; saving the scheme keeps them for the next time.
 * The cutter runs inside the edge of a cut-out. An NC outline is milled by its record for the machine; without one the message after the export says that it was milled like a standard cut-out. With **Rework fins** a second program takes off what holds the sheet.
 * {cmd:file.export_3d} writes layout spaces as STEP, VRML, IFC or glTF. The settings of a format are kept as a **Scheme**. **Apply to entire project** takes all layout spaces.
+* {cmd:file.export_3d_pdf} writes layout spaces as a PDF whose 3D models can be turned, see [Export a PDF](pages.md#export-pdf).
 * {cmd:file.export_design_space} writes one STEP file per part and an XML list of where the parts stand, for a mechanical CAD system.
 * {cmd:file.export_production_planning} writes the machining of enclosures as AutomationML.
 * {cmd:view.drilling_view_3d} shows all holes through the devices.

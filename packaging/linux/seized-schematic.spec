@@ -17,6 +17,8 @@ Requires:       (libxkbcommon.so.0()(64bit) and libxkbcommon-x11.so.0()(64bit))
 Requires:       libwayland-client.so.0()(64bit)
 Requires:       (libX11.so.6()(64bit) and libXcursor.so.1()(64bit) and libXi.so.6()(64bit))
 Requires:       (libGL.so.1()(64bit) or libvulkan.so.1()(64bit))
+# The certificates servers are checked against are those of the system.
+Requires:       ca-certificates
 Recommends:     mesa-vulkan-drivers xdg-desktop-portal xdg-utils fontconfig
 
 %description

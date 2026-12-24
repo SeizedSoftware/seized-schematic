@@ -9,7 +9,10 @@ publish.workspace = true
 # The client of the online services (ADR-0146), used by the desktop application and the CLI.
 [dependencies]
 seized-core.workspace = true
-ureq = { version = "3.5.2", features = ["json"] }
+# Certificates and, on Windows, the proxy are the operating system's (SYS-016).
+ureq = { version = "3.5.2", features = ["json", "platform-verifier", "win-system-proxy"] }
+# Only to allow one TLS version while looking for a fault (SYS-016); ureq uses the same one.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Checksums of downloaded releases (ADR-0228).

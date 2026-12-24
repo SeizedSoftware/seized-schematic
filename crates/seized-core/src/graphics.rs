@@ -142,20 +142,18 @@ pub fn copy_element(o: &Object, page: ObjectId, shape: Shape) -> (ObjectId, Chan
 }
 
 /// Points copy `o` at the copies (`copies`, by the original's id) of the elements it refers
-/// to: a property text at the function whose property it shows (GED-089), a GRAFCET element
-/// at the ones it follows (GED-088).
+/// to: a property text at the function whose property it shows (GED-089), what a model view
+/// drew at the view, a GRAFCET element at the ones it follows (GED-088).
 pub fn follow_copies(o: &mut Object, copies: &std::collections::HashMap<ObjectId, ObjectId>) {
-    let owner = o
-        .get(crate::text::SPECIAL_OWNER_KEY)
-        .and_then(Value::as_text)
-        .and_then(ObjectId::parse)
-        .and_then(|id| copies.get(&id));
-    if let Some(id) = owner {
-        o.props.insert_raw(
-            crate::text::SPECIAL_OWNER_KEY,
-            0,
-            Value::Text(id.to_string()),
-        );
+    for key in [crate::text::SPECIAL_OWNER_KEY, crate::model_view::OF_KEY] {
+        let owner = o
+            .get(key)
+            .and_then(Value::as_text)
+            .and_then(ObjectId::parse)
+            .and_then(|id| copies.get(&id));
+        if let Some(id) = owner {
+            o.props.insert_raw(key, 0, Value::Text(id.to_string()));
+        }
     }
     crate::grafcet::follow_copies(o, copies);
 }

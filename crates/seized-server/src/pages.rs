@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
+use seized_core::assistant::PROMPTS;
 use seized_core::cloud_accounts::Product;
 
 use crate::AppState;
@@ -15,8 +16,9 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 20] = [
+const FILES: [(&str, &str, &str); 23] = [
     ("/account/", HTML, include_str!("../web/account.html")),
+    ("/assistant/", HTML, include_str!("../web/assistant.html")),
     ("/downloads", HTML, include_str!("../web/downloads.html")),
     ("/jobs/admin", HTML, include_str!("../web/jobs.html")),
     ("/viewer/", HTML, include_str!("../web/viewer.html")),
@@ -25,6 +27,7 @@ const FILES: [(&str, &str, &str); 20] = [
     ("/web/shell.js", JS, include_str!("../web/shell.js")),
     ("/web/de.js", JS, include_str!("../web/de.js")),
     ("/web/account.js", JS, include_str!("../web/account.js")),
+    ("/web/assistant.js", JS, include_str!("../web/assistant.js")),
     ("/web/downloads.js", JS, include_str!("../web/downloads.js")),
     ("/web/jobs.js", JS, include_str!("../web/jobs.js")),
     ("/viewer/viewer.css", CSS, include_str!("../web/viewer.css")),
@@ -44,6 +47,7 @@ const FILES: [(&str, &str, &str); 20] = [
     ),
     // Without the slash, relative links would lead beside the pages.
     ("/account", "/account/", ""),
+    ("/assistant", "/assistant/", ""),
     ("/viewer", "/viewer/", ""),
     ("/", "/account/", ""),
 ];
@@ -97,17 +101,31 @@ fn products() -> String {
     )
 }
 
-/// Whether `path` belongs to signing in, which every server offers (ADR-0301), whatever else
+/// The ready-made prompts of the assistant that need no desktop program.
+fn prompts() -> String {
+    let list: Vec<_> = PROMPTS.iter().filter(|p| !p.program).collect();
+    format!(
+        "\"use strict\";\nconst PROMPTS = {};\n",
+        serde_json::json!(list)
+    )
+}
+
+/// Whether `path` belongs to signing in or the assistant, which every server offers (ADR-0301), whatever else
 /// it exposes.
 fn of_accounts(path: &str) -> bool {
-    path == "/" || path.starts_with("/account") || path.starts_with("/web/")
+    path == "/"
+        || ["/account", "/assistant", "/web/"]
+            .iter()
+            .any(|p| path.starts_with(p))
 }
 
 /// The pages for signing in, or the others.
 pub(crate) fn routes(accounts: bool) -> Router<AppState> {
     let mut router = Router::new();
     if accounts {
-        router = router.route("/web/products.js", get(|| async { answer(JS, products()) }));
+        router = router
+            .route("/web/products.js", get(|| async { answer(JS, products()) }))
+            .route("/web/prompts.js", get(|| async { answer(JS, prompts()) }));
     }
     for (path, kind, body) in FILES {
         if of_accounts(path) != accounts {
@@ -134,7 +152,7 @@ mod tests {
     use regex::Regex;
     use seized_core::cloud_accounts::{Product, ProductRole};
 
-    use super::{FILES, HTML, JS};
+    use super::{FILES, HTML, JS, PROMPTS};
 
     const DE: &str = include_str!("../web/de.js");
 
@@ -171,6 +189,9 @@ mod tests {
             texts.extend([c[1].to_string(), c[2].to_string()]);
         }
         texts.extend(Product::ALL.iter().map(|p| p.label().to_string()));
+        for p in PROMPTS.iter().filter(|p| !p.program) {
+            texts.extend([p.area, p.title, p.text].map(String::from));
+        }
         texts.extend(ProductRole::ALL.iter().map(|r| r.label().to_string()));
         texts
     }
@@ -190,8 +211,9 @@ mod tests {
             include_str!("accounts/teams.rs"),
             include_str!("accounts/tokens.rs"),
             include_str!("accounts/two_factor.rs"),
+            include_str!("assistant.rs"),
         ];
-        let call = r#"(?s)\b(?:bad|forbidden|not_found|refused|busy|Err|ok_or_else|ok_or|StatusCode::[A-Z_]+,)\s*\(?\s*(?:\|\|\s*)?(?:not_found|bad|forbidden)?\(?\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)+)""#;
+        let call = r#"(?s)\b(?:bad|forbidden|not_found|refused|busy|Failed|Busy|Err|ok_or_else|ok_or|StatusCode::[A-Z_]+,)\s*\(?\s*(?:\|\|\s*)?(?:not_found|bad|forbidden)?\(?\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)+)""#;
         sources
             .iter()
             .flat_map(|s| {

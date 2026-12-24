@@ -501,7 +501,7 @@ impl Viewport3d {
         self.zoom_request = Some((lo, hi));
     }
 
-    fn axes(&self) -> Vec<Mesh> {
+    pub(crate) fn axes(&self) -> Vec<Mesh> {
         if self.axes_shown {
             axes(self.axis_length)
         } else {

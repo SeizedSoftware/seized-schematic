@@ -40,6 +40,12 @@ pub enum Target {
         variable: String,
         format: String,
     },
+    /// A format of file or folder names of the open PDF export dialog (PAGE-046), `format`
+    /// as it is there.
+    PdfNames {
+        which: crate::pdf_files_ui::NameFormat,
+        format: String,
+    },
 }
 
 /// An entry of the available elements.
@@ -49,6 +55,8 @@ pub enum Available {
     Level(Level),
     Property(String),
     Separator,
+    /// A separator that parts folders (PAGE-046).
+    Folder,
     /// A constant of a calculation (MD-043).
     Number,
     /// An operator: the format is then calculated (MD-043).
@@ -105,6 +113,8 @@ pub struct FormatEditor {
     pub marked: Option<ObjectId>,
     /// Tabulators are allowed: in tree formats, not in block properties (EDT-053).
     pub tabs: bool,
+    /// The format names files or folders: directory separators are offered (PAGE-046).
+    pub folders: bool,
     pub error: Option<String>,
 }
 
@@ -120,6 +130,7 @@ impl FormatEditor {
             category: Category::All,
             marked,
             tabs,
+            folders: false,
             error: None,
         }
     }
@@ -145,6 +156,7 @@ impl FormatEditor {
                 options: Options::default(),
             }),
             Available::Separator => Element::Separator { text: " ".into() },
+            Available::Folder => Element::Separator { text: "\\".into() },
             Available::Number => Element::Number { value: 0.0 },
             Available::Operator(op) => Element::Operator { op: *op },
         };
@@ -382,16 +394,20 @@ impl AppState {
                 Some(*segment),
                 true,
             ),
+            Target::PdfNames { which, format } => {
+                // The preview shows an object the export may take.
+                let marked = s.doc.of_class(which.class()).next().map(|o| o.id);
+                (which.class().to_string(), format.clone(), marked, false)
+            }
         };
         let format = if text.trim().is_empty() {
             BlockFormat::default()
         } else {
             BlockFormat::from_text(&text).map_err(|e| format!("The format does not read: {e}"))?
         };
-        self.format_editor = Some(Box::new((
-            target,
-            FormatEditor::new(&class, format, marked, tabs),
-        )));
+        let mut editor = FormatEditor::new(&class, format, marked, tabs);
+        editor.folders = matches!(target, Target::PdfNames { .. });
+        self.format_editor = Some(Box::new((target, editor)));
         Ok(())
     }
 
@@ -414,6 +430,17 @@ impl AppState {
                     } else {
                         format.to_text()
                     };
+                }
+                Ok(())
+            }
+            Target::PdfNames { which, .. } => {
+                if let Some(crate::state::Dialog::ExportPdf(d)) = self.dialog.as_mut() {
+                    let format = if empty {
+                        String::new()
+                    } else {
+                        format.to_text()
+                    };
+                    d.values.set_format(*which, format);
                 }
                 Ok(())
             }
@@ -576,6 +603,7 @@ fn available_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEd
             Some(
                 Available::Property(_)
                     | Available::Separator
+                    | Available::Folder
                     | Available::Number
                     | Available::Operator(_)
             )
@@ -660,6 +688,10 @@ fn available_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEd
                 (Available::Separator, i.tr("Separator").to_string()),
                 (Available::Number, i.tr("Number").to_string()),
             ];
+            if ed.folders {
+                let label = i.tr("Directory separator").to_string();
+                fixed.insert(1, (Available::Folder, label));
+            }
             fixed.extend(Operator::ALL.map(|op| {
                 (
                     Available::Operator(op),
@@ -703,6 +735,7 @@ fn class_label(class: &str, i: &I18n) -> String {
         class::PROJECT => i.tr("Project").into(),
         c if c == seized_core::function::CLASS => i.tr("Function").into(),
         seized_core::segments::CLASS => i.tr("Segment").into(),
+        seized_core::layout_space::CLASS => i.tr("Layout space").into(),
         other => other.into(),
     }
 }
@@ -740,6 +773,11 @@ fn selected_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEdi
                 element_name(p, &ed.class, i),
                 options_summary(&p.options, i),
                 element_value(state, ed, e),
+            ),
+            Element::Separator { text } if ed.folders && text == "\\" => (
+                i.tr("Directory separator").to_string(),
+                String::new(),
+                String::new(),
             ),
             Element::Separator { text } => (
                 i.tr("Separator").to_string(),

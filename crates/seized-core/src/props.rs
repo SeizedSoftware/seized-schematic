@@ -439,6 +439,19 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
+            PropertyDef::new(m3::DOOR_SIZE_KEY, "Door size", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::catalogue3d::EQUIPMENT_KEY,
+                "Part of the enclosure's equipment",
+                ValueType::Bool,
+            )
+            .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
             PropertyDef::new(
                 crate::exchange3d::MISPLACED_KEY,
                 "Incorrectly placed",
@@ -744,6 +757,7 @@ impl PropertyRegistry {
                 ),
                 (mv::FROZEN_KEY, "Frozen", ValueType::Bool),
                 (mv::OFFSET_KEY, "Content offset", ValueType::Text),
+                (mv::DRAWN_SCALE_KEY, "Drawn at scale 1:", ValueType::Dec),
                 (mv::SIGNATURE_KEY, "Generated from", ValueType::Text),
                 (mv::LABELING_KEY, "Item labeling", ValueType::Text),
                 (mv::SELECTION_KEY, "Selection scheme", ValueType::Text),
@@ -760,6 +774,11 @@ impl PropertyRegistry {
                 ),
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),
+                (
+                    crate::view_template::TEMPLATE_KEY,
+                    "Template for model views",
+                    ValueType::Text,
+                ),
                 (
                     mv::SUPPRESS_LEGEND_KEY,
                     "Suppress generation of enclosure legend",
@@ -779,6 +798,7 @@ impl PropertyRegistry {
                     key,
                     mv::SIGNATURE_KEY
                         | mv::OFFSET_KEY
+                        | mv::DRAWN_SCALE_KEY
                         | mv::SPACE_KEY
                         | mv::ITEMS_KEY
                         | mv::HIDDEN_KEY

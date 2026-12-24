@@ -576,6 +576,8 @@ impl AppState {
     /// live block not regenerated is updated and the active templates are generated anew.
     /// Returns the blocks whose template is gone, for the user to delete.
     pub fn generate_project_reports(&mut self) -> Result<Vec<ObjectId>, String> {
+        // P3D-054: the views first, enclosure legends list what they show.
+        self.generate_template_views()?;
         let order = report::type_order(&self.settings);
         let fmt = self.display_format();
         let (types, others) = {
@@ -2014,6 +2016,35 @@ fn templates_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Repor
     }
 }
 
+/// The structure identifiers pages are sorted by, and how much of each counts (RPT-018).
+pub(crate) fn sorting_blocks(ui: &mut egui::Ui, i: &I18n, sorting: &mut report::Sorting) {
+    for b in PAGE_BLOCKS
+        .iter()
+        .filter(|b| **b != Block::ObjectIdentifier)
+    {
+        let mut on = sorting.blocks.iter().any(|k| k == b.key());
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut on, i.tr(b.label())).changed() {
+                sorting.blocks.retain(|k| k != b.key());
+                if on {
+                    sorting.blocks.push(b.key().into());
+                }
+            }
+            // RPT-018: how much of the identifier sorts.
+            if on {
+                let d = sorting.depths.entry(b.key().to_string()).or_default();
+                egui::ComboBox::from_id_salt(("report_depth", b.key()))
+                    .selected_text(i.tr(depth_label(*d)))
+                    .show_ui(ui, |ui| {
+                        for x in [report::Depth::Full, report::Depth::Main, report::Depth::Sub] {
+                            ui.selectable_value(d, x, i.tr(depth_label(x)));
+                        }
+                    });
+            }
+        });
+    }
+}
+
 /// The output-to-pages settings of a report type (RPT-020, MD-011).
 fn output_settings(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ReportsDialog) {
     let Some((t, o)) = d.output.as_mut() else {
@@ -2160,35 +2191,7 @@ fn output_settings(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Re
                     ));
                 }
                 ui.checkbox(&mut o.sorting.total, i.tr("Total"));
-                for b in PAGE_BLOCKS
-                    .iter()
-                    .filter(|b| **b != Block::ObjectIdentifier)
-                {
-                    let mut on = o.sorting.blocks.iter().any(|k| k == b.key());
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut on, i.tr(b.label())).changed() {
-                            o.sorting.blocks.retain(|k| k != b.key());
-                            if on {
-                                o.sorting.blocks.push(b.key().into());
-                            }
-                        }
-                        // RPT-018: how much of the identifier sorts.
-                        if on {
-                            let d = o.sorting.depths.entry(b.key().to_string()).or_default();
-                            egui::ComboBox::from_id_salt(("report_depth", b.key()))
-                                .selected_text(i.tr(depth_label(*d)))
-                                .show_ui(ui, |ui| {
-                                    for x in [
-                                        report::Depth::Full,
-                                        report::Depth::Main,
-                                        report::Depth::Sub,
-                                    ] {
-                                        ui.selectable_value(d, x, i.tr(depth_label(x)));
-                                    }
-                                });
-                        }
-                    });
-                }
+                sorting_blocks(ui, i, &mut o.sorting);
             });
             ui.end_row();
             let l = ui.label(i.tr("Subpage"));

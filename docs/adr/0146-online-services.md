@@ -89,3 +89,9 @@ taken as they come from their libraries, and recorded in KNOWN-GAPS.
   with tokens alone.
 * A server without a reverse proxy speaks plain HTTP. The deployment notes say so, and the client warns when a
   non-loopback URL is not `https://`.
+
+## Amendment (2026-12-24, T14.30)
+
+The program signs in through the browser, with a password or with a token, and keeps one connection for all its windows
+([ADR-0322](0322-the-program-and-the-online-services.md)). Proxy, TLS version and certificates come from the network
+settings.

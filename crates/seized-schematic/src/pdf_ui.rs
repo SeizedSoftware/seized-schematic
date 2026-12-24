@@ -13,7 +13,8 @@ use seized_core::scheme::SchemeSet;
 use seized_core::value::Value;
 use seized_io::output::{self, ColorMode, Colors};
 
-use crate::output_ui::{OutputResources, Prepared, file_name};
+use crate::output_ui::{OutputResources, Prepared};
+use crate::pdf_files_ui::{self as files, FileNames, Folders, NameFormat, Source};
 use seized_io::pdf::{self, Margins, OutputSize};
 
 use crate::i18n::I18n;
@@ -43,10 +44,16 @@ pub struct PdfScheme {
     pub outline_by_type: bool,
     /// Copy documents linked from outside the project next to the PDF.
     pub copy_linked: bool,
-    /// One file per page, named after the page, in the output directory (PAGE-046).
-    pub per_page: bool,
-    /// With one file per page: a sub-folder per top structure identifier (PAGE-046).
-    pub tree_folders: bool,
+    /// One file, or several named after what is in them, in the output directory (PAGE-046).
+    pub file_names: FileNames,
+    /// With several files: the folders they go into (PAGE-046).
+    pub folders: Folders,
+    /// The formats of names made from properties, by [`NameFormat::key`].
+    pub formats: BTreeMap<String, String>,
+    /// The models that views on the pages show follow the pages (PAGE-045).
+    pub models: bool,
+    /// The pages with views of the exported models come with them (PAGE-045).
+    pub view_pages: bool,
     /// A component is one link to its first cross-reference instead of three (PAGE-047).
     pub simplified_jumps: bool,
     /// PAGE-047 "use zoom": a jump shows `zoom_mm` of its target's height.
@@ -78,6 +85,21 @@ impl PdfScheme {
     }
 }
 
+impl PdfScheme {
+    /// The format names of kind `f` are made by; empty: none chosen.
+    pub fn format(&self, f: NameFormat) -> &str {
+        self.formats.get(f.key()).map_or("", String::as_str)
+    }
+
+    pub fn set_format(&mut self, f: NameFormat, format: String) {
+        if format.is_empty() {
+            self.formats.remove(f.key());
+        } else {
+            self.formats.insert(f.key().into(), format);
+        }
+    }
+}
+
 impl Default for PdfScheme {
     fn default() -> Self {
         PdfScheme {
@@ -91,8 +113,11 @@ impl Default for PdfScheme {
             quick_web: false,
             outline_by_type: false,
             copy_linked: false,
-            per_page: false,
-            tree_folders: false,
+            file_names: FileNames::One,
+            folders: Folders::None,
+            formats: BTreeMap::new(),
+            models: false,
+            view_pages: false,
             simplified_jumps: false,
             use_zoom: false,
             zoom_mm: 20.0,
@@ -126,8 +151,16 @@ impl PdfScheme {
             ("quick_web".into(), Value::Bool(self.quick_web)),
             ("outline_by_type".into(), Value::Bool(self.outline_by_type)),
             ("copy_linked".into(), Value::Bool(self.copy_linked)),
-            ("per_page".into(), Value::Bool(self.per_page)),
-            ("tree_folders".into(), Value::Bool(self.tree_folders)),
+            (
+                "file_names".into(),
+                Value::Text(files::code(&FileNames::ALL, self.file_names).into()),
+            ),
+            (
+                "folders".into(),
+                Value::Text(files::code(&Folders::ALL, self.folders).into()),
+            ),
+            ("models".into(), Value::Bool(self.models)),
+            ("view_pages".into(), Value::Bool(self.view_pages)),
             (
                 "simplified_jumps".into(),
                 Value::Bool(self.simplified_jumps),
@@ -146,6 +179,11 @@ impl PdfScheme {
                 .iter()
                 .filter(|(_, m)| !m.is_empty())
                 .map(|(k, m)| (format!("{TEXT_PREFIX}{k}"), Value::MlText(m.clone()))),
+        )
+        .chain(
+            self.formats
+                .iter()
+                .map(|(k, f)| (k.clone(), Value::Text(f.clone()))),
         )
         .collect()
     }
@@ -168,8 +206,15 @@ impl PdfScheme {
             quick_web: flag("quick_web"),
             outline_by_type: flag("outline_by_type"),
             copy_linked: flag("copy_linked"),
-            per_page: flag("per_page"),
-            tree_folders: flag("tree_folders"),
+            file_names: files::from_code(&FileNames::ALL, &text("file_names")),
+            folders: files::from_code(&Folders::ALL, &text("folders")),
+            formats: NameFormat::ALL
+                .iter()
+                .map(|f| (f.key().to_string(), text(f.key())))
+                .filter(|(_, f)| !f.is_empty())
+                .collect(),
+            models: flag("models"),
+            view_pages: flag("view_pages"),
             simplified_jumps: flag("simplified_jumps"),
             use_zoom: flag("use_zoom"),
             zoom_mm: v
@@ -213,9 +258,10 @@ pub struct PdfDialog {
     /// Name typed for New, Copy and Import.
     pub name: String,
     pub values: PdfScheme,
+    pub source: Source,
     /// The PDF file.
     pub file: String,
-    /// All pages of the project, else the selected ones.
+    /// All pages or layout spaces of the project, else the selected ones.
     pub entire_project: bool,
     /// Scale to a paper format rather than original size (PAGE-052).
     pub fit: bool,
@@ -261,6 +307,7 @@ impl AppState {
             scheme,
             name: String::new(),
             values,
+            source: Source::Pages,
             entire_project: false,
             fit: s.text("user.pdf.output_size") == "fit",
             paper: (
@@ -384,14 +431,12 @@ impl AppState {
         Ok(out)
     }
 
-    /// Writes the PDF the dialog describes (or one per page); returns the first file and
-    /// the number of pages.
+    /// Writes the PDF or PDFs the dialog describes; returns the first file and the number of
+    /// pages with those of the 3D models.
     pub fn export_pdf(&mut self, d: &PdfDialog) -> Result<(PathBuf, usize), String> {
         self.update_reports_for_output()?;
-        let ids = self.export_pages(d.entire_project, &d.values.page_filter)?;
-        if ids.is_empty() {
-            return Err(self.i18n.tr("No pages to export").to_string());
-        }
+        let contents = self.pdf_contents(d)?;
+        let ids = contents.pages;
         if d.file.trim().is_empty() {
             return Err(self.i18n.tr("Enter a PDF file").to_string());
         }
@@ -400,29 +445,37 @@ impl AppState {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
-        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
         let languages = self.output_languages(&d.values.languages);
+        let root = d
+            .values
+            .text_of(files::MODELS_TERM, &languages.languages)
+            .unwrap_or_else(|| {
+                self.output_i18n(&languages)
+                    .tr(files::MODELS_TERM)
+                    .to_string()
+            });
+        let (mut spaces, mut models) = (Vec::new(), Vec::new());
+        for id in contents.spaces {
+            if let Some(m) = self.pdf_model(id, &root) {
+                spaces.push(id);
+                models.push(m);
+            }
+        }
+        let count = ids.len() + models.len();
+        if count == 0 {
+            return Err(self.i18n.tr("No pages to export").to_string());
+        }
+        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
         let mut prepared =
             self.prepare_output_in(&ids, d.values.outline_by_type, &languages, &d.values)?;
-        let devices = self.device_output(&d.values, &languages)?;
+        let devices = match d.source {
+            Source::Pages => self.device_output(&d.values, &languages)?,
+            Source::LayoutSpaces => DeviceOutput::default(),
+        };
         self.add_jumps(&mut prepared, d.values.simplified_jumps, &devices.pages_of);
         prepared.extend(devices.sheets);
+        let parts = self.pdf_parts(d, &prepared, &spaces)?;
         let pages: Vec<output::Page<'_>> = prepared.iter().map(Prepared::page).collect();
-        // One file per page (PAGE-046): named after the page, in its top structure
-        // identifier's folder when asked.
-        let targets: Vec<PathBuf> = prepared
-            .iter()
-            .map(|p| {
-                let dir = match (&p.top, d.values.tree_folders) {
-                    (Some(top), true) => out_dir.join(file_name(top)),
-                    _ => out_dir.clone(),
-                };
-                dir.join(format!(
-                    "{}.pdf",
-                    file_name(p.full_name.trim_start_matches('/'))
-                ))
-            })
-            .collect();
         let options = pdf::Options {
             title: self.project_name(),
             colors: Colors {
@@ -446,6 +499,7 @@ impl AppState {
             created: self.env.now(),
             jump_zoom_mm: d.values.use_zoom.then_some(d.values.zoom_mm),
             tree: devices.tree,
+            models: Vec::new(),
         };
         let project_path = self
             .project
@@ -464,20 +518,19 @@ impl AppState {
             progress: self.progress.clone(),
         };
         self.progress.expect(pages.len());
-        let first = if d.values.per_page {
-            // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
-            let mut files = Vec::new();
-            for (page, target) in pages.iter().zip(&targets) {
-                let bytes = pdf::export(std::slice::from_ref(page), &options, &mut res)?;
-                files.push((target.clone(), bytes));
-            }
-            crate::output_ui::write_files(files)?;
-            targets[0].clone()
-        } else {
+        // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
+        let mut written = Vec::new();
+        for part in &parts {
+            let pages: Vec<_> = part.pages.iter().map(|k| pages[*k].clone()).collect();
+            let options = pdf::Options {
+                models: part.models.iter().map(|k| models[*k].clone()).collect(),
+                ..options.clone()
+            };
             let bytes = pdf::export(&pages, &options, &mut res)?;
-            std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-            file
-        };
+            written.push((part.file.clone(), bytes));
+        }
+        crate::output_ui::write_files(written)?;
+        let first = parts.into_iter().next().map_or(file, |p| p.file);
         // PAGE-051: the margins and size are shared with printing and kept for next time.
         let keep = [
             (
@@ -494,8 +547,8 @@ impl AppState {
         for (k, v) in keep {
             self.set_setting(k, v)?;
         }
-        self.status = format!("Exported {} page(s) to {}", ids.len(), first.display());
-        Ok((first, ids.len()))
+        self.status = format!("Exported {count} page(s) to {}", first.display());
+        Ok((first, count))
     }
 }
 
@@ -544,15 +597,7 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
     });
     ui.separator();
     egui::Grid::new("pdf_export").num_columns(2).show(ui, |ui| {
-        let l = ui.label(i.tr("Source"));
-        let source = state
-            .project
-            .as_ref()
-            .and_then(|p| p.path.file_stem())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        ui.label(source).labelled_by(l.id);
-        ui.end_row();
+        files::source_ui(state, ui, i, d);
         let l = ui.label(i.tr("PDF file"));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut d.file).desired_width(320.0))
@@ -628,6 +673,7 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
             i.tr("Invert white graphical elements"),
         ),
     );
+    files::models_ui(ui, i, d.source, &mut d.values);
     ui.checkbox(&mut d.entire_project, i.tr("Apply to entire project"));
     ui.checkbox(&mut d.values.use_margins, i.tr("Use print margins"));
     if d.values.use_margins {
@@ -736,17 +782,7 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
             &mut d.values.copy_linked,
             i.tr("Copy externally linked documents to the output directory"),
         );
-        ui.checkbox(
-            &mut d.values.per_page,
-            i.tr("One file per page, named after the page"),
-        );
-        ui.add_enabled(
-            d.values.per_page,
-            egui::Checkbox::new(
-                &mut d.values.tree_folders,
-                i.tr("Sub-folders from the page tree"),
-            ),
-        );
+        files::files_ui(state, ui, i, d);
         ui.horizontal(|ui| {
             ui.label(i.tr("Bookmarks"));
             ui.radio_value(
@@ -773,8 +809,8 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
                         let term_header = ui.strong(i.tr("Term"));
                         let name_header = ui.strong(format!("{} ({})", i.tr("Name"), lang.0));
                         ui.end_row();
-                        for t in seized_core::page::PageType::ALL {
-                            let term = t.label();
+                        let terms = seized_core::page::PageType::ALL.map(|t| t.label());
+                        for term in terms.into_iter().chain([files::MODELS_TERM]) {
                             ui.label(i.tr(term)).labelled_by(term_header.id);
                             let ml = d.values.texts.entry(term.to_string()).or_default();
                             let mut name = ml.get_exact(&lang).unwrap_or("").to_string();

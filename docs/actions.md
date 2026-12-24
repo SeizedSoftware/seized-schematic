@@ -627,10 +627,14 @@ Channels: menus, command line, scripts.
 | `ANGLE` | 0 none, 1 rotated 90 degrees counter-clockwise, 2 clockwise | yes | 0 |  |
 | `STYLE` | 0 wire frame, 1 hidden lines, 2 shaded, 3 hidden lines simplified, 4 shaded simplified | yes | 1 |  |
 | `VIEWPOINT` | 0 default, 1 below, 2 above, 3 left, 4 right, 5 front, 6 back, 7 SE, 8 SW, 9 NE, 10 NW, or the name | yes | 0 |  |
-| `ROOTELEMENTS` | Basic items by their labels, separated by ; | yes |  |  |
+| `ROOTELEMENTS` | Basic items by their labels or ids, separated by ; or # | yes |  |  |
 | `SCALESETTING` | 0 automatic, 1 fit, 2 manual | yes | 0 |  |
 | `SCALE` | With SCALESETTING 2: n of 1:n | yes |  |  |
-| `OBJECTID` | Identifying name of the new view (not used) | yes |  |  |
+| `VIEWTYPE` | 0 undefined, 1 cabinet, 2 EMI (these three model views), 3 copper unfold, 4 2D drilling view | yes | 0 |  |
+| `SELECTIONSCHEME` | The item selection scheme of a model view; empty: the default one | yes |  |  |
+| `ITEMLABELING` | The item labeling scheme; empty: off | yes |  |  |
+| `DIMENSIONING` | The scheme for automatic dimensioning; empty: off | yes |  |  |
+| `OBJECTID` | Returned: the id of the new view | yes |  |  |
 
 ## `InsertSymbol`
 
@@ -2086,6 +2090,12 @@ Correct main functions…: Leave every device one main function
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.dashboard`
+
+Cloud dashboard…: Sign in to the online services, open those of the organization and see what is new
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `data.delete_connection_designations`
 
 Delete connection designations…: Delete the connection designations, or the empty definition points, of the selection
@@ -2169,6 +2179,16 @@ Channels: menus, command line, scripts, ribbon customization.
 3D mounting layout: Open the 3D mounting layout navigator: the project's devices, placed onto a mounting surface one after another
 
 Channels: menus, command line, scripts.
+
+## `data.online_service`
+
+Open online service: Open a service of the organization in the program or in the browser
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `service` | The service | no |  |  |
 
 ## `data.panel_layout_navigator`
 
@@ -3413,6 +3433,12 @@ Channels: menus, command line, scripts.
 ## `file.export_3d`
 
 3D data…: Export layout spaces as STEP, VRML, IFC or glTF
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `file.export_3d_pdf`
+
+3D models as PDF…: Export layout spaces as PDF, with the pages that show them if wanted
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5958,6 +5984,12 @@ Channels: menus, command line, scripts.
 | `Project` | The configurator project, by name | no |  |  |
 | `Discipline` | The text discipline, by name | no |  |  |
 
+## `tools.assistant`
+
+Assistant…: Ask the organization's AI assistant about the project and the data on the server, and have it change the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.automation_run`
 
 Automated processing…: Run the actions of an automated processing scheme on the project or the selected pages
@@ -6087,6 +6119,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `tools.model_views`
 
 Model views…: List, update, freeze and number the project's model views, and generate pages of them
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.network`
+
+Network settings…: Set the proxy, test the connections the program uses, and choose TLS version, log and sign-in browser
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6969,6 +7007,12 @@ Channels: menus, command line, scripts.
 ## `view3d.parallel_line`
 
 Parallel auxiliary line: Draw an auxiliary line parallel to an edge or another line through a point
+
+Channels: menus, command line, scripts.
+
+## `view3d.place_centred`
+
+Place centred: Place a rail or duct as long as another one, half way between that one and a second
 
 Channels: menus, command line, scripts.
 

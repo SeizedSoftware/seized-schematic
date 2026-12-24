@@ -7,7 +7,7 @@
 //!                     [--mail-from ADDRESS] [--mail-templates DIR] [--results [ORG=]DIR]...
 //!                     [--callback URL]... [--url https://ADDRESS] [--registration open|invited]
 //!                     [--contact ADDRESS] [--mail-relay "COMMAND ARGS"]
-//!                     [--proxy ADDRESS]... [--free-storage MB]
+//!                     [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]...
 //!                     [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]
 //! seized-server company  --data DIR --org NAME --customer NUMBER
 //! seized-server company  --data DIR --org NAME --rename NAME | --delete
@@ -38,7 +38,8 @@
 //! sign-in provider (ADR-0302). `serve` needs `--url`, the address people reach it at, for
 //! links in mails and the way back from providers, and `--mail-relay` to send the mails. A
 //! reverse proxy on another computer is named with `--proxy`, so that its word about whom it
-//! speaks for counts in the limits against guessing.
+//! speaks for counts in the limits against guessing. `--assistant` names an AI service that
+//! organizations may use for the assistant with a key of their own (ADR-0323).
 //!
 //! `serve` is also the job server (ADR-0199): its workers (`seized-schematic-cli worker`)
 //! connect to it, and finished jobs are removed after the clean-up days (30 by default). Only
@@ -137,6 +138,9 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
                 .map(|m| m.saturating_mul(1 << 20))
                 .map_err(|_| format!("--free-storage {m} is no number of megabytes"))?,
         },
+        assistants: values(args, "--assistant")
+            .map(seized_server::assistant_service)
+            .collect::<Result<_, _>>()?,
         ..Default::default()
     };
     Ok((addr, options))
@@ -429,6 +433,10 @@ fn main() {
             }
             Ok(())
         }),
+        (Some("usage"), Some(dir)) => {
+            // One JSON object a line (CLD-006).
+            seized_server::usage_reports(&dir).map(|r| r.iter().for_each(|r| println!("{r}")))
+        }
         (Some("tier"), Some(dir)) => {
             let org = arg(&args, "--org");
             let tier = args.last().and_then(|t| seized_core::viewer::Tier::of(t));
@@ -443,7 +451,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]... [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server usage --data DIR\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
             );
             std::process::exit(2);
         }

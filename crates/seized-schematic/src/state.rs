@@ -678,6 +678,17 @@ pub struct AppState {
     pub plc_import_dialog: Option<crate::plc_exchange_ui::PlcImportDialog>,
     /// The data-management window (CLD-027).
     pub cloud_dialog: Option<crate::cloud_ui::CloudDialog>,
+    /// The assistant's window (CLD-008).
+    pub(crate) assistant: crate::assistant_ui::Assistant,
+    /// The online services of the signed-in member (UI-026).
+    pub services: crate::cloud_services::Services,
+    /// Opens a web page in the program named, the default browser without a name; tests put
+    /// their own here.
+    pub open_page: fn(&str, &str) -> Result<(), String>,
+    /// What the improvement program would report (CLD-006).
+    pub(crate) usage: crate::improvement::Usage,
+    /// The network settings tool while it is open (SYS-016).
+    pub network_tool: Option<Box<crate::network_ui::NetworkTool>>,
     /// How the data-management client reaches the server: HTTP to the connection's URL when
     /// none; tests set the server in-process (ADR-0146).
     pub cloud_transport: Option<std::sync::Arc<dyn seized_core::cloud::Transport>>,
@@ -1382,6 +1393,7 @@ impl AppState {
             lang: Lang::new("en"),
             lang_override: None,
             settings: Settings::new(SettingsRegistry::standard()),
+            usage: crate::improvement::Usage::new(&config.root),
             config,
             i18n: Rc::new(I18n::new("en")),
             fonts: crate::fonts::FontLibrary::new(Box::<crate::fonts::SystemFonts>::default()),
@@ -1463,6 +1475,10 @@ impl AppState {
             plc_export_dialog: None,
             plc_import_dialog: None,
             cloud_dialog: None,
+            assistant: Default::default(),
+            services: Default::default(),
+            open_page: crate::session::open_page,
+            network_tool: None,
             cloud_transport: None,
             cloud_parts_prompt: None,
             cloud_master_data_prompt: None,
@@ -1773,6 +1789,7 @@ impl AppState {
         context: &mut seized_core::action::ActionContext,
     ) -> seized_core::action::ActionResult {
         crate::crash::note_action(id);
+        self.usage.ran(id, channel);
         let logged = self
             .settings
             .bool(EXTENDED_LOG_SETTING)
@@ -3110,6 +3127,7 @@ impl AppState {
                     .tr("The project was made by an older version and has to be imported first")
             ));
         }
+        let from = std::time::Instant::now();
         self.close_path(path);
         // A completed or filed-off project opens read-only (PDAT-051, PRJ-048).
         let p = match project_file::open(path, mode, self.env.as_ref()) {
@@ -3147,6 +3165,7 @@ impl AppState {
             if p.is_read_only() { " (read-only)" } else { "" }
         );
         self.set_project(p);
+        self.usage.took("project.open", from.elapsed());
         Ok(())
     }
 
@@ -3223,6 +3242,7 @@ impl AppState {
     /// Makes a newly opened or created project current; the current one stays open.
     fn set_project(&mut self, p: OpenProject) {
         self.open_project_as(p, true);
+        self.note_project();
         self.fire_event(crate::scripting::PROJECT_OPENED);
     }
 
