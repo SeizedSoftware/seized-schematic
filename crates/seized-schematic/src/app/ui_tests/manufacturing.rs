@@ -173,8 +173,26 @@ fn busbars_are_placed_in_bundles_and_picked_as_a_bundle_or_alone() {
     let first = h.state().state.selection3d[0];
     view3d_mouse::click_on(&mut h, surface, (50.0, 300.0));
     let second = h.state().state.selection3d[0];
+    // GED-050: the bundle the next one joins is outlined in the user's colour.
+    let s = &mut h.state_mut().state;
+    s.set_setting(
+        seized_core::view3d_settings::ACTIVE_BUNDLE_COLOR_SETTING,
+        seized_core::value::Value::Text("#0a0b0c".into()),
+    )
+    .unwrap();
+    let outlined = |h: &mut Checked| {
+        let at = view3d_mouse::on(h, surface, (400.0, 60.0));
+        view3d_mouse::point(h, at);
+        let own = egui::Color32::from_rgb(10, 11, 12);
+        let marks = &h.state().state.view3d.overlay;
+        marks
+            .iter()
+            .any(|m| matches!(m, crate::viewport3d::Mark3d::Line { color, .. } if *color == own))
+    };
+    assert!(outlined(&mut h));
     h.key_press(egui::Key::N);
     h.run_steps(4);
+    assert!(!outlined(&mut h), "a new bundle has no busbars yet");
     view3d_mouse::click_on(&mut h, surface, (400.0, 50.0));
     let third = h.state().state.selection3d[0];
     h.key_press(egui::Key::Escape);

@@ -90,7 +90,13 @@ Ein Job-Server nimmt Aufträge an, zum Beispiel „erzeuge dieses Projekt mit di
 
 1. Den Server richtet Ihr Administrator ein. Tragen Sie seine Adresse in den Einstellungen ein.
 2. {cmd:JobWorkerStart} macht diesen Rechner zum Worker. Solange er läuft, sind seine Einstellungen gesperrt. {cmd:JobWorkerStop} beendet ihn.
-3. {cmd:JobServerOpen} öffnet die Seite des Servers im Browser, mit der Warteschlange und den Ergebnissen.
+3. {cmd:JobServerOpen} zeigt Worker, Jobs und Protokolle des Servers in einem Fenster. {cmd:JobServerBrowser} öffnet dasselbe im Browser, für alle, die das Programm nicht haben.
+
+Das Fenster fragt nach Ihrem **Token**, das Sie von Ihrem Administrator bekommen. Es wird vergessen, wenn das Programm geschlossen wird.
+
+* **Worker** listet die Rechner und die Arten von Jobs, die jeder ausführen kann. Gelb heißt, dass ein Job auf zwei Workern verschieden beschrieben ist: Zeigen Sie auf den markierten Wert, um den erwarteten zu sehen. Rot heißt, dass die Beschreibung nicht brauchbar ist.
+* **Jobs** ist die Warteschlange, die neuesten zuerst. **Höchste**, **Nächsthöhere** und **Niedrigste** verschieben einen wartenden Job. **Stoppen** beendet einen laufenden Job und reiht ihn wieder ein, **Abbrechen** beendet ihn endgültig. Klicken Sie auf den Namen eines Jobs, um seine Meldung, seine Dateien und Ihre eigene Notiz zu sehen.
+* **Protokolle** zeigt, was der Server getan hat. Haken Sie die Arten von Meldungen an, die Sie sehen möchten. **Protokoll** neben einem Job zeigt nur diesen Job.
 
 <a id="remote"></a>
 ### Dieses Programm von einem anderen steuern lassen

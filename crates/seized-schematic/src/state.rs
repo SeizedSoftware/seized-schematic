@@ -654,7 +654,7 @@ pub struct AppState {
     /// The device or wiring list import dialog (MFG-035).
     pub list_import: Option<crate::list_import_ui::ListImportDialog>,
     /// The Model views dialog (P3D-053).
-    pub model_views: Option<crate::model_view_ui::ModelViewsDialog>,
+    pub model_views: crate::model_view_ui::Windows,
     /// T8.22: the outline editor (ADR-0125) and whether its window is shown.
     pub outline_editor: Option<crate::outline_ui::OutlineEditor>,
     /// T8.23: the drilling pattern frame window (MFG-037).
@@ -889,6 +889,8 @@ pub struct AppState {
     pub startup_checks: Vec<crate::session::Check>,
     /// What the start tells about a crash of an earlier run (ADR-0310).
     pub crash_notice: Option<crate::support_ui::CrashNotice>,
+    /// The problem report being filled in (ECC-036).
+    pub problem_report: Option<crate::support_ui::ProblemReport>,
     /// Pending settings migration from an older version (UI-003).
     pub migration: Option<crate::session::Migration>,
     /// Recently used and pinned projects (PRJ-009).
@@ -1282,6 +1284,8 @@ pub struct AppState {
     pub(crate) running_job: Option<crate::config_jobs::RunningJob>,
     /// The job server worker started from the program (ECC-041, ECA-030).
     pub(crate) job_worker: Option<crate::job_worker::Background>,
+    /// The view of the job server (ECC-042).
+    pub(crate) job_server: Box<crate::job_server_ui::JobServerView>,
     /// The update check and the download manager (UI-002, ADR-0228).
     pub(crate) updates: crate::updates_ui::Updates,
     /// The delivered content being installed after the first start (T14.7).
@@ -1455,7 +1459,7 @@ impl AppState {
             net_point: None,
             segment_import: None,
             list_import: None,
-            model_views: None,
+            model_views: Default::default(),
             outline_editor: None,
             frame_dialog: None,
             copper_place: Default::default(),
@@ -1586,6 +1590,7 @@ impl AppState {
             form_kiosk: None,
             startup_checks: Vec::new(),
             crash_notice: None,
+            problem_report: None,
             migration: None,
             recent: crate::recent::Recent::default(),
             picker: Box::new(crate::picker::NoPicker::default()),
@@ -1744,6 +1749,7 @@ impl AppState {
             registry_changes: Vec::new(),
             running_job: None,
             job_worker: None,
+            job_server: Box::default(),
             updates: Default::default(),
             delivered_content: None,
             report_processing: Vec::new(),

@@ -416,8 +416,30 @@ pub fn validate(doc: &Document) -> Vec<Problem> {
             .into_iter()
             .map(|(id, text)| problem(id, Severity::Warning, text)),
     );
+    // ECM-028: a reader tells an interface from a class by its name; the model works with any.
+    out.extend(
+        doc.of_class(cc::CLASS_CLASS)
+            .filter(|c| cc::is_interface(c))
+            .filter(|c| !named_as_interface(cm::name(c)))
+            .map(|c| {
+                problem(
+                    c.id,
+                    Severity::Warning,
+                    format!(
+                        "{} is an interface: its name starts with I and a capital letter by convention",
+                        cm::absolute_name(doc, c.id)
+                    ),
+                )
+            }),
+    );
     out.sort_by(|a, b| a.text.cmp(&b.text));
     out
+}
+
+/// Whether `name` is an interface's by convention: `IMotor`, not `Inverter`.
+fn named_as_interface(name: &str) -> bool {
+    let mut c = name.chars();
+    c.next() == Some('I') && c.next().is_some_and(char::is_uppercase)
 }
 
 /// Maintain absolute type names (ECM-020): every reference that names nothing is pointed at
@@ -821,6 +843,23 @@ mod tests {
         let (id, c) = cc::add_class(doc, parent, name, sup, &[]).unwrap();
         apply_raw(doc, vec![c]);
         id
+    }
+
+    #[test]
+    fn an_interface_is_told_by_its_name() {
+        // ECM-028.
+        let (mut doc, lib) = model();
+        for name in ["IMotor", "Inverter", "Driven"] {
+            let id = class(&mut doc, lib, name, cc::MECHATRONIC);
+            apply_raw(&mut doc, vec![cc::set_interface(id, true)]);
+        }
+        class(&mut doc, lib, "Motor", cc::MECHATRONIC);
+        let told: Vec<String> = validate(&doc)
+            .into_iter()
+            .filter(|p| p.text.contains("is an interface"))
+            .map(|p| p.text.split(' ').next().unwrap().to_string())
+            .collect();
+        assert_eq!(told, ["L.Driven", "L.Inverter"]);
     }
 
     #[test]

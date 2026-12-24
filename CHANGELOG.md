@@ -31,4 +31,8 @@ The first release with packages.
 * Production guidance: wires, part models, drill holes and schematic pages, labels, wire machines, comments by mail, and a
   package for other applications.
 * Project backups and copies contain the 3D models. Earlier test builds left them out: back up such projects again.
+* Configurator: forms show web pages. A panel shows the job server's workers, jobs and logs; jobs can be cancelled and
+  carry a note.
+* Configurator: "Problem report…" packs a description and what support needs into an archive.
+* Job server: HTTPS with the certificate of a key store ("--https-addr", "--key-store").
 * The compatibility table of operating systems and partner systems ships with the program.

@@ -156,6 +156,29 @@ Two facts constrain the design:
   some of them itself (`--expose create,status`), denying the rest with 403. HTTPS stays at the proxy (ADR-0146),
   so the reference's key store settings have no counterpart.
 
+## Amendment (T14.26): the job server in the program, cancelled jobs, HTTPS
+
+This replaces three points of the amendment above: the desktop only opening the page, a stopped job being the only
+way to end one, and HTTPS being left to the proxy.
+
+* **The view in the program** (ECC-030, ECC-042): the panel *Job server* and the perspective *Configurator Job
+  Server* show workers, jobs and logs over the same API as the page. A thread of its own talks to the server, so a
+  slow server never holds up the window. The token is typed there and kept for the session, or comes from
+  `SEIZED_TOKEN`; it is in no settings file.
+* **Cancelled** (ECC-044) is a state of its own: `POST /jobs/{id}/cancel` ends a queued job at once and a running one
+  before its next action, and it is not queued again. *Stop* keeps its meaning.
+* **Names and notes** (ECC-044): a queued job is called after its trigger file, or after the request's `queuedName`,
+  and gets the definition's name with the time once it runs. `PUT /jobs/{id}/note` keeps a free text.
+* **Differences** (ECC-043): the server compares the details of same-named definitions one by one and names the
+  reference's value for each that differs (`expected`), and gives a link for each folder in the network (`links`).
+* **Logs** (ECC-045): each line of a job's log has a severity (`config_job::line_severity`), so a job's log is
+  coloured and filtered as the server's, in a window of its own. The server's log is grouped by age (`LogAge`).
+* **HTTPS** (ECA-013): the server answers on a second address with the certificate of a PKCS#12 key store, read by
+  `p12-keystore` and served by `rustls` with `ring`, both without C libraries of the system. The plain address stays
+  for the workers of the same computer. The password comes from the environment or a file, never from an option,
+  which the list of processes would show; `job-server` also takes store and password from the settings, where the
+  password is encrypted (ADR-0183). A reverse proxy remains the choice when it must also limit the addresses.
+
 ## Amendment (2026-12-24, T14.30)
 
 The administration page is opened with the account; an access token still does

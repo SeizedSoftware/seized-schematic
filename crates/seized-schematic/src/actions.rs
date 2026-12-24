@@ -3564,6 +3564,46 @@ pub fn build_registry() -> ActionRegistry<AppState> {
                     || s.on_panel_layout())
         });
     }
+    // P3D-050: the views of layout spaces, drawn as frames on any page.
+    use seized_core::model_view::Kind as ViewKind;
+    for (id, label, description, kind) in [
+        (
+            "insert.model_view",
+            "Model view",
+            "Draw the frame of a model view: a view of a layout space's 3D items",
+            ViewKind::ModelView,
+        ),
+        (
+            "insert.drilling_view",
+            "2D drilling view",
+            "Draw the frame of a 2D drilling view: holes, cut-outs and outlines of a layout space's items",
+            ViewKind::DrillingView,
+        ),
+        (
+            "insert.copper_unfold",
+            "Copper unfold",
+            "Draw the frame of a copper unfold: busbars laid flat with their bending lines",
+            ViewKind::CopperUnfold,
+        ),
+    ] {
+        r.register(
+            def(id, label, description, None).ui_only(),
+            move |s: &mut AppState, _| {
+                s.start_tool(crate::tools::Tool::PlaceBox {
+                    kind: BoxKind::ModelView(kind),
+                    first: None,
+                    existing: None,
+                });
+                Ok(())
+            },
+        );
+        r.enabled_when(id, |s| {
+            s.can_edit()
+                && !s.open_pages().is_empty()
+                && s.session()
+                    .is_some_and(|x| !seized_core::layout_space::layout_spaces(&x.doc).is_empty())
+        });
+    }
     // EDT-026, PLC-011: boxes drawn as polygons, completed with Space.
     for (id, label, description, kind) in [
         (
@@ -5661,6 +5701,14 @@ pub fn category(id: &str) -> &'static str {
     }
 }
 
+/// One button for command `main` with `more` in its menu.
+fn split(main: &str, more: &[&str]) -> Item {
+    Item::Split {
+        main: Entry::new(main),
+        more: more.iter().map(|id| Entry::new(id)).collect(),
+    }
+}
+
 fn button(id: &str) -> Item {
     Item::Button(Entry::new(id))
 }
@@ -5897,6 +5945,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.symbol_point"),
                             button("insert.symbol_property"),
                             button("insert.structure_box_polygon"),
+                            Item::Split {
+                                main: Entry::new("insert.model_view"),
+                                more: vec![
+                                    Entry::new("insert.drilling_view"),
+                                    Entry::new("insert.copper_unfold"),
+                                ],
+                            },
                             button("insert.mounting_panel"),
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
@@ -6119,6 +6174,16 @@ pub fn default_ribbon() -> Ribbon {
                             button("edit.dock_text"),
                             button("edit.undock_text"),
                             button("edit.reset_property_arrangement"),
+                            Item::Split {
+                                main: Entry::new("edit.model_view_properties"),
+                                more: vec![
+                                    Entry::new("edit.model_view_update"),
+                                    Entry::new("edit.model_view_center"),
+                                    Entry::new("edit.model_view_move"),
+                                    Entry::new("edit.model_view_visibility"),
+                                    Entry::new("edit.model_view_reset_texts"),
+                                ],
+                            },
                             button("edit.delete_placement"),
                             button("edit.convert_to_graphic"),
                             button("edit.copy_format"),
@@ -6173,6 +6238,28 @@ pub fn default_ribbon() -> Ribbon {
                             button("view.zoom_out"),
                             button("view.back"),
                             button("view.forward"),
+                        ],
+                    ),
+                    group(
+                        "view.view3d",
+                        "3D view",
+                        vec![
+                            split(
+                                "view3d.front",
+                                &[
+                                    "view3d.rear",
+                                    "view3d.left",
+                                    "view3d.right",
+                                    "view3d.top",
+                                    "view3d.bottom",
+                                ],
+                            ),
+                            split("view3d.sw", &["view3d.se", "view3d.ne", "view3d.nw"]),
+                            split("view3d.rotate_mode", &["view3d.turn_cw", "view3d.turn_ccw"]),
+                            split(
+                                "view3d.home",
+                                &["view3d.set_home", "view3d.zoom_in", "view3d.zoom_out"],
+                            ),
                         ],
                     ),
                     group(
@@ -6296,7 +6383,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("tools.reports"),
                             button("tools.project_reports"),
                             button("tools.labeling"),
-                            button("tools.model_views"),
+                            Item::Split {
+                                main: Entry::new("tools.model_views"),
+                                more: vec![
+                                    Entry::new("tools.drilling_views"),
+                                    Entry::new("tools.copper_unfolds"),
+                                ],
+                            },
                             Item::Split {
                                 main: Entry::new("tools.machining_export"),
                                 more: vec![
@@ -6408,6 +6501,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("JobWorkerStart"),
                             button("JobWorkerStop"),
                             button("JobServerOpen"),
+                            button("JobServerBrowser"),
                         ],
                     ),
                 ],

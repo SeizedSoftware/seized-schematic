@@ -13,14 +13,13 @@ named here (`T14.n`) are those of [`../plan/phase-14.md`](../plan/phase-14.md); 
 
 ## 2. Stubs (thin detail or placeholder)
 
-ECC-024 (form UI as XML description; see ECU), T14.26 · P3D-059 (viewer mode, little detail), T14.8.
+P3D-059 (viewer mode, little detail), T14.8.
 
 ## 3. Interpretations to confirm
 
 | Where | Issue | Portion |
 |---|---|---|
 | PART-030, PART-036 | The VDMA 66413 import: the spec names the format and its mapping dialog but not the file's structure (elements, identifiers, value names); the import needs the published schema or a sample file before it can be written | T14.35 |
-| ECM | 3D placement rotation direction differs between surfaces and macros/grid; import name conflict (index vs. overwrite) | T14.26 |
 | CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 | SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |
 
@@ -41,7 +40,6 @@ Seized Schematic keeps them for import compatibility or renames them.
 | Names | Portion |
 |---|---|
 | AUTO action parameter names | T14.3 |
-| Configurator file formats | T14.26 |
 
 ## 7. Requirements to check in depth
 
@@ -54,7 +52,6 @@ something is missing.
 | T14.3 | API-001 · API-033 · API-049 · API-055 · AUTO-045 · AUTO-046 · AUTO-047 · AUTO-049 · AUTO-055 |
 | T14.23 | HPRJ-032 · HPRJ-065 · HPRJ-078 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
-| T14.26 | ECC-009 · ECC-010 · ECC-011 · ECC-025 · ECC-036 · ECM-025 · ECM-028 · ECM-037 · ECM-039 · ECM-041 · ECM-048 · ECU-001 |
 | T14.30 | CLD-007 · CLD-008 · SYS-016 |
 | T14.31 | CLD-051 · CLD-070 · CLD-078 |
 | T14.32 | SYS-017 |

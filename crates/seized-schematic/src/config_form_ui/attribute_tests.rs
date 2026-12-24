@@ -465,8 +465,25 @@ const SAMPLES: &[Sample] = &[
         "<browser url='www.example.org' @/>",
         &[("readonly", "true"), ("visible", "false")],
     ),
-    ("browser", "<browser url='www.example.org' @/>", WIDTHS),
-    ("browser", "<browser url='www.example.org' @/>", HEIGHTS),
+    // As large as its place and 300 pixels high by itself, so its least sizes are larger here.
+    (
+        "browser",
+        "<browser url='www.example.org' @/>",
+        &[
+            ("hSize", "20"),
+            ("hSizeMin", "200"),
+            ("hSizeMax", "20"),
+            ("hSizePx", "150"),
+            ("hSizeMinPx", "1500"),
+            ("hSizeMaxPx", "150"),
+            ("vSize", "6"),
+            ("vSizeMin", "30"),
+            ("vSizeMax", "6"),
+            ("vSizePx", "90"),
+            ("vSizeMinPx", "400"),
+            ("vSizeMaxPx", "90"),
+        ],
+    ),
     (
         "mailto",
         "<mailto to='a@b.c' text='Write a mail' @/>",
@@ -672,7 +689,7 @@ const USED: &[(&str, &str, &str)] = &[
     ),
     (
         "browser",
-        "type vSizeMax vSizeMaxPx",
+        "type",
         "the_attributes_without_an_effect_are_accepted",
     ),
     (
@@ -821,11 +838,11 @@ fn every_attribute_of_the_schema_is_rendered_somewhere() {
 
 #[test]
 fn the_attributes_without_an_effect_are_accepted() {
-    // ECU-028: `on` and `variable` of the default are ignored. ECU-036: there is one browser
-    // engine, and a web page's address is one line high. An `id` only names the element.
+    // ECU-028: `on` and `variable` of the default are ignored. ECU-036: the browser engine is
+    // the system's. An `id` only names the element.
     let xml = document(
-        "<label id='x'>one</label><browser url='www.example.org' type='iexplorer' vSizeMax='9' \
-         vSizeMaxPx='90'/><pureTable receiver=\"List{1}\" variable='x'><column heading='H'>\
+        "<label id='x'>one</label><browser url='www.example.org' type='iexplorer' \
+         vSizePx='90'/><pureTable receiver=\"List{1}\" variable='x'><column heading='H'>\
          <switch receiver='x' variable='y'><case on='1' variable='y'><label>two</label></case>\
          <default on='2' variable='z'><label>three</label></default></switch></column></pureTable>",
     );

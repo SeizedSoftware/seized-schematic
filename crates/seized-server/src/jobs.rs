@@ -39,11 +39,25 @@ CREATE TABLE IF NOT EXISTS jobs (
     params TEXT NOT NULL DEFAULT '{}', json TEXT, callback TEXT,
     message TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '{}',
     downloads TEXT NOT NULL DEFAULT '[]', started_ms INTEGER, finished_ms INTEGER,
-    stop_requested INTEGER NOT NULL DEFAULT 0);
+    stop_requested INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0,
+    queued_name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS job_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, organization TEXT, time INTEGER NOT NULL,
     severity TEXT NOT NULL, text TEXT NOT NULL);
 ";
+
+/// The columns jobs gained later; the table of an older data directory gets them.
+pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
+    crate::add_columns(
+        c,
+        "jobs",
+        &[
+            ("cancelled", "INTEGER NOT NULL DEFAULT 0"),
+            ("queued_name", "TEXT NOT NULL DEFAULT ''"),
+            ("note", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    )
+}
 
 /// Writes a line to the job server's log (ECC-045); `org` none for the whole server.
 pub(crate) fn log(c: &Connection, org: Option<&str>, severity: &str, text: &str) {
@@ -70,6 +84,11 @@ fn requeue_lost(c: &Connection, org: &str) -> Result<(), ApiError> {
         .collect::<Result<_, _>>()
         .map_err(internal)?;
     for (id, alias) in lost {
+        if cancelled(c, &id)? {
+            // Asked to end while its worker went away: nothing is left to wait for.
+            end_cancelled(c, &id)?;
+            continue;
+        }
         requeue(c, &id)?;
         log(
             c,
@@ -85,8 +104,29 @@ fn requeue_lost(c: &Connection, org: &str) -> Result<(), ApiError> {
 fn requeue(c: &Connection, id: &str) -> Result<(), ApiError> {
     c.execute(
         "UPDATE jobs SET state = 'queued', worker = NULL, started_ms = NULL, stop_requested = 0,
-         message = '', result = '{}', downloads = '[]' WHERE id = ?1",
+         name = CASE queued_name WHEN '' THEN name ELSE queued_name END, message = '', result = '{}', downloads = '[]' WHERE id = ?1",
         params![id],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
+/// Whether a user cancelled job `id` while it ran.
+fn cancelled(c: &Connection, id: &str) -> Result<bool, ApiError> {
+    c.query_row(
+        "SELECT cancelled FROM jobs WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+/// Ends job `id` as cancelled (ECC-044).
+fn end_cancelled(c: &Connection, id: &str) -> Result<(), ApiError> {
+    c.execute(
+        "UPDATE jobs SET state = ?1, finished = ?2, finished_ms = ?3, cancelled = 1
+         WHERE id = ?4",
+        params![state_text(JobState::Cancelled), now(), now_ms(), id],
     )
     .map_err(internal)?;
     Ok(())
@@ -113,6 +153,7 @@ fn state_text(s: JobState) -> &'static str {
         JobState::Running => "running",
         JobState::Succeeded => "succeeded",
         JobState::Failed => "failed",
+        JobState::Cancelled => "cancelled",
     }
 }
 
@@ -121,6 +162,7 @@ fn state_of(s: &str) -> JobState {
         "running" => JobState::Running,
         "succeeded" => JobState::Succeeded,
         "failed" => JobState::Failed,
+        "cancelled" => JobState::Cancelled,
         _ => JobState::Queued,
     }
 }
@@ -279,7 +321,7 @@ fn find_definition(
 
 const JOB_COLUMNS: &str = "id, definition, name, state, priority, worker, submitted, finished, \
                            folder, log, params, callback, message, result, downloads, \
-                           started_ms, finished_ms";
+                           started_ms, finished_ms, note";
 
 /// A download's entry (ECS-047): a URL as it is, a file by its link on this server.
 fn download(id: &str, n: usize, entry: &str) -> Download {
@@ -325,6 +367,7 @@ fn job_row(r: &rusqlite::Row) -> rusqlite::Result<JobInfo> {
             .enumerate()
             .map(|(n, e)| download(&id, n, e))
             .collect(),
+        note: r.get(17)?,
         link: format!("{API}/jobs/{id}"),
         id,
     })
@@ -465,6 +508,15 @@ fn queue(
     input: Input,
 ) -> Result<JobInfo, ApiError> {
     let id = uuid::Uuid::new_v4().to_string();
+    // ECC-044: what the job came by, until a worker has its name.
+    let queued_name = input
+        .file
+        .as_deref()
+        // The worker's path, perhaps of another system.
+        .and_then(|f| f.rsplit(['/', '\\']).next())
+        .or_else(|| input.params.get(cj::QUEUED_NAME).map(|n| n.trim()))
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&info.name);
     let seq: i64 = c
         .query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM jobs", [], |r| {
             r.get(0)
@@ -472,15 +524,15 @@ fn queue(
         .map_err(internal)?;
     c.execute(
         "INSERT INTO jobs (id, organization, seq, definition, file, name, suffix, priority,
-         worker_mutex, global_mutex, state, submitted, params, json, callback)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', ?11, ?12, ?13, ?14)",
+         worker_mutex, global_mutex, state, submitted, params, json, callback, queued_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', ?11, ?12, ?13, ?14, ?6)",
         params![
             id,
             org,
             seq,
             info.file,
             input.file,
-            info.name,
+            queued_name,
             cj::name_suffix_now(),
             Priority::of(Some(&info.priority)).key(),
             info.worker_mutex,
@@ -657,7 +709,7 @@ fn esc(s: &str) -> String {
 /// A job's progress page (ECS-043): its name, state and message, its downloads once
 /// finished; it reloads itself while the job is not finished.
 fn status_html(j: &JobInfo) -> Html<String> {
-    let done = matches!(j.state, JobState::Succeeded | JobState::Failed);
+    let done = j.state.is_over();
     let refresh = if done {
         String::new()
     } else {
@@ -904,11 +956,11 @@ pub(crate) async fn take(
     with(s, h, move |c, who| {
         let org = who.organization;
         requeue_lost(c, &org)?;
-        let defs: Vec<String> = definitions(c, &org, &worker)?
+        let defs: Vec<JobDefinitionInfo> = definitions(c, &org, &worker)?
             .into_iter()
             .filter(|d| d.error.is_none())
-            .map(|d| d.file)
             .collect();
+        let files: Vec<String> = defs.iter().map(|d| d.file.clone()).collect();
         c.execute(
             "UPDATE job_workers SET last_seen = ?1 WHERE id = ?2",
             params![now(), worker],
@@ -953,12 +1005,22 @@ pub(crate) async fn take(
             .map_err(internal)?
             .collect::<Result<_, _>>()
             .map_err(internal)?;
-        let Some(next) = cj::next_job(&queue, &running, &worker, &defs) else {
+        let Some(next) = cj::next_job(&queue, &running, &worker, &files) else {
             return Ok(axum::Json(None));
         };
+        // The worker reports the evaluated name with the result; until then a name that is a
+        // formula says nothing, and the file's does.
+        let name = defs.iter().find(|d| d.file == next.definition).map(|d| {
+            if d.name.starts_with('=') {
+                &d.file
+            } else {
+                &d.name
+            }
+        });
         c.execute(
-            "UPDATE jobs SET state = 'running', worker = ?1, started_ms = ?2 WHERE id = ?3",
-            params![worker, now_ms(), next.id],
+            "UPDATE jobs SET state = 'running', worker = ?1, started_ms = ?2,
+             name = COALESCE(?4 || suffix, name) WHERE id = ?3",
+            params![worker, now_ms(), next.id, name],
         )
         .map_err(internal)?;
         let (definition, file, suffix, params_text, json): (
@@ -1052,7 +1114,8 @@ pub(crate) async fn finish(
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if stopped {
+        let cancelled = cancelled(c, &id)?;
+        if stopped && !cancelled {
             requeue(c, &id)?;
             log(
                 c,
@@ -1062,15 +1125,23 @@ pub(crate) async fn finish(
             );
             return job(c, Some(&who.organization), &id).map(|j| (j, false));
         }
+        // One that was done before it could be stopped is done.
+        let state = if f.ok {
+            JobState::Succeeded
+        } else if cancelled {
+            JobState::Cancelled
+        } else {
+            JobState::Failed
+        };
         log(
             c,
             Some(&who.organization),
-            if f.ok { "info" } else { "error" },
-            &format!(
-                "Job {} {}",
-                f.name,
-                if f.ok { "succeeded" } else { "failed" }
-            ),
+            match state {
+                JobState::Succeeded => "info",
+                JobState::Cancelled => "warning",
+                _ => "error",
+            },
+            &format!("Job {} {}", f.name, state_text(state)),
         );
         if let Some(folder) = &f.folder
             && result_folder(c, &who.organization, &results, folder)
@@ -1093,10 +1164,11 @@ pub(crate) async fn finish(
         let recipients = find_definition(c, Some(&who.organization), &current.definition)
             .map(|(_, d)| if f.ok { d.success_mail } else { d.failed_mail })
             .unwrap_or_default();
-        let wanted = if f.ok {
-            mails.on_success
-        } else {
-            mails.on_failure
+        let wanted = match state {
+            JobState::Succeeded => mails.on_success,
+            // Who cancelled it knows.
+            JobState::Cancelled => false,
+            _ => mails.on_failure,
         };
         if wanted && !recipients.is_empty() {
             let (subject, body) = if f.ok {
@@ -1104,7 +1176,7 @@ pub(crate) async fn finish(
             } else {
                 (&mails.failure_subject, &mails.failure_body)
             };
-            let state = if f.ok { "succeeded" } else { "failed" };
+            let state = state_text(state);
             let folder = f.folder.clone().unwrap_or_default();
             let text = log.join("\n");
             crate::markups::queue_mail(
@@ -1117,11 +1189,6 @@ pub(crate) async fn finish(
             )
             .map_err(internal)?;
         }
-        let state = if f.ok {
-            JobState::Succeeded
-        } else {
-            JobState::Failed
-        };
         store_progress(c, &id, &f.progress)?;
         c.execute(
             "UPDATE jobs SET state = ?1, name = ?2, folder = ?3, log = ?4, finished = ?5,
@@ -1210,6 +1277,87 @@ pub(crate) async fn stop(
     .await
 }
 
+/// `POST /jobs/{id}/cancel` (ECC-044): ends a queued job at once and a running one at its next
+/// safe point; it is not queued again.
+pub(crate) async fn cancel(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<axum::Json<JobInfo>, ApiError> {
+    with(s, h, move |c, who| {
+        let j = job(c, Some(&who.organization), &id)?;
+        match j.state {
+            JobState::Queued => {
+                end_cancelled(c, &id)?;
+                log(
+                    c,
+                    Some(&who.organization),
+                    "warning",
+                    &format!("Job {} cancelled", j.name),
+                );
+            }
+            JobState::Running => {
+                c.execute(
+                    "UPDATE jobs SET stop_requested = 1, cancelled = 1 WHERE id = ?1",
+                    params![id],
+                )
+                .map_err(internal)?;
+            }
+            _ => {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!("Job {id} is already over"),
+                ));
+            }
+        }
+        job(c, Some(&who.organization), &id).map(axum::Json)
+    })
+    .await
+}
+
+/// The longest free text of a job, in characters.
+const MAX_NOTE: usize = 2000;
+
+/// `PUT /jobs/{id}/note` (ECC-044): the free text kept with a job, a JSON string.
+pub(crate) async fn set_note(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    axum::Json(note): axum::Json<String>,
+) -> Result<axum::Json<JobInfo>, ApiError> {
+    with(s, h, move |c, who| {
+        job(c, Some(&who.organization), &id)?;
+        if note.chars().count() > MAX_NOTE {
+            return Err(bad(format!("A note has at most {MAX_NOTE} characters")));
+        }
+        c.execute("UPDATE jobs SET note = ?1 WHERE id = ?2", params![note, id])
+            .map_err(internal)?;
+        job(c, Some(&who.organization), &id).map(axum::Json)
+    })
+    .await
+}
+
+/// `GET /jobs/{id}/log` (ECC-045): the job's log with the severity of each line.
+pub(crate) async fn job_log(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<axum::Json<Vec<seized_core::cloud::JobLogLine>>, ApiError> {
+    with(s, h, move |c, who| {
+        let j = job(c, Some(&who.organization), &id)?;
+        Ok(axum::Json(
+            j.log
+                .into_iter()
+                .map(|text| seized_core::cloud::JobLogLine {
+                    severity: cj::line_severity(&text).to_string(),
+                    text,
+                })
+                .collect(),
+        ))
+    })
+    .await
+}
+
 /// `GET /jobs/workers/{id}/stops`: the jobs of the worker to stop (ECC-041).
 pub(crate) async fn stops(
     State(s): State<AppState>,
@@ -1291,11 +1439,22 @@ pub(crate) async fn definition_states(
                 )
             })
             .collect();
+        let details: BTreeMap<(String, String), BTreeMap<String, String>> = defs
+            .iter()
+            .map(|(_, alias, d)| ((alias.clone(), d.file.clone()), d.details.clone()))
+            .collect();
         Ok(axum::Json(
             cj::consistency(&reports)
                 .into_iter()
                 .zip(defs)
                 .map(|((_, _, c), (id, alias, d))| {
+                    let expected = match &c {
+                        cj::Consistency::Differs { reference_worker } => details
+                            .get(&(reference_worker.clone(), d.file.clone()))
+                            .map(|r| cj::expected(r, &d.details))
+                            .unwrap_or_default(),
+                        _ => BTreeMap::new(),
+                    };
                     let (marker, text) = match c {
                         cj::Consistency::Same => ("same", String::new()),
                         cj::Consistency::Differs { reference_worker } => {
@@ -1309,6 +1468,12 @@ pub(crate) async fn definition_states(
                         file: d.file,
                         marker: marker.to_string(),
                         text,
+                        expected,
+                        links: d
+                            .details
+                            .iter()
+                            .filter_map(|(k, v)| Some((k.clone(), cj::network_link(v)?)))
+                            .collect(),
                         details: d.details,
                     }
                 })

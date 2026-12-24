@@ -1251,7 +1251,10 @@ fn place_cell(doc: &Document, o: &Object, key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::command::{Change, apply_raw};
-    use crate::harness_reports::{self as rep, Row, tests::retype};
+    use crate::harness_reports::{
+        self as rep, Row,
+        tests::{current, retype},
+    };
 
     fn text(v: &str) -> Value {
         Value::Text(v.into())
@@ -1260,7 +1263,7 @@ mod tests {
     /// Report `r`'s cell `key` in row `row`, with only that column shown.
     fn shown(doc: &mut Document, r: ObjectId, keys: &str) -> Vec<Row> {
         apply_raw(doc, vec![Change::set(r, rep::COLUMNS_KEY, text(keys))]);
-        rep::rows(doc, doc.get(r).unwrap())
+        rep::rows(&current(doc, r))
     }
 
     fn connector_part(doc: &Document) -> ObjectId {
@@ -1517,7 +1520,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            rep::header(&doc, doc.get(r).unwrap(), None),
+            rep::header(&doc, &current(&doc, r), None),
             ["Connector: Colour code", "part_number"]
         );
     }

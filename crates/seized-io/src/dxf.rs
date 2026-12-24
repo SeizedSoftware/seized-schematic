@@ -8,9 +8,10 @@ use dxf::entities::{self as de, Entity, EntityType};
 use dxf::enums::{AcadVersion, HorizontalTextJustification, Units, VerticalTextJustification};
 use dxf::tables::{Layer as DLayer, LineType as DLineType, Style};
 use dxf::{Color, Drawing, Point as DPoint, Vector};
+use seized_core::color;
 use seized_core::format::{Choice, Format, LineType};
 use seized_core::object::ObjectId;
-use seized_geom::{Point, Shape, pt};
+use seized_geom::{Point, Shape, Transform, pt};
 
 use crate::scene::{FrameView, Item, PageContent};
 
@@ -343,6 +344,9 @@ pub struct ExportPage<'a> {
     pub invisible_attributes: bool,
     /// The plot frame written as a block named after it (PAGE-039: block for plot frames).
     pub frame_block: bool,
+    /// Texts carry their exact colour beside the nearest indexed one (HDOC-067), which
+    /// readers of older formats do not know.
+    pub exact_text_colors: bool,
 }
 
 /// The element class whose properties a symbol's attributes carry (PAGE-040).
@@ -471,6 +475,8 @@ pub fn export(
             .collect(),
         line_types: Vec::new(),
         sink: None,
+        exact_text_colors: page.exact_text_colors,
+        exact: None,
     };
     w.d.header.version = version;
     w.d.header.default_drawing_units = Units::Millimeters;
@@ -872,6 +878,9 @@ struct Writer<'m> {
     line_types: Vec<String>,
     /// Where entities go while a block is written; `None`: model space.
     sink: Option<Vec<Entity>>,
+    exact_text_colors: bool,
+    /// The exact colour of the text being written.
+    exact: Option<[u8; 3]>,
 }
 
 fn dp(p: Point) -> DPoint {
@@ -954,6 +963,9 @@ impl Writer<'_> {
                 e.common.line_type_scale = f.pattern_length.max(0.1);
             }
             e.common.lineweight_enum_value = line_weight(f.thickness);
+        }
+        if let Some([r, g, b]) = self.exact {
+            e.common.color_24_bit = i32::from_be_bytes([0, r, g, b]);
         }
         match &mut self.sink {
             Some(block) => block.push(e),
@@ -1238,10 +1250,14 @@ impl Writer<'_> {
             .get(&it.layer)
             .cloned()
             .unwrap_or_else(|| "0".into());
-        let color = self.maps.color(it.format.color);
+        let index = self.maps.color(it.format.color);
         let fill = self.maps.color(it.format.fill_color);
         let f = &it.format;
         if let Some(t) = &it.text {
+            // The drawing's ink is black or white after the background, as the indexed is.
+            let own = !matches!(f.color, color::INK | color::INVERSE | color::BACKGROUND);
+            self.exact = (self.exact_text_colors && own)
+                .then(|| color::rgb(f.color, color::Background::White));
             // Each line at its anchor: the justification places it as the text was placed.
             let h = justification(t);
             let anchors = t.line_tops(&vec![0.0; t.lines.len()]);
@@ -1255,10 +1271,11 @@ impl Writer<'_> {
                         (h, VerticalTextJustification::Top),
                         font,
                         &layer,
-                        color,
+                        index,
                     );
                 }
             }
+            self.exact = None;
             return;
         }
         if let Some(file) = &it.image
@@ -1291,7 +1308,7 @@ impl Writer<'_> {
             return;
         }
         if let Some((d, layer_color)) = &it.dim {
-            self.dimension(d, &layer, self.maps.color(*layer_color), color);
+            self.dimension(d, &layer, self.maps.color(*layer_color), index);
             return;
         }
         // Fill first, then the outline, as drawn.
@@ -1315,7 +1332,7 @@ impl Writer<'_> {
                 }
             }
         }
-        self.shape(&it.shape, &layer, color, f);
+        self.shape(&it.shape, &layer, index, f);
     }
 
     fn shape(&mut self, shape: &Shape, layer: &str, color: u8, f: &Format) {
@@ -1567,109 +1584,35 @@ impl Imported {
 
     /// Every element moved and scaled: `p * scale + offset`, `scale` per axis.
     pub fn transformed(&self, scale: (f64, f64), offset: Point) -> Vec<Element> {
-        let m = Affine2([scale.0, 0.0, 0.0, scale.1, offset.x, offset.y]);
+        let t = Transform::of_parts([[scale.0, 0.0], [0.0, scale.1]], offset);
         self.elements
             .iter()
-            .filter_map(|e| {
-                Some(Element {
-                    drawn: m.drawn(&e.drawn)?,
-                    ..e.clone()
-                })
+            .map(|e| Element {
+                drawn: placed(&t, &e.drawn),
+                ..e.clone()
             })
             .collect()
     }
 }
 
-/// An affine map of the plane: x' = a x + c y + e, y' = b x + d y + f.
-#[derive(Debug, Clone, Copy)]
-struct Affine2([f64; 6]);
-
-impl Affine2 {
-    const ID: Affine2 = Affine2([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-
-    fn apply(&self, p: Point) -> Point {
-        let [a, b, c, d, e, f] = self.0;
-        Point::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)
-    }
-
-    /// First `inner`, then `self`.
-    fn after(self, inner: Affine2) -> Affine2 {
-        let [a, b, c, d, e, f] = self.0;
-        let [a2, b2, c2, d2, e2, f2] = inner.0;
-        Affine2([
-            a * a2 + c * b2,
-            b * a2 + d * b2,
-            a * c2 + c * d2,
-            b * c2 + d * d2,
-            a * e2 + c * f2 + e,
-            b * e2 + d * f2 + f,
-        ])
-    }
-
-    /// Scale per axis (lengths along x, along y) and whether it mirrors.
-    fn scales(&self) -> (f64, f64, bool) {
-        let [a, b, c, d, _, _] = self.0;
-        (
-            (a * a + b * b).sqrt(),
-            (c * c + d * d).sqrt(),
-            a * d - b * c < 0.0,
-        )
-    }
-
-    /// The map as a similarity (move, turn, mirror, uniform scale), when it is one.
-    fn similarity(&self) -> Option<seized_geom::Transform> {
-        let (sx, sy, mirrored) = self.scales();
-        if (sx - sy).abs() > 1e-9 * sx.max(1.0) {
-            return None;
-        }
-        let [a, b, ..] = self.0;
-        let angle = b.atan2(a).to_degrees();
-        let mut t = seized_geom::Transform::scale(sx, Point::ORIGIN);
-        if mirrored {
-            t = t.then(seized_geom::Transform::mirror(
-                Point::ORIGIN,
-                Point::new(1.0, 0.0),
-            ));
-        }
-        let o = self.apply(Point::ORIGIN);
-        Some(
-            t.then(seized_geom::Transform::rotate(angle, Point::ORIGIN))
-                .then(seized_geom::Transform::translate(o)),
-        )
-    }
-
-    fn drawn(&self, d: &Drawn) -> Option<Drawn> {
-        Some(match d {
-            Drawn::Shape(s) => match self.similarity() {
-                Some(t) => Drawn::Shape(s.transform(&t)),
-                // Stretched unevenly: as polylines through its outline.
-                None => {
-                    let pts: Vec<Point> = s.flatten(0.05).into_iter().next()?;
-                    Drawn::Shape(Shape::polyline(
-                        pts.iter().map(|p| self.apply(*p)).collect(),
-                        s.is_closed(),
-                    ))
-                }
-            },
-            Drawn::Fill(p) => Drawn::Fill(p.iter().map(|q| self.apply(*q)).collect()),
-            Drawn::Text {
-                value,
-                at,
-                height,
-                angle,
-                alignment,
-            } => {
-                let (_, sy, _) = self.scales();
-                let [a, b, ..] = self.0;
-                Drawn::Text {
-                    value: value.clone(),
-                    at: self.apply(*at),
-                    height: height * sy,
-                    angle: angle + b.atan2(a).to_degrees(),
-                    alignment: *alignment,
-                }
-            }
-        })
+/// `d` moved, turned, mirrored, scaled or stretched by `t`.
+fn placed(t: &Transform, d: &Drawn) -> Drawn {
+    match d {
+        Drawn::Shape(s) => Drawn::Shape(s.mapped(t)),
+        Drawn::Fill(p) => Drawn::Fill(p.iter().map(|q| t.apply(*q)).collect()),
+        Drawn::Text {
+            value,
+            at,
+            height,
+            angle,
+            alignment,
+        } => Drawn::Text {
+            value: value.clone(),
+            at: t.apply(*at),
+            height: height * t.apply_vector(Point::new(0.0, 1.0)).length(),
+            angle: angle + t.angle_of(0.0),
+            alignment: *alignment,
+        },
     }
 }
 
@@ -1696,7 +1639,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
     }
     let blocks: HashMap<String, &dxf::Block> = d.blocks().map(|b| (b.name.clone(), b)).collect();
     for e in d.entities().filter(|e| !e.common.is_in_paper_space) {
-        read_entity(e, Affine2::ID, &blocks, 0, None, &mut out.elements);
+        read_entity(e, Transform::IDENTITY, &blocks, 0, None, &mut out.elements);
     }
     Ok(out)
 }
@@ -1705,7 +1648,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
 /// the inserting entity's for entities on layer "0" (CAD's rule for blocks).
 fn read_entity(
     e: &Entity,
-    m: Affine2,
+    m: Transform,
     blocks: &HashMap<String, &dxf::Block>,
     depth: usize,
     layer: Option<&str>,
@@ -1728,12 +1671,10 @@ fn read_entity(
     };
     let p = |q: &DPoint| Point::new(q.x, q.y);
     let mut push = |drawn: Drawn| {
-        if let Some(drawn) = m.drawn(&drawn) {
-            out.push(Element {
-                drawn,
-                ..base.clone()
-            });
-        }
+        out.push(Element {
+            drawn: placed(&m, &drawn),
+            ..base.clone()
+        });
     };
     match &e.specific {
         EntityType::Line(l) => push(Drawn::Shape(Shape::Line {
@@ -1892,23 +1833,12 @@ fn read_entity(
             }
             let (s, c) = ins.rotation.to_radians().sin_cos();
             let (sx, sy) = (ins.x_scale_factor, ins.y_scale_factor);
-            let local = Affine2([
-                c * sx,
-                s * sx,
-                -s * sy,
-                c * sy,
-                ins.location.x,
-                ins.location.y,
-            ])
-            .after(Affine2([
-                1.0,
-                0.0,
-                0.0,
-                1.0,
-                -block.base_point.x,
-                -block.base_point.y,
-            ]));
-            let inner = m.after(local);
+            let base = Point::new(-block.base_point.x, -block.base_point.y);
+            let insert = Transform::of_parts(
+                [[c * sx, -s * sy], [s * sx, c * sy]],
+                Point::new(ins.location.x, ins.location.y),
+            );
+            let inner = Transform::translate(base).then(insert).then(m);
             // PAGE-039: the insert's visible attributes are texts where they stand.
             for a in ins.attributes().filter(|a| !a.is_invisible()) {
                 push(single_line(
@@ -2005,7 +1935,7 @@ fn single_line(
 /// The entities of block `name` (a dimension's drawing) as they are.
 fn explode(
     name: &str,
-    m: Affine2,
+    m: Transform,
     blocks: &HashMap<String, &dxf::Block>,
     depth: usize,
     layer: &str,
@@ -2146,6 +2076,8 @@ fn field_drawing(
         layer_names: HashMap::new(),
         line_types: Vec::new(),
         sink: None,
+        exact_text_colors: false,
+        exact: None,
     };
     w.d.header.version = VERSIONS
         .iter()
@@ -2422,6 +2354,7 @@ mod tests {
             symbols: HashMap::new(),
             invisible_attributes: false,
             frame_block: false,
+            exact_text_colors: false,
         };
         let bytes = export(&page, AcadVersion::R2018, &maps, &mut |_| None).unwrap();
         let d = Drawing::load(&mut bytes.as_slice()).unwrap();
@@ -2806,6 +2739,7 @@ mod symbol_block_tests {
             symbols,
             invisible_attributes: invisible,
             frame_block,
+            exact_text_colors: false,
         };
         export(&page, version, maps, &mut |_| None).unwrap()
     }
@@ -3062,6 +2996,8 @@ mod nc_tests {
             layer_names: HashMap::new(),
             line_types: Vec::new(),
             sink: None,
+            exact_text_colors: false,
+            exact: None,
         };
         w.d.header.version = AcadVersion::R2018;
         let frame = Shape::rect(pt(0.0, 0.0), pt(40.0, 20.0));

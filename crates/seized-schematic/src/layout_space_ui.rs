@@ -91,7 +91,11 @@ impl AppState {
 
 /// Configure representation (P3D-003): what item names show, here, in the 3D view and in its
 /// lists alike.
-fn representation_menu(state: &mut AppState, ui: &mut eframe::egui::Ui, i: &crate::i18n::I18n) {
+pub(crate) fn representation_menu(
+    state: &mut AppState,
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+) {
     use seized_core::view3d_settings::REPRESENTATION_SETTING;
     ui.menu_button(i.tr("Configure representation"), |ui| {
         let text = state.settings.text(REPRESENTATION_SETTING).to_string();
@@ -460,6 +464,8 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 // RTE-019: of the layout spaces chosen, each its own network.
                 if chosen || open == Some(o.id) {
                     action(state, ui, &i, "routing3d.generate", &mut ask);
+                    // P3D-011.
+                    action(state, ui, &i, "view3d.simplified", &mut ask);
                 }
                 // Routing aids and the network (RTE-012, RTE-013).
                 if open == Some(o.id) {

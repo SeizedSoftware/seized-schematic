@@ -91,6 +91,8 @@ pub enum SettingType {
     Choice(&'static [&'static str]),
     /// A file or directory path; may contain path variables.
     Path,
+    /// A password, stored encrypted with the installation's key (ADR-0183) and never shown.
+    Secret,
     /// A font family installed on the computer; empty for the built-in font (GED-053).
     Font,
     /// A colour as `#rrggbb`.
@@ -312,6 +314,7 @@ impl SettingDef {
                 SettingType::Text
                 | SettingType::Translated
                 | SettingType::Path
+                | SettingType::Secret
                 | SettingType::Font
                 | SettingType::ConnectionSymbol(_)
                 | SettingType::InterruptionScheme
@@ -732,6 +735,34 @@ impl SettingsRegistry {
                 "Model view templates",
                 "Named templates generating pages with model views of filtered basic items",
             ),
+            // P3D-057: the schemes of model views.
+            def(
+                crate::view_schemes::LABELING_SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Item labeling schemes",
+                "Which properties label the items of a model view, by function definition",
+            ),
+            def(
+                crate::view_dimensions::SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Automatic dimensioning schemes",
+                "What a model view dimensions by itself, and where the dimensions stand",
+            ),
+            def(
+                crate::view_schemes::SELECTION_SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Item selection schemes",
+                "Which kinds of item a model view shows",
+            ),
             // GED-048: the model view colours (ADR-0124).
             def(
                 crate::model_view::LINE_COLOR_SETTING,
@@ -849,6 +880,34 @@ impl SettingsRegistry {
                 t("#1e6edc"),
                 "Active mounting surface colour",
                 "The outline of the mounting surface placed on",
+            ),
+            def(
+                crate::view3d_settings::ACTIVE_BUNDLE_COLOR_SETTING,
+                Layer::User,
+                "3D",
+                Color,
+                t("#d08a1e"),
+                "Active copper bundle colour",
+                "The outline of the copper bundle the busbar being placed joins",
+            ),
+            // P3D-011 (ADR-0139): what a simplified layout space reduces.
+            def(
+                crate::view3d_settings::SIMPLIFIED_STRIPS_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Simplify terminal strips",
+                "In a simplified layout space a terminal strip is one block with its device tag",
+            ),
+            def(
+                crate::view3d_settings::SIMPLIFIED_MACROS_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Simplify 3D macros, rails and wire ducts",
+                "In a simplified layout space these are cuboids of their dimensions",
             ),
             def(
                 crate::view3d_settings::GRID_SNAP_SETTING,
@@ -3405,6 +3464,25 @@ impl SettingsRegistry {
                 "Failed folder",
                 "Where jobs without a trigger of their own are filed when they fail",
             ),
+            // ECA-013: what the joint job server of this configuration answers over HTTPS with.
+            def(
+                "user.jobserver.https.key_store",
+                Layer::User,
+                "Job server",
+                SettingType::Path,
+                t(""),
+                "HTTPS support: key store file",
+                "The PKCS#12 key store (.p12, .pfx) with the certificate of a job server on this computer; it applies when the job server is started again",
+            ),
+            def(
+                "user.jobserver.https.password",
+                Layer::User,
+                "Job server",
+                SettingType::Secret,
+                t(""),
+                "HTTPS support: password",
+                "The password of the key store; it is stored encrypted",
+            ),
             def(
                 "user.configurator.form_perspective",
                 Layer::User,
@@ -3774,25 +3852,6 @@ impl SettingsRegistry {
                 t("NC_OUTLINE"),
                 "Layer for outlines",
                 "The layer a drilling pattern frame's user outlines are drawn on (MFG-038)",
-            ),
-            // P3D-011 (ADR-0139): the simplified representation.
-            def(
-                crate::simplified3d::STRIPS_SETTING,
-                Layer::Project,
-                "3D mounting layout",
-                Bool,
-                Value::Bool(false),
-                "Simplified representation of terminal strips",
-                "A terminal strip's placements are drawn as one block",
-            ),
-            def(
-                crate::simplified3d::MACROS_SETTING,
-                Layer::Project,
-                "3D mounting layout",
-                Bool,
-                Value::Bool(false),
-                "Simplified representation of 3D macros",
-                "Placed 3D macros are drawn as cuboids of their extent",
             ),
             // RTE-033, RTE-034.
             def(

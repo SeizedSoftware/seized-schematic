@@ -196,7 +196,7 @@ impl AppState {
         self.colour_setting(cp::WARNING_COLOUR_SETTING)
     }
 
-    fn colour_setting(&self, path: &str) -> Color32 {
+    pub(crate) fn colour_setting(&self, path: &str) -> Color32 {
         let parsed = cp::parse_colour(&self.settings.text(path)).or_else(|| {
             self.settings
                 .default_of(path)
@@ -431,6 +431,17 @@ mod tests {
             title.contains(&tmp.path().join("m.sscm").display().to_string()),
             "{title}"
         );
+        // ECC-025: the version, and that the model cannot be changed.
+        assert!(title.contains(env!("CARGO_PKG_VERSION")), "{title}");
+        let read_only = format!("({})", s.i18n.tr("Read-only"));
+        assert!(!title.contains(&read_only), "{title}");
+        let session = |s: &mut crate::state::AppState, on| {
+            let w = s.config_workbench.as_mut().unwrap();
+            w.model.as_mut().unwrap().session.read_only = on;
+        };
+        session(&mut s, true);
+        assert!(crate::app::window_title(&s).contains(&read_only));
+        session(&mut s, false);
         s.settings
             .set(cp::MODEL_IN_TITLE_SETTING, Value::Bool(false))
             .unwrap();

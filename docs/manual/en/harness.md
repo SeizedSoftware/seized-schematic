@@ -212,9 +212,9 @@ The nailboard window stays beside an open nailboard or cable drawing. It follows
 5. **Highlight colours** are the project's own. They are offered wherever you highlight something permanently.
 6. A whole harness is a row of its own under **Wire harnesses**. Its **Scale ratio** draws it smaller or larger, for example 1:2. Dimensions keep showing the true lengths.
 7. A text you wrote yourself can show a value of the drawing or the project. Select it and click **Formula…**.
-8. An imported drawing is one row under **Free symbols**. Its name is the file's until you change it.
+8. An imported drawing is one row under **Free symbols**. Its name is the file's until you change it. Under **Properties** you can also turn it about three axes and set its height **Z**. The page shows it from above, and a higher symbol covers a lower one.
 
-To compare two nailboards, select one in the project's structure and click **Compare…**. Choose the second nailboard, the kinds of objects and the properties. The results stand under **Compare** in the nailboard window. Double-click a result to go to the object, on the second nailboard if only that one has it.
+To compare two nailboards, select one in the project's structure and click **Compare…**. Choose the second nailboard, the kinds of objects and the properties. The results stand under **Compare** in the nailboard window. Double-click a result to go to the object, on the second nailboard if only that one has it. An object that only got another name shows as one result, **Name**.
 
 Press H to hide the selected objects.
 
@@ -224,7 +224,7 @@ Press H to hide the selected objects.
 1. Under **Borders and headers**, choose a drawing border or a drawing header from the library, click **Place border** or **Place header**, and click its lower left corner on the page.
 2. Open a header in the list to see its fields. They show the general info of the drawing. Switch **Lock value** off to type your own text. The library keeps its header as it is.
 3. Under **Print frames**, click **Place print frame** and click the lower left corner of what you want to print. Set the paper, the scale and, for a large drawing, the number of columns and rows. Each field of the frame prints on one sheet.
-4. Choose a printer for the frame and click **Print**. {cmd:project.print} prints the frames of a drawing too.
+4. Choose a printer for the frame and click **Print**. {cmd:project.print} prints the frames of a drawing too. **Properties…** opens the settings of the printer. The paper you choose there is the paper of the frame.
 
 Without a print frame the page prints on one sheet. The frame itself is never printed.
 
@@ -272,7 +272,11 @@ A filter is a list of conditions, joined by **And** or **Or**. A group in the li
 <!-- help: #harness_report_wizard; #harness_report; #harness_report_settings; #harness_bom_ids; #harness_translation_editor -->
 ### Create reports
 
-{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
+{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file.
+
+A report keeps its rows until you update it. When the project has changed since then, the report says **Out of date**: choose **Update** to fill it again. **Update** on a node of the project tree updates every report and drawing below it. An export writes the rows of the last update.
+
+**Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
 
 **Process to** hands a report to another program that you name in the settings for each type of report. You can go on working while it runs.
 

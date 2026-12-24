@@ -88,6 +88,8 @@ pub enum Tab {
     ConfigAnalysis,
     /// Model exchange and team work (ECM-030, ECM-031).
     ConfigExchange,
+    /// The job server's workers, jobs and logs (ECC-030, ECC-042).
+    ConfigJobServer,
     /// A configurator component editor (ECC-027).
     ConfigEditor(ObjectId),
     /// A configurator project in a window of its own (ECM-005).
@@ -144,6 +146,7 @@ impl Tab {
         Tab::ConfigSearch,
         Tab::ConfigAnalysis,
         Tab::ConfigExchange,
+        Tab::ConfigJobServer,
         Tab::ConfigEditor(NO_OBJECT),
         Tab::ConfigProject(NO_OBJECT),
         Tab::ConfigForm(NO_OBJECT, 0),
@@ -219,6 +222,7 @@ impl Tab {
             Tab::ConfigSearch => "🔍",
             Tab::ConfigAnalysis => "📈",
             Tab::ConfigExchange => "👥",
+            Tab::ConfigJobServer => "⏳",
             Tab::Editor
             | Tab::LayoutSpace(_)
             | Tab::Page(_)
@@ -270,6 +274,7 @@ impl Tab {
             Tab::ConfigSearch => "Configurator search",
             Tab::ConfigAnalysis => "Analysis",
             Tab::ConfigExchange => "Team work",
+            Tab::ConfigJobServer => "Job server",
             Tab::ConfigEditor(_) => "Component",
             Tab::ConfigProject(_) => "Configurator project",
             Tab::ConfigForm(..) => "Form",
@@ -282,18 +287,24 @@ pub type Layout = DockState<Tab>;
 
 /// A configurator perspective's built-in arrangement (ECC-030): the library and project
 /// catalogs left, the editor area and the properties view. Synchronization puts the exchange
-/// view in the middle with the message log below it.
+/// view in the middle with the message log below it, Job Server the job server's view.
 pub fn configurator_layout(name: &str) -> Layout {
-    let synchronization = name == crate::config_workbench_ui::SYNCHRONIZATION;
-    let mut s = DockState::new(vec![if synchronization {
-        Tab::ConfigExchange
-    } else {
-        Tab::Editor
-    }]);
+    use crate::config_workbench_ui::{JOB_SERVER, SYNCHRONIZATION};
+    let (view, log) = match name {
+        SYNCHRONIZATION => (Tab::ConfigExchange, true),
+        JOB_SERVER => (Tab::ConfigJobServer, true),
+        _ => (Tab::Editor, false),
+    };
+    let mut s = DockState::new(vec![view]);
     let tree = s.main_surface_mut();
-    let [middle, left] = tree.split_left(NodeIndex::root(), 0.25, vec![Tab::ConfigLibraries]);
-    tree.split_below(left, 0.5, vec![Tab::ConfigProjects]);
-    if synchronization {
+    let mut middle = NodeIndex::root();
+    if name != JOB_SERVER {
+        // Jobs name their models themselves: there is nothing to pick from a catalog.
+        let left;
+        [middle, left] = tree.split_left(middle, 0.25, vec![Tab::ConfigLibraries]);
+        tree.split_below(left, 0.5, vec![Tab::ConfigProjects]);
+    }
+    if log {
         tree.split_below(middle, 0.7, vec![Tab::ConfigLog]);
     } else {
         tree.split_right(middle, 0.75, vec![Tab::ConfigProperties]);
@@ -477,6 +488,7 @@ pub fn has_config_tab(layout: &Layout) -> bool {
                 | Tab::ConfigSearch
                 | Tab::ConfigAnalysis
                 | Tab::ConfigExchange
+                | Tab::ConfigJobServer
                 | Tab::ConfigEditor(_)
                 | Tab::ConfigProject(_)
                 | Tab::ConfigForm(..)
@@ -736,6 +748,7 @@ impl Tab {
             Tab::ConfigSearch => Some("config_search"),
             Tab::ConfigAnalysis => Some("config_analysis"),
             Tab::ConfigExchange => Some("config_exchange"),
+            Tab::ConfigJobServer => Some("config_job_server"),
             Tab::Editor
             | Tab::Page(_)
             | Tab::LayoutSpace(_)
@@ -806,6 +819,7 @@ pub fn flyouts_from_text(text: &str) -> Flyouts {
         Tab::ConfigSearch,
         Tab::ConfigAnalysis,
         Tab::ConfigExchange,
+        Tab::ConfigJobServer,
     ];
     let mut out: Flyouts = Vec::new();
     for item in text.split(';') {

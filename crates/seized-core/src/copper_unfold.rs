@@ -7,12 +7,13 @@ use seized_geom::{Point, Rect, Shape, pt};
 use crate::bending;
 use crate::command::Change;
 use crate::copper as cu;
-use crate::drilling::{Cutout, DrillType};
+use crate::drilling::DrillType;
 use crate::format::Choice;
 use crate::machining as mc;
-use crate::model_view::{self as mv, Look, Settings};
+use crate::model_view::{self as mv, Settings};
 use crate::object::{Document, Object, ObjectId};
-use crate::value::{DisplayFormat, Lang, MlText, Value};
+use crate::value::{MlText, Value};
+use crate::view_dimensions as vd;
 
 /// On a generated element: which part of the unfold it is (`outline`, `line`, `arrow`,
 /// `extent`, `note`, `cutout`, `label`, `dimension`).
@@ -84,13 +85,18 @@ pub fn rails<'a>(doc: &'a Document, s: &Settings) -> Vec<&'a Object> {
     out
 }
 
+/// What can be the basic items of an unfold in layout space `space` (MFG-030): busbars and
+/// copper bundles.
+pub fn selectable(doc: &Document, space: ObjectId) -> Vec<&Object> {
+    doc.subtree(space)
+        .into_iter()
+        .filter_map(|id| doc.get(id))
+        .filter(|o| cu::is(o) || o.class == cu::BUNDLE_CLASS)
+        .collect()
+}
+
 /// What a copper unfold view's content depends on, for its signature.
-pub fn signature_text(
-    doc: &Document,
-    s: &Settings,
-    from: mv::Sources<'_>,
-    fmt: &DisplayFormat,
-) -> String {
+pub fn signature_text(doc: &Document, s: &Settings, ctx: &mv::Context<'_>) -> String {
     let mut out = String::new();
     for o in rails(doc, s) {
         let unfold = bending::unfold(doc, o);
@@ -98,15 +104,11 @@ pub fn signature_text(
             .iter()
             .flat_map(|u| &u.cutouts)
             .filter(|f| f.cutout.kind == DrillType::Outline)
-            .map(|f| (from.outline)(&f.cutout.outline))
+            .map(|f| (ctx.outline)(&f.cutout.outline))
             .collect();
-        let labels = s.labels.iter().map(|k| mv::label_text(doc, o, k, fmt));
-        out.push_str(&format!(
-            "{unfold:?} {outlines:?} {:?}\n",
-            labels.collect::<Vec<_>>()
-        ));
+        out.push_str(&format!("{unfold:?} {outlines:?}\n"));
     }
-    out
+    out + &mv::label_signature(doc, s, &rails(doc, s), ctx)
 }
 
 /// The generated elements of copper unfold view `id` (MFG-030), rails one above the other.
@@ -119,9 +121,7 @@ pub fn generate(
     page: ObjectId,
     frame: Rect,
     offset: (f64, f64),
-    look: &Look,
-    from: mv::Sources<'_>,
-    (fmt, lang): (&DisplayFormat, &Lang),
+    ctx: &mv::Context<'_>,
 ) -> Vec<Change> {
     let unfolds: Vec<(&Object, bending::Unfold)> = rails(doc, s)
         .into_iter()
@@ -149,7 +149,7 @@ pub fn generate(
                 .insert_raw(PART_KEY, 0, Value::Text(part.to_string()));
             if o.class == crate::props::class::GRAPHICAL_ELEMENT {
                 o.props
-                    .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(look.line));
+                    .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(ctx.look.line));
                 if s.edge_width > 0.0 && matches!(part, "outline" | "cutout") {
                     let key = crate::graphics::LINE_THICKNESS_KEY;
                     o.props.insert_raw(key, 0, Value::Coord(s.edge_width));
@@ -230,7 +230,7 @@ pub fn generate(
                     vec![
                         (
                             crate::text::CONTENT_KEY,
-                            Value::MlText(MlText::single(lang.clone(), &b.note)),
+                            Value::MlText(MlText::single(ctx.lang.clone(), &b.note)),
                         ),
                         (
                             crate::text::ANGLE_KEY,
@@ -244,7 +244,7 @@ pub fn generate(
         if show.pattern {
             for f in &u.cutouts {
                 let c = &f.cutout;
-                let outline = (c.kind == DrillType::Outline).then(|| (from.outline)(&c.outline));
+                let outline = (c.kind == DrillType::Outline).then(|| (ctx.outline)(&c.outline));
                 match mc::contour(c, f.mirrored, outline.flatten().as_ref()) {
                     Some(v) => {
                         let points = v.iter().map(|(x, y, _)| to_paper(*x, *y)).collect();
@@ -260,39 +260,21 @@ pub fn generate(
                 }
             }
         }
-        if !s.labels.is_empty() {
-            let at = to_paper(0.0, u.width);
-            let at = pt(at.x, at.y + NOTE);
-            for c in mv::label(doc, item, &s.labels, (page, at, 0.0), fmt, lang) {
-                tag(c, "label");
-            }
+        // Above the middle of the rail.
+        let at = to_paper(u.length / 2.0, u.width);
+        for c in mv::label(doc, s, item, (page, pt(at.x, at.y + NOTE), 0.0), ctx) {
+            tag(c, "label");
         }
-        if s.auto_dimension {
-            // Along the lower edge the ends, the bending lines and the cut-outs, along the
-            // left one the cut-outs.
-            let places = |inner: Vec<f64>, end: f64| {
-                let mut v = inner;
-                v.extend([0.0, end]);
-                v.sort_by(f64::total_cmp);
-                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-                v
-            };
-            let holes = |of: fn(&Cutout) -> f64| -> Vec<f64> {
-                let shown = u.cutouts.iter().filter(|_| show.pattern);
-                shown.map(|f| of(&f.cutout)).collect()
-            };
-            let mut along = holes(|c| c.at.0);
-            along.extend(u.bends.iter().map(|b| b.at));
-            let along = places(along, u.length);
-            let below = along.into_iter().map(|x| to_paper(x, 0.0)).collect();
-            let across = places(holes(|c| c.at.1), u.width);
-            let left_of = across.into_iter().map(|y| to_paper(0.0, y)).collect();
-            for (points, angle, gap) in [
-                (below, quarter, -mv::DIMENSION_GAP),
-                (left_of, quarter + 90.0, mv::DIMENSION_GAP),
-            ] {
-                let d = mv::dimension(page, points, angle, gap, n);
-                tag(Change::Insert(d), "dimension");
+        if let Some(scheme) = ctx.schemes.dimensions(&s.dimensioning) {
+            // Its ends, bending lines and cut-outs.
+            let holes = u.cutouts.iter().filter(|_| show.pattern);
+            let places = holes
+                .map(|f| f.cutout.at)
+                .chain(u.bends.iter().map(|b| (b.at, 0.0)))
+                .map(|(x, y)| to_paper(x, y));
+            let field = Rect::from_corners(to_paper(0.0, 0.0), to_paper(u.length, u.width));
+            for d in vd::of_field(doc, scheme, field, places, &[], n) {
+                tag(Change::Insert(vd::element(page, d, n)), "dimension");
             }
         }
         bottom -= GAP;
@@ -362,19 +344,7 @@ mod tests {
         };
         let (view, c) = mv::new(&s.doc, page_id, frame, &set);
         s.commit("view", vec![c]).unwrap();
-        let fmt = crate::value::DisplayFormat::new(Lang::new("en"), Lang::new("en"));
-        let ch = mv::update(
-            &s.doc,
-            view,
-            mv::Sources {
-                models: &|_: &Object| None,
-                outline: &|_| None,
-            },
-            &fmt,
-            &Lang::new("en"),
-            &Look::default(),
-        )
-        .unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         let count = |part: &str| {
             mv::generated(&s.doc, view)

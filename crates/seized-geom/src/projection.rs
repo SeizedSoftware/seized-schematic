@@ -194,9 +194,13 @@ impl DepthBuffer {
     }
 }
 
+/// Two flat triangles meet in an edge where they bend by more than this (cosine of 30°).
+const CREASE: f64 = 0.866;
+
 /// The edges of a model in its own coordinates: its B-rep edges, plus the silhouette edges
 /// of curved faces as seen along `toward_local` (mesh edges between a front- and a
-/// back-facing triangle where either is not planar).
+/// back-facing triangle where either is not planar). A model without B-rep edges, such as an
+/// imported mesh, has its open borders, creases and every silhouette edge instead.
 fn edges(model: &Model, toward_local: Vec3) -> Vec<(Vec3, Vec3)> {
     let mut out: Vec<(Vec3, Vec3)> = Vec::new();
     for poly in &model.edges {
@@ -204,7 +208,8 @@ fn edges(model: &Model, toward_local: Vec3) -> Vec<(Vec3, Vec3)> {
             out.push((w[0], w[1]));
         }
     }
-    let mut curved = vec![false; model.triangles.len()];
+    let mesh = model.edges.is_empty();
+    let mut curved = vec![mesh; model.triangles.len()];
     for f in &model.faces {
         if !matches!(f.kind, FaceKind::Plane { .. }) {
             let end = (f.first + f.count) as usize;
@@ -220,28 +225,52 @@ fn edges(model: &Model, toward_local: Vec3) -> Vec<(Vec3, Vec3)> {
     if !curved.iter().any(|c| *c) {
         return out;
     }
-    let facing: Vec<bool> = model
+    // Faces and imported meshes repeat the corners they share: one index per place.
+    let mut places: HashMap<[i64; 3], u32> = HashMap::new();
+    let welded: Vec<u32> = model
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let key = [p.x, p.y, p.z].map(|v| (v * 1e4).round() as i64);
+            *places.entry(key).or_insert(k as u32)
+        })
+        .collect();
+    let normals: Vec<Vec3> = model
         .triangles
         .iter()
         .map(|t| {
             let [a, b, c] = t.map(|k| model.positions[k as usize]);
-            (b - a).cross(c - a).dot(toward_local) > 1e-9
+            let n = (b - a).cross(c - a);
+            n * (1.0 / n.length().max(1e-12))
         })
         .collect();
+    let facing: Vec<bool> = normals.iter().map(|n| n.dot(toward_local) > 1e-9).collect();
     let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
     for (k, t) in model.triangles.iter().enumerate() {
+        // Triangles without an area say nothing about edges.
+        if normals[k].length() < 0.5 {
+            continue;
+        }
+        let t = t.map(|k| welded[k as usize]);
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            by_edge.entry((a.min(b), a.max(b))).or_default().push(k);
+            if a != b {
+                by_edge.entry((a.min(b), a.max(b))).or_default().push(k);
+            }
         }
     }
     let mut keys: Vec<&(u32, u32)> = by_edge.keys().collect();
     keys.sort();
     for key in keys {
-        let tris = &by_edge[key];
-        if let [t, u] = tris[..]
-            && facing[t] != facing[u]
-            && (curved[t] || curved[u])
-        {
+        let drawn = match by_edge[key][..] {
+            [t, u] => {
+                (facing[t] != facing[u] && (curved[t] || curved[u]))
+                    || (mesh && normals[t].dot(normals[u]) < CREASE)
+            }
+            // An open border; where more than two meet, bodies touch.
+            _ => mesh,
+        };
+        if drawn {
             out.push((
                 model.positions[key.0 as usize],
                 model.positions[key.1 as usize],
@@ -291,6 +320,10 @@ pub fn project(instances: &[Instance<'_>], basis: &Basis, cell: f64) -> Projecte
             let pa = basis.project(i.transform.apply(a));
             let pb = basis.project(i.transform.apply(b));
             let len = ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt();
+            // An edge seen end-on is a point.
+            if len < 1e-6 {
+                continue;
+            }
             let n = ((len / step).ceil() as usize).max(1);
             let at = |s: f64| {
                 (
@@ -332,6 +365,14 @@ pub fn project(instances: &[Instance<'_>], basis: &Basis, cell: f64) -> Projecte
             });
         }
     }
+    // Edges of one item that lie behind each other are one line, visible if any is.
+    let key = |r: &Run| {
+        let [a, b] = [r.a, r.b].map(|p| [p.0, p.1].map(|v| (v * 1e4).round() as i64));
+        (r.tag, a.min(b), a.max(b))
+    };
+    runs.sort_by_key(|r| !r.visible);
+    let mut seen = std::collections::HashSet::new();
+    runs.retain(|r| seen.insert(key(r)));
     Projected {
         runs,
         facets,
@@ -422,6 +463,8 @@ mod tests {
             .map(|r| ((r.b.0 - r.a.0).powi(2) + (r.b.1 - r.a.1).powi(2)).sqrt())
             .sum();
         assert!(visible >= 400.0 - 1.0, "{visible}");
+        // The rear edges behind the front ones are not drawn again, nor those seen end-on.
+        assert_eq!(p.runs.iter().filter(|r| r.tag == 0).count(), 4);
         // Only front-facing triangles: the front face's two.
         assert_eq!(p.facets.iter().filter(|f| f.tag == 0).count(), 2);
     }
@@ -448,5 +491,37 @@ mod tests {
         assert_eq!(fitting_scale((600.0, 800.0), (180.0, 250.0), true), 4.0);
         assert_eq!(turn((1.0, 0.0), 1), (0.0, 1.0));
         let _ = View::default();
+    }
+
+    #[test]
+    fn an_imported_mesh_shows_its_outline_but_not_its_triangles() {
+        // P3D-050: a drum of 48 sides without B-rep edges, each triangle with its own
+        // corners as mesh files give them.
+        let mut drum = Model::default();
+        let rim = |k: usize, z: f64| {
+            let a = k as f64 * std::f64::consts::TAU / 48.0;
+            v3(50.0 * a.cos(), 50.0 * a.sin(), z)
+        };
+        let mut add = |c: [Vec3; 3]| {
+            let n = drum.positions.len() as u32;
+            drum.positions.extend(c);
+            drum.triangles.push([n, n + 1, n + 2]);
+        };
+        for k in 0..48 {
+            let (a, b) = (rim(k, 0.0), rim(k + 1, 0.0));
+            let (c, d) = (rim(k, 100.0), rim(k + 1, 100.0));
+            add([a, b, d]);
+            add([a, d, c]);
+            add([v3(0.0, 0.0, 0.0), b, a]);
+            add([v3(0.0, 0.0, 100.0), c, d]);
+        }
+        let front = Basis::from_view(Viewpoint::Front.view());
+        // Both rims, and the two outlines of the round side.
+        let lines = edges(&drum, front.toward);
+        let upright = lines
+            .iter()
+            .filter(|(a, b)| (a.z - b.z).abs() > 1.0)
+            .count();
+        assert_eq!((lines.len(), upright), (98, 2));
     }
 }

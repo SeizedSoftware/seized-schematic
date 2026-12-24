@@ -32,7 +32,14 @@ behind in the wrong place, and a drawing of three metres could only be printed o
 ## Consequences
 
 * Rotating a header or drawing a border bigger than the page is a change of one object, and survives an update.
-* On Linux and macOS the paper of the frame is passed to the printer driver. On Windows the driver's own dialog cannot
-  be read back, so the paper there comes from the frame alone.
+* The paper and the orientation of a frame and those of its printer's driver are the same, whichever is changed. On
+  Linux and macOS the paper is one of the driver's options. On Windows the driver's settings (its DEVMODE) come back
+  from its own dialog and are kept with the frame; while a job prints they stand in for the user's own settings of that
+  printer, since the program that prints the PDF for us reads those.
+* An imported drawing (a free symbol) has a height and turns about three axes. The page shows it from above: tilted it is
+  drawn foreshortened, and higher symbols are drawn over lower ones. What it looked like flat is kept with it, so every
+  turn can be taken back.
+* Comparing two nailboards pairs their objects by identity, by name, and last by what they are, so a renamed object
+  shows as renamed.
 * Applying a display configuration of a template that differs from the project's configuration of the same name adds it
   under a new name. It never overwrites.

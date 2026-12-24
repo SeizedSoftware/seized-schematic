@@ -140,6 +140,17 @@ Für [Strukturkennzeichen](glossary.md#structure-identifier) öffnet sich eine A
 * **Projekt wieder öffnen** öffnet das Projekt, das offen war.
 * **Problembericht packen** schreibt neben den Bericht ein Archiv, das Sie dem Support schicken können. Von selbst wird nichts gesendet.
 
+<a id="problem-report"></a>
+### Ein Problem melden
+
+**Problembericht…** im Bibliothekskatalog des Konfigurators sammelt, was der Support braucht.
+
+1. Beschreiben Sie, was Sie getan haben und was schiefging, und wählen Sie eine **Priorität**.
+2. Haken Sie an, was mitgeht: **Das ganze Modell**, die Dateien, die es benutzt, **Plug-ins** und **Aufgezeichnete Datenbankabfragen**.
+3. **Speichern** schreibt das Archiv. **Speichern und Mail schreiben** öffnet dazu eine Mail an den Support: Hängen Sie das Archiv daran an.
+
+Öffnen Sie das Archiv vorher, wenn Sie etwas herausnehmen möchten.
+
 <a id="updates"></a>
 ### Eine neue Version oder ein Add-on holen
 

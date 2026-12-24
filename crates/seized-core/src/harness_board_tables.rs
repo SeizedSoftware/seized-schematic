@@ -970,7 +970,14 @@ fn listed(doc: &Document, board: &Object, spec: &Spec) -> (Vec<Column>, Vec<(Ent
             .unwrap_or(usize::MAX)
     };
     let (order, columns): (Vec<Shown>, Vec<Column>) = shown.into_iter().unzip();
-    let rows = crate::harness_reports::arrange(rows, &order, &captions, s.filter.as_ref(), &place);
+    let rows = crate::harness_reports::arrange(
+        rows,
+        |e| e.kind,
+        &order,
+        &captions,
+        s.filter.as_ref(),
+        &place,
+    );
     (columns, rows)
 }
 

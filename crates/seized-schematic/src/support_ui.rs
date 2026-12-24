@@ -23,9 +23,31 @@ pub struct ProblemReport {
     pub description: String,
     pub priority: ReportPriority,
     pub include_model: bool,
+    /// The files of the global resource path, which the model only names.
+    pub include_resources: bool,
+    /// The content of the plug-in folder.
+    pub include_plugins: bool,
+    /// What the data sources were asked, when that is logged (ECA-025).
+    pub include_queries: bool,
     pub send_via_email: bool,
     /// The folder the archive is written into.
     pub folder: PathBuf,
+}
+
+impl ProblemReport {
+    /// A report with everything in it, into `folder`.
+    pub fn new(folder: PathBuf) -> ProblemReport {
+        ProblemReport {
+            description: String::new(),
+            priority: ReportPriority::default(),
+            include_model: true,
+            include_resources: true,
+            include_plugins: true,
+            include_queries: true,
+            send_via_email: false,
+            folder,
+        }
+    }
 }
 
 /// What the start tells about a crash of an earlier run (ADR-0310).
@@ -91,6 +113,82 @@ pub fn crash_window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+/// The window that asks for a problem report (ECC-036).
+pub fn report_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut r) = state.problem_report.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let can_send = state.support_address().is_some();
+    let (mut open, mut write, mut choose) = (true, false, false);
+    egui::Window::new(i.tr("Problem report"))
+        .id(egui::Id::unique("problem_report"))
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            let l = ui.label(i.tr("What did you do, and what went wrong?"));
+            ui.add(crate::widgets::multiline(&mut r.description).desired_rows(5))
+                .labelled_by(l.id);
+            ui.horizontal(|ui| {
+                ui.label(i.tr("Priority"));
+                for (p, label) in [
+                    (ReportPriority::Low, "Low"),
+                    (ReportPriority::Medium, "Medium"),
+                    (ReportPriority::High, "High"),
+                ] {
+                    ui.radio_value(&mut r.priority, p, i.tr(label));
+                }
+            });
+            for (on, label) in [
+                (&mut r.include_model, "The complete model"),
+                (&mut r.include_resources, "Files of the global resource path"),
+                (&mut r.include_plugins, "Plug-ins"),
+                (&mut r.include_queries, "Recorded database queries"),
+            ] {
+                ui.checkbox(on, i.tr(label));
+            }
+            ui.horizontal(|ui| {
+                ui.label(i.tr("Folder"));
+                ui.label(r.folder.display().to_string());
+                choose = ui.button("…").on_hover_text(i.tr("Choose folder")).clicked();
+            });
+            ui.weak(i.tr(
+                "All but the model is plain text. Look through the archive and take out what you do not want to send.",
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Save")).clicked() {
+                    r.send_via_email = false;
+                    write = true;
+                }
+                let send = egui::Button::new(i.tr("Save and write a mail"));
+                if ui
+                    .add_enabled(can_send, send)
+                    .on_disabled_hover_text(i.tr(
+                        "Set the support address in the settings (Mail) or the model",
+                    ))
+                    .clicked()
+                {
+                    r.send_via_email = true;
+                    write = true;
+                }
+            });
+        });
+    if choose && let Some(d) = state.picker.pick_folder(&r.folder) {
+        r.folder = d;
+    }
+    if write {
+        match state.export_problem_report(&r) {
+            Ok(p) => {
+                state.status = p.display().to_string();
+                open = false;
+            }
+            Err(e) => state.report_error(e),
+        }
+    }
+    state.problem_report = open.then_some(r);
+}
+
 impl AppState {
     /// Takes in how earlier runs ended (ADR-0310), before the first frame: a crash is shown,
     /// a run that ended without a report goes to the system messages.
@@ -122,7 +220,7 @@ impl AppState {
             priority: ReportPriority::High,
             include_model: false,
             send_via_email: self.support_address().is_some(),
-            folder: crate::crash::folder(&self.config.root),
+            ..ProblemReport::new(crate::crash::folder(&self.config.root))
         })
     }
 
@@ -181,8 +279,8 @@ impl AppState {
     }
 
     /// Writes a problem report archive (ECU-070, ECC-036): the details file with the
-    /// priority and description, the model file when asked and one is open, the global
-    /// resources, the drop-in folder's plug-ins and the crash reports; with `send_via_email`, a mail draft to
+    /// priority and description, the crash reports, and as asked the model file, the global
+    /// resources, the drop-in folder's plug-ins and the recorded queries; with `send_via_email`, a mail draft to
     /// the support address is opened (the archive to be attached by hand). The archive.
     pub fn export_problem_report(&mut self, r: &ProblemReport) -> Result<PathBuf, String> {
         // Known before anything is written: a draft needs somewhere to go.
@@ -219,13 +317,15 @@ impl AppState {
         let resources = self
             .settings
             .text(crate::config_script_ui::RESOURCE_PATH_SETTING);
-        if !resources.trim().is_empty() {
+        if r.include_resources && !resources.trim().is_empty() {
             folder("resources", PathBuf::from(resources.trim()))?;
         }
-        folder("dropins", self.dropins_dir())?;
+        if r.include_plugins {
+            folder("dropins", self.dropins_dir())?;
+        }
         // ECA-025: what the data sources were asked, when that is logged.
         let queries = self.config_query_log();
-        if queries.is_file() {
+        if r.include_queries && queries.is_file() {
             files.push(("queries.log".into(), read(&queries)?));
         }
         for p in crate::crash::reports(&self.config.root) {
@@ -294,6 +394,17 @@ const PROBLEM_REPORT: &[Param] = &[
     Param::optional(
         "IncludeModel",
         "true: the model file goes into the archive",
+        "true",
+    ),
+    Param::optional(
+        "IncludeResources",
+        "true: the files of the global resource path go into it",
+        "true",
+    ),
+    Param::optional("IncludePlugins", "true: the plug-ins go into it", "true"),
+    Param::optional(
+        "IncludeQueries",
+        "true: the recorded database queries go into it",
         "true",
     ),
     Param::optional(
@@ -368,6 +479,9 @@ pub(crate) fn register(r: &mut ActionRegistry<AppState>) {
                 priority: ReportPriority::of(c.get("Priority").unwrap_or_default())
                     .map_err(failed)?,
                 include_model: flag(c, "IncludeModel", true),
+                include_resources: flag(c, "IncludeResources", true),
+                include_plugins: flag(c, "IncludePlugins", true),
+                include_queries: flag(c, "IncludeQueries", true),
                 send_via_email: flag(c, "SendViaEmail", false),
                 folder,
             };
@@ -517,6 +631,40 @@ mod tests {
         let draft = s.launch.clone().unwrap();
         assert!(draft.starts_with("mailto:help@acme.example?"), "{draft}");
         assert!(draft.contains("Report_high_"), "{draft}");
+    }
+
+    #[test]
+    fn the_window_writes_a_report_with_what_is_ticked() {
+        // ECC-036: without a script; each attachment is optional.
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let plugins = s.dropins_dir();
+        std::fs::create_dir_all(&plugins).unwrap();
+        std::fs::write(plugins.join("a.txt"), "a").unwrap();
+        let folder = tmp.path().join("reports");
+        s.problem_report = Some(ProblemReport::new(folder.clone()));
+        let i = s.i18n.clone();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 600.0))
+            .build_ui_state(
+                |ui, s: &mut crate::actions::tests::Checked| report_window(s, ui.ctx()),
+                s,
+            );
+        h.run();
+        for click in ["High", "Plug-ins", "Save"] {
+            h.get_by_label(i.tr(click)).click();
+            h.run();
+        }
+        assert!(h.state().problem_report.is_none(), "closed");
+        let zip = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+        assert!(
+            zip.file_name()
+                .to_string_lossy()
+                .starts_with("Report_high_")
+        );
+        let entries = seized_io::list_file::unzip(&std::fs::read(zip.path()).unwrap()).unwrap();
+        assert!(!entries.iter().any(|(n, _)| n.starts_with("dropins/")));
     }
 
     #[test]

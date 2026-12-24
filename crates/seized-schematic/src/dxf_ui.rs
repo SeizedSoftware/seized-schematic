@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use seized_core::format::LineType;
+use seized_core::harness_exchange_prefs as exchange;
 use seized_core::object::ObjectId;
 use seized_core::page::PageRef;
 use seized_core::scheme::SchemeSet;
@@ -619,6 +620,8 @@ impl AppState {
                 symbols,
                 invisible_attributes: s.invisible_attributes,
                 frame_block: s.frame_blocks,
+                exact_text_colors: self.board_of_page(p.id).is_some()
+                    && !self.settings.bool(exchange::INDEXED_COLORS_SETTING),
             };
             // PAGE-033: images copied next to the files and referenced relatively, or by
             // their full path.

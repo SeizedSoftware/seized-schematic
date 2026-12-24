@@ -89,13 +89,20 @@ A highlighted part number is not in the parts database. **Assign parts** looks f
 The terminals of a strip have one device tag. Assign the terminal designation too, and the level for terminals with several levels. In a wiring list enter what the list calls the internal and the external side of a terminal. A wire that names a cable becomes a conductor of this cable.
 
 <a id="jobs"></a>
+<!-- help: panel:Job server; #job_server_job; #job_server_log -->
 ### Have a server do the work
 
 A job server takes jobs, for example "generate this project with these values", and hands them to workers. A worker is a computer with Seized Schematic.
 
 1. The server is set up by your administrator. Enter its address in the settings.
 2. {cmd:JobWorkerStart} makes this computer a worker. While it runs, its settings are locked. {cmd:JobWorkerStop} ends it.
-3. {cmd:JobServerOpen} opens the page of the server in the browser, with the queue and the results.
+3. {cmd:JobServerOpen} shows the server's workers, jobs and logs in a panel. {cmd:JobServerBrowser} opens the same in the browser, for people without the program.
+
+The panel asks for your **Token**, which your administrator gives you. It is forgotten when the program is closed.
+
+* **Workers** lists the computers and the kinds of job each can do. Yellow means that a job is described differently on two workers: point at the marked value to see the expected one. Red means that the description cannot be used.
+* **Jobs** is the queue, newest first. **Highest**, **Next highest** and **Lowest** move a waiting job. **Stop** ends a running job and queues it again, **Cancel** ends it for good. Click a job's name for its message, its files and a note of your own.
+* **Logs** is what the server did. Tick the kinds of message you want to see. **Log** beside a job shows only that job.
 
 <a id="remote"></a>
 ### Let another program control this one

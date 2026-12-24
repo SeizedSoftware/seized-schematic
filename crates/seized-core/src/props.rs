@@ -557,6 +557,16 @@ impl PropertyRegistry {
                 PropertyDef::new(cu::ACTIVE_KEY, "Active copper bundle", ValueType::Text)
                     .internal(),
             );
+            // GED-050: the simplified view of a layout space.
+            self.define(
+                crate::layout_space::CLASS,
+                PropertyDef::new(
+                    crate::simplified3d::SPACE_KEY,
+                    "Simplified representation",
+                    ValueType::Bool,
+                )
+                .category("3D"),
+            );
             // MFG-031: a bundle's mounting list.
             self.define(
                 cu::BUNDLE_CLASS,
@@ -735,18 +745,20 @@ impl PropertyRegistry {
                 (mv::FROZEN_KEY, "Frozen", ValueType::Bool),
                 (mv::OFFSET_KEY, "Content offset", ValueType::Text),
                 (mv::SIGNATURE_KEY, "Generated from", ValueType::Text),
-                (mv::LABELS_KEY, "Labels", ValueType::Text),
+                (mv::LABELING_KEY, "Item labeling", ValueType::Text),
+                (mv::SELECTION_KEY, "Selection scheme", ValueType::Text),
+                (mv::EDGE_WIDTH_KEY, "Edge width", ValueType::Coord),
                 (
-                    mv::AUTO_DIMENSION_KEY,
-                    "Automatic dimensioning",
+                    mv::BLACK_EDGES_KEY,
+                    "Display item edges in black",
                     ValueType::Bool,
+                ),
+                (
+                    mv::DIMENSIONING_KEY,
+                    "Automatic dimensioning",
+                    ValueType::Text,
                 ),
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
-                (
-                    mv::FROM_SPACE_KEY,
-                    "Labeling from layout space",
-                    ValueType::Bool,
-                ),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),
                 (
                     mv::SUPPRESS_LEGEND_KEY,
@@ -759,7 +771,6 @@ impl PropertyRegistry {
                     "Display item silhouettes",
                     ValueType::Bool,
                 ),
-                (mv::EDGE_WIDTH_KEY, "Edge width", ValueType::Coord),
                 (mv::LEGEND_FORM_KEY, "Legend form", ValueType::Text),
                 (mv::UNFOLD_KEY, "Copper unfold", ValueType::Text),
             ] {
@@ -784,6 +795,20 @@ impl PropertyRegistry {
                 PropertyDef::new(crate::graphics::GEOMETRY_KEY, "Geometry", ValueType::Shape)
                     .internal(),
             );
+            for (key, label) in [
+                (crate::arrangement::KEY, "Property arrangement"),
+                (
+                    crate::project_arrangements::REF_KEY,
+                    "Property arrangement name",
+                ),
+            ] {
+                self.define(
+                    mv::CLASS,
+                    PropertyDef::new(key, label, ValueType::Text)
+                        .category("Model view")
+                        .internal(),
+                );
+            }
             for c in [
                 class::GRAPHICAL_ELEMENT,
                 class::TEXT,
@@ -2106,9 +2131,36 @@ impl PropertyRegistry {
         for (k, n) in [
             (hc::NODE_SECTION_KEY, "Cross-section"),
             (hc::NODE_TWIST_KEY, "Twist factor"),
+            (hc::NODE_BENDING_KEY, "Min. bending radius factor"),
         ] {
             self.define(hc::NODE_CLASS, PropertyDef::new(k, n, ValueType::Dec));
         }
+        for (k, n, group) in [
+            (
+                hc::NODE_RESISTIVITY_KEY,
+                "Resistivity",
+                crate::units::UnitGroup::Resistivity,
+            ),
+            (
+                hc::NODE_MAX_CURRENT_KEY,
+                "Max. current",
+                crate::units::UnitGroup::Current,
+            ),
+            (
+                hc::NODE_MAX_VOLTAGE_KEY,
+                "Max. voltage",
+                crate::units::UnitGroup::Voltage,
+            ),
+        ] {
+            self.define(
+                hc::NODE_CLASS,
+                PropertyDef::new(k, n, ValueType::Quantity(group)),
+            );
+        }
+        self.define(
+            hc::NODE_CLASS,
+            PropertyDef::new(hc::NODE_STRANDS_KEY, "Wire strands", ValueType::Int),
+        );
         for (k, n) in [
             (hc::NODE_INSULATION_KEY, "Insulation"),
             (hc::NODE_CONDUCTIVE_KEY, "Conductive"),
@@ -2287,6 +2339,7 @@ impl PropertyRegistry {
             (rep::COLUMNS_KEY, "Columns"),
             (rep::FILTER_KEY, "Filter"),
             (rep::SETTINGS_KEY, "Report settings"),
+            (crate::harness_report_content::CONTENT_KEY, "Report content"),
         ] {
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,
@@ -2296,6 +2349,15 @@ impl PropertyRegistry {
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
             PropertyDef::new(rep::HEADER_KEY, "Export header row", ValueType::Bool),
+        );
+        self.define(
+            crate::harness_project::DOCUMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_report_content::UPDATED_KEY,
+                "Last report update",
+                ValueType::DateTime,
+            )
+            .internal(),
         );
         // T10.12: nailboards (ADR-0158).
         use crate::harness_nailboard as nb;
@@ -3228,6 +3290,16 @@ impl PropertyRegistry {
                 "Wire harness name template",
                 ValueType::Text,
             ),
+        );
+        // ECA-027: which state of its template a generated project was made from.
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                "configurator_template",
+                "Configurator template",
+                ValueType::Text,
+            )
+            .internal(),
         );
         // ECA-027: which state of its template a generated project was made from.
         self.define(
@@ -4709,6 +4781,17 @@ impl PropertyRegistry {
             ] {
                 r.define(class::GRAPHICAL_ELEMENT, d.category("Format"));
             }
+            // The border of a model view (P3D-050).
+            for d in [
+                PropertyDef::new(f::COLOR_KEY, "Colour", Int).editor(Editor::Color),
+                PropertyDef::new(crate::graphics::LINE_THICKNESS_KEY, "Line thickness", Coord),
+                PropertyDef::new(f::LINE_TYPE_KEY, "Line type", Int).choices::<LineType>(),
+                PropertyDef::new(f::PATTERN_LENGTH_KEY, "Pattern length", Coord),
+                PropertyDef::new(f::VISIBILITY_KEY, "Visibility", Int).choices::<f::Visibility>(),
+                PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
+            ] {
+                r.define(crate::model_view::CLASS, d.category("Format"));
+            }
             // A component's symbol graphics take a format too (DEV-052, GED-032).
             for d in [
                 PropertyDef::new(f::COLOR_KEY, "Colour", Int).editor(Editor::Color),
@@ -6071,6 +6154,21 @@ impl PropertyRegistry {
             class::BLOCK,
             PropertyDef::new(crate::groups::BLOCK_NAME_KEY, "Block name", Text),
         );
+        // HDOC-036: the place of a free symbol on a harness drawing.
+        {
+            use crate::harness_free_symbol as fs;
+            for (key, label) in [
+                (fs::TURN_X_KEY, "Rotation X"),
+                (fs::TURN_Y_KEY, "Rotation Y"),
+                (fs::HEIGHT_KEY, "Height above the page"),
+            ] {
+                let def = PropertyDef::new(key, label, Dec).category("Position");
+                r.define(class::BLOCK, def.read_only());
+            }
+            for c in crate::graphics::ELEMENT_CLASSES {
+                r.define(c, PropertyDef::new(fs::LOOK_KEY, "Form", Text).internal());
+            }
+        }
         // ADR-0076: the plot frame editor's fields and the frame on its page.
         {
             use crate::frame_page as fr;

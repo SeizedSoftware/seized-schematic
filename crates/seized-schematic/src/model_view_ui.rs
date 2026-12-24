@@ -4,55 +4,36 @@
 
 use std::sync::Arc;
 
+use eframe::egui;
 use seized_core::action::{ActionContext, ActionDef, ActionError, ActionRegistry, Param};
 use seized_core::command::Change;
 use seized_core::model_view::{self as mv, ScaleMode, Settings, Style};
 use seized_core::object::{Object, ObjectId};
 use seized_core::value::Value;
+use seized_core::view_schemes::ViewSchemes;
 use seized_geom::model3d::Model;
 use seized_geom::view3d::Viewpoint;
 use seized_geom::{Rect, pt};
 
+use crate::i18n::I18n;
 use crate::state::AppState;
 
-/// The Model views dialog (P3D-053) with the View tab of a new view (P3D-050).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelViewsDialog {
-    /// The new view's settings; its layout space is chosen from the list.
-    pub settings: Settings,
-    /// The frame on the open page: two corners, mm.
-    pub frame: (f64, f64, f64, f64),
-    /// The Display tab: one property key per line.
-    pub labels: String,
-    pub start: u64,
-    pub digits: usize,
-    /// Move contents: the content's offset from the frame centre, mm; also the step of Move
-    /// property text.
-    pub offset: (f64, f64),
-    /// The view whose details are shown: visibility, labels, legend.
-    pub selected: Option<ObjectId>,
-    /// The Templates tab (P3D-054): name, filter and start page; the view settings and frame
-    /// come from the View fields.
-    pub template_name: String,
-    pub template_filter: String,
-    pub template_start: u32,
-}
+mod dialog;
+mod manager;
+mod objects;
+mod schemes;
 
-impl ModelViewsDialog {
-    pub fn new(space: ObjectId) -> ModelViewsDialog {
-        ModelViewsDialog {
-            settings: Settings::new(space),
-            frame: (20.0, 20.0, 200.0, 200.0),
-            labels: String::new(),
-            start: 1,
-            digits: 0,
-            offset: (0.0, 0.0),
-            selected: None,
-            template_name: String::new(),
-            template_filter: String::new(),
-            template_start: 1,
-        }
-    }
+pub use dialog::ViewDialog;
+pub use manager::Manager;
+pub use objects::{Objects, Purpose};
+
+/// The open windows of model views.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Windows {
+    pub manager: Option<Manager>,
+    pub view: Option<ViewDialog>,
+    /// Show/hide 3D objects for a view selected on the page.
+    pub toggle: Option<(ObjectId, Objects)>,
 }
 
 impl AppState {
@@ -84,6 +65,26 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
+    /// `f` with what views are generated with.
+    fn with_view_context<R>(&self, f: impl FnOnce(&mv::Context<'_>) -> R) -> R {
+        f(&mv::Context {
+            models: &|o| self.view_model(o),
+            outline: &|name| self.outline_shape(name),
+            fmt: &self.display_format(),
+            lang: &self.lang,
+            look: mv::Look::of(&self.settings),
+            schemes: &ViewSchemes::of(&self.settings),
+        })
+    }
+
+    /// Whether view `o` no longer shows its layout space (P3D-052); a frozen one never asks.
+    pub(crate) fn model_view_outdated(&self, o: &Object) -> bool {
+        !mv::frozen(o)
+            && self
+                .session()
+                .is_some_and(|s| self.with_view_context(|c| mv::outdated(&s.doc, o, c)))
+    }
+
     /// Insert model view (P3D-050): a view of `settings` in `frame` on `page`, generated at
     /// once.
     pub fn insert_model_view(
@@ -93,6 +94,7 @@ impl AppState {
         settings: &Settings,
     ) -> Result<ObjectId, String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
+        mv::check_name(doc, None, &settings.name)?;
         let (id, insert) = mv::new(doc, page, frame, settings);
         self.commit_views("Insert model view", vec![insert])?;
         self.update_model_view(id)?;
@@ -103,14 +105,26 @@ impl AppState {
     pub fn update_model_view(&mut self, id: ObjectId) -> Result<(), String> {
         let changes = {
             let doc = &self.session().ok_or("no project is open")?.doc;
-            let look = mv::Look::of(&self.settings);
-            let from = mv::Sources {
-                models: &|o| self.view_model(o),
-                outline: &|name| self.outline_shape(name),
-            };
-            mv::update(doc, id, from, &self.display_format(), &self.lang, &look)?
+            self.with_view_context(|c| mv::update(doc, id, c))?
         };
-        self.commit_views("Update model view", changes)
+        self.commit_views("Update model view", changes)?;
+        if let Some(told) = self.missing_in_view(id) {
+            self.status = self.i18n.tr(told).to_string();
+        }
+        Ok(())
+    }
+
+    /// Why view `id` shows less than was asked of it.
+    fn missing_in_view(&self, id: ObjectId) -> Option<&'static str> {
+        let doc = &self.session()?.doc;
+        let o = doc.get(id)?;
+        if seized_core::drilling_view::is(o)
+            && seized_core::drilling_view::fields(doc, &Settings::of(o)?).is_empty()
+        {
+            return Some("The drilling view is empty: nothing is drilled or cut out in its items");
+        }
+        mv::undimensioned(doc, o, &ViewSchemes::of(&self.settings))
+            .then_some(seized_core::view_dimensions::MISSED)
     }
 
     /// The views of `page` that no longer show their layout space (P3D-052), by name.
@@ -118,15 +132,9 @@ impl AppState {
         let Some(s) = self.session() else {
             return Vec::new();
         };
-        let from = mv::Sources {
-            models: &|o| self.view_model(o),
-            outline: &|name| self.outline_shape(name),
-        };
-        let fmt = self.display_format();
         s.doc
             .children(page)
-            .filter(|o| o.class == mv::CLASS && !mv::frozen(o))
-            .filter(|o| mv::outdated(&s.doc, o, from, &fmt))
+            .filter(|o| o.class == mv::CLASS && self.model_view_outdated(o))
             .map(|o| o.text(mv::NAME_KEY).to_string())
             .collect()
     }
@@ -179,6 +187,40 @@ impl AppState {
         self.update_model_view(id)
     }
 
+    /// Move contents (P3D-052): the middle of view `id`'s content put at `to` on the page.
+    pub(crate) fn place_view_contents(
+        &mut self,
+        id: ObjectId,
+        to: seized_geom::Point,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mid = doc
+            .get(id)
+            .and_then(mv::frame)
+            .ok_or("no such model view")?
+            .center();
+        self.move_model_view(id, (to.x - mid.x, to.y - mid.y))
+    }
+
+    /// The lines of view `id`'s content about its middle: what hangs on the cursor while it
+    /// is moved.
+    pub(crate) fn view_contents(&self, id: ObjectId) -> Vec<seized_geom::Shape> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let shapes: Vec<seized_geom::Shape> = mv::generated(doc, id)
+            .into_iter()
+            .filter(|o| o.class == seized_core::props::class::GRAPHICAL_ELEMENT)
+            .filter_map(|o| seized_core::graphics::shape_of(o).cloned())
+            .collect();
+        let Some(all) = shapes.iter().map(|s| s.bounds()).reduce(Rect::union) else {
+            return shapes;
+        };
+        let c = all.center();
+        let t = seized_geom::Transform::translate(pt(-c.x, -c.y));
+        shapes.iter().map(|s| s.transform(&t)).collect()
+    }
+
     /// View `id` given `settings` (View and Display tabs, P3D-057) and updated.
     pub fn apply_model_view_settings(
         &mut self,
@@ -191,17 +233,130 @@ impl AppState {
         self.update_model_view(id)
     }
 
-    /// Move property text (P3D-058): `item`'s labels in view `id` moved by `delta` mm.
-    pub fn move_model_view_label(
+    /// Show/hide 3D objects (P3D-057) of view `id`: `hidden` is left out from now on,
+    /// whatever its selection scheme said.
+    pub fn apply_view_visibility(
         &mut self,
         id: ObjectId,
-        item: ObjectId,
-        delta: (f64, f64),
+        hidden: Vec<ObjectId>,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = mv::move_label(doc, id, item, delta)?;
-        self.commit_views("Move property text", changes)?;
-        self.update_model_view(id)
+        let mut s = doc
+            .get(id)
+            .and_then(Settings::of)
+            .ok_or("no such model view")?;
+        s.selection.clear();
+        s.hidden = hidden;
+        self.apply_model_view_settings(id, &s)
+    }
+
+    /// Opens Show/hide 3D objects for view `id`; not for a frozen one (P3D-057).
+    pub fn open_view_visibility(&mut self, id: ObjectId) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut s = doc
+            .get(id)
+            .and_then(Settings::of)
+            .ok_or("no such model view")?;
+        if s.frozen {
+            return Err("Frozen model views are not changed".into());
+        }
+        s.hidden = mv::hidden(doc, &s, &ViewSchemes::of(&self.settings));
+        self.model_views.toggle = Some((id, Objects::new(Purpose::Visibility, &s)));
+        Ok(())
+    }
+
+    /// Reset moved property text (P3D-058): of the items selected in view `id`, of all of
+    /// them when the view itself is selected.
+    fn reset_selected_view_texts(&mut self, id: ObjectId) -> Result<(), String> {
+        let page = self.element_selection.page.ok_or("Select a model view")?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut items: Vec<ObjectId> = self
+            .selected_elements(page)
+            .into_iter()
+            .filter_map(|o| mv::item_of(doc, &o))
+            .collect();
+        if items.is_empty() {
+            let s = doc.get(id).and_then(Settings::of);
+            items = s.map_or_else(Vec::new, |s| s.moved.iter().map(|(i, _)| *i).collect());
+        }
+        self.reset_model_view_labels(id, &items)
+    }
+
+    /// The model view the selection on the open page is, or belongs to.
+    pub fn selected_model_view(&self) -> Option<ObjectId> {
+        let doc = &self.session()?.doc;
+        let ids = self.element_selection.ids.iter();
+        let mut found = ids
+            .filter_map(|id| doc.get(*id))
+            .map(|o| mv::view_of(doc, o));
+        let first = found.next()??;
+        found.all(|v| v == Some(first)).then_some(first)
+    }
+
+    /// The property texts of one model view the selection on `page` consists of, by item
+    /// (P3D-058); none when anything else is selected too.
+    pub(crate) fn selected_view_texts(&self, page: ObjectId) -> Vec<ObjectId> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let selected = self.selected_elements(page);
+        let mut items: Vec<ObjectId> = selected
+            .iter()
+            .filter(|o| o.class == seized_core::props::class::TEXT)
+            .filter_map(|o| mv::item_of(doc, o))
+            .collect();
+        let views: Vec<_> = selected.iter().map(|o| mv::view_of(doc, o)).collect();
+        if items.len() != selected.len() || views.windows(2).any(|w| w[0] != w[1]) {
+            return Vec::new();
+        }
+        items.sort();
+        items.dedup();
+        items
+    }
+
+    /// Moves the property texts of `items` in the selected view on `page` by `d`, each
+    /// item's as one block, and keeps them selected.
+    pub(crate) fn move_view_texts(
+        &mut self,
+        page: ObjectId,
+        items: &[ObjectId],
+        d: seized_geom::Point,
+    ) -> Result<(), String> {
+        let id = self.selected_model_view().ok_or("Select a model view")?;
+        for item in items {
+            let doc = &self.session().ok_or("no project is open")?.doc;
+            let changes = mv::move_label(doc, id, *item, (d.x, d.y))?;
+            self.commit_views("Move property text", changes)?;
+        }
+        self.update_model_view(id)?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let texts = mv::representation(doc, id, items)
+            .into_iter()
+            .filter(|t| {
+                doc.get(*t)
+                    .is_some_and(|o| o.class == seized_core::props::class::TEXT)
+            })
+            .collect();
+        self.element_selection.page = Some(page);
+        self.element_selection.ids = texts;
+        Ok(())
+    }
+
+    /// `elements` with what the model views among them drew: it goes where they go.
+    pub(crate) fn with_view_contents(&self, mut elements: Vec<Object>) -> Vec<Object> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return elements;
+        };
+        let known: std::collections::HashSet<ObjectId> = elements.iter().map(|o| o.id).collect();
+        let drawn: Vec<Object> = elements
+            .iter()
+            .filter(|o| o.class == mv::CLASS)
+            .flat_map(|o| mv::generated(doc, o.id))
+            .filter(|o| !known.contains(&o.id))
+            .cloned()
+            .collect();
+        elements.extend(drawn);
+        elements
     }
 
     /// Reset moved property text (P3D-058) of `items` in view `id`.
@@ -239,6 +394,15 @@ impl AppState {
                 value: template.clone(),
             },
         );
+        self.set_setting(
+            mv::TEMPLATES_SETTING,
+            Value::Text(seized_core::numbering::write_schemes(&all)),
+        )
+    }
+
+    pub fn delete_model_view_template(&mut self, name: &str) -> Result<(), String> {
+        let mut all = self.model_view_templates();
+        all.remove(name);
         self.set_setting(
             mv::TEMPLATES_SETTING,
             Value::Text(seized_core::numbering::write_schemes(&all)),
@@ -311,10 +475,10 @@ impl AppState {
         self.commit_views("Number views", changes)
     }
 
-    /// Deletes view `id` with its content.
-    pub fn delete_model_view(&mut self, id: ObjectId) -> Result<(), String> {
+    /// Deletes views `ids` with their content.
+    pub fn delete_model_views(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = mv::delete(doc, id);
+        let changes = ids.iter().flat_map(|id| mv::delete(doc, *id)).collect();
         self.commit_views("Delete model view", changes)
     }
 
@@ -419,20 +583,10 @@ impl AppState {
             max: pt(x + dx, y + dy),
         };
         let description = c.get("DESCRIPTION").unwrap_or("").trim().to_string();
+        s.description = description;
         let id = self
             .insert_model_view(page, frame, &s)
             .map_err(ActionError::Failed)?;
-        if !description.is_empty() {
-            self.commit_views(
-                "Insert model view",
-                vec![Change::set(
-                    id,
-                    mv::DESCRIPTION_KEY,
-                    Value::Text(description),
-                )],
-            )
-            .map_err(ActionError::Failed)?;
-        }
         let name = self
             .session()
             .and_then(|s| s.doc.get(id))
@@ -481,528 +635,166 @@ impl AppState {
     }
 }
 
-/// The selected view: its id, settings and the items of its layout space with labels.
-type Details = (ObjectId, Settings, Vec<(ObjectId, String)>);
-
-/// What the dialog asks for.
-enum Ask {
-    Insert,
-    Update(ObjectId),
-    Freeze(ObjectId, bool),
-    Delete(ObjectId),
-    Open(ObjectId),
-    Number,
-    Center(ObjectId),
-    Move(ObjectId),
-    Select(ObjectId),
-    Apply(ObjectId, Box<Settings>),
-    MoveLabel(ObjectId, ObjectId),
-    ResetLabel(ObjectId, ObjectId),
-    SaveTemplate,
-    Generate,
-    LoadTemplate(String),
+/// The window of object dialog `d`; whether OK or Cancel was chosen.
+fn objects_window(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    d: &mut Objects,
+) -> Option<bool> {
+    let title = match d.purpose {
+        Purpose::Basic => "3D object selection",
+        Purpose::Visibility => "Show/hide 3D objects",
+    };
+    let mut answer = None;
+    egui::Window::new(i.tr(title))
+        .id(egui::Id::unique("model_view_objects"))
+        .collapsible(false)
+        .order(egui::Order::Foreground)
+        .default_size([460.0, 420.0])
+        .show(ctx, |ui| answer = objects::ui(state, ui, i, d));
+    answer
 }
 
-/// The Model views window (P3D-053): views by layout space with their pages, Update, Freeze,
-/// Delete and Open page; Number views; and inserting a view on the open page (P3D-050).
-pub fn window(state: &mut AppState, ctx: &eframe::egui::Context) {
-    use eframe::egui;
-    let Some(mut d) = state.model_views.take() else {
-        return;
-    };
+/// The pop-up menu of the selected model view.
+pub fn menu(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
-    let edit = state.can_edit();
-    let mut ask = None;
-    let mut open = true;
-    let rows: Vec<(ObjectId, String, String, String, bool, bool)> = {
-        let Some(s) = state.session() else {
-            return;
-        };
-        let from = mv::Sources {
-            models: &|o| state.view_model(o),
-            outline: &|name| state.outline_shape(name),
-        };
-        let fmt = state.display_format();
-        mv::views(&s.doc)
-            .into_iter()
-            .map(|o| {
-                let space = Settings::of(o)
-                    .and_then(|x| s.doc.get(x.space))
-                    .map(seized_core::layout_space::label)
-                    .unwrap_or_default();
-                let page = o
-                    .parent
-                    .and_then(|p| s.doc.get(p))
-                    .map(|p| seized_core::page::PageRef(p).full_name(&state.page_structure))
-                    .unwrap_or_default();
-                (
-                    o.id,
-                    o.text(mv::NAME_KEY).to_string(),
-                    space,
-                    page,
-                    mv::frozen(o),
-                    mv::outdated(&s.doc, o, from, &fmt),
-                )
-            })
-            .collect()
-    };
-    let spaces: Vec<(ObjectId, String)> = state
-        .session()
-        .map(|s| {
-            seized_core::layout_space::layout_spaces(&s.doc)
-                .into_iter()
-                .map(|o| (o.id, seized_core::layout_space::label(o)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let templates: Vec<String> = state.model_view_templates().into_keys().collect();
-    let details: Option<Details> = d.selected.and_then(|view| {
-        let s = state.session()?;
-        let o = s.doc.get(view)?;
-        let settings = Settings::of(o)?;
-        let items = seized_core::placement3d::items_in(&s.doc, settings.space)
-            .into_iter()
-            .map(|x| (x.id, seized_core::devices3d::label(&s.doc, x)))
-            .collect();
-        Some((view, settings, items))
-    });
-    egui::Window::new(i.tr("Model views"))
-        .open(&mut open)
-        .default_width(640.0)
-        .show(ctx, |ui| {
-            egui::Grid::new("model_views").striped(true).show(ui, |ui| {
-                for h in ["View name", "Layout space", "Page", "Frozen", ""] {
-                    ui.strong(i.tr(h));
-                }
-                ui.end_row();
-                for (id, name, space, page, frozen, outdated) in &rows {
-                    if *outdated {
-                        ui.label(format!("{name} *"))
-                            .on_hover_text(i.tr("Model view not up to date"));
-                    } else {
-                        ui.label(name);
-                    }
-                    ui.label(space);
-                    ui.label(page);
-                    let mut f = *frozen;
-                    if ui
-                        .add_enabled(edit, egui::Checkbox::without_text(&mut f))
-                        .changed()
-                    {
-                        ask = Some(Ask::Freeze(*id, f));
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(edit && !frozen, egui::Button::new(i.tr("Update")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::Update(*id));
-                        }
-                        if ui
-                            .add_enabled(edit, egui::Button::new(i.tr("Delete")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::Delete(*id));
-                        }
-                        if ui.button(i.tr("Open page")).clicked() {
-                            ask = Some(Ask::Open(*id));
-                        }
-                        if ui.button(i.tr("Details")).clicked() {
-                            ask = Some(Ask::Select(*id));
-                        }
-                        if ui
-                            .add_enabled(
-                                edit && !frozen,
-                                egui::Button::new(i.tr("Center contents")),
-                            )
-                            .clicked()
-                        {
-                            ask = Some(Ask::Center(*id));
-                        }
-                        if ui
-                            .add_enabled(edit && !frozen, egui::Button::new(i.tr("Move contents")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::Move(*id));
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-            // P3D-055, P3D-057, P3D-058: the selected view's legend, labels and visibility.
-            if let Some((view, settings, items)) = &details {
-                ui.separator();
-                ui.strong(format!("{} {}", i.tr("View"), settings.name));
-                let mut s2 = settings.clone();
-                let mut changed = ui
-                    .add_enabled(
-                        edit,
-                        egui::Checkbox::new(
-                            &mut s2.suppress_legend,
-                            i.tr(if s2.drilling {
-                                "Suppress generation of the cut-out legend"
-                            } else {
-                                "Suppress generation of enclosure legend"
-                            }),
-                        ),
-                    )
-                    .changed();
-                changed |= ui
-                    .add_enabled(
-                        edit,
-                        egui::Checkbox::new(
-                            &mut s2.labels_from_space,
-                            i.tr("Labeling from layout space"),
-                        ),
-                    )
-                    .changed();
-                changed |= ui
-                    .add_enabled(
-                        edit,
-                        egui::Checkbox::new(&mut s2.auto_dimension, i.tr("Automatic dimensioning")),
-                    )
-                    .changed();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("Hide all")))
-                        .clicked()
-                    {
-                        s2.hidden = items.iter().map(|(id, _)| *id).collect();
-                        changed = true;
-                    }
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("Show all")))
-                        .clicked()
-                    {
-                        s2.hidden.clear();
-                        changed = true;
-                    }
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("mv_items")
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for (item, label) in items {
-                            ui.horizontal(|ui| {
-                                let mut on = !s2.hidden.contains(item);
-                                if ui
-                                    .add_enabled(edit, egui::Checkbox::new(&mut on, label))
-                                    .changed()
-                                {
-                                    if on {
-                                        s2.hidden.retain(|x| x != item);
-                                    } else {
-                                        s2.hidden.push(*item);
-                                    }
-                                    changed = true;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        edit,
-                                        egui::Button::new(i.tr("Move property text")),
-                                    )
-                                    .clicked()
-                                {
-                                    ask = Some(Ask::MoveLabel(*view, *item));
-                                }
-                                if ui
-                                    .add_enabled(
-                                        edit && settings.moved.iter().any(|(x, _)| x == item),
-                                        egui::Button::new(i.tr("Reset moved property text")),
-                                    )
-                                    .clicked()
-                                {
-                                    ask = Some(Ask::ResetLabel(*view, *item));
-                                }
-                            });
-                        }
-                    });
-                if changed {
-                    ask = Some(Ask::Apply(*view, Box::new(s2)));
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Move contents"));
-                ui.add(egui::DragValue::new(&mut d.offset.0).suffix(" mm"));
-                ui.add(egui::DragValue::new(&mut d.offset.1).suffix(" mm"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Start value"));
-                ui.add(egui::DragValue::new(&mut d.start));
-                ui.label(i.tr("Number of digits"));
-                ui.add(egui::DragValue::new(&mut d.digits).range(0..=9));
-                if ui
-                    .add_enabled(edit, egui::Button::new(i.tr("Number views")))
-                    .clicked()
-                {
-                    ask = Some(Ask::Number);
-                }
-            });
-            ui.separator();
-            ui.strong(i.tr("View"));
-            let s = &mut d.settings;
-            egui::Grid::new("model_view_new")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label(i.tr("View name"));
-                    ui.text_edit_singleline(&mut s.name);
-                    ui.end_row();
-                    ui.label(i.tr("Layout space"));
-                    egui::ComboBox::from_id_salt("mv_space")
-                        .selected_text(
-                            spaces
-                                .iter()
-                                .find(|(id, _)| *id == s.space)
-                                .map(|(_, l)| l.clone())
-                                .unwrap_or_default(),
-                        )
-                        .show_ui(ui, |ui| {
-                            for (id, l) in &spaces {
-                                ui.selectable_value(&mut s.space, *id, l);
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(i.tr("Viewpoint"));
-                    egui::ComboBox::from_id_salt("mv_viewpoint")
-                        .selected_text(i.tr(s.viewpoint.label()))
-                        .show_ui(ui, |ui| {
-                            for v in Viewpoint::ALL {
-                                ui.selectable_value(&mut s.viewpoint, v, i.tr(v.label()));
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(i.tr("Style"));
-                    egui::ComboBox::from_id_salt("mv_style")
-                        .selected_text(i.tr(s.style.label()))
-                        .show_ui(ui, |ui| {
-                            for v in Style::ALL {
-                                ui.selectable_value(&mut s.style, v, i.tr(v.label()));
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(i.tr("Scale setting"));
-                    ui.horizontal(|ui| {
-                        for m in ScaleMode::ALL {
-                            ui.selectable_value(&mut s.scale_mode, m, i.tr(m.label()));
-                        }
-                        ui.add_enabled(
-                            s.scale_mode == ScaleMode::Manual,
-                            egui::DragValue::new(&mut s.scale)
-                                .prefix("1:")
-                                .range(0.01..=10000.0),
-                        );
-                    });
-                    ui.end_row();
-                    ui.label(i.tr("Rotation"));
-                    ui.horizontal(|ui| {
-                        for q in 0..4u8 {
-                            ui.selectable_value(
-                                &mut s.rotation,
-                                q,
-                                format!("{}°", u32::from(q) * 90),
-                            );
-                        }
-                        ui.checkbox(&mut s.upright, i.tr("Do not rotate texts"));
-                    });
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut s.align, i.tr("Apply viewpoint to mounting surface"));
-                ui.end_row();
-                ui.label("");
-                ui.checkbox(&mut s.auto_dimension, i.tr("Automatic dimensioning"));
-                    ui.end_row();
-                    ui.label("");
-                    let mut unfold = s.unfold.is_some();
-                    if ui
-                        .checkbox(&mut unfold, i.tr("Copper unfold"))
-                        .on_hover_text(i.tr(
-                            "Draw the basic busbars or copper bundles laid flat with their bending lines",
-                        ))
-                        .changed()
-                    {
-                        s.unfold = unfold.then(seized_core::copper_unfold::Show::default);
-                    }
-                    ui.end_row();
-                    ui.label("");
-                    ui.checkbox(&mut s.drilling, i.tr("2D drilling view"))
-                        .on_hover_text(i.tr(
-                            "Draw the basic items' drill holes, cut-outs and outlines instead of the items",
-                        ));
-                    ui.end_row();
-                    ui.label(i.tr("Labels"));
-                    ui.add(crate::widgets::multiline(&mut d.labels).desired_rows(2))
-                        .on_hover_text(i.tr("One property per line"));
-                    ui.end_row();
-                    ui.label(i.tr("Frame"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut d.frame.0));
-                        ui.add(egui::DragValue::new(&mut d.frame.1));
-                        ui.add(egui::DragValue::new(&mut d.frame.2));
-                        ui.add(egui::DragValue::new(&mut d.frame.3));
-                    });
-                    ui.end_row();
-                });
-            if ui
-                .add_enabled(
-                    edit && state.selected_page.is_some() && !spaces.is_empty(),
-                    egui::Button::new(i.tr("Insert model view")),
-                )
-                .clicked()
-            {
-                ask = Some(Ask::Insert);
-            }
-            // P3D-054: templates of view pages, with the View fields above.
-            ui.separator();
-            ui.strong(i.tr("Templates"));
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("mv_templates")
-                    .selected_text(&d.template_name)
-                    .show_ui(ui, |ui| {
-                        for n in &templates {
-                            if ui.selectable_label(*n == d.template_name, n).clicked() {
-                                ask = Some(Ask::LoadTemplate(n.clone()));
-                            }
-                        }
-                    });
-                ui.add(egui::TextEdit::singleline(&mut d.template_name).desired_width(100.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Filter"));
-                ui.add(egui::TextEdit::singleline(&mut d.template_filter).desired_width(160.0))
-                    .on_hover_text(i.tr("Part of the basic items' function definition; empty: one view per layout space"));
-                ui.label(i.tr("Start page"));
-                ui.add(egui::DragValue::new(&mut d.template_start).range(1..=99_999));
-            });
-            ui.horizontal(|ui| {
-                if ui.add_enabled(edit, egui::Button::new(i.tr("Save"))).clicked() {
-                    ask = Some(Ask::SaveTemplate);
-                }
-                if ui.add_enabled(edit, egui::Button::new(i.tr("Generate report"))).clicked() {
-                    ask = Some(Ask::Generate);
-                }
-            });
-        });
-    if !open {
-        return;
+    for id in [
+        "edit.model_view_update",
+        "edit.model_view_center",
+        "edit.model_view_move",
+        "edit.model_view_visibility",
+        "edit.model_view_reset_texts",
+        "edit.model_view_properties",
+    ] {
+        let label = state.actions.get(id).map_or("", |d| d.label);
+        let button = egui::Button::new(i.tr(label));
+        if ui.add_enabled(state.action_enabled(id), button).clicked() {
+            state.pending_action = Some((id.into(), ActionContext::new()));
+            ui.close();
+        }
     }
-    let r = match ask {
-        Some(Ask::Insert) => {
-            let mut s = d.settings.clone();
-            s.labels = d
-                .labels
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect();
-            let (x1, y1, x2, y2) = d.frame;
-            let frame = Rect {
-                min: pt(x1.min(x2), y1.min(y2)),
-                max: pt(x1.max(x2), y1.max(y2)),
-            };
-            match state.selected_page {
-                Some(page) => state.insert_model_view(page, frame, &s).map(|_| ()),
-                None => Err("Select a page first".into()),
-            }
-        }
-        Some(Ask::Update(id)) => state.update_model_view(id),
-        Some(Ask::Freeze(id, on)) => state.freeze_model_view(id, on),
-        Some(Ask::Delete(id)) => state.delete_model_view(id),
-        Some(Ask::Open(id)) => {
-            if let Some(page) = state
-                .session()
-                .and_then(|s| s.doc.get(id))
-                .and_then(|o| o.parent)
-            {
-                state.open_page(page);
-            }
-            Ok(())
-        }
-        Some(Ask::Number) => state.number_model_views(d.start, d.digits),
-        Some(Ask::Center(id)) => state.center_model_view(id),
-        Some(Ask::Move(id)) => state.move_model_view(id, d.offset),
-        Some(Ask::Select(id)) => {
-            d.selected = Some(id);
-            Ok(())
-        }
-        Some(Ask::Apply(id, settings)) => state.apply_model_view_settings(id, &settings),
-        Some(Ask::MoveLabel(view, item)) => state.move_model_view_label(view, item, d.offset),
-        Some(Ask::ResetLabel(view, item)) => state.reset_model_view_labels(view, &[item]),
-        Some(Ask::SaveTemplate) => {
-            let t = template_of(&d);
-            state.save_model_view_template(&d.template_name, &t)
-        }
-        Some(Ask::Generate) => state
-            .generate_view_pages(&template_of(&d), false)
-            .map(|_| ()),
-        Some(Ask::LoadTemplate(name)) => {
-            if let Some(t) = state.model_view_templates().remove(&name) {
-                let t = t.value;
-                d.template_name = name;
-                d.template_filter = t.filter.clone();
-                d.settings.drilling = t.kind == mv::Kind::DrillingView;
-                d.settings.unfold = (t.kind == mv::Kind::CopperUnfold)
-                    .then(seized_core::copper_unfold::Show::default);
-                d.template_start = t.start_page;
-                d.settings.viewpoint =
-                    Viewpoint::from_code(&t.viewpoint).unwrap_or(Viewpoint::Front);
-                d.settings.style = Style::from_code(t.style).unwrap_or(Style::HiddenLines);
-                d.labels = t.labels.join("\n");
-                let (x, y, dx, dy) = t.frame;
-                d.frame = (x, y, x + dx, y + dy);
-            }
-            Ok(())
-        }
-        None => Ok(()),
-    };
-    if let Err(e) = r {
-        state.status = e;
-    }
-    state.model_views = Some(d);
 }
 
-/// The template the dialog's fields describe (P3D-054).
-fn template_of(d: &ModelViewsDialog) -> mv::Template {
-    let (x1, y1, x2, y2) = d.frame;
-    mv::Template {
-        kind: mv::Kind::of(&d.settings),
-        start_page: d.template_start,
-        filter: d.template_filter.trim().to_string(),
-        viewpoint: d.settings.viewpoint.code().to_string(),
-        style: d.settings.style.code(),
-        frame: (x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()),
-        labels: d
-            .labels
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(String::from)
-            .collect(),
-        description: String::new(),
+/// The windows of model views.
+pub fn windows(state: &mut AppState, ctx: &egui::Context) {
+    manager::window(state, ctx);
+    dialog::window(state, ctx);
+    if let Some((id, mut d)) = state.model_views.toggle.take() {
+        let i = state.i18n.clone();
+        match objects_window(state, ctx, &i, &mut d) {
+            None => state.model_views.toggle = Some((id, d)),
+            Some(false) => {}
+            Some(true) => {
+                if let Err(e) = state.apply_view_visibility(id, d.hidden.into_iter().collect()) {
+                    state.status = e;
+                }
+            }
+        }
+    }
+}
+
+/// The commands of the program's windows; the actions for scripts follow in [`register`].
+fn register_commands(r: &mut ActionRegistry<AppState>) {
+    for (id, label, description, kind) in [
+        (
+            "tools.model_views",
+            "Model views…",
+            "List, update, freeze and number the project's model views, and generate pages of them",
+            mv::Kind::ModelView,
+        ),
+        (
+            "tools.drilling_views",
+            "2D drilling views…",
+            "List, update, freeze and number the project's 2D drilling views, and generate pages of them",
+            mv::Kind::DrillingView,
+        ),
+        (
+            "tools.copper_unfolds",
+            "Copper unfolds…",
+            "List, update, freeze and number the project's copper unfolds, and generate pages of them",
+            mv::Kind::CopperUnfold,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, label, description).ui_only(),
+            move |s: &mut AppState, _| {
+                s.model_views.manager = Some(Manager::new(kind));
+                Ok(())
+            },
+        );
+        r.enabled_when(id, AppState::has_project);
+    }
+    type Run = fn(&mut AppState, ObjectId) -> Result<(), String>;
+    let commands: [(&str, &str, &str, bool, Run); 6] = [
+        (
+            "edit.model_view_update",
+            "Update model view",
+            "Draw the selected model view anew from its layout space",
+            true,
+            |s, id| s.update_model_view(id),
+        ),
+        (
+            "edit.model_view_center",
+            "Center contents",
+            "Put the selected model view's content in the middle of its frame",
+            true,
+            |s, id| s.center_model_view(id),
+        ),
+        (
+            "edit.model_view_reset_texts",
+            "Reset moved property text",
+            "Put the moved property texts of the selected items of a model view back",
+            true,
+            |s, id| s.reset_selected_view_texts(id),
+        ),
+        (
+            "edit.model_view_visibility",
+            "Show/hide 3D objects…",
+            "Choose which 3D objects the selected model view shows",
+            false,
+            |s, id| s.open_view_visibility(id),
+        ),
+        (
+            "edit.model_view_properties",
+            "Model view properties…",
+            "Show and change the properties of the selected model view",
+            false,
+            |s, id| {
+                s.open_model_view(id);
+                Ok(())
+            },
+        ),
+        (
+            "edit.model_view_move",
+            "Move contents",
+            "Place the selected model view's content in its frame with a click",
+            false,
+            |s, id| {
+                s.start_tool(crate::tools::Tool::MoveViewContents { view: id });
+                Ok(())
+            },
+        ),
+    ];
+    for (id, label, description, changes, run) in commands {
+        let def = ActionDef::new(id, label, description);
+        let def = if changes {
+            def.effect(seized_core::action::Effect::Edit)
+        } else {
+            def.ui_only()
+        };
+        r.register(def, move |s: &mut AppState, _| {
+            let view = s
+                .selected_model_view()
+                .ok_or_else(|| ActionError::Failed("Select a model view".into()))?;
+            run(s, view).map_err(ActionError::Failed)
+        });
+        r.enabled_when(id, |s| s.can_edit() && s.selected_model_view().is_some());
     }
 }
 
 pub fn register(r: &mut ActionRegistry<AppState>) {
-    r.register(
-        ActionDef::new(
-            "tools.model_views",
-            "Model views…",
-            "List, update, freeze, number and insert the project's model views",
-        ),
-        |s: &mut AppState, _| {
-            let space = s
-                .session()
-                .and_then(|x| {
-                    seized_core::layout_space::layout_spaces(&x.doc)
-                        .first()
-                        .map(|o| o.id)
-                })
-                .ok_or_else(|| ActionError::Failed("The project has no layout space".into()))?;
-            s.model_views = Some(ModelViewsDialog::new(space));
-            Ok(())
-        },
-    );
-    r.enabled_when("tools.model_views", AppState::has_project);
+    register_commands(r);
     const INSERT: &[Param] = &[
         Param::required("LAYOUTSPACE", "The layout space by name"),
         Param::optional(
@@ -1254,7 +1046,7 @@ mod tests {
             .unwrap();
         let mut set = Settings::new(space);
         set.viewpoint = Viewpoint::Top;
-        set.labels = vec![seized_core::placement3d::NAME_KEY.into()];
+        set.labeling = seized_core::view_schemes::DEFAULT.into();
         let frame = Rect {
             min: pt(0.0, 0.0),
             max: pt(200.0, 200.0),
@@ -1263,7 +1055,11 @@ mod tests {
         let count = |s: &AppState| mv::generated(&s.session().unwrap().doc, view).len();
         let all = count(&s);
         assert!(all > 0);
-        s.move_model_view_label(view, panel, (4.0, 0.0)).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let texts = mv::representation(doc, view, &[panel]);
+        s.element_selection.page = Some(page);
+        s.element_selection.ids = texts.into_iter().collect();
+        s.move_view_texts(page, &[panel], pt(4.0, 0.0)).unwrap();
         let o = s.session().unwrap().doc.get(view).unwrap().clone();
         assert_eq!(Settings::of(&o).unwrap().moved, [(panel, (4.0, 0.0))]);
         s.reset_model_view_labels(view, &[panel]).unwrap();
@@ -1271,6 +1067,7 @@ mod tests {
         assert!(Settings::of(&o).unwrap().moved.is_empty());
         let mut hidden = Settings::of(&o).unwrap();
         hidden.hidden = vec![panel];
+        hidden.selection.clear();
         s.apply_model_view_settings(view, &hidden).unwrap();
         assert_eq!(count(&s), 0, "nothing left to draw");
     }
