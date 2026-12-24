@@ -17,6 +17,7 @@ use seized_core::object::{Document, Object, ObjectId, PropertyBag};
 use seized_core::props::class;
 use seized_core::value::Value;
 
+use crate::file_lock::FileLock;
 use crate::{ProjectDb, Result, StoreError, id_from, idb, write_change};
 
 /// The pseudo object locked by project-wide exclusive operations (PRJ-054): project
@@ -35,7 +36,7 @@ pub const IDENTIFIER_LOCK: ObjectId = ObjectId(seized_core::uuid::Uuid::from_byt
 /// to the open file, not to the process.
 pub fn lease_alive(users_dir: &Path, id: &str) -> bool {
     std::fs::File::open(users_dir.join(format!("{id}.lock")))
-        .is_ok_and(|f| f.try_lock_shared().is_err())
+        .is_ok_and(|f| FileLock::shared(f).is_err())
 }
 
 /// A joined session: its lease, where liveness is read, and the last journal row its
@@ -459,11 +460,10 @@ mod tests {
     use seized_core::props::PropertyRegistry;
 
     /// A live lease: its lock file held for as long as the value lives.
-    fn lease(dir: &Path, id: &str) -> std::fs::File {
+    fn lease(dir: &Path, id: &str) -> FileLock {
         std::fs::create_dir_all(dir).unwrap();
         let f = std::fs::File::create(dir.join(format!("{id}.lock"))).unwrap();
-        f.try_lock().unwrap();
-        f
+        FileLock::exclusive(f).unwrap()
     }
 
     fn who(name: &str) -> Holder {
