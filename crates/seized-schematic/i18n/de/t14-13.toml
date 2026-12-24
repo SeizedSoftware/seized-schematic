@@ -235,3 +235,13 @@
 "Show the areas to keep free for the airflow" = "Die für die Luftströmung freizuhaltenden Bereiche zeigen"
 "The project by file or name; one that is not open is opened and closed again" = "Das Projekt nach Datei oder Name; ein nicht geöffnetes wird geöffnet und wieder geschlossen"
 "The id of an open project, where PROJECTNAME is empty" = "Die Kennung eines geöffneten Projekts, wenn PROJECTNAME leer ist"
+
+# Settings of the 3D view (GED-050)
+"Simplified representation" = "Vereinfachte Darstellung"
+"Draw terminal strips as blocks and 3D macros, rails and wire ducts as cuboids in the chosen layout spaces, else in the open one, or all in full again" = "Klemmenleisten als Blöcke und 3D-Makros, Schienen und Kabelkanäle als Quader zeichnen, in den gewählten Bauräumen, sonst im geöffneten, oder alles wieder vollständig"
+"Simplify terminal strips" = "Klemmenleisten vereinfachen"
+"In a simplified layout space a terminal strip is one block with its device tag" = "In einem vereinfachten Bauraum ist eine Klemmenleiste ein Block mit ihrem BMK"
+"Simplify 3D macros, rails and wire ducts" = "3D-Makros, Schienen und Kabelkanäle vereinfachen"
+"In a simplified layout space these are cuboids of their dimensions" = "In einem vereinfachten Bauraum sind sie Quader ihrer Abmessungen"
+"Active copper bundle colour" = "Farbe des aktiven Kupferbündels"
+"The outline of the copper bundle the busbar being placed joins" = "Der Umriss des Kupferbündels, in das die Schiene in der Hand kommt"

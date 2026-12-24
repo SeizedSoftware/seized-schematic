@@ -9,6 +9,7 @@ pub mod scheme;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use content::is_housing;
 pub use content::step_files;
 pub use scheme::{DesignScheme, Scheme, StepOptions, StepVersion};
 

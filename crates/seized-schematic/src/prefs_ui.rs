@@ -196,7 +196,7 @@ impl AppState {
         self.colour_setting(cp::WARNING_COLOUR_SETTING)
     }
 
-    fn colour_setting(&self, path: &str) -> Color32 {
+    pub(crate) fn colour_setting(&self, path: &str) -> Color32 {
         let parsed = cp::parse_colour(&self.settings.text(path)).or_else(|| {
             self.settings
                 .default_of(path)
