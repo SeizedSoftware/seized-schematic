@@ -6,6 +6,7 @@
 
 pub mod backup;
 pub mod basic_project;
+pub mod bld_package;
 pub mod bld_store;
 pub mod config_model_store;
 pub mod data_source;

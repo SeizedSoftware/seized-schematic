@@ -10,6 +10,7 @@ mod callbacks;
 mod catalog;
 mod documentation;
 mod downloads;
+mod generator;
 mod jobs;
 mod library;
 mod mailer;
@@ -150,6 +151,8 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     catalog::load::upgrade(&c)?;
     c.execute_batch(viewer::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(documentation::SCHEMA)
+        .map_err(|e| e.to_string())?;
+    c.execute_batch(generator::SCHEMA)
         .map_err(|e| e.to_string())?;
     c.execute_batch(markups::SCHEMA)
         .map_err(|e| e.to_string())?;
@@ -1357,6 +1360,35 @@ fn routes(shared: AppState) -> Router {
             get(library::import::offer).post(library::import::import_catalog),
         )
         .route(&format!("{API}/library/search"), post(library::search))
+        .route(
+            &format!("{API}/generator/libraries"),
+            get(generator::list).put(generator::put),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}"),
+            axum::routing::delete(generator::delete),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}/package"),
+            get(generator::download),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}/configurators"),
+            get(generator::configurators),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}/questions"),
+            post(generator::questions),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}/export"),
+            post(generator::export),
+        )
+        .route(
+            &format!("{API}/generator/libraries/{{id}}/generate"),
+            post(generator::generate),
+        )
+        .route(&format!("{API}/generator/run"), get(generator::last_run))
         .route(
             &format!("{API}/library/collections"),
             get(library::list_collections).post(library::create_collection),

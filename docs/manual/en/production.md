@@ -34,6 +34,18 @@ A production order is a copy of the data the workshop needs: rails and ducts, co
 
 **Export answers…** saves the answers as a spreadsheet or an XML file. **Import answers…** reads such a file, for example after you filled it in somewhere else.
 
+<a id="generate-in-browser"></a>
+### Generate a project in the browser
+
+With a role for the service Configurator you can generate without the program. Open the server's page in a browser, sign in and click **Configurator**.
+
+1. Choose a version of a library that a designer shared.
+2. Choose a project in data management, or give a new one a name, a folder and a template. For this you also need the role Designer for data management. Templates are the basic projects (`.sschb`) stored there.
+3. Choose the configurator and answer the questions, as in the program. The answers stay as long as the browser tab is open. The buttons for the export keep them in a file for another day.
+4. Click **Generate**. When the project is ready, a link shows it in data management. In a project that was there before, the new pages are added.
+
+A configurator that makes a layout space or runs a script is marked: it works only in the program.
+
 <a id="author"></a>
 ### Maintain a generator library
 
@@ -42,7 +54,7 @@ A production order is a copy of the data the workshop needs: rails and ducts, co
 1. Choose a kind of object on the left, for example **Libraries**, **Macro Typicals** or **Configurators**.
 2. Enter a name and click **Create**. **Rename**, **Duplicate** and **Delete** work on the selected object.
 3. **Publish** fixes the state of the library as a new version for its users.
-4. **Share** puts the library with its versions into a folder on the [server](collaboration.md). **Import shared** takes one from there.
+4. **Share** puts the library with all its versions and the files it uses on your organization's [server](collaboration.md). Sharing it again replaces it there. **Import shared** takes the libraries that you do not have yet from there, with their files. A file of the same name in your macro folder stays as it is, and a message names it when it differs.
 
 Every change is stored at once. The version that users see stays as it was until you publish again.
 

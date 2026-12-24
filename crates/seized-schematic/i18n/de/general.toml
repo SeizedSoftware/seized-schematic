@@ -8594,7 +8594,6 @@
 "The selection area lists the objects of what is chosen; create, duplicate, rename and delete work on the selected one." = "Der Auswahlbereich listet die Objekte des Gewählten; Erstellen, Duplizieren, Umbenennen und Löschen wirken auf das ausgewählte."
 "The working section shows the selected object: its variables, macros or elements." = "Der Arbeitsbereich zeigt das ausgewählte Objekt: seine Variablen, Makros oder Elemente."
 "Publishing makes the editing state a numbered version that Users generate from." = "Veröffentlichen macht den Bearbeitungsstand zu einer nummerierten Version, aus der Anwender generieren."
-"Share puts the library into the organization's data management; Import shared takes one from there." = "Freigeben legt die Bibliothek in die Datenverwaltung der Organisation; Freigegebene importieren holt sie von dort."
 "Open the project generator: authoring libraries (Designers) or generating from them (BLD-001)" = "Projektgenerator öffnen: Bibliotheken erstellen (Designer) oder aus ihnen generieren (BLD-001)"
 "Next tip" = "Nächster Hinweis"
 "Create a production order" = "Fertigungsauftrag anlegen"

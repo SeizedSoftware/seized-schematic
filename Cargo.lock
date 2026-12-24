@@ -5448,6 +5448,7 @@ dependencies = [
  "seized-core",
  "seized-geom",
  "seized-i18n",
+ "seized-io",
  "seized-store",
  "serde",
  "serde_json",

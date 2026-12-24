@@ -14,6 +14,7 @@ pub mod seats;
 use std::path::Path;
 use std::sync::Arc;
 
+use seized_core::bld_share::SharedLibrary;
 use seized_core::cloud::{
     Answers, CatalogFilters, CatalogPage, CatalogPart, CatalogSearch, Feedback, Narrowed,
     PartRequest, PartRequestRow, PortalAccess, Selector,
@@ -1249,6 +1250,26 @@ impl Client {
         let url = format!("/documentations/{}/projects", segment(id));
         self.post::<_, serde_json::Value>(&url, &serde_json::json!({ "item": item }))
             .map(drop)
+    }
+
+    /// The generator libraries the organization shares, as far as the caller may use them
+    /// (BLD-001).
+    pub fn generator_libraries(&self) -> Result<Vec<SharedLibrary>, String> {
+        self.get("/generator/libraries")
+    }
+
+    /// Shares the packed generator library in `package`, replacing the one of its name.
+    pub fn share_generator_library(&self, package: &Path) -> Result<SharedLibrary, String> {
+        let answer = self
+            .transport
+            .upload("PUT", "/generator/libraries", &self.token, package)?;
+        Self::answer(answer)
+    }
+
+    /// Shared generator library `id` with its files, into `to`.
+    pub fn generator_library(&self, id: &str, to: &Path) -> Result<(), String> {
+        let url = format!("/generator/libraries/{}/package", segment(id));
+        Self::done(self.transport.download(&url, &self.token, to)?)
     }
 
     /// The viewer projects the caller sees (CLD-071).

@@ -221,6 +221,12 @@ const USERS: &str = "
     PUT /catalog/download-list
     GET /catalog/requests
     POST /catalog/requests
+    GET /generator/libraries
+    GET /generator/libraries/{id}/configurators
+    POST /generator/libraries/{id}/questions
+    POST /generator/libraries/{id}/export
+    POST /generator/libraries/{id}/generate
+    GET /generator/run
 ";
 
 /// For designers of the product and better.
@@ -307,6 +313,9 @@ const DESIGNERS: &str = "
     DELETE /library/collections/{id}
     POST /library/collections/{id}/release
     PUT /schemes/by-name/{name}/files/{*path}
+    PUT /generator/libraries
+    DELETE /generator/libraries/{id}
+    GET /generator/libraries/{id}/package
 ";
 
 /// For job workers.
@@ -639,6 +648,10 @@ const BODIES: &[(&str, &str)] = &[
     (
         "POST /viewer/projects/{id}/notifiers/remove",
         r#"{"Account": "x"}"#,
+    ),
+    (
+        "POST /generator/libraries/{id}/generate",
+        r#"{"answers": "{}", "project": {"item": "x"}}"#,
     ),
     ("POST /identity/email", r#"{"email": "new@example.com"}"#),
     ("POST /identity/invitations/accept", r#"{"Secret": "x"}"#),

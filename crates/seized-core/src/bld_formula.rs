@@ -6,8 +6,10 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A value: what variables hold and formulas give.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Int(i64),
     Float(f64),
@@ -458,15 +460,23 @@ pub fn references(e: &Expr) -> Vec<String> {
     out
 }
 
+/// The longest text a formula gives, in bytes.
+const LONGEST_TEXT: usize = 1 << 20;
+
 fn arith(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
     if op == "+"
         && let (Value::Text(x), y) | (y, Value::Text(x)) = (a, b)
     {
         // Text joins with anything: the text on its side, the other's text on the other.
-        return Ok(Value::Text(match a {
+        let joined = match a {
             Value::Text(_) => format!("{x}{y}"),
             _ => format!("{y}{x}"),
-        }));
+        };
+        // Texts that double from variable to variable would fill the memory.
+        if joined.len() > LONGEST_TEXT {
+            return Err("The text is too long".into());
+        }
+        return Ok(Value::Text(joined));
     }
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Ok(Value::Int(

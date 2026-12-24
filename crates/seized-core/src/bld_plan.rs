@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::bld::{Content, Typical, TypicalKind};
 use crate::bld_formula::{self as f, ELEMENT_INDEX, Value};
 use crate::bld_groups::instance_values;
@@ -14,7 +16,7 @@ use crate::bld_vars::{self, Values, Variable};
 
 /// What the user chose for one macro of an instance (BLD-023 "tick or untick macros",
 /// "structure identifiers per macro").
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MacroAnswer {
     /// Overrides the macro's status; none keeps its rule.
     pub include: Option<bool>,
@@ -26,7 +28,7 @@ pub struct MacroAnswer {
 /// keyed by their path inside the element ("2" is macro 2 of a Macro Typical, "1/0" macro 0
 /// of the group's element 1), and the instances of the instantiable elements its groups hold,
 /// keyed the same way. What lies below a nested instance is keyed from there.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InstanceAnswer {
     pub values: Values,
     pub macros: BTreeMap<String, MacroAnswer>,
@@ -36,7 +38,7 @@ pub struct InstanceAnswer {
 
 /// Which instance of the questionnaire is meant: of the configurator's element `element`,
 /// then down through the nested instantiable elements, each by its path and instance.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Spot {
     pub element: usize,
     pub instance: usize,
@@ -62,7 +64,7 @@ impl Spot {
 
 /// A configurator element's answers: whether it is used, and its instances (one unless it is
 /// instantiable).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ElementAnswer {
     /// Overrides the element's status; none keeps its rule.
     pub include: Option<bool>,
@@ -70,7 +72,7 @@ pub struct ElementAnswer {
 }
 
 /// The questionnaire's answers for a configurator (BLD-023).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Configuration {
     pub configurator: String,
     /// One per configurator element, in order.
@@ -331,18 +333,24 @@ fn fixed_structure(m: &crate::bld_typicals::MacroElement, block: &str) -> bool {
 }
 
 /// A variable as the questionnaire shows it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Field {
     pub name: String,
     /// In the language asked for, else the internal name.
     pub label: String,
     pub mandatory: bool,
     pub selection: Vec<String>,
+    /// To a page it goes as its text: a script has no whole numbers of that length.
+    #[serde(serialize_with = "as_text")]
     pub value: Option<Value>,
 }
 
+fn as_text<S: serde::Serializer>(v: &Option<Value>, s: S) -> Result<S::Ok, S::Error> {
+    v.as_ref().map(ToString::to_string).serialize(s)
+}
+
 /// A macro as the questionnaire offers it (BLD-023).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FormMacro {
     /// Its key in [`InstanceAnswer::macros`].
     pub key: String,
@@ -358,7 +366,7 @@ pub struct FormMacro {
 }
 
 /// One instance's sub-form (BLD-024).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FormInstance {
     pub spot: Spot,
     pub fields: Vec<Field>,
@@ -375,7 +383,7 @@ impl FormInstance {
 }
 
 /// An instantiable element inside an instance.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FormNested {
     pub path: String,
     pub element: String,
@@ -383,7 +391,7 @@ pub struct FormNested {
 }
 
 /// One configurator element in the questionnaire.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FormElement {
     pub index: usize,
     pub element: String,
@@ -476,7 +484,7 @@ fn sub_form(
             name: v.name.clone(),
             label: label(v, lang),
             mandatory: v.mandatory,
-            selection: v.selection.clone(),
+            selection: v.offered(),
             value: a.values.get(&v.name).cloned(),
         })
         .collect();

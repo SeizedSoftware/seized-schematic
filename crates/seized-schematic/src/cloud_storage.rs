@@ -65,24 +65,30 @@ impl AppState {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let scratch = Scratch::new(BACKUP_EXT);
+        self.back_up_open_project(&scratch.0)?;
+        let item =
+            client.upload_project(folder, &format!("{name}.{BACKUP_EXT}"), &scratch.0, unpack)?;
+        self.status = format!("{} {}", item.name, self.i18n.tr("uploaded"));
+        Ok(item)
+    }
+
+    /// Writes the open project as an archive to `target`.
+    pub(crate) fn back_up_open_project(&mut self, target: &Path) -> Result<(), String> {
+        let project = self.project.as_ref().ok_or("No project is open")?;
+        let path = project.path.clone();
         // PRJ-054: backing up the open project needs it to this user.
         self.lock_project()?;
-        let scratch = Scratch::new(BACKUP_EXT);
         let options = BackupOptions {
             projects_dir: self.projects_dir.clone(),
             vars: self.project_path_vars(),
             ..BackupOptions::default()
         };
-        let target = scratch.0.clone();
         self.with_closed(&path, |s| {
-            backup::back_up(&path, &target, &options, s.env.as_ref())
+            backup::back_up(&path, target, &options, s.env.as_ref())
                 .map(drop)
                 .map_err(|e| e.to_string())
-        })?;
-        let item =
-            client.upload_project(folder, &format!("{name}.{BACKUP_EXT}"), &scratch.0, unpack)?;
-        self.status = format!("{} {}", item.name, self.i18n.tr("uploaded"));
-        Ok(item)
+        })
     }
 
     /// Downloads stored project `item` and opens it here (CLD-031): restored into the project

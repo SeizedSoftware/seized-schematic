@@ -17,13 +17,15 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 49] = [
+const FILES: [(&str, &str, &str); 52] = [
     ("/account/", HTML, include_str!("../web/account.html")),
     ("/assistant/", HTML, include_str!("../web/assistant.html")),
     ("/data/", HTML, include_str!("../web/data.html")),
     ("/data/parts/", HTML, include_str!("../web/parts.html")),
     ("/data/schemes/", HTML, include_str!("../web/schemes.html")),
     ("/library/", HTML, include_str!("../web/library.html")),
+    ("/generator/", HTML, include_str!("../web/generator.html")),
+    ("/web/generator.js", JS, include_str!("../web/generator.js")),
     (
         "/documentation/",
         HTML,
@@ -88,6 +90,7 @@ const FILES: [(&str, &str, &str); 49] = [
     ("/data/parts", "/data/parts/", ""),
     ("/data/schemes", "/data/schemes/", ""),
     ("/library", "/library/", ""),
+    ("/generator", "/generator/", ""),
     ("/documentation", "/documentation/", ""),
     ("/catalog", "/catalog/", ""),
     ("/shared", "/shared/", ""),
@@ -309,6 +312,7 @@ mod tests {
             include_str!("documentation/files.rs"),
             include_str!("documentation/projects.rs"),
             include_str!("documentation/sending.rs"),
+            include_str!("generator.rs"),
             include_str!("library.rs"),
             include_str!("library/editing.rs"),
             include_str!("library/import.rs"),

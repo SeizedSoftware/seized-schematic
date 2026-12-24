@@ -583,17 +583,6 @@ fn binding(
 
 // Macros (BLD-009…013).
 
-/// The structure identifiers the library offers (BLD-004): all page ones unless it chose.
-pub(crate) fn offered_blocks(settings: &seized_core::bld::Settings) -> Vec<Block> {
-    seized_core::identifier::PAGE_BLOCKS
-        .into_iter()
-        .filter(|b| {
-            let chosen = &settings.structure;
-            chosen.is_empty() || chosen.iter().any(|k| k == b.key())
-        })
-        .collect()
-}
-
 fn macros(state: &mut AppState, ui: &mut egui::Ui, cx: &mut Cx<'_>, t: &mut Typical) -> Edited {
     ui.separator();
     ui.horizontal(|ui| {
@@ -601,7 +590,7 @@ fn macros(state: &mut AppState, ui: &mut egui::Ui, cx: &mut Cx<'_>, t: &mut Typi
         ui.toggle_value(&mut cx.edit.structure_view, cx.i.tr("Structure view"));
     });
     let mut changed = false;
-    let blocks = offered_blocks(&cx.lib.settings);
+    let blocks = cx.lib.settings.blocks();
     let structure_view = cx.edit.structure_view;
     egui::Grid::new("generator_macros")
         .striped(true)
@@ -895,7 +884,7 @@ fn structure(ui: &mut egui::Ui, cx: &Cx<'_>, s: &mut Structure, read: Readable<'
     }
     ui.end_row();
     if let Structure::Values(values) = s {
-        for b in offered_blocks(&cx.lib.settings) {
+        for b in cx.lib.settings.blocks() {
             let mut on = values.contains_key(b.key());
             let mut text = values.get(b.key()).cloned().unwrap_or_default();
             let tick = ui.checkbox(&mut on, cx.tr(b.label())).on_hover_text(
@@ -1310,7 +1299,7 @@ fn library_section(ui: &mut egui::Ui, cx: &mut Cx<'_>) -> Result<(), String> {
             ui.end_row();
             ui.label(cx.tr("Structure identifiers"));
             wrapping_cell(ui, |ui| {
-                let offered = offered_blocks(&lib.settings);
+                let offered = lib.settings.blocks();
                 for b in seized_core::identifier::PAGE_BLOCKS {
                     let mut on = offered.contains(&b);
                     if ui.checkbox(&mut on, cx.tr(b.label())).changed() {
