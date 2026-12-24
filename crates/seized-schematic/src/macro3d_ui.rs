@@ -120,7 +120,7 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
         return Err(format!("{} draws nothing on its surface", path.display()));
     }
     // Always projected onto the surface it stands on (P3D-028).
-    let handle = loaded.objects.iter().find_map(|o| {
+    let handle = objects.iter().find_map(|o| {
         let above = at
             .get(&o.parent?)
             .filter(|_| lg::kind(o) == Some(LogicKind::Handle))?;
