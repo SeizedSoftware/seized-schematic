@@ -192,16 +192,30 @@ fn cable_items(
     o: &Object,
     asks: &mut Vec<Ask>,
 ) -> bool {
+    use seized_core::harness_cable_map as cm;
     use seized_core::harness_cable_place as cp;
-    use seized_core::harness_paths::EndSide;
+    use seized_core::harness_paths::{self as hpa, End, EndSide};
     let Ok(doc) = state.project_doc() else {
         return false;
     };
     let id = o.id;
-    if o.class != hd::PATH_CLASS || o.text(cp::CABLE_KEY).is_empty() {
+    if o.class != hd::PATH_CLASS {
         return false;
     }
     let items: Vec<(&str, Ask)> = match cp::shield(doc, o) {
+        // HWS-004: a cable's ends come off the objects they are bound to.
+        _ if cm::has_cable_ends(o) => [
+            ("Release cable start", EndSide::A),
+            ("Release cable end", EndSide::B),
+        ]
+        .into_iter()
+        .filter(|(_, side)| matches!(hpa::end(o, *side), End::Pin { .. }))
+        .map(|(label, side)| {
+            let ask: Ask = Box::new(move |s: &mut AppState| s.release_harness_cable_end(id, side));
+            (label, ask)
+        })
+        .collect(),
+        _ if o.text(cp::CABLE_KEY).is_empty() => Vec::new(),
         Some(true) => [("Connect shield", true), ("Disconnect shield", false)]
             .into_iter()
             .map(|(label, on)| {

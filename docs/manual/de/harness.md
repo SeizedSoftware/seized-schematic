@@ -83,7 +83,9 @@ Um ein Kabel zu platzieren, wählen Sie **Kabel platzieren** und sein Teil und z
 2. Die rechte Taste beendet es an seinem letzten Punkt. Ohne Punkt bleibt es dort, wo die Ebene um es herum endet.
 3. Drähte an einem gruppierten Pin ordnen Sie dessen Pins in dem Fenster zu, das sich am Ende öffnet.
 
-Ein Flachbandkabel geht nur an gruppierte Flachbandpins. Unter **Organisatoren** lässt sich jeder seiner Punkte falten oder gibt einen Abzweig mit den Drähten ab, die Sie wählen.
+Bei einem Kabel, das an jedem Ende einen Stecker trägt, wählen Sie unter **Zuerst platzieren** den ersten. Wählen Sie den anderen unter **Jetzt platzieren**, um ihn mit dem nächsten Klick ohne Punkte dazwischen zu setzen. **Kabelende lösen** im Kontextmenü des Kabels löst ein Ende von seinem Stecker.
+
+Ein Flachbandkabel geht nur an gruppierte Flachbandpins. Durch einen mit der Eigenschaft **Durchgang** läuft es hindurch. Unter **Organisatoren** lässt sich jeder seiner Punkte falten oder gibt einen Abzweig mit den Drähten ab, die Sie wählen.
 
 Die **Baumansicht** des Dokumentfensters listet jedes Objekt unter dem auf, wozu es gehört. Ein Steckverbinder enthält seine Pins, ein Pin die Drähte daran, ein Draht seine beiden Enden. Die Tasten + und - öffnen und schließen die gewählte Zeile, * und / alle. Beim Zeichnen eines Drahts klicken Sie einen Pin im Baum an, um ihn zu benutzen. Das Kontextmenü einer Zeile enthält ihre Befehle, zum Beispiel **Draht aktivieren** oder **Schirm anschließen**.
 

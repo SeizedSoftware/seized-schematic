@@ -850,9 +850,12 @@ impl<'a> Placer<'a> {
                 self.document,
                 &number,
                 &variant,
-                a,
-                &[],
-                b,
+                &crate::harness_cable_map::Way {
+                    start: End::Free(a),
+                    points: &[],
+                    end: End::Free(b),
+                    first: EndSide::A,
+                },
             )?;
             (id, cs)
         } else {

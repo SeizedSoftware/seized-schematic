@@ -87,7 +87,9 @@ To place a cable, choose **Place cable** and its part, then draw it. When it end
 2. The right button ends it at its last point. Without a point it stays where the level around it ends.
 3. Wires on a grouped pin are assigned to its pins in the window that opens at the end.
 
-A ribbon cable goes to ribbon grouped pins only. Under **Organizers** each of its points can be folded, or sends off a branch with the wires you choose.
+A cable that carries a connector at each end asks which to **Place first**. Choose the other under **Place now** to put it down with the next click, without points in between. **Release cable end** in the cable's context menu frees an end from its connector.
+
+A ribbon cable goes to ribbon grouped pins only. It runs through one with the **Inline** property. Under **Organizers** each of its points can be folded, or sends off a branch with the wires you choose.
 
 The **Tree view** of the document panel lists every object under what it belongs to. A connector holds its pins, a pin the wires on it, a wire its two ends. The keys + and - open and close the selected row, * and / all of them. While you draw a wire, click a pin in the tree to use it. The context menu of a row has its commands, for example **Activate wire** or **Connect shield**.
 
