@@ -203,9 +203,13 @@ fn the_right_button_ends_a_bundle_and_opens_the_menu() {
     // HPRJ-026: the menu is for the object under the button.
     right_click(&mut h, v3(3.0, 3.0, 10.0));
     assert_eq!(h.state().state.selection3d, [a]);
-    // The panel has a button of this name too; the menu lies over it.
+    // The panel has a button of this name too; the menu's lies at the pointer.
+    let at = on(&h, v3(3.0, 3.0, 10.0));
     h.get_all_by_role_and_label(Role::Button, "Hide")
-        .last()
+        .min_by(|a, b| {
+            let far = |n: &egui_kittest::Node| n.rect().distance_to_pos(at);
+            far(a).total_cmp(&far(b))
+        })
         .unwrap()
         .click();
     h.run_steps(3);
