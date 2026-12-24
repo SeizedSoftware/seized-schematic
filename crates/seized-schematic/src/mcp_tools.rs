@@ -161,7 +161,7 @@ pub(crate) fn object_id(v: &J) -> Result<seized_core::object::ObjectId, String> 
 }
 
 /// The curated tools, area by area; the actions of the registry come after them.
-const GROUPS: [&[Tool]; 1] = [&TOOLS];
+const GROUPS: [&[Tool]; 2] = [&TOOLS, &crate::mcp_build::BUILD];
 
 /// Every curated tool.
 pub(crate) fn curated() -> impl Iterator<Item = &'static Tool> {
@@ -325,7 +325,7 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "object.set_property",
         title: "Set a property",
-        description: "Sets property `key` (value `index`, 0 by default) of object `id` to `value`, parsed as the property grid parses it",
+        description: "Sets property `key` (value `index`, 0 by default) of object `id` to `value`, parsed as the property grid parses it; `unit` says what a number is in, an empty value clears it",
         effect: Effect::Edit,
         dry_run: true,
         input: || {
@@ -334,7 +334,8 @@ const TOOLS: [Tool; 28] = [
                 "properties": {
                     "id": {"type": "string"},
                     "key": {"type": "string"},
-                    "value": {"type": "string"},
+                    "value": {"type": ["string", "number", "boolean"]},
+                    "unit": {"type": "string", "description": "The unit of the value, e.g. mm² or kW; the property's own when not given"},
                     "index": {"type": "integer", "minimum": 0}
                 },
                 "required": ["id", "key", "value"]
@@ -344,11 +345,20 @@ const TOOLS: [Tool; 28] = [
         run: |s, _, a| {
             let id = object_id(&a["id"])?;
             let key = a["key"].as_str().ok_or("Name the property's key")?;
-            let value = a["value"].as_str().ok_or("Give the value as text")?;
+            let mut value = match &a["value"] {
+                J::String(t) => t.clone(),
+                other => other.to_string(),
+            };
             let index =
                 u16::try_from(a["index"].as_u64().unwrap_or(0)).map_err(|e| e.to_string())?;
             let def = s.property_def(&[id], key)?;
-            s.set_property_text(&[id], &def, index, value)?;
+            if let Some(unit) = a["unit"].as_str().filter(|u| !u.is_empty()) {
+                if !matches!(def.value_type, seized_core::value::ValueType::Quantity(_)) {
+                    return Err(format!("{key} has no unit"));
+                }
+                value = format!("{value} {unit}");
+            }
+            s.set_property_text(&[id], &def, index, &value)?;
             Ok(json!({"changed": 1}))
         },
     },
@@ -394,42 +404,19 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "page.add_text",
         title: "Add a text",
-        description: "Places text `text` on page `page` at `x`, `y` (mm); returns the new text's id",
+        description: "Places text `text` at `x`, `y` (mm) on a page or from another object; returns the new text's id",
         effect: Effect::Edit,
         dry_run: true,
-        input: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "page": {"type": "string"},
-                    "text": {"type": "string"},
-                    "x": {"type": "number"},
-                    "y": {"type": "number"}
-                },
-                "required": ["page", "text", "x", "y"]
-            })
-        },
+        input: || crate::mcp_build::place_schema(json!({"text": {"type": "string"}}), &["text"]),
         output: || json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
         run: |s, _, a| {
-            let page = object_id(&a["page"])?;
+            let (page, at) = crate::mcp_build::place_of(s, a)?;
             let text = a["text"].as_str().ok_or("Give the text")?;
-            let (x, y) = (
-                a["x"].as_f64().ok_or("Give x in mm")?,
-                a["y"].as_f64().ok_or("Give y in mm")?,
-            );
             let lang = s.lang.clone();
             let p = s.project.as_mut().ok_or("No project is open")?;
-            if !p
-                .session
-                .doc
-                .get(page)
-                .is_some_and(|o| o.class == seized_core::props::class::PAGE)
-            {
-                return Err(format!("{} is no page", page.0));
-            }
             let (id, c) = seized_core::text::new_text(
                 page,
-                seized_geom::pt(x, y),
+                at,
                 [(
                     seized_core::text::CONTENT_KEY,
                     seized_core::value::Value::MlText(seized_core::value::MlText::single(
@@ -476,11 +463,11 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "symbol.place",
         title: "Place a symbol",
-        description: "Places symbol `number` (variant, A by default) of project library `library` on page `page` at `x`, `y` (mm), as a device with `device_identifier` when given; returns its id and device tag (MCP-005)",
+        description: "Places symbol `number` (variant, A by default) of project library `library` at `x`, `y` (mm) on a page or from another object, as a device with `device_identifier` when given; returns its id, device tag and connection points: points facing each other on one line connect by themselves (MCP-005)",
         effect: Effect::Edit,
         dry_run: true,
         input: crate::mcp_edit::symbol_place_input,
-        output: || json!({"type": "object", "properties": {"id": {"type": "string"}, "device_tag": {"type": ["string", "null"]}}, "required": ["id"]}),
+        output: crate::mcp_build::described_output,
         run: |s, _, a| crate::mcp_edit::symbol_place(s, a),
     },
     Tool {

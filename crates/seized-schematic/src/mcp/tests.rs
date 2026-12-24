@@ -820,7 +820,11 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
     let p = read(&mut s, &reader, &format!("seized://page/{}", page.0));
     assert_eq!(p["objects"].as_array().unwrap().len(), 10_000);
     // The page's grid is a quantity: a number with its unit, beside its display text.
-    let o = read(&mut s, &reader, &format!("seized://object/{}", page.0));
+    let o = read(
+        &mut s,
+        &reader,
+        &format!("seized://project/object/{}", page.0),
+    );
     let grid = o["properties"]
         .as_array()
         .unwrap()
@@ -829,7 +833,11 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
         .unwrap();
     assert!(grid["value"]["unit"].is_string(), "{grid}");
     assert!(grid["value"]["value"].is_number(), "{grid}");
-    let t = read(&mut s, &reader, &format!("seized://object/{}", texts[7].0));
+    let t = read(
+        &mut s,
+        &reader,
+        &format!("seized://project/object/{}", texts[7].0),
+    );
     let content = t["properties"]
         .as_array()
         .unwrap()
@@ -888,7 +896,7 @@ fn an_agent_reads_pages_objects_with_units_and_queries_in_pages() {
     )));
     assert_eq!(
         t["result"]["resourceTemplates"].as_array().unwrap().len(),
-        3
+        4
     );
 }
 
@@ -975,7 +983,12 @@ fn a_batch_with_a_bad_fourth_operation_changes_nothing_and_its_dry_run_shows_the
     unchanged(&s);
 
     // The dry run of the valid batch: its diff, and nothing changed.
-    let r = body(&call(&mut s, json!({"calls": valid, "dry_run": true})));
+    let selected = s.selected_page;
+    let dry = json!({"calls": valid, "dry_run": true});
+    assert_eq!(call(&mut s, dry).status, 0, "running, too");
+    while s.step_mcp() {}
+    let r = finished(&s);
+    assert_eq!(s.selected_page, selected, "the user's selection stays");
     let d = &r["result"]["structuredContent"];
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert_eq!(d["dry_run"], true);
@@ -2437,4 +2450,55 @@ fn the_bridge_passes_on_notifications_and_cancellations() {
         s.mcp.as_ref().unwrap().sessions.is_empty(),
         "the bridge ends its session"
     );
+}
+
+#[test]
+fn numbers_are_compared_with_units_and_a_dry_run_leaves_nothing_behind() {
+    // MCP-004: a comparison reads its operand as the property grid does; MCP-005: a value
+    // with its unit apart, and a dry run that keeps the user's recent symbols and selection.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let (page, _) = two_clients(&mut s, tmp.path(), 0);
+    let writer = session(&mut s, "W");
+    let p = page.0.to_string();
+    let call = |s: &mut AppState, name: &str, args: J| {
+        let r = body(&s.handle_mcp_http(&request(Some("W"), Some(&writer), tool(name, args))));
+        r["result"]["structuredContent"].clone()
+    };
+    let set = json!({"id": p, "key": "grid", "value": 0.8, "unit": "cm"});
+    assert_eq!(call(&mut s, "object.set_property", set)["changed"], 1);
+    let count = |s: &mut AppState, op: &str, v: J| {
+        let mut w = json!({"key": "grid"});
+        w[op] = v;
+        call(s, "objects.query", json!({"class": "page", "where": [w]}))
+    };
+    for (op, v, n) in [
+        ("at_least", json!("8 mm"), 1),
+        ("greater_than", json!("8 mm"), 0),
+        ("less_than", json!("1 cm"), 1),
+        ("at_most", json!(4), 0),
+    ] {
+        assert_eq!(count(&mut s, op, v.clone())["total"], n, "{op} {v}");
+    }
+    // What cannot be compared is said, not answered with an empty list.
+    let e = count(&mut s, "at_least", json!("wide"));
+    assert_eq!(e["error"], "failed", "{e}");
+    let unit = json!({"id": p, "key": "page_description", "value": "x", "unit": "mm"});
+    let e = call(&mut s, "object.set_property", unit);
+    assert!(
+        e["message"].as_str().unwrap().contains("has no unit"),
+        "{e}"
+    );
+
+    let recent = s.settings.text(crate::insert_center::RECENT_SETTING);
+    let selected = s.selected_page;
+    let place = json!({"page": p, "library": "IEC_Symbol", "number": 17, "x": 80, "y": 184,
+        "dry_run": true});
+    let d = call(&mut s, "symbol.place", place);
+    assert_eq!(d["dry_run"], true, "{d}");
+    assert_eq!(
+        s.settings.text(crate::insert_center::RECENT_SETTING),
+        recent
+    );
+    assert_eq!(s.selected_page, selected);
 }

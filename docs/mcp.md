@@ -101,13 +101,24 @@ The curated tools:
 |---|---|---|
 | Tool | `project.tree` (read) | The open project's name and its pages, each with its id |
 | Tool | `objects.select` (read) | Selects objects of a page, or pages, for the actions that work on the selection |
-| Tool | `object.set_property` (edit) | Sets a property of an object, parsed as the property grid parses it |
+| Tool | `object.set_property` (edit) | Sets a property of an object, parsed as the property grid parses it; `unit` names the unit apart |
 | Tool | `objects.delete` (edit) | Deletes elements of one page as Delete in the editor does; many at once ask first |
-| Tool | `page.add_text` (edit) | Places a text on a page |
+| Tool | `page.add_text` (edit) | Places a text on a page, or from another object |
 | Tool | `page.create` (edit) | Creates a page of a type in a function and location structure |
 | Tool | `page.set_name` (edit) | Renames a page |
+| Tool | `page.move`, `macro.insert_pages` (edit) | Moves pages into another structure; inserts the pages of a page macro |
 | Tool | `pages.delete` (edit) | Deletes pages; pages holding many objects ask first |
-| Tool | `symbol.place` (edit) | Places a library symbol on a page at millimetres, with its device identifier |
+| Tool | `symbol.place` (edit) | Places a library symbol on a page at millimetres, or from another object, with its device identifier; answers its connection points |
+| Tool | `macro.place` (edit) | Places a window or symbol macro, with a value set |
+| Tool | `connections.list` (read) | The connections with both ends, colour and cross-section |
+| Tool | `connections.update` (edit) | Generates the connections from the drawing again |
+| Tool | `connection.create`, `connection.set`, `connection.delete` (edit) | Connects two connection points without a line; sets colour, cross-section, designation, remark; disconnects |
+| Tool | `connection.place_symbol` (edit) | Places an angle, T-node, double junction, jumper or break point |
+| Tool | `parts.find` (read) | Parts of the parts database by the words in their number, type, description or manufacturer |
+| Tool | `device.assign_part` (edit) | Gives a device a part, after its parts or in their place |
+| Tool | `cable.create`, `cable.set_part` (edit) | Creates a cable, drawn or unplaced; gives it a part and the part's conductors to its connections |
+| Tool | `terminal.create` (edit) | Creates the terminals of a strip, unplaced, from a numbering pattern |
+| Tool | `numbering.run` (edit) | Numbers devices, pages, terminals, cables or connections, all or those named |
 | Tool | `page.render` (read) | A page or a region of it as a PNG image, devices boxed and numbered with a key to their ids |
 | Tool | `objects.move` (edit) | Moves elements by millimetres |
 | Tool | `view.show` (read) | Opens a page in your editor and highlights objects on it |
@@ -132,21 +143,26 @@ The project is readable as typed data ([ADR-0201](adr/0201-reading-the-model.md)
 |---|---|
 | `seized://project` | Name, pages, the number of objects of each class, the symbol and harness libraries in use |
 | `seized://page/{id}` | A page and the objects placed on it |
-| `seized://object/{id}` | Every property of an object |
+| `seized://project/object/{id}` | Every property of an object, its connection points and its parts |
+| `seized://project/parts` | The parts in use with their data, and the devices carrying each |
+| `seized://project/configurator` | The open configurator model: projects, components with their values, classes |
+| `seized://guidance/symbols/{library}` | The symbols of a library: number, what each is for, connection points |
 | `seized://class/{name}` | The property schema of a class: types, units, allowed values, read-only flags |
 | `seized://tools` | Every tool with its schema and the profile it needs |
 
 A property comes as its key, label, type, the text the property grid shows, a typed `value` and a read-only flag.
 Quantities are `{"value": 0.0025, "unit": "m"}` in the base unit, references `{"ref": "<object id>"}`, geometry `{"shape": …, "unit": "mm"}`.
 
-`objects.query` takes `class`, `page`, `device_tag` (`-Q2` finds `=M1+CAB-Q2`), `where` (a list of `{"key": …, "equals": …}` or `{"key": …, "contains": …}`),
+`objects.query` takes `class`, `page`, `device_tag` (`-Q2` finds `=M1+CAB-Q2`), `where` (a list of `{"key": …, "equals": …}` or `{"key": …, "contains": …}`, or a
+comparison of numbers: `greater_than`, `at_least`, `less_than`, `at_most`, with a unit as in `"16 A"`),
 `text`, `fields`, `offset` and `limit` (at most 500) and answers `{total, offset, items, next_offset}`; call again with
-`next_offset` until it is null.
+`next_offset` until it is null. A `part.` key of a function is that of its parts: `{"key": "part.current", "at_least":
+"4 A"}` finds the devices whose part is rated for 4 A or more.
 
 ## Trying a change first
 
 Every tool that edits only the project takes `"dry_run": true` ([ADR-0202](adr/0202-agent-editing.md)); so does
-`batch`. The call runs and is taken back at once; the answer is what it would have done:
+`batch`. The call runs and is taken back, your selection and recent symbols with it; the answer is what it would have done:
 
 ```json
 {"dry_run": true, "result": {...}, "diff": {

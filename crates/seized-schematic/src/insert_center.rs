@@ -16,7 +16,7 @@ use seized_core::symbol::{Symbol, VariantName};
 pub const RECENT_MAX: usize = 20;
 /// Most favorites (DEV-006).
 pub const FAVORITES_MAX: usize = 5000;
-const RECENT_SETTING: &str = "user.insert_center.recent";
+pub(crate) const RECENT_SETTING: &str = "user.insert_center.recent";
 const FAVORITES_SETTING: &str = "user.insert_center.favorites";
 
 /// A folder of the insert center.

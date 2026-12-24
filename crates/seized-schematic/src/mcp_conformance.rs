@@ -557,8 +557,9 @@ fn the_conformance_suite_passes_over_stdio() {
 }
 
 /// Replays recorded session `lines` (one request per line; `$name` strings are replaced by
-/// what an earlier line's `bind` took from its answer) through stdio, headless.
-fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
+/// what an earlier line's `bind` took from its answer) through `t`, each result checked
+/// against its tool's output schema.
+fn replay(t: &mut dyn Transport, s: &mut AppState, lines: &str) -> Vec<J> {
     let mut bound: std::collections::BTreeMap<String, J> = Default::default();
     fn fill(v: &J, bound: &std::collections::BTreeMap<String, J>) -> J {
         match v {
@@ -572,13 +573,14 @@ fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
         }
     }
     let mut answers = Vec::new();
+    let mut schemas: std::collections::BTreeMap<String, J> = Default::default();
     for line in lines
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with("//"))
     {
         let step: J = serde_json::from_str(line).unwrap();
         let msg = fill(&step["send"], &bound);
-        let out = Stdio.send(s, &msg);
+        let out = t.send(s, &msg);
         let a = out
             .iter()
             .find(|m| m.get("id").is_some() && m["id"] == msg["id"])
@@ -588,6 +590,22 @@ fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
             a["error"].is_null() && a["result"]["isError"] != true,
             "{line}: {a}"
         );
+        if std::env::var_os("SEIZED_SHOW").is_some() {
+            eprintln!("{line}\n  {a}\n");
+        }
+        if msg["method"] == "initialize" {
+            let list = answer(&t.send(s, &req(9_000, "tools/list", json!({}))), 9_000);
+            for tool in list["result"]["tools"].as_array().unwrap() {
+                let name = tool["name"].as_str().unwrap().to_string();
+                schemas.insert(name, tool["outputSchema"].clone());
+            }
+        }
+        if msg["method"] == "tools/call" {
+            let name = msg["params"]["name"].as_str().unwrap();
+            if let Err(e) = conforms(&schemas[name], &a["result"]["structuredContent"]) {
+                panic!("{} {name}: {e}", t.name());
+            }
+        }
         for (name, pointer) in step["bind"].as_object().into_iter().flatten() {
             let v = a
                 .pointer(pointer.as_str().unwrap())
@@ -642,6 +660,71 @@ fn summary(s: &AppState) -> J {
     json!({"pages": pages})
 }
 
+/// The wiring as a golden summary: the connections by their ends with colour and
+/// cross-section, the cables with how many connections they take, the parts in use with how
+/// many devices carry them, and the terminals.
+fn wiring(s: &AppState) -> J {
+    let doc = &s.session().unwrap().doc;
+    let c = s.completion();
+    let mut connections: Vec<J> = seized_core::connection::connections(doc)
+        .map(|x| {
+            json!([
+                crate::definition_point_ui::end_label(s, x.source()),
+                crate::definition_point_ui::end_label(s, x.target()),
+                x.0.text(seized_core::connection_data::COLOR_KEY),
+                seized_core::connection_data::cross_section_text(x.0),
+            ])
+        })
+        .collect();
+    connections.sort_by_key(J::to_string);
+    let cables: Vec<J> = seized_core::cable::cables(doc, &c)
+        .iter()
+        .map(|x| json!([x.dt, x.connections.len()]))
+        .collect();
+    let parts: Vec<J> = s.parts_resource().unwrap()["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| json!([p["number"], p["devices"].as_array().unwrap().len()]))
+        .collect();
+    let mut unplaced: Vec<String> = doc
+        .of_class(seized_core::function::CLASS)
+        .filter(|f| seized_core::find::page_of(doc, f).is_none())
+        .map(|f| {
+            let designation = f.text(seized_core::terminal::DESIGNATION_KEY);
+            format!(
+                "{}:{designation}",
+                seized_core::device_tag::shown(doc, f, &c)
+            )
+        })
+        .collect();
+    unplaced.sort();
+    json!({"connections": connections, "cables": cables, "parts": parts, "unplaced": unplaced})
+}
+
+/// Replays `session` through `t` and compares `got` of the project it built with its golden
+/// file.
+fn reproduces(
+    t: &mut dyn Transport,
+    s: &mut AppState,
+    (name, session): (&str, &str),
+    got: impl Fn(&AppState) -> J,
+) {
+    let answers = replay(t, s, session);
+    assert!(answers.len() > 5);
+    let got = got(s);
+    let golden = format!("{}/tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    if std::env::var_os("SEIZED_BLESS").is_some() {
+        std::fs::write(&golden, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+    }
+    let want: J = serde_json::from_str(
+        &std::fs::read_to_string(&golden)
+            .expect("run SEIZED_BLESS=1 cargo test -p seized-schematic the_recorded"),
+    )
+    .unwrap();
+    assert_eq!(got, want, "the replay differs from {golden}");
+}
+
 #[test]
 fn the_recorded_motor_starter_session_reproduces_its_golden_project() {
     // MCP-014 AC, part two: a recorded agent session replayed headless reproduces its golden
@@ -649,23 +732,51 @@ fn the_recorded_motor_starter_session_reproduces_its_golden_project() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut s, _) = server(tmp.path());
     let session = include_str!("../tests/sessions/motor-starter.jsonl");
-    let answers = replay(&mut s, session);
-    assert!(answers.len() > 5);
-    let got = summary(&s);
-    let golden = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/golden/motor-starter.json"
-    );
-    if std::env::var_os("SEIZED_BLESS").is_some() {
-        std::fs::write(golden, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+    reproduces(&mut Stdio, &mut s, ("motor-starter", session), summary);
+}
+
+#[test]
+fn the_recorded_wired_cabinet_session_reproduces_its_golden_project() {
+    // MCP-005, MCP-014: macros, parts, cables, terminals, connections and numbering, over
+    // both transports.
+    let http: &mut dyn Transport = &mut Http {
+        token: "S",
+        session: None,
+    };
+    for t in [http, &mut Stdio] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, page) = server(tmp.path());
+        crate::delivered_content::deliver(&mut s, tmp.path(), "Motor starter, direct on line");
+        let kind = seized_core::macros::Kind::Page;
+        let cover = seized_store::macro_file::path_of(&s.macros_dir, "Cover", kind);
+        let variant = seized_core::macros::Variant::new('A');
+        s.write_page_macro(&[page], &cover, "Cover", variant, false)
+            .unwrap();
+        reproduces(
+            t,
+            &mut s,
+            ("wired-cabinet", WIRED_CABINET),
+            |s| json!({"drawing": summary(s), "wiring": wiring(s)}),
+        );
     }
-    let want: J = serde_json::from_str(
-        &std::fs::read_to_string(golden)
-            .expect("run SEIZED_BLESS=1 cargo test -p seized-schematic recorded_motor_starter"),
-    )
-    .unwrap();
-    assert_eq!(
-        got, want,
-        "the replay differs from tests/golden/motor-starter.json"
-    );
+}
+
+const WIRED_CABINET: &str = include_str!("../tests/sessions/wired-cabinet.jsonl");
+
+#[test]
+fn every_tool_is_covered_by_the_suite_or_a_recorded_session() {
+    // MCP-014: a new tool comes with its conformance check. The configurator's tools need a
+    // model open and are checked against their schemas in `mcp/tests.rs`.
+    let here = include_str!("mcp_conformance.rs");
+    let elsewhere = include_str!("mcp/tests.rs");
+    let missing: Vec<&str> = crate::mcp_tools::curated()
+        .map(|t| t.name)
+        .filter(|n| {
+            let quoted = format!("\"{n}\"");
+            !here.contains(&quoted)
+                && !WIRED_CABINET.contains(&quoted)
+                && !(n.starts_with("config.") && elsewhere.contains(&quoted))
+        })
+        .collect();
+    assert!(missing.is_empty(), "no conformance check: {missing:?}");
 }

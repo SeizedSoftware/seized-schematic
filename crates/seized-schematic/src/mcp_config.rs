@@ -68,6 +68,41 @@ fn describe(doc: &Document, id: ObjectId) -> J {
     })
 }
 
+impl AppState {
+    /// The configurator model (MCP-004): each project's components with their parameters'
+    /// values, and the classes that can be instantiated; none open answers `open: false`.
+    pub fn configurator_resource(&self) -> J {
+        let Some(doc) = self.config_doc() else {
+            return json!({"open": false, "projects": [], "classes": []});
+        };
+        let projects: Vec<J> = cm::assemblies(doc, cm::AssemblyKind::Project)
+            .into_iter()
+            .map(|p| {
+                let components: Vec<J> = cm::mechatronic_root_of(doc, p.id)
+                    .into_iter()
+                    .flat_map(|r| cc::structure(doc, r))
+                    .filter(|c| doc.get(*c).and_then(|o| cc::class_of(doc, o)).is_some())
+                    .map(|c| describe(doc, c))
+                    .collect();
+                json!({"name": cm::name(p), "components": components})
+            })
+            .collect();
+        let mut classes: Vec<J> = doc
+            .of_class(cc::CLASS_CLASS)
+            .filter(|c| cc::instantiable(c))
+            .map(|c| {
+                let parameters: Vec<J> = cc::parameters(doc, c)
+                    .iter()
+                    .map(|p| json!({"name": cm::name(p), "type": cc::param_type(doc, p)}))
+                    .collect();
+                json!({"name": cm::absolute_name(doc, c.id), "parameters": parameters})
+            })
+            .collect();
+        classes.sort_by_key(|c| c["name"].to_string());
+        json!({"open": true, "projects": projects, "classes": classes})
+    }
+}
+
 pub fn instantiate_input() -> J {
     json!({
         "type": "object",

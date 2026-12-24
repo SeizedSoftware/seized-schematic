@@ -223,6 +223,7 @@ mod management_ui;
 mod master_data_backup_ui;
 mod master_data_ui;
 mod mcp;
+mod mcp_build;
 mod mcp_check;
 mod mcp_config;
 #[cfg(test)]

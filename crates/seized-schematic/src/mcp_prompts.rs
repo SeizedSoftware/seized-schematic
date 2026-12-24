@@ -11,6 +11,8 @@ use crate::state::AppState;
 /// The guidance resources.
 pub const CONVENTIONS_URI: &str = "seized://guidance/conventions";
 pub const LIBRARIES_URI: &str = "seized://guidance/libraries";
+/// The symbols of one library, by its name.
+pub const SYMBOLS_URI: &str = "seized://guidance/symbols/";
 pub const PROPERTIES_URI: &str = "seized://guidance/properties";
 
 /// A prompt: its name, title, description and arguments (name, description, required).
@@ -181,7 +183,9 @@ impl AppState {
                         json!({
                             "name": l.name,
                             "symbols": count,
-                            "purpose": if single { "single-line representation" } else { "multi-line schematics" },
+                            "representation": if single { "single-line" } else { "multi-line" },
+                            "purpose": l.description,
+                            "uri": format!("{SYMBOLS_URI}{}", l.name),
                         })
                     })
                     .collect()
@@ -192,11 +196,39 @@ impl AppState {
             "macro_folder": self.macros_dir.display().to_string(),
             "macro_files": files,
             "macros_in_project": placed,
-            "explanation": "Place symbols with symbol.place (library and number); macros insert whole circuits: prefer the project's macros over drawing from single symbols.",
+            "explanation": "Place symbols with symbol.place (library and number; a library's uri lists its symbols); macros insert whole circuits: prefer the project's macros over drawing from single symbols.",
         })
     }
 
-    /// The property catalogue (MCP-012): every class with its properties' keys and names.
+    /// The symbols of the project's library `name` (MCP-012): number, name, what each is for
+    /// and how many connection points it has.
+    fn symbols_resource(&self, name: &str) -> Option<J> {
+        let doc = &self.session()?.doc;
+        let lib = seized_core::project_symbols::libraries(doc)
+            .into_iter()
+            .find(|l| l.name == name)?;
+        let definitions = seized_core::function_definitions::library();
+        let symbols: Vec<J> = seized_core::project_symbols::symbols(doc, lib.id)
+            .unwrap_or_default()
+            .iter()
+            .filter(|y| !y.prevent_placement)
+            .map(|y| {
+                let function = y.function.as_deref();
+                json!({
+                    "number": y.number,
+                    "name": y.name,
+                    "description": y.description,
+                    "function": function.and_then(|k| definitions.get(k)).map(|d| d.name()),
+                    "connection_points": y.point_count(),
+                    "variants": y.variants.keys().map(|v| v.label()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Some(json!({"library": name, "purpose": lib.description, "symbols": symbols}))
+    }
+
+    /// The property catalogue (MCP-012): every class with its properties, what each means,
+    /// its type and its unit.
     pub fn properties_resource(&self) -> J {
         let Some(s) = self.session() else {
             return json!({"classes": {}});
@@ -208,7 +240,7 @@ impl AppState {
                 let props: Vec<J> = s
                     .registry
                     .listed(c)
-                    .map(|d| json!({"key": d.key, "name": d.name}))
+                    .map(crate::mcp_read::schema_of)
                     .collect();
                 (c.to_string(), J::Array(props))
             })
@@ -216,7 +248,7 @@ impl AppState {
             .collect();
         json!({
             "classes": classes,
-            "explanation": "seized://class/{name} gives one class's schema with types and units.",
+            "explanation": "seized://class/{name} gives one class alone.",
         })
     }
 
@@ -226,7 +258,7 @@ impl AppState {
             CONVENTIONS_URI => Some(self.conventions_resource()),
             LIBRARIES_URI => Some(self.libraries_resource()),
             PROPERTIES_URI => Some(self.properties_resource()),
-            _ => None,
+            _ => self.symbols_resource(uri.strip_prefix(SYMBOLS_URI)?),
         }
     }
 
@@ -344,7 +376,7 @@ pub fn guidance_list() -> Vec<J> {
     [
         (CONVENTIONS_URI, "conventions", "Project conventions", "How device tags and pages are named here, the structures in use, the check scheme"),
         (LIBRARIES_URI, "libraries", "Libraries and macros", "The symbol libraries and macros to build from, with what each is for"),
-        (PROPERTIES_URI, "properties", "Property catalogue", "Every class with its properties"),
+        (PROPERTIES_URI, "properties", "Property catalogue", "Every class with its properties, what they mean, their types and units"),
     ]
     .iter()
     .map(|(uri, name, title, d)| json!({"uri": uri, "name": name, "title": title, "description": d, "mimeType": "application/json"}))

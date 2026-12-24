@@ -149,6 +149,8 @@ pub struct Running {
     progress_token: Option<J>,
     /// The steps' results make one answer of the called tool (a check run class by class).
     merge: bool,
+    /// A dry run: what to put back at its end, whatever that is.
+    dry: Option<crate::mcp_edit::Kept>,
 }
 
 impl Running {
@@ -624,6 +626,18 @@ impl AppState {
                     "description": "The open project, its pages and how many objects of each class it holds",
                     "mimeType": "application/json"
                 }, {
+                    "uri": crate::mcp_read::PARTS_URI,
+                    "name": "parts",
+                    "title": "Parts in use",
+                    "description": "The parts the project's devices carry, with their data (rated currents, sizes) and those devices",
+                    "mimeType": "application/json"
+                }, {
+                    "uri": crate::mcp_read::CONFIGURATOR_URI,
+                    "name": "configurator",
+                    "title": "Configurator model",
+                    "description": "The open configurator model: its projects with their components and parameter values, and its classes",
+                    "mimeType": "application/json"
+                }, {
                     "uri": crate::mcp_live::SELECTION_URI,
                     "name": "selection",
                     "title": "Selection",
@@ -667,13 +681,6 @@ impl AppState {
                         json!({"contents": [{"uri": u, "mimeType": "application/json", "text": v.to_string()}]}),
                     )
                 }
-                Some(u) if self.guidance_resource(u).is_some() => {
-                    let v = self.guidance_resource(u).unwrap_or_default();
-                    result(
-                        &id,
-                        json!({"contents": [{"uri": u, "mimeType": "application/json", "text": v.to_string()}]}),
-                    )
-                }
                 Some(TREE_URI) => result(
                     &id,
                     json!({"contents": [{
@@ -682,7 +689,11 @@ impl AppState {
                         "text": self.project_tree().to_string()
                     }]}),
                 ),
-                Some(other) => match self.read_model_resource(other) {
+                Some(other) => match self
+                    .guidance_resource(other)
+                    .map(Ok)
+                    .or_else(|| self.read_model_resource(other))
+                {
                     Some(Ok(v)) => result(
                         &id,
                         json!({"contents": [{
@@ -973,31 +984,14 @@ impl AppState {
             }
             calls.push((name.to_string(), a));
         }
-        if dry_run {
-            let mut failed = None;
-            let r = self.dry_run(|s| {
-                let mut results = Vec::new();
-                for (k, (name, a)) in calls.iter().enumerate() {
-                    match s.run_tool_named(caller, name, a) {
-                        Ok(v) => results.push(v),
-                        Err(e) => {
-                            failed = Some((k + 1, name.clone()));
-                            return Err(format!("Operation {} ({name}): {e}", k + 1));
-                        }
-                    }
-                }
-                Ok(json!({"results": results, "calls": calls.len()}))
-            });
-            let (outcome, text) = match &r {
-                Ok(_) => ("dry_run", String::new()),
-                Err(e) => ("error", e.clone()),
-            };
-            self.audit(caller, "batch", &args, (outcome, &text), log);
-            return Reply::Answer(match r {
-                Ok(v) => result(id, success(v)),
-                Err(e) => refuse("failed", e, failed.as_ref().map(|(k, n)| (*k, n.as_str()))),
-            });
-        }
+        // ADR-0299: a dry run too goes call by call over frames, shown and cancellable.
+        let dry = match dry_run.then(|| self.keep()).transpose() {
+            Ok(k) => k,
+            Err(e) => {
+                self.audit(caller, "batch", &args, ("error", &e), log);
+                return Reply::Answer(refuse("failed", e, None));
+            }
+        };
         let marks = self.agent_marks_now();
         self.mcp_running = Some(Running {
             caller: caller.clone(),
@@ -1013,6 +1007,7 @@ impl AppState {
             tool: "batch".into(),
             progress_token: progress_token(params),
             merge: false,
+            dry,
         });
         Reply::Running
     }
@@ -1061,6 +1056,7 @@ impl AppState {
             tool: "checks.run".into(),
             progress_token: Some(token),
             merge: true,
+            dry: None,
         });
         Reply::Running
     }
@@ -1116,7 +1112,22 @@ impl AppState {
             return;
         };
         let label = format!("Agent {}: {}", r.caller.client, r.tool);
+        let tried = r.dry.take().map(|kept| self.end_dry_run(kept));
         let (answer, audit) = match outcome {
+            Ok(()) if r.next == r.calls.len() && tried.is_some() => match tried {
+                Some(Ok(diff)) => {
+                    let done = json!({"results": r.results, "calls": r.calls.len()});
+                    let v = json!({"dry_run": true, "result": done, "diff": diff});
+                    (result(&r.id, success(v)), ("dry_run", String::new()))
+                }
+                other => {
+                    let text = other.and_then(Result::err).unwrap_or_default();
+                    (
+                        refusal(&r.id, "failed", &text, &json!({})),
+                        ("failed", text),
+                    )
+                }
+            },
             Ok(()) if r.next == r.calls.len() => {
                 r.log.step = self.commit_agent_step(&r.marks, &label);
                 self.note_focus(&r.caller, &r.tool, &r.arguments, r.log.step);
