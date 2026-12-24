@@ -620,9 +620,15 @@ impl SeizedSchematicApp {
                     {
                         self.state.stop_mcp_agents();
                     }
-                    ui.label(status).on_hover_text(i.tr(
-                        "The MCP server agents work on this project through (settings: AI agents)",
-                    ));
+                    if ui
+                        .link(status)
+                        .on_hover_text(i.tr(
+                            "The MCP server agents work on this project through; click for the connected agents",
+                        ))
+                        .clicked()
+                    {
+                        self.state.mcp_sessions_open = true;
+                    }
                     // MCP-011: review what agents did since their latest checkpoint.
                     if let Some((client, name)) = self.state.latest_checkpoint()
                         && ui
@@ -2698,6 +2704,7 @@ impl eframe::App for SeizedSchematicApp {
         }
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
+        crate::mcp_sessions::sessions_window(&mut self.state, &ctx);
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
@@ -3096,6 +3103,7 @@ mod ui_tests {
         }
     }
 
+    mod agents;
     mod configurator;
     mod exchange_files;
     mod export3d;

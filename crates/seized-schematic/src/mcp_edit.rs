@@ -62,16 +62,9 @@ fn check(k: &str, p: &J, v: &J) -> Result<(), String> {
         return Err(format!("{k} must be of type {ty}, not {v}"));
     }
     if let Some(allowed) = p.get("enum").and_then(J::as_array) {
-        let text = match v {
-            J::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        if !allowed
-            .iter()
-            .filter_map(J::as_str)
-            .any(|a| a.eq_ignore_ascii_case(&text))
-        {
-            let names: Vec<&str> = allowed.iter().filter_map(J::as_str).collect();
+        let text = |v: &J| v.as_str().map_or_else(|| v.to_string(), String::from);
+        let (names, given) = (allowed.iter().map(text).collect::<Vec<_>>(), text(v));
+        if !names.iter().any(|a| a.eq_ignore_ascii_case(&given)) {
             return Err(format!("{k} must be one of {}", names.join(", ")));
         }
     }

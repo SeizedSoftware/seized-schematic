@@ -1141,6 +1141,10 @@ pub struct AppState {
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
+    /// Whether the client on standard input can ask its own user (ADR-0298).
+    pub mcp_stdio_elicits: bool,
+    /// The window of the connected agents is open.
+    pub mcp_sessions_open: bool,
     /// What agents changed last, and when: drawn highlighted for a while (MCP-002).
     pub agent_marks: Option<(Vec<ObjectId>, std::time::Instant)>,
     /// Agents' checkpoints and the user's review of their steps (MCP-011).
@@ -1256,6 +1260,7 @@ impl AppState {
         let config = ConfigDirs::at(projects_dir.join(".seized-config"))
             .with_documents(projects_dir.join("documents"));
         let mut s = Self::with_config(env, config);
+        s.remote_dir = Some(projects_dir.join(".seized-remote"));
         settings_store::load_file_layers(&mut s.settings, &s.config, s.env.as_ref());
         // Pin the projects folder in the (test-local) settings so applying settings can never
         // redirect a test to the real user folder.
@@ -1612,6 +1617,8 @@ impl AppState {
             remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
+            mcp_stdio_elicits: false,
+            mcp_sessions_open: false,
             agent_marks: None,
             checkpoints: Vec::new(),
             agent_review: None,

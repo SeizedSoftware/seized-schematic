@@ -8595,7 +8595,6 @@
 "New client" = "Neuer Client"
 "Create token" = "Token erzeugen"
 "The server is reachable from other computers on this interface, and tokens and data cross the network unencrypted" = "Der Server ist über diese Schnittstelle von anderen Rechnern erreichbar, und Token und Daten gehen unverschlüsselt durch das Netzwerk"
-"The MCP server agents work on this project through (settings: AI agents)" = "Der MCP-Server, über den Agenten an diesem Projekt arbeiten (Einstellungen: KI-Agenten)"
 "Allow" = "Zulassen"
 "Refuse" = "Ablehnen"
 "Stop agents" = "Agenten stoppen"
