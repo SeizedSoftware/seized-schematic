@@ -19,8 +19,8 @@ use seized_geom::{Point, Rect, Shape, Transform, pt};
 
 use seized_core::harness_symbol as hs;
 
+use crate::handles3d::Handles;
 use crate::harness_window2d_ui::{Command, FormulaEdit, Node, Window2d};
-use crate::harness_window3d_view_ui::Handles;
 use crate::state::AppState;
 use crate::tools::Tool;
 

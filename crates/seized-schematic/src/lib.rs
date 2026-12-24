@@ -112,6 +112,7 @@ mod function_definitions_ui;
 mod global_ui;
 mod grid;
 mod groups_ui;
+mod handles3d;
 mod harness_accessories_ui;
 mod harness_attached_ui;
 mod harness_auxiliary_ui;

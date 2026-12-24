@@ -13,6 +13,7 @@ use seized_geom::design::{self, Aux, Constraint, Face, Kind, Pattern};
 use seized_geom::primitives::{Placement, chain};
 use seized_geom::view3d::{Vec3, v3};
 
+use crate::handles3d::{self, AXES, axis_color};
 use crate::harness_library_ui::Ask;
 use crate::harness_window3d_ui::{RenderMode, Window3d};
 use crate::harness_window3d_view_ui as view;
@@ -246,33 +247,6 @@ impl Default for Tools {
             insert: (String::new(), String::new()),
         }
     }
-}
-
-pub const AXES: [Vec3; 3] = [
-    Vec3 {
-        x: 1.0,
-        y: 0.0,
-        z: 0.0,
-    },
-    Vec3 {
-        x: 0.0,
-        y: 1.0,
-        z: 0.0,
-    },
-    Vec3 {
-        x: 0.0,
-        y: 0.0,
-        z: 1.0,
-    },
-];
-
-/// The colour of axis `k`: X red, Y green, Z blue.
-pub fn axis_color(k: usize) -> egui::Color32 {
-    [
-        egui::Color32::from_rgb(215, 60, 50),
-        egui::Color32::from_rgb(50, 160, 70),
-        egui::Color32::from_rgb(50, 100, 220),
-    ][k.min(2)]
 }
 
 /// Where a click would put a point.
@@ -552,7 +526,7 @@ impl AppState {
         };
         match &w.tools.tool {
             Tool::Measure { pts, ended } => {
-                view::measured(out, pts);
+                handles3d::measured(out, pts);
                 if let (true, Some(at)) = (*ended && pts.len() > 2, pts.last()) {
                     out.push(Mark3d::Text {
                         at: *at,
@@ -574,10 +548,10 @@ impl AppState {
                 {
                     let mut ring = base.clone();
                     ring.extend(base.first().copied());
-                    view::measured(out, &ring);
+                    handles3d::measured(out, &ring);
                 }
                 if pts.len() > 1 {
-                    view::measured(out, &pts);
+                    handles3d::measured(out, &pts);
                 }
             }
         }
@@ -641,10 +615,10 @@ impl AppState {
         }
         let ending = matches!(&tool, Tool::Revolve { axis, .. } if axis.len() == 2);
         if let (false, Some(last)) = (ending, tool.points().last()) {
-            view::measured(out, &[*last, aim.at]);
+            handles3d::measured(out, &[*last, aim.at]);
         }
         if let Some(m) = self.tool_preview(&tool, aim.at) {
-            view::preview(out, &m);
+            handles3d::preview(out, &m);
         }
     }
 

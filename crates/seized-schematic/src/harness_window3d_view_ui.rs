@@ -4,7 +4,7 @@
 //! handles that move, rotate and scale, and what is drawn over the scene while a command
 //! takes its points. Nothing here changes the scene: previews are marks over it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use eframe::egui;
 use seized_core::harness_pins as pn;
@@ -12,41 +12,13 @@ use seized_core::harness_visibility as vis;
 use seized_core::harness_window3d as w3;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_geom::design::{self, Aux};
-use seized_geom::pick3d;
 use seized_geom::primitives::{Placement, ray_mesh};
-use seized_geom::view3d::{Camera, Mesh, Vec3, v3};
+use seized_geom::view3d::{Vec3, v3};
 
-use crate::harness_window3d_tools_ui::{AXES, AlignMode, Picked, Tool, axis_color};
+use crate::handles3d::*;
+use crate::harness_window3d_tools_ui::{AlignMode, Picked, Tool};
 use crate::state::AppState;
 use crate::viewport3d::{Click, Dragged, Mark3d};
-
-/// A line segment.
-type Segment = (Vec3, Vec3);
-
-const PREVIEW: egui::Color32 = egui::Color32::from_rgb(20, 110, 220);
-const HOVER: egui::Color32 = egui::Color32::from_rgb(230, 160, 0);
-/// How far from the pointer a handle is still taken, and how large handles are, pixels.
-const GRAB: f64 = 9.0;
-const HANDLE: f64 = 90.0;
-/// Rotation steps while Ctrl is held, degrees (HLIB-041).
-const STEP: f64 = 15.0;
-/// More preview lines than this are not drawn: the pointer would stop following the mouse.
-const MAX_LINES: usize = 20_000;
-
-/// One object as the pointer meets it.
-#[derive(Debug)]
-pub struct Shape {
-    pub id: ObjectId,
-    pub mesh: Mesh,
-    edges: OnceLock<Vec<Segment>>,
-}
-
-impl Shape {
-    /// What outlines the object: its sharp edges, or every edge of a round body.
-    pub fn edges(&self) -> &[Segment] {
-        self.edges.get_or_init(|| outline(&self.mesh))
-    }
-}
 
 /// The open window's objects, kept until the library changes: reading the pointer against a
 /// connector imported with 100 000 triangles must not tessellate it again each frame.
@@ -61,11 +33,7 @@ impl Shapes {
     fn read(doc: &Document, part: ObjectId, held: &w3::Contents) -> Shapes {
         let all: Vec<Shape> = w3::meshes_held(doc, part, [1.0; 4], held)
             .into_iter()
-            .map(|(id, mesh)| Shape {
-                id,
-                mesh,
-                edges: OnceLock::new(),
-            })
+            .map(|(id, mesh)| Shape::new(id, mesh))
             .collect();
         let mut keys = w3::key_points(doc, part);
         // Imported bodies and inserted items have the vertices of what is drawn.
@@ -149,41 +117,6 @@ fn is_pin(o: &Object) -> bool {
     o.class == pn::PIN_CLASS
 }
 
-fn outline(m: &Mesh) -> Vec<Segment> {
-    let sharp = design::edges(m);
-    if !sharp.is_empty() {
-        return sharp;
-    }
-    m.triangles
-        .iter()
-        .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
-        .filter(|(a, b)| a < b)
-        .map(|(a, b)| (m.positions[a as usize], m.positions[b as usize]))
-        .collect()
-}
-
-/// What the handles do (HLIB-041).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Handles {
-    Move,
-    Rotate,
-    Scale,
-}
-
-/// A handle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Handle {
-    /// Along an axis.
-    Axis(usize),
-    /// Freely in the plane square to an axis.
-    Plane(usize),
-    /// About an axis.
-    Ring(usize),
-    Scale,
-    /// The pattern's rows and columns about Z (HLIB-046).
-    Pattern,
-}
-
 /// What a drag of a handle does so far.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Drag {
@@ -206,211 +139,6 @@ pub struct View {
     pub tree_hover: Option<ObjectId>,
     /// The object under the mouse in the view.
     pub hovered: Option<ObjectId>,
-}
-
-/// A handle's shape: closed areas are taken inside too.
-struct Grip {
-    handle: Handle,
-    points: Vec<Vec3>,
-    area: bool,
-    color: egui::Color32,
-}
-
-fn ring(at: Vec3, axis: usize, q: seized_geom::model3d::Quat, r: f64) -> Vec<Vec3> {
-    let (u, v) = (
-        q.rotate(AXES[(axis + 1) % 3]),
-        q.rotate(AXES[(axis + 2) % 3]),
-    );
-    (0..=48)
-        .map(|k| {
-            let a = f64::from(k) * std::f64::consts::TAU / 48.0;
-            at + u * (a.cos() * r) + v * (a.sin() * r)
-        })
-        .collect()
-}
-
-/// The handles of `mode` in `frame`, `size` mm large.
-fn grips(mode: Handles, frame: &Placement, size: f64) -> Vec<Grip> {
-    let axis = |k: usize| frame.q.rotate(AXES[k]);
-    match mode {
-        Handles::Move => (0..3)
-            .flat_map(|k| {
-                let (u, v) = (axis((k + 1) % 3) * size, axis((k + 2) % 3) * size);
-                [
-                    Grip {
-                        handle: Handle::Axis(k),
-                        points: vec![frame.t, frame.t + axis(k) * size],
-                        area: false,
-                        color: axis_color(k),
-                    },
-                    Grip {
-                        handle: Handle::Plane(k),
-                        points: [
-                            (0.3, 0.3),
-                            (0.55, 0.3),
-                            (0.55, 0.55),
-                            (0.3, 0.55),
-                            (0.3, 0.3),
-                        ]
-                        .into_iter()
-                        .map(|(a, b)| frame.t + u * a + v * b)
-                        .collect(),
-                        area: true,
-                        color: axis_color(k),
-                    },
-                ]
-            })
-            .collect(),
-        Handles::Rotate => (0..3)
-            .map(|k| Grip {
-                handle: Handle::Ring(k),
-                points: ring(frame.t, k, frame.q, size),
-                area: false,
-                color: axis_color(k),
-            })
-            .collect(),
-        Handles::Scale => vec![Grip {
-            handle: Handle::Scale,
-            points: vec![
-                frame.t,
-                frame.t + (axis(0) + axis(1) + axis(2)).normalized() * size,
-            ],
-            area: false,
-            color: PREVIEW,
-        }],
-    }
-}
-
-/// How far screen point `p` lies from segment `a`-`b`.
-fn beside(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx * dx + dy * dy;
-    let t = if len < 1e-12 {
-        0.0
-    } else {
-        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len).clamp(0.0, 1.0)
-    };
-    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
-}
-
-fn inside(p: (f64, f64), ring: &[(f64, f64)]) -> bool {
-    ring.windows(2).fold(false, |on, w| {
-        let ((ax, ay), (bx, by)) = (w[0], w[1]);
-        if (ay > p.1) != (by > p.1) && p.0 < (bx - ax) * (p.1 - ay) / (by - ay) + ax {
-            !on
-        } else {
-            on
-        }
-    })
-}
-
-/// The handle under screen point `p`: an area it is in, else the nearest line.
-fn grab(grips: &[Grip], camera: &Camera, p: (f64, f64)) -> Option<Handle> {
-    let screen =
-        |g: &Grip| -> Vec<(f64, f64)> { g.points.iter().map(|q| camera.to_screen(*q)).collect() };
-    if let Some(g) = grips.iter().find(|g| g.area && inside(p, &screen(g))) {
-        return Some(g.handle);
-    }
-    grips
-        .iter()
-        .filter(|g| !g.area)
-        .filter_map(|g| {
-            screen(g)
-                .windows(2)
-                .map(|w| beside(p, w[0], w[1]))
-                .min_by(f64::total_cmp)
-                .map(|d| (d, g.handle))
-        })
-        .filter(|(d, _)| *d <= GRAB)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|g| g.1)
-}
-
-/// The motion of dragging `handle` in `frame` from one ray to another; none where the ray
-/// runs along the handle's plane.
-fn motion(
-    handle: Handle,
-    frame: &Placement,
-    camera: &Camera,
-    from: &Click,
-    to: &Click,
-) -> Option<Placement> {
-    let axis = |k: usize| frame.q.rotate(AXES[k]);
-    let on_plane = |c: &Click, n: Vec3| design::ray_plane(c.origin, c.dir, frame.t, n);
-    let shift = |d: Vec3| {
-        Some(Placement {
-            t: d,
-            ..Placement::default()
-        })
-    };
-    match handle {
-        Handle::Axis(k) => {
-            let on = |c: &Click| design::ray_line(c.origin, c.dir, frame.t, axis(k));
-            shift(on(to) - on(from))
-        }
-        Handle::Plane(k) => shift(on_plane(to, axis(k))? - on_plane(from, axis(k))?),
-        Handle::Ring(k) => {
-            let n = axis(k);
-            let (a, b) = (on_plane(from, n)?, on_plane(to, n)?);
-            let mut deg = design::angle_about((frame.t, frame.t + n), a, b)?;
-            if deg > 180.0 {
-                deg -= 360.0;
-            }
-            if to.ctrl {
-                deg = (deg / STEP).round() * STEP;
-            }
-            Some(w3::turn(frame.t, n, deg))
-        }
-        Handle::Scale => {
-            let c = camera.to_screen(frame.t);
-            let r = |k: &Click| {
-                let (x, y) = camera.to_screen(k.origin);
-                (x - c.0).hypot(y - c.1)
-            };
-            let f = (r(to) / r(from).max(1.0)).max(0.01);
-            Some(Placement {
-                t: frame.t - frame.t * f,
-                scale: f,
-                ..Placement::default()
-            })
-        }
-        Handle::Pattern => None,
-    }
-}
-
-fn lines(out: &mut Vec<Mark3d>, segments: impl Iterator<Item = Segment>, color: egui::Color32) {
-    let room = MAX_LINES.saturating_sub(out.len());
-    out.extend(segments.take(room).map(|(a, b)| Mark3d::Line {
-        points: vec![a, b],
-        color,
-        width: 1.5,
-    }));
-}
-
-fn moved(s: &Segment, m: &Placement) -> Segment {
-    (m.apply(s.0), m.apply(s.1))
-}
-
-fn text(at: Vec3, text: String) -> Mark3d {
-    Mark3d::Text { at, text }
-}
-
-/// `points` as a chain with the length of each link.
-pub fn measured(out: &mut Vec<Mark3d>, points: &[Vec3]) {
-    out.push(Mark3d::Line {
-        points: points.to_vec(),
-        color: PREVIEW,
-        width: 2.0,
-    });
-    for w in points.windows(2) {
-        let l = (w[1] - w[0]).length();
-        out.push(text((w[0] + w[1]) * 0.5, format!("{l:.2}")));
-    }
-}
-
-/// The outline of mesh `m` in the preview's colour.
-pub fn preview(out: &mut Vec<Mark3d>, m: &Mesh) {
-    lines(out, outline(m).into_iter(), PREVIEW);
 }
 
 /// The face, point or edge an alignment picks, highlighted (HLIB-044).
@@ -651,22 +379,11 @@ impl AppState {
         let (a, b) = (self.view3d.pixels(&d.from), self.view3d.pixels(&d.to));
         let camera = self.view3d.camera;
         let Ok(doc) = self.library_doc() else { return };
-        let touching = b.0 < a.0;
         let found: Vec<ObjectId> = shapes
             .all
             .iter()
             .filter(|s| doc.get(s.id).is_some_and(w3::selectable))
-            .filter(|s| {
-                let m = &s.mesh;
-                pick3d::in_frame(&m.positions, &camera, a, b)
-                    || (touching && {
-                        let triangles = m
-                            .triangles
-                            .iter()
-                            .map(|t| t.map(|k| m.positions[k as usize]));
-                        pick3d::frame_touches(triangles, &camera, a, b)
-                    })
-            })
+            .filter(|s| framed(&s.mesh, &camera, a, b))
             .map(|s| s.id)
             .collect();
         let Some(w) = &mut self.harness_w3d else {
@@ -985,30 +702,7 @@ impl AppState {
             .map(|c| self.view3d.pixels(&c))
             .and_then(|p| grab(&self.window3d_grips(), &self.view3d.camera, p));
         let active = w.view.grabbed.flatten().or(hot);
-        for g in self.window3d_grips() {
-            let on = active == Some(g.handle);
-            let color = if on { HOVER } else { g.color };
-            if g.area {
-                out.push(Mark3d::Fill {
-                    points: g.points[..4].to_vec(),
-                    color: color.gamma_multiply(0.4),
-                });
-            }
-            if let (false, Some(at)) = (g.area, g.points.last())
-                && !matches!(g.handle, Handle::Ring(_) | Handle::Pattern)
-            {
-                out.push(Mark3d::Point {
-                    at: *at,
-                    color,
-                    filled: true,
-                });
-            }
-            out.push(Mark3d::Line {
-                points: g.points,
-                color,
-                width: if on { 4.0 } else { 2.5 },
-            });
-        }
+        grip_marks(out, self.window3d_grips(), active);
         let Some(d) = self.view3d.dragged.filter(|d| !d.done) else {
             return;
         };
@@ -1037,32 +731,11 @@ impl AppState {
                 out.push(text(m.apply(frame.t), label));
             }
             Some(None) => {
-                let (a, b) = (d.from, d.to);
-                // The frame's other corners, on the screen's plane through the drag.
-                let (right, up, _) = seized_geom::view3d::basis(self.view3d.camera.view);
-                let v = b.origin - a.origin;
-                let (x, y) = (right * v.dot(right), up * v.dot(up));
-                let color = if v.dot(right) < 0.0 && !w.view.zoom_area {
-                    egui::Color32::from_rgb(40, 150, 60)
-                } else {
-                    PREVIEW
-                };
-                let o = a.origin;
-                out.push(Mark3d::Line {
-                    points: vec![o, o + x, o + x + y, o + y, o],
-                    color,
-                    width: 1.5,
-                });
+                frame_marks(out, &self.view3d.camera, &d, w.view.zoom_area);
             }
             None => {}
         }
     }
-}
-
-/// The degrees motion `m` turns about `axis`.
-fn turned(m: &Placement, axis: Vec3) -> f64 {
-    let side = v3(m.q.x, m.q.y, m.q.z).dot(axis);
-    seized_geom::view3d::wrap(2.0 * side.atan2(m.q.w).to_degrees())
 }
 
 /// An object in words: its name, what it is, and what is worth knowing of it.

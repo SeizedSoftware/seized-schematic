@@ -19,10 +19,10 @@ use seized_core::value::Value;
 use seized_geom::{Dim, DimKind, Point, Shape, Transform, pt};
 
 use crate::curves::Curve;
+use crate::handles3d::Handles;
 use crate::harness_library_ui::Ask;
 use crate::harness_tree_ui::{Row, Tree};
 use crate::harness_window2d_view_ui::{Drag, Fit};
-use crate::harness_window3d_view_ui::Handles;
 use crate::i18n::I18n;
 use crate::state::AppState;
 use crate::tools::{Outcome, Tool};
