@@ -11,6 +11,7 @@ use seized_geom::view3d::{Mesh, v3};
 
 use crate::command::Change;
 use crate::harness_cable::{self as hc, Node};
+use crate::harness_cable_place as hcp;
 use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_part as hp;
@@ -458,11 +459,13 @@ fn prototype_part<'a>(doc: &'a Document, number: &str) -> Result<&'a Object, Str
 }
 
 /// Add non-active wire(s) (HWS-053): `n` latent wires added to prototype cable `cable` of
-/// `document`, named on after its last wire.
+/// `document`, named on after its last wire. In a branched ribbon cable they leave along
+/// `branch`, or run to its own end without one.
 pub fn add_wires(
     doc: &Document,
     document: ObjectId,
     cable: ObjectId,
+    branch: Option<ObjectId>,
     n: usize,
 ) -> Result<Vec<Change>, String> {
     at_least_one(n, "wire")?;
@@ -481,15 +484,14 @@ pub fn add_wires(
         .last()
         .map(|w| split_name(w.text(hc::NODE_NAME_KEY)))
         .unwrap_or_default();
-    let mut out = Vec::new();
-    for k in 1..=n {
-        out.push(Change::Insert(node(
-            holder,
-            Node::Wire,
-            &format!("{prefix}{}", last + k),
-            wires.len() + k,
-        )));
-    }
+    let new: Vec<Object> = (1..=n)
+        .map(|k| {
+            let name = format!("{prefix}{}", last + k);
+            node(holder, Node::Wire, &name, wires.len() + k)
+        })
+        .collect();
+    let nodes: Vec<String> = new.iter().map(|w| w.id.0.to_string()).collect();
+    let mut out: Vec<Change> = new.into_iter().map(Change::Insert).collect();
     // The cable takes its grown part as Replace takes another: its wires stay, the new
     // ones come latent.
     let mut work = doc.clone();
@@ -497,7 +499,25 @@ pub fn add_wires(
     let part = prototype_part(&work, c.text(hpa::PART_KEY))?;
     let cs = crate::harness_replace::replace_cable(doc, &work, document, cable, part)
         .map_err(|m| m.join(", "))?;
-    out.extend(cs);
+    if let Some(branch) = branch {
+        // As the wires that are in the branch already.
+        let route = hcp::content(doc, document, cable)
+            .into_iter()
+            .map(crate::harness_routing::routed)
+            .find(|r| r.last().is_some_and(|s| s.organizer == branch))
+            .ok_or("No such branch of the ribbon cable")?;
+        let paths = cs.iter().filter_map(|c| match c {
+            Change::Insert(o) if nodes.iter().any(|n| o.text(hcp::NODE_KEY) == n) => Some(o.id),
+            _ => None,
+        });
+        let routed: Vec<Change> = paths
+            .map(|id| crate::harness_routing::set_routed(id, &route))
+            .collect();
+        out.extend(cs);
+        out.extend(routed);
+    } else {
+        out.extend(cs);
+    }
     Ok(out)
 }
 
@@ -648,7 +668,6 @@ pub fn set_shared(
 mod tests {
     use super::*;
     use crate::command::apply_raw;
-    use crate::harness_cable_place as hcp;
 
     fn project() -> (Document, ObjectId) {
         let mut doc = Document::new();
@@ -669,6 +688,56 @@ mod tests {
             wire_color: "#c00000".into(),
             prefix: prefix.into(),
         }
+    }
+
+    #[test]
+    fn wires_added_to_a_branched_ribbon_cable_run_to_the_end_chosen() {
+        // HWS-053: a branched ribbon cable has more than one end.
+        let (mut doc, document) = project();
+        let spec = Spec::RibbonCable {
+            width: 10.0,
+            height: 1.0,
+            color: "#808080".into(),
+            wires: 4,
+            prefix: "W".into(),
+        };
+        let (from, to) = (End::Free([0.0; 3]), End::Free([300.0, 0.0, 0.0]));
+        let (r, cs) = place(&doc, document, &spec, from, &[[100.0, 0.0, 0.0]], to).unwrap();
+        apply_raw(&mut doc, cs);
+        let point = hpa::control_points(&doc, r)[0].id;
+        let wires = crate::harness_ribbon::unbranched(&doc, document, r);
+        let (b, cs) = crate::harness_ribbon::branch(&doc, document, r, point, &wires[3..]).unwrap();
+        apply_raw(&mut doc, cs);
+        let side = hpa::EndSide::B;
+        let out = End::Free([100.0, 80.0, 0.0]);
+        apply_raw(
+            &mut doc,
+            hpa::end_changes(b, side, out).into_iter().collect(),
+        );
+        assert!(add_wires(&doc, document, r, Some(document), 1).is_err());
+        for (branch, name, end) in [(Some(b), "W5", out), (None, "W6", to)] {
+            let cs = add_wires(&doc, document, r, branch, 1).unwrap();
+            apply_raw(&mut doc, cs);
+            let content = hcp::content(&doc, document, r);
+            let w = content.iter().find(|w| w.text(hd::NAME_KEY) == name);
+            let w = w.unwrap().id;
+            assert!(hcp::latent(doc.get(w).unwrap()));
+            let cs = hcp::activate(&doc, doc.get(w).unwrap()).unwrap();
+            apply_raw(&mut doc, cs);
+            assert_eq!(hpa::end(doc.get(w).unwrap(), side), end, "{name}");
+        }
+        // Those that were there stay where they ran, and one taken off its pin stays there.
+        let old = doc.get(wires[3]).unwrap();
+        assert_eq!(
+            crate::harness_routing::routed(old)
+                .last()
+                .unwrap()
+                .organizer,
+            b
+        );
+        let cs = hcp::free(&doc, old, &[side]).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(hpa::end(doc.get(wires[3]).unwrap(), side), out);
     }
 
     fn connector(pins: usize) -> Spec {
@@ -707,7 +776,7 @@ mod tests {
         assert!(is_prototype(part));
         assert_eq!(part.text(parts::NUMBER_KEY), "RP-Cable-1");
         // Two non-active wires more, W5 and W6.
-        let cs = add_wires(&doc, document, c, 2).unwrap();
+        let cs = add_wires(&doc, document, c, None, 2).unwrap();
         apply_raw(&mut doc, cs);
         let content = hcp::content(&doc, document, c);
         assert_eq!(content.len(), 6);
@@ -717,7 +786,7 @@ mod tests {
                 .find(|w| w.text(hd::NAME_KEY) == "W6")
                 .is_some_and(|w| hcp::latent(w))
         );
-        assert!(add_wires(&doc, document, c, 101).is_err());
+        assert!(add_wires(&doc, document, c, None, 101).is_err());
         // A prototype connector with pins W1 … W4, replaced by a library-style connector of
         // the same pin names.
         let (x, cs) = place(

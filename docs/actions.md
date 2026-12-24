@@ -3799,6 +3799,12 @@ Nailboard window: Show the window of the open nailboard or cable drawing again
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.export_html`
+
+Export to HTML file: Write 3D documents with their views and work instructions as one page for a browser
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.forward`
 
 Bring forward: Move the selected elements in front of the next one
@@ -3856,6 +3862,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `harness.import_image`
 
 Import image: Lay a picture behind the open 3D document
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.instructions`
+
+Work instructions: Write the steps of a work instruction, each with its view of the 3D document
 
 Channels: menus, command line, scripts, ribbon customization.
 

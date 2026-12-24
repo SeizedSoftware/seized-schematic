@@ -112,7 +112,6 @@ pub enum FileKind {
     Model3d,
     Model3dExport,
     /// A page for the browser (HPRJ-051).
-    Html,
     /// A harness library export file (HLIB-009).
     HarnessLibrary,
     /// A library connection (HPRJ-016).
@@ -140,7 +139,6 @@ impl FileKind {
             FileKind::Step => ("STEP", &["step", "stp"]),
             FileKind::Model3d => ("3D model", seized_io::mesh_formats::READ),
             FileKind::Model3dExport => ("3D model", seized_io::mesh_formats::WRITTEN),
-            FileKind::Html => ("HTML", &["html", "htm"]),
             FileKind::Svg => ("SVG image", &["svg"]),
             FileKind::SettingsPages => ("Settings", &["toml"]),
             FileKind::SettingsXml => ("Settings", &["xml"]),

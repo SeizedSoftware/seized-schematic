@@ -73,12 +73,14 @@
 "harness.backward" = { kind = "own", from = "one sheet behind another" }
 "harness.bend_segment" = { kind = "own", from = "a path turned at one of its points" }
 "harness.copy_shape" = { kind = "own", from = "the course of a path taken along" }
+"harness.export_html" = { kind = "own", from = "a sheet with angle brackets" }
 "harness.forward" = { kind = "own", from = "one sheet before another" }
 "harness.free_drawing" = { kind = "own", from = "a free line" }
 "harness.free_grid" = { kind = "own", from = "a grid with a point between its lines" }
 "harness.group" = { kind = "own", from = "a dashed frame around two bodies" }
 "harness.import_drawing" = { kind = "own", from = "a drawing sheet with lines" }
 "harness.import_image" = { kind = "own", from = "a picture of hills under the sun" }
+"harness.instructions" = { kind = "own", from = "a clipboard with two ticked steps" }
 "harness.invisible_grid" = { kind = "own", from = "a dashed grid with a point on it" }
 "harness.key_points" = { kind = "own", from = "an outline with its corners marked" }
 "harness.library_new_part" = { kind = "own", from = "books and a plus" }

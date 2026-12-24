@@ -30,6 +30,28 @@ pub const SUFFIX_SETTING: &str = "user.harness.export.file_suffix";
 /// What draws the 3D view of an HTML file ([`HTML_ENGINES`]).
 pub const HTML_ENGINE_SETTING: &str = "user.harness.export.html_engine";
 pub const HTML_ENGINES: [&str; 2] = ["WebGL", "Canvas 2D"];
+/// How the pages of a work instruction PDF are laid out (HPRJ-068).
+pub const INSTRUCTIONS_PAPER_SETTING: &str = "user.harness.instructions.paper";
+pub const INSTRUCTIONS_LANDSCAPE_SETTING: &str = "user.harness.instructions.landscape";
+pub const INSTRUCTIONS_PER_PAGE_SETTING: &str = "user.harness.instructions.steps_per_page";
+pub const INSTRUCTIONS_BESIDE_SETTING: &str = "user.harness.instructions.picture_beside";
+pub const INSTRUCTIONS_FONT_SETTING: &str = "user.harness.instructions.font";
+pub const INSTRUCTIONS_SIZE_SETTING: &str = "user.harness.instructions.text_size";
+pub const PAPERS: [&str; 3] = ["A4", "A3", "Letter"];
+
+/// The paper of work instructions: width and height in mm.
+pub fn instructions_paper(s: &Settings) -> (f64, f64) {
+    let (w, h) = match s.text(INSTRUCTIONS_PAPER_SETTING).as_str() {
+        "A3" => (297.0, 420.0),
+        "Letter" => (215.9, 279.4),
+        _ => (210.0, 297.0),
+    };
+    if s.bool(INSTRUCTIONS_LANDSCAPE_SETTING) {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
 
 const VRML_UNITS: [(&str, f64); 4] = [("m", 1000.0), ("cm", 10.0), ("mm", 1.0), ("in", 25.4)];
 const VRML_UNIT_NAMES: [&str; 4] = ["m", "cm", "mm", "in"];
@@ -212,6 +234,54 @@ pub fn defs() -> Vec<SettingDef> {
             t(HTML_ENGINES[0]),
             "Drawing of HTML files",
             "WebGL is fast; Canvas 2D also draws where a browser has no 3D graphics, but slowly in large models (HDOC-067)",
+        ),
+        def(
+            INSTRUCTIONS_PAPER_SETTING,
+            OUT,
+            Choice(&PAPERS),
+            t(PAPERS[0]),
+            "Paper of work instructions",
+            "The size of the pages of work instructions as PDF (HPRJ-068)",
+        ),
+        def(
+            INSTRUCTIONS_LANDSCAPE_SETTING,
+            OUT,
+            Bool,
+            Value::Bool(false),
+            "Work instructions in landscape",
+            "The pages of work instructions as PDF lie on their long side (HPRJ-068)",
+        ),
+        def(
+            INSTRUCTIONS_PER_PAGE_SETTING,
+            OUT,
+            Int { min: 1, max: 6 },
+            Value::Int(1),
+            "Steps on a page",
+            "How many steps of a work instruction share a page of the PDF; one with a long text takes pages of its own (HPRJ-068)",
+        ),
+        def(
+            INSTRUCTIONS_BESIDE_SETTING,
+            OUT,
+            Bool,
+            Value::Bool(false),
+            "Picture beside the text",
+            "The picture of a step stands beside its text, not below it (HPRJ-068)",
+        ),
+        def(
+            INSTRUCTIONS_FONT_SETTING,
+            OUT,
+            Font,
+            t(""),
+            "Font of work instructions",
+            "The font of work instructions as PDF; it is embedded in the file (HPRJ-068)",
+        ),
+        def(
+            INSTRUCTIONS_SIZE_SETTING,
+            OUT,
+            Dec,
+            Value::Dec(11.0),
+            "Text size of work instructions (pt)",
+            "The size of the descriptions; headings are larger (HPRJ-068)",
         ),
     ]
 }

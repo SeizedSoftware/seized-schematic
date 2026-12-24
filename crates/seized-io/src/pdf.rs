@@ -3,6 +3,8 @@
 //! of hyperlinks and QR codes, at original size or fitted to a paper format, in colour, black
 //! and white or grey, optionally as PDF/A-1b.
 
+pub mod instructions;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -843,102 +845,9 @@ pub fn placement(
     }
 }
 
-/// One page of a work instruction PDF (T10.82; spec HPRJ-068): its title, its text lines
-/// and its picture (RGBA, width, height).
-pub struct InstructionPage {
-    pub title: String,
-    pub lines: Vec<String>,
-    pub image: Option<(Vec<u8>, u32, u32)>,
-}
-
 /// A4 in mm, and the margin round what is written on it.
 const A4: (f64, f64) = (210.0, 297.0);
 const MARGIN: f64 = 15.0;
-
-/// The PDF of work instruction `pages`, one A4 page each: the title, the text below it and
-/// the picture filling the rest, its proportions kept. Written with the built-in font.
-pub fn instructions<R: Resources>(
-    title: &str,
-    pages: &[InstructionPage],
-    res: &mut R,
-) -> Result<Vec<u8>, String> {
-    use crate::paint::Surface as _;
-    let mut doc = Document::new();
-    let builtin = crate::output::builtin(res)?;
-    let mut images: HashMap<String, Option<krilla::image::Image>> = HashMap::new();
-    for (k, page) in pages.iter().enumerate() {
-        let settings = krilla::page::PageSettings::from_wh((A4.0 * PT) as f32, (A4.1 * PT) as f32)
-            .ok_or("the page has no size")?;
-        let mut p = doc.start_page_with(settings);
-        {
-            let mut surface = p.surface();
-            // Page mm, y up, onto PDF points, y down from the top.
-            surface.push_transform(&krilla_transform(Affine([
-                PT,
-                0.0,
-                0.0,
-                -PT,
-                0.0,
-                A4.1 * PT,
-            ])));
-            let key = format!("instruction-{k}");
-            if let Some((data, w, h)) = &page.image {
-                let img = krilla::image::Image::from_rgba8(data.clone(), *w, *h);
-                images.insert(key.clone(), Some(img));
-            }
-            let mut s = PdfSurface {
-                surface: &mut surface,
-                res,
-                colors: Colors::COLOR,
-                builtin: &builtin,
-                images: &mut images,
-                opaque: false,
-            };
-            let black = [0, 0, 0, 255];
-            let mut y = A4.1 - MARGIN;
-            let write = |s: &mut PdfSurface<'_, '_, R>, text: &str, em: f64, y: &mut f64| {
-                s.text(&TextRun {
-                    text,
-                    top_left: pt(MARGIN, *y),
-                    angle: 0.0,
-                    em,
-                    font: None,
-                    color: black,
-                    italic: false,
-                    underline: false,
-                });
-                *y -= em * 1.4;
-            };
-            write(&mut s, &page.title, 6.0, &mut y);
-            for l in &page.lines {
-                write(&mut s, l, 4.0, &mut y);
-            }
-            if let Some((_, w, h)) = &page.image {
-                // The picture fills the rest of the page, its proportions kept.
-                let (bw, bh) = (A4.0 - 2.0 * MARGIN, (y - MARGIN - 4.0).max(10.0));
-                let k = (bw / f64::from(*w)).min(bh / f64::from(*h));
-                let (iw, ih) = (f64::from(*w) * k, f64::from(*h) * k);
-                let top = y - 4.0;
-                let corners = [
-                    pt(MARGIN, top - ih),
-                    pt(MARGIN + iw, top - ih),
-                    pt(MARGIN + iw, top),
-                    pt(MARGIN, top),
-                ];
-                s.image(corners, &key);
-            }
-            surface.pop();
-            surface.finish();
-        }
-        p.finish();
-    }
-    doc.set_metadata(
-        krilla::metadata::Metadata::new()
-            .title(title.to_string())
-            .creator(seized_core::APP_NAME.to_string()),
-    );
-    doc.finish().map_err(|e| format!("{e:?}"))
-}
 
 /// Draws the page of model `m`: its title and below it its picture. Where the picture is, in
 /// PDF points, y up.
@@ -1399,7 +1308,7 @@ mod tests {
     use seized_core::value::{DisplayFormat, Lang, MlText, Value};
     use std::sync::Arc;
 
-    struct Test;
+    pub(super) struct Test;
 
     impl Resources for Test {
         fn builtin(&mut self) -> Vec<FontData> {
@@ -1419,34 +1328,6 @@ mod tests {
         fn link(&mut self, target: &str) -> Option<String> {
             target.starts_with("https://").then(|| target.to_string())
         }
-    }
-
-    #[test]
-    fn a_work_instruction_has_a_page_per_step_with_its_picture() {
-        // HPRJ-068 AC: a two-step scenario exports both steps.
-        let pages: Vec<InstructionPage> = ["Front", "Top"]
-            .iter()
-            .map(|t| InstructionPage {
-                title: format!("Step: {t}"),
-                lines: vec!["Fit the connector".into()],
-                image: Some((vec![200; 4 * 8 * 6], 8, 6)),
-            })
-            .collect();
-        let pdf = instructions("Scenario 1", &pages, &mut Test).unwrap();
-        let doc = lopdf::Document::load_mem(&pdf).unwrap();
-        assert_eq!(doc.get_pages().len(), 2);
-        let images = doc
-            .objects
-            .values()
-            .filter(|o| {
-                o.as_stream()
-                    .ok()
-                    .and_then(|s| s.dict.get(b"Subtype").ok())
-                    .and_then(|v| v.as_name().ok())
-                    == Some(b"Image".as_slice())
-            })
-            .count();
-        assert!(images >= 2, "{images}");
     }
 
     #[test]

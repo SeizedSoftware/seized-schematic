@@ -741,6 +741,8 @@ pub struct AppState {
     pub harness_structure: Option<crate::harness_project_ui::StructureTab>,
     /// HDOC-063: the project the last auto backup was of, and when.
     pub harness_backup: Option<(std::path::PathBuf, i64)>,
+    /// The export of 3D documents to an HTML file (HPRJ-051).
+    pub harness_html: Option<crate::harness_html_ui::HtmlExport>,
     pub harness_new_project: Option<crate::harness_project_ui::NewProject>,
     /// The open harness 3D document's panel (T10.6, ADR-0156).
     pub harness_panel: Option<crate::harness_workspace_ui::Panel>,
@@ -769,6 +771,11 @@ pub struct AppState {
     pub harness_restore: Option<crate::harness_files_ui::RestoreBackup>,
     pub harness_delete: Option<crate::harness_files_ui::DeleteProject>,
     /// The pictures of nodes without a preview image (HPRJ-017).
+    /// The window of the work instructions (HPRJ-068), what was copied in it, and the
+    /// pictures of the steps.
+    pub harness_instructions: Option<crate::harness_instructions_ui::InstructionsWindow>,
+    pub harness_instructions_clip: Option<seized_core::harness_instructions::Clip>,
+    pub harness_step_pictures: crate::harness_instructions_ui::StepPictures,
     pub harness_pictures: crate::harness_properties_ui::Pictures,
     /// The drawing or image waiting for its place (HPRJ-047, HPRJ-048).
     pub harness_background_placing: Option<crate::harness_background_ui::Placing>,
@@ -1562,6 +1569,7 @@ impl AppState {
             library_sync: Default::default(),
             harness_backup: None,
             harness_structure: None,
+            harness_html: None,
             harness_new_project: None,
             harness_panel: None,
             harness_mouse: Default::default(),
@@ -1578,6 +1586,9 @@ impl AppState {
             harness_import: None,
             harness_restore: None,
             harness_delete: None,
+            harness_instructions: None,
+            harness_instructions_clip: None,
+            harness_step_pictures: Default::default(),
             harness_pictures: Default::default(),
             harness_background_placing: None,
             harness_bend: None,

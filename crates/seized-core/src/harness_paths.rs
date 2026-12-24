@@ -158,6 +158,32 @@ impl PathKind {
         }
     }
 
+    /// The kind of path `o`; none for anything else.
+    pub fn of(o: &Object) -> Option<PathKind> {
+        [
+            PathKind::Wire,
+            PathKind::Bundle,
+            PathKind::Twist,
+            PathKind::Cable,
+            PathKind::Tray,
+            PathKind::Duct,
+        ]
+        .into_iter()
+        .find(|k| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == k.key())
+    }
+
+    /// What a path of this kind is called.
+    pub fn label(self) -> &'static str {
+        match self {
+            PathKind::Wire => "Wire",
+            PathKind::Bundle => "Wire bundle",
+            PathKind::Twist => "Twisted wires",
+            PathKind::Cable => "Cable",
+            PathKind::Tray => "Cable tray",
+            PathKind::Duct => "Cable duct",
+        }
+    }
+
     /// Whether paths of this kind are organizers (free ends, no pins).
     pub fn is_organizer(self) -> bool {
         matches!(

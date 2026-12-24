@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_library::{self as hl, ItemType};
-use seized_core::harness_paths::{End, PathKind};
+use seized_core::harness_paths::{self as hpa, End, PathKind};
 use seized_core::harness_pins as pn;
 use seized_core::harness_prefs::PROTOTYPE_SHOW_SETTING;
 use seized_core::harness_project_prefs::PROTOTYPES_SETTING;
@@ -134,10 +134,16 @@ impl AppState {
         Ok(id)
     }
 
-    /// Add non-active wires (HWS-053) to prototype cable `cable`.
-    pub fn add_harness_prototype_wires(&mut self, cable: ObjectId, n: usize) -> Result<(), String> {
+    /// Add non-active wires (HWS-053) to prototype cable `cable`, along `branch` of a branched
+    /// ribbon cable.
+    pub fn add_harness_prototype_wires(
+        &mut self,
+        cable: ObjectId,
+        branch: Option<ObjectId>,
+        n: usize,
+    ) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let cs = pt::add_wires(self.project_doc()?, document, cable, n)?;
+        let cs = pt::add_wires(self.project_doc()?, document, cable, branch, n)?;
         self.harness_project_commit_system("Add wires", cs)
     }
 
@@ -503,6 +509,67 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+/// The pin the far end of `path` is on, with the path's name; that it is free without one.
+fn far_end(doc: &Document, i: &crate::i18n::I18n, path: ObjectId) -> String {
+    let Some(o) = doc.get(path) else {
+        return String::new();
+    };
+    let at = match hpa::end(o, hpa::EndSide::B) {
+        End::Pin { placement, pin } => {
+            let text = |id, key| doc.get(id).map_or("", |o| o.text(key));
+            let pin = text(pin, seized_core::harness_pins::DESIGNATION_KEY);
+            format!("{}:{pin}", text(placement, hd::NAME_KEY))
+        }
+        _ => i.tr("Free end").to_string(),
+    };
+    format!("{at} ({})", o.text(hd::NAME_KEY))
+}
+
+/// The button `label` that adds `n` wires to prototype cable `o`; to a branched ribbon cable,
+/// which has several ends, after asking for the pin they go to (HWS-053).
+pub(crate) fn add_wires(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    o: &Object,
+    label: &str,
+    n: usize,
+    asks: &mut Vec<Ask>,
+) {
+    let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
+        return;
+    };
+    if PathKind::of(o) != Some(PathKind::Cable) {
+        return;
+    }
+    let id = o.id;
+    let mut add = |branch| {
+        asks.push(Box::new(move |st: &mut AppState| {
+            st.add_harness_prototype_wires(id, branch, n)
+        }));
+    };
+    let branches: Vec<ObjectId> =
+        seized_core::harness_ribbon::branches(doc, document, id).collect();
+    if branches.is_empty() {
+        if ui.button(label).clicked() {
+            add(None);
+            if egui::containers::menu::is_in_menu(ui) {
+                ui.close();
+            }
+        }
+        return;
+    }
+    ui.menu_button(label, |ui| {
+        ui.label(i.tr("To which pin?"));
+        for branch in std::iter::once(None).chain(branches.into_iter().map(Some)) {
+            if ui.button(far_end(doc, i, branch.unwrap_or(id))).clicked() {
+                add(branch);
+                ui.close();
+            }
+        }
+    });
+}
+
 /// The document panel's Rapid prototypes section.
 pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks: &mut Vec<Ask>) {
     let Ok(doc) = state.project_doc() else { return };
@@ -553,11 +620,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 ui.add(egui::DragValue::new(&mut add).range(1..=pt::MAX_ADDED));
                 let n = add;
                 if o.class == hd::PATH_CLASS {
-                    if ui.button(i.tr("Add non-active wires")).clicked() {
-                        asks.push(Box::new(move |st: &mut AppState| {
-                            st.add_harness_prototype_wires(id, n)
-                        }));
-                    }
+                    add_wires(state, ui, i, o, i.tr("Add non-active wires"), n, asks);
                 } else if crate::widgets::add_button(ui, i.tr("Add pins"), true) {
                     asks.push(Box::new(move |st: &mut AppState| {
                         st.add_harness_prototype_pins(id, n)
@@ -729,7 +792,7 @@ mod tests {
         let cable = s
             .place_harness_prototype(&settings.spec(), [0.0; 3], [300.0, 0.0, 0.0])
             .unwrap();
-        s.add_harness_prototype_wires(cable, 2).unwrap();
+        s.add_harness_prototype_wires(cable, None, 2).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
             seized_core::harness_cable_place::content(doc, ws, cable).len(),

@@ -187,7 +187,7 @@ Ein Rapid-Prototyp steht für ein Teil, das Sie noch nicht haben. Eine Bibliothe
 2. Stellen Sie Größe, Farbe, Drähte oder Pins ein und klicken Sie **Fortfahren** oder drücken Sie die rechte Maustaste. Ohne **Vor dem Platzieren anzeigen** gelten sofort die Vorgaben des Projekts.
 3. Zeichnen Sie den Draht oder das Kabel wie jedes andere, oder klicken Sie an, wohin das Teil kommt. Die Leertaste nimmt den letzten Prototyp wieder auf.
 
-Ein gestricheltes Quadrat kennzeichnet Prototypen im Baum. Ist einer ausgewählt, ergänzt derselbe Abschnitt Drähte und Pins und ändert seine Eigenschaften. {cmd:harness.replace} setzt ein Teil der Bibliothek an seine Stelle.
+Ein gestricheltes Quadrat kennzeichnet Prototypen im Baum. Ist einer ausgewählt, ergänzt derselbe Abschnitt Drähte und Pins und ändert seine Eigenschaften. Bei einem verzweigten Flachbandkabel fragt er, an welchen Pin neue Drähte gehen. {cmd:harness.replace} setzt ein Teil der Bibliothek an seine Stelle.
 
 <a id="harness-replace"></a>
 ### Teile ersetzen und aktualisieren
@@ -334,6 +334,28 @@ Alles steht im Nagelbrettfenster unter **Tabellen und Positionsnummern** und **R
 Tabellen, Positionsnummern und das Raster werden beim Aktualisieren der Zeichnung neu gezeichnet.
 
 Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**. Eine Gruppe in der Liste ist andersherum verknüpft. Sie können den Filter auch eintippen, mit den englischen Spaltennamen, zum Beispiel `Length > 100 AND Color LIKE R*`.
+
+<a id="harness-instructions"></a>
+### Eine Arbeitsanweisung schreiben
+
+1. {cmd:harness.instructions} öffnet die Liste für das offene 3D-Dokument. **Szenario hinzufügen** beginnt eine Anweisung. Ein Doppelklick öffnet sie.
+2. Drehen Sie die Ansicht, blenden Sie aus, heben Sie hervor oder schneiden Sie, worum es im Schritt geht, und klicken Sie auf **Schritt hinzufügen**. Der Schritt behält die Ansicht, wie sie ist.
+3. Ein Doppelklick öffnet einen Schritt für seine **Kurzbeschreibung** und seine **Details**. Die Schaltflächen über dem Text machen die markierten Wörter fett, kursiv oder unterstrichen und die Zeilen zur Liste. Die Schalter sagen, welche Teile der Ansicht der Schritt zurückbringt.
+4. **Ansicht im Schritt durch die aktuelle ersetzen** berichtigt die Ansicht später. **Vorheriger Schritt** und **Nächster Schritt** gehen durch die Anweisung, auf dem letzten Schritt schreiben Sie mit **Schritt hinzufügen** weiter. Mit **Ansicht beim Schrittwechsel anwenden** folgt die 3D-Ansicht.
+
+Ziehen Sie Szenarien und Schritte in die richtige Reihenfolge. Strg und Umschalt wählen mehrere für **Kopieren**, **Erledigt**, **Zurücksetzen** und **Löschen**. **Einfügen** geht auch in einem anderen Dokument oder Projekt: Ausgeblendetes und Hervorgehobenes wird dort am Namen gefunden.
+
+**In PDF exportieren…** schreibt die gewählten Szenarien, oder alle, wenn keins gewählt ist. Wählen Sie das Papier, die Schriftart und wie viele **Schritte auf einer Seite** stehen. Auch der HTML-Export nimmt die Anweisungen mit.
+
+<a id="harness-html"></a>
+### Einen 3D-Kabelbaum als Webseite weitergeben
+
+1. {cmd:harness.export_html} schreibt 3D-Dokumente in eine Datei, die jeder Browser öffnet, auch ohne Netz. Wählen Sie den Ordner und geben Sie unter **Dateiname** einen Namen ein.
+2. Haken Sie die Dokumente an, oder eine Variante für alle ihre Dokumente. **Mit den gespeicherten Ansichten** und **Mit den Arbeitsanweisungen** nehmen die des jeweiligen Dokuments mit.
+3. **Wege in 3D-Exporten** sagt, wie Leitungen und Bündel geschrieben werden. **Darstellung von HTML-Dateien** lässt sich für Browser ohne 3D-Grafik auf Canvas 2D stellen.
+4. Wählen Sie **Export**.
+
+Die Seite öffnet sich so, wie Sie das Dokument gerade sehen: mit Kamera, Ausgeblendetem, Hervorgehobenem und Schnittebenen. Wer sie liest, dreht das Modell, klickt ein Objekt für seine Eigenschaften an, wählt eine Ansicht oder geht die Schritte einer Arbeitsanweisung durch und hakt sie ab. Die Haken bleiben im Browser.
 
 <a id="harness-reports"></a>
 ### Auswertungen anlegen

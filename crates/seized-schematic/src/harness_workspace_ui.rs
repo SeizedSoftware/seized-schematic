@@ -54,8 +54,6 @@ pub struct Panel {
     pub find: crate::harness_search_ui::SearchDraft,
     /// The cutting planes section (HPRJ-069).
     pub cutting: crate::harness_cutting_ui::CuttingDraft,
-    /// The work instructions section (HPRJ-068).
-    pub instructions: crate::harness_instructions_ui::InstructionsDraft,
     /// The parts placed in the document since it was opened (HPRJ-029).
     pub history: seized_core::harness_bookmarks::History,
     /// The measurement (HPRJ-087).
@@ -322,14 +320,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_visibility_ui::section(state, ui, &i, &mut p.view, &mut asks);
             crate::harness_search_ui::section(state, ui, &i, &mut p.find, &mut asks);
             crate::saved_views_ui::section(state, ui, &i, document, &mut asks);
-            crate::harness_instructions_ui::section(
-                state,
-                ui,
-                &i,
-                document,
-                &mut p.instructions,
-                &mut asks,
-            );
+            crate::harness_instructions_ui::section(state, ui, &i, document, &mut asks);
             crate::harness_connections_ui::section(state, ui, &i, &mut asks);
             crate::harness_organizers_ui::section(state, ui, &i, &mut asks);
             crate::harness_accessories_ui::section(state, ui, &i, &mut asks);

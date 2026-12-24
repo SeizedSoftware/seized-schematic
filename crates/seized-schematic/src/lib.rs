@@ -176,6 +176,7 @@ mod harness_finder_ui;
 mod harness_fold_ui;
 mod harness_functions_ui;
 mod harness_group_ui;
+mod harness_html_ui;
 mod harness_hub_export_ui;
 mod harness_hub_filter_ui;
 mod harness_hub_sources_ui;

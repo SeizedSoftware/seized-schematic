@@ -207,6 +207,7 @@ pub fn solids(
     project
         .children(document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS && !hd::hidden(o) && exportable(o, not_exported))
+        .filter(|o| !crate::harness_options::filtered_out(project, document, o))
         .flat_map(|o| {
             placement_bodies(project, o, [1.0; 4], load)
                 .into_iter()

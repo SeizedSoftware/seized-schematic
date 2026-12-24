@@ -1,18 +1,132 @@
-//! Harness 3D documents as one HTML file (T10.82; spec HPRJ-051): the document's glTF, its
-//! objects' properties and the navigation cube's table embedded with the viewer's WebGL
-//! renderer (ADR-0152), so the file opens offline in a browser, refers to nothing, and shows
-//! an object's properties when it is clicked. WebGL rather than WebGPU: the renderer is the
-//! one the published viewer already uses, and every current browser runs it; where one has no
-//! 3D graphics the 2D canvas draws the model (HDOC-067).
+//! Harness 3D documents as one HTML file (T10.82, T14.23; spec HPRJ-051): each document's
+//! glTF, its objects' properties, its saved views and its work instructions, embedded with the
+//! page that shows them and the viewer's WebGL renderer (ADR-0152), so the file opens offline
+//! in a browser and refers to nothing. WebGL rather than WebGPU: the renderer is the one the
+//! published viewer already uses, and every current browser runs it; where one has no 3D
+//! graphics the 2D canvas draws the model (HDOC-067).
+
+use std::collections::BTreeMap;
+
+use seized_core::harness_rich::Line;
+use seized_geom::view3d::{Camera, Vec3};
+use serde::Serialize;
 
 /// The viewer's 3D renderer, shared with the server's viewer.
 const RENDERER: &str = include_str!("../web/model3d.js");
+const PAGE: &str = include_str!("../web/harness.js");
+const STYLE: &str = include_str!("../web/harness.css");
 
-/// One object's properties: its name, as its glTF node is named, and (caption, value) rows.
-#[derive(Debug, Clone, PartialEq)]
+/// The texts of the page, which its maker gives in the user's language.
+pub const TEXTS: [&str; 33] = [
+    "As exported",
+    "Bottom",
+    "Click a face, an edge or a corner",
+    "Click an object to see its properties.",
+    "Color scheme",
+    "Dark colors",
+    "Display",
+    "Document",
+    "Done",
+    "First step",
+    "Fit",
+    "Front",
+    "Hide on click",
+    "High",
+    "Isometric",
+    "Left",
+    "Light colors",
+    "Low",
+    "Next step",
+    "Normal",
+    "Previous step",
+    "Properties",
+    "Quality",
+    "Rear",
+    "Reset",
+    "Right",
+    "Saved views",
+    "Show all",
+    "This browser cannot draw 3D (WebGL is off)",
+    "Top",
+    "Views",
+    "Work instructions",
+    "Work step",
+];
+
+/// One object's properties: its name and (caption, value) rows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Properties {
     pub name: String,
     pub rows: Vec<(String, String)>,
+}
+
+/// Where a scene is seen from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Eye {
+    target: [f64; 3],
+    /// Towards the eye.
+    dir: [f64; 3],
+    up: [f64; 3],
+    /// Millimetres per pixel.
+    scale: f64,
+}
+
+impl From<&Camera> for Eye {
+    fn from(c: &Camera) -> Eye {
+        let (_, up, forward) = c.basis();
+        let of = |v: Vec3| [v.x, v.y, v.z];
+        Eye {
+            target: of(c.target),
+            dir: of(forward * -1.0),
+            up: of(up),
+            scale: c.scale,
+        }
+    }
+}
+
+/// How a model is shown: as exported, in a saved view or in a step. What is none stays as it
+/// is; the objects are numbers in the model's list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Scene {
+    pub name: String,
+    pub camera: Option<Eye>,
+    pub hidden: Option<Vec<usize>>,
+    /// Highlighted objects.
+    pub lit: Option<Vec<usize>>,
+    /// Cutting planes, each a direction and how far along it all is cut away.
+    pub planes: Option<Vec<[f64; 4]>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step {
+    pub text: Vec<Line>,
+    pub done: bool,
+    pub scene: Scene,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Scenario {
+    pub name: String,
+    pub text: Vec<Line>,
+    pub steps: Vec<Step>,
+}
+
+/// A 3D document of the page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Model {
+    pub name: String,
+    /// The variant it belongs to.
+    pub group: String,
+    pub gltf: String,
+    /// For each body of the glTF the number of its object.
+    pub owner: Vec<usize>,
+    pub objects: Vec<Properties>,
+    /// The objects the cutting planes leave whole.
+    pub whole: Vec<usize>,
+    /// As it was when it was exported.
+    pub now: Scene,
+    pub views: Vec<Scene>,
+    pub scenarios: Vec<Scenario>,
 }
 
 fn escape(s: &str) -> String {
@@ -21,66 +135,40 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// JSON safe inside a `<script>` element: no `</` can end it early.
-fn script_json(v: &serde_json::Value) -> String {
-    v.to_string().replace("</", "<\\/")
-}
-
-/// The page: `title`, the model `gltf`, the objects' `properties`, and the navigation cube
-/// `cube` (the server's `/viewer/cube` table); drawn by the 2D canvas where `flat`.
+/// The page `title` with `models`, the navigation cube's table `cube` (the server's
+/// `/viewer/cube`) and its texts ([`TEXTS`]) as `text` gives them in `language`; drawn by the
+/// 2D canvas where `flat`.
 pub fn page(
     title: &str,
-    gltf: &str,
-    properties: &[Properties],
+    language: &str,
+    models: &[Model],
     cube: &serde_json::Value,
+    text: impl Fn(&str) -> String,
     flat: bool,
 ) -> String {
-    let props: Vec<serde_json::Value> = properties
-        .iter()
-        .map(|o| serde_json::json!({"name": o.name, "rows": o.rows}))
-        .collect();
+    let texts: BTreeMap<&str, String> = TEXTS.into_iter().map(|t| (t, text(t))).collect();
+    let data = serde_json::json!({
+        "title": title,
+        "flat": flat,
+        "cube": cube,
+        "texts": texts,
+        "models": models,
+    });
+    // No `</` of the data can end the script it stands in.
+    let data = data.to_string().replace("</", "<\\/");
     format!(
         r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>{t}</title>
+<html lang="{language}"><head><meta charset="utf-8"><title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-body{{margin:0;font:14px system-ui,sans-serif;display:flex;height:100vh}}
-#view{{flex:1;position:relative}} canvas.view{{width:100%;height:100%;display:block}}
-canvas.cube{{position:absolute;right:8px;top:8px;width:96px;height:96px}}
-#side{{width:280px;overflow:auto;border-left:1px solid #ccc;padding:8px}}
-table{{border-collapse:collapse;width:100%}} td{{border-bottom:1px solid #eee;padding:2px 4px;vertical-align:top}}
-</style></head>
-<body><div id="view"><canvas class="view"></canvas><canvas class="cube"></canvas></div>
-<div id="side"><h3>{t}</h3><p><button id="reset">Reset view</button> <button id="all">Show all</button>
-<label><input type="checkbox" id="hide"> Hide on click</label></p><div id="props"><p>Click an object to see its properties.</p></div></div>
-<script>{r}</script>
-<script>
-const GLTF = {g};
-const PROPS = {p};
-const CUBE = {c};
-const box = document.getElementById("props");
-const show = (name) => {{
-  const o = PROPS.find((x) => x.name === name);
-  box.textContent = "";
-  if (!o) {{ box.innerHTML = "<p>No properties.</p>"; return; }}
-  const h = document.createElement("h4"); h.textContent = o.name; box.appendChild(h);
-  const t = document.createElement("table");
-  for (const [k, v] of o.rows) {{
-    const tr = t.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v;
-  }}
-  box.appendChild(t);
-}};
-const view = Model3d.open(document.querySelector("canvas.view"), document.querySelector("canvas.cube"), GLTF, CUBE, show, {flat});
-document.getElementById("reset").onclick = () => view.reset();
-document.getElementById("all").onclick = () => view.showAll();
-document.getElementById("hide").onchange = (e) => view.setHideMode(e.target.checked);
-</script></body></html>
+{STYLE}</style></head>
+<body><div id="view"></div><div id="side"></div>
+<script>{RENDERER}</script>
+<script>const DATA = {data};</script>
+<script>{PAGE}</script>
+</body></html>
 "#,
-        t = escape(title),
-        r = RENDERER.replace("</script", "<\\/script"),
-        g = script_json(&serde_json::Value::String(gltf.to_string())),
-        p = script_json(&serde_json::Value::Array(props)),
-        c = script_json(cube),
+        title = escape(title),
     )
 }
 
@@ -91,23 +179,62 @@ mod tests {
     #[test]
     fn the_page_holds_everything_it_shows_and_nothing_escapes_its_scripts() {
         // HPRJ-051 AC: one offline file with the model, the renderer and the properties.
-        let props = vec![Properties {
-            name: "X1".into(),
-            rows: vec![("Part number".into(), "C-</script>".into())],
-        }];
-        let html = page(
-            "Car <A>",
-            "{\"asset\":{}}",
-            &props,
-            &serde_json::json!([]),
-            true,
-        );
-        assert!(html.contains("Car &lt;A&gt;"));
+        let model = Model {
+            name: "Workspace".into(),
+            group: "A".into(),
+            gltf: "{\"asset\":{}}".into(),
+            owner: vec![0],
+            objects: vec![Properties {
+                name: "X1".into(),
+                rows: vec![("Part number".into(), "C-</script>".into())],
+            }],
+            whole: Vec::new(),
+            now: Scene::default(),
+            views: Vec::new(),
+            scenarios: Vec::new(),
+        };
+        let cube = serde_json::json!([]);
+        let text = |t: &str| {
+            if t == "Front" {
+                "Vorn".into()
+            } else {
+                t.into()
+            }
+        };
+        let html = page("Car <A>", "de", &[model], &cube, text, true);
+        assert!(html.contains("<title>Car &lt;A&gt;</title>"));
         assert!(html.contains("const Model3d"));
-        assert!(html.contains("CUBE, show, true)"));
-        assert!(html.contains("\"X1\""));
+        assert!(html.contains("\"flat\":true") && html.contains("\"X1\""));
+        assert!(html.contains("\"Front\":\"Vorn\""));
         assert!(!html.contains("C-</script>"));
         assert!(!html.contains("src=\"http"), "no external reference");
-        assert_eq!(html.matches("</script>").count(), 2);
+        assert_eq!(html.matches("</script>").count(), 3);
+    }
+
+    #[test]
+    fn every_text_of_the_page_is_in_the_list() {
+        let quoted =
+            |s: &str| PAGE.contains(&format!("\"{s}\"")) || RENDERER.contains(&format!("\"{s}\""));
+        for t in TEXTS {
+            assert!(quoted(t), "{t}");
+        }
+        // T("…") in the script.
+        for rest in PAGE.split("T(\"").skip(1) {
+            let t = rest.split('"').next().unwrap();
+            assert!(TEXTS.contains(&t), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_eye_looks_as_the_camera_does() {
+        let c = Camera {
+            view: seized_geom::view3d::Viewpoint::Front.view(),
+            scale: 2.0,
+            ..Camera::default()
+        };
+        let e = Eye::from(&c);
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        assert!(near(e.dir, [0.0, -1.0, 0.0]), "{e:?}");
+        assert!(near(e.up, [0.0, 0.0, 1.0]));
     }
 }

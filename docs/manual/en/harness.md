@@ -197,7 +197,7 @@ A rapid prototype stands for a part you do not have yet. No library is needed.
 2. Set size, colour, wires or pins, then click **Continue** or press the right mouse button. Without **Show before placing**, the project's defaults are used at once.
 3. Draw the wire or cable as any other, or click where the part goes. The space bar takes the last prototype up again.
 
-A dashed square marks prototypes in the tree. With one selected, the same section adds wires and pins and changes its properties. {cmd:harness.replace} puts a library part in its place.
+A dashed square marks prototypes in the tree. With one selected, the same section adds wires and pins and changes its properties. For a branched ribbon cable it asks for the pin new wires go to. {cmd:harness.replace} puts a library part in its place.
 
 <a id="harness-replace"></a>
 <!-- help: #harness_mismatch; #harness_update_parts -->
@@ -355,6 +355,30 @@ These are in the nailboard window, under **Tables and balloons** and **Raster**.
 Tables, balloons and the raster are drawn again when you update the drawing.
 
 A filter is a list of conditions, joined by **And** or **Or**. A group in the list is joined the other way. You can also type the filter, for example `Length > 100 AND Color LIKE R*`.
+
+<a id="harness-instructions"></a>
+<!-- help: #harness_instructions; #harness_instructions_pdf -->
+### Write a work instruction
+
+1. {cmd:harness.instructions} opens the list for the open 3D document. **Add scenario** begins an instruction. Double-click it to open it.
+2. Turn the view, hide, highlight or cut what the step is about, and click **Add step**. The step keeps the view as it is.
+3. Double-click a step to write its **Short description** and **Details**. The buttons above the text make the marked words bold, italic or underlined and its lines a list. The toggles say which parts of the view the step brings back.
+4. **Replace view in the step with current view** corrects the view later. **Previous step** and **Next step** go through the instruction, on the last step **Add step** goes on writing. With **Apply view when changing steps** the 3D view follows.
+
+Drag scenarios and steps to put them in order. Ctrl and Shift choose several for **Copy**, **Done**, **Reset** and **Delete**. **Paste** also works in another document or project: it finds hidden and highlighted objects by their names there.
+
+**Export to PDF…** writes the chosen scenarios, or all when none is chosen. Choose the paper, the font and how many **Steps on a page** there are. The export to HTML takes the instructions along too.
+
+<a id="harness-html"></a>
+<!-- help: #harness_html -->
+### Pass on a 3D harness as a web page
+
+1. {cmd:harness.export_html} writes 3D documents to one file that any browser opens, also without a network. Choose the folder and the **File name**.
+2. Tick the documents, or a variant for all of its documents. **With the saved views** and **With the work instructions** add those of each document.
+3. **Paths in 3D exports** says how wires and bundles are written. **Drawing of HTML files** can be set to Canvas 2D for browsers without 3D graphics.
+4. Choose **Export**.
+
+The page opens as you see the document now: its camera, what is hidden or highlighted, and the cutting planes. The reader turns the model, clicks an object for its properties, chooses a view or goes through the steps of a work instruction and marks them done. The marks stay in the reader's browser.
 
 <a id="harness-reports"></a>
 <!-- help: #harness_report_wizard; #harness_report; #harness_report_settings; #harness_bom_ids; #harness_translation_editor -->
