@@ -283,7 +283,7 @@ pub fn source_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Sour
         if ui.button(i.tr("Browse…")).clicked()
             && let Some(p) = state
                 .picker
-                .open_file(&state.projects_dir, crate::picker::FileKind::PartsDatabase)
+                .open_file(&state.projects_dir, crate::picker::FileKind::RevisionedFile)
         {
             match state.open_parts_database(&p) {
                 Ok(()) => reload = true,
@@ -297,7 +297,7 @@ pub fn source_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Sour
             && let Some(p) = state.picker.save_file(
                 &state.projects_dir,
                 &format!("Parts.{EXTENSION}"),
-                crate::picker::FileKind::PartsDatabase,
+                crate::picker::FileKind::RevisionedFile,
             )
         {
             match state.create_parts_database(&p) {
@@ -388,7 +388,7 @@ fn selection_ui(
         if ui.button(i.tr("Browse…")).clicked()
             && let Some(p) = state
                 .picker
-                .open_file(&state.projects_dir, crate::picker::FileKind::PartsDatabase)
+                .open_file(&state.projects_dir, crate::picker::FileKind::RevisionedFile)
         {
             *file = p.display().to_string();
             done = Some(state.select_from_parts_file(&p));

@@ -256,7 +256,7 @@ pub enum Request {
     /// Make a cloud parts database the parts source (CLD-038).
     UsePartsDatabase(String),
     /// Create a parts database online (CLD-038).
-    NewPartsDatabase(String),
+    NewRevisionedFile(String),
     /// Migrate a library collection into data management (CLD-067).
     MigrateCollection(seized_core::cloud::Collection),
     /// Use a library collection as the parts source (CLD-065).
