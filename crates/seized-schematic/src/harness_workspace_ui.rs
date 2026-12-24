@@ -44,7 +44,7 @@ pub struct Panel {
     pub manipulate: crate::harness_manipulate_ui::ManipulateDraft,
     /// The auxiliary objects and annotations section (HWS-020, HWS-021).
     pub auxiliary: crate::harness_auxiliary_ui::AuxDraft,
-    /// The patterns and alignment section (HPRJ-061, HPRJ-070, HPRJ-072).
+    /// The patterns section (HPRJ-061).
     pub patterns: crate::harness_pattern_ui::PatternDraft,
     /// The schematic platform properties section (HWS-046).
     pub platform: crate::harness_platform_ui::Draft,
@@ -243,6 +243,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         && !state.take_harness_reshape_click()
         && !state.take_harness_attach_click()
         && !state.take_harness_point_click()
+        && !state.take_harness_align_click()
+        && !state.take_harness_aid_click()
         && !state.take_harness_measure_click()
         && !state.take_harness_place_click()
         && !state.take_hub_place_click()
@@ -313,6 +315,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 &mut p.auxiliary,
                 &mut asks,
             );
+            crate::harness_align_ui::section(ui, &i, document, &mut asks);
             crate::harness_pattern_ui::section(state, ui, &i, document, &mut p.patterns, &mut asks);
             crate::harness_visibility_ui::section(state, ui, &i, &mut p.view, &mut asks);
             crate::harness_search_ui::section(state, ui, &i, &mut p.find, &mut asks);

@@ -1,78 +1,37 @@
-//! Patterns, alignment and copied shapes in the desktop (T10.36; spec HPRJ-061, HPRJ-070,
-//! HPRJ-072): the document panel's Patterns and alignment section creates a pattern of the
-//! selected parts, lists the patterns with Delete (whole pattern) and Delete node only, places
-//! the first selected object's face on the second's (N flips it) or its origin on the
-//! second's, and copies the first selected path's shape onto the second.
+//! Patterns of placed parts in the desktop (T10.36, T14.23; spec HPRJ-061): the document
+//! panel's Patterns section makes a pattern of the selected parts, drawn as it would be while
+//! it is set, its rows and columns turned with a ring; and lists the patterns with Delete
+//! (whole pattern) and Delete node only.
 
 use eframe::egui;
-use seized_core::harness_align::{self as al, Face};
-use seized_core::harness_pattern::{self as pt, Pattern};
+use seized_core::harness_doc as hd;
+use seized_core::harness_pattern::{self as pt, Accessories};
 use seized_core::object::ObjectId;
+use seized_geom::design::Pattern;
+use seized_geom::view3d::{Vec3, v3};
 
+use crate::handles3d::{self, PREVIEW};
 use crate::harness_library_ui::Ask;
+use crate::harness_scene_ui::Shapes;
 use crate::state::AppState;
+use crate::viewport3d::{Dragged, Mark3d};
 
 /// What the section holds between frames.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternDraft {
-    pub counts: [String; 3],
-    pub distance: [String; 3],
-    pub prefix: String,
-    pub separator: String,
-    pub first: String,
-    pub source_face: usize,
-    pub target_face: usize,
-    pub flip: bool,
-    pub source_reversed: bool,
-    pub target_reversed: bool,
+    pub pattern: Pattern,
+    pub accessories: Accessories,
+    /// The settings are open: the copies are drawn and the ring is there.
+    pub open: bool,
 }
 
 impl Default for PatternDraft {
     fn default() -> Self {
-        let p = Pattern::default();
         PatternDraft {
-            counts: p.counts.map(|c| c.to_string()),
-            distance: p.distance.map(|d| d.to_string()),
-            prefix: p.prefix,
-            separator: p.separator,
-            first: p.first.to_string(),
-            source_face: 1,
-            target_face: 0,
-            flip: false,
-            source_reversed: false,
-            target_reversed: false,
+            pattern: pt::default_pattern(),
+            accessories: Accessories::default(),
+            open: false,
         }
-    }
-}
-
-impl PatternDraft {
-    fn pattern(&self) -> Result<Pattern, String> {
-        let whole = |t: &str| {
-            t.trim()
-                .parse::<usize>()
-                .map_err(|_| format!("{t} is no whole number"))
-        };
-        let dec = |t: &str| {
-            t.trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .map_err(|_| format!("{t} is no number"))
-        };
-        Ok(Pattern {
-            counts: [
-                whole(&self.counts[0])?,
-                whole(&self.counts[1])?,
-                whole(&self.counts[2])?,
-            ],
-            distance: [
-                dec(&self.distance[0])?,
-                dec(&self.distance[1])?,
-                dec(&self.distance[2])?,
-            ],
-            prefix: self.prefix.clone(),
-            separator: self.separator.clone(),
-            first: whole(&self.first)?,
-        })
     }
 }
 
@@ -82,9 +41,10 @@ impl AppState {
         &mut self,
         sources: &[ObjectId],
         p: &Pattern,
+        accessories: Accessories,
     ) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
-        let (id, cs) = pt::create(self.project_doc()?, document, sources, p)?;
+        let (id, cs) = pt::create(self.project_doc()?, document, sources, p, accessories)?;
         self.harness_project_commit("Create pattern", cs)?;
         Ok(id)
     }
@@ -94,78 +54,62 @@ impl AppState {
     pub fn delete_harness_pattern(&mut self, pattern: ObjectId, whole: bool) -> Result<(), String> {
         let document = self.required_harness_document()?;
         let doc = self.project_doc()?;
-        let cs = if whole {
-            let member = pt::members(doc, document, pattern)
-                .into_iter()
-                .next()
-                .ok_or("The pattern has no members")?;
-            pt::delete_whole(doc, document, member)
+        let ids = if whole {
+            pt::members(doc, document, pattern)
         } else {
-            pt::delete_node(doc, document, pattern)
+            vec![pattern]
         };
+        let cs = seized_core::harness_delete::delete(doc, document, &ids);
         self.harness_project_commit("Delete pattern", cs)
     }
 
-    fn box_of(&self, id: ObjectId) -> Result<([f64; 3], [f64; 3]), String> {
-        let doc = self.project_doc()?;
-        let o = doc.get(id).ok_or("No such object")?;
-        let (lo, hi) = self.harness_bounds(doc, o);
-        Ok(([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]))
+    /// The pattern being set and the place of its first part: while the section is open and
+    /// parts that can be patterned are selected.
+    pub(crate) fn harness_pattern_set(&self) -> Option<(&Pattern, Vec3)> {
+        let d = &self.harness_panel.as_ref()?.patterns;
+        let doc = self.project_doc().ok().filter(|_| d.open)?;
+        let mut parts = self.selection3d.iter().filter_map(|id| doc.get(*id));
+        let first = parts.clone().next()?;
+        if !parts.all(pt::patternable) {
+            return None;
+        }
+        let [x, y, z] = hd::position(first);
+        Some((&d.pattern, v3(x, y, z)))
     }
 
-    /// Place surface on surface (HPRJ-070): `source`'s face `sf` against `target`'s `tf`.
-    pub fn align_harness_surfaces(
-        &mut self,
-        source: ObjectId,
-        sf: Face,
-        target: ObjectId,
-        tf: Face,
-        flip: bool,
-    ) -> Result<(), String> {
-        let document = self.required_harness_document()?;
-        let (sb, tb) = (self.box_of(source)?, self.box_of(target)?);
-        let cs =
-            al::surface_on_surface(self.project_doc()?, document, source, sb, sf, tb, tf, flip)?;
-        self.harness_project_commit("Place surface on surface", cs)
+    /// Lets go of the ring: the rows and columns are turned.
+    pub(crate) fn turn_harness_pattern(&mut self, d: &Dragged) {
+        let turned = self
+            .harness_pattern_set()
+            .and_then(|(p, at)| handles3d::pattern_turn(at, p.rotation, d));
+        if let (Some(deg), Some(p)) = (turned, &mut self.harness_panel) {
+            p.patterns.pattern.rotation = deg;
+        }
     }
 
-    /// Place point on point (HPRJ-070): `source`'s origin onto `target`'s.
-    pub fn align_harness_points(
-        &mut self,
-        source: ObjectId,
-        target: ObjectId,
-    ) -> Result<(), String> {
-        let document = self.required_harness_document()?;
-        let doc = self.project_doc()?;
-        let origin = |id: ObjectId| {
-            doc.get(id)
-                .map(|o| seized_core::harness_manipulate::origin(doc, o))
-                .ok_or("No such object")
+    /// The copies where they would be, `ring` being the drag of the ring so far.
+    pub(crate) fn harness_pattern_marks(
+        &self,
+        out: &mut Vec<Mark3d>,
+        shapes: &Shapes,
+        ring: Option<&Dragged>,
+    ) {
+        let Some((p, at)) = self.harness_pattern_set() else {
+            return;
         };
-        let cs = al::point_on_point(doc, document, source, origin(source)?, origin(target)?)?;
-        self.harness_project_commit("Place point on point", cs)
-    }
-
-    /// Copy and paste shape (HPRJ-072).
-    pub fn copy_harness_shape(
-        &mut self,
-        source: ObjectId,
-        source_reversed: bool,
-        target: ObjectId,
-        target_reversed: bool,
-    ) -> Result<(), String> {
-        let cs = al::copy_shape(
-            self.project_doc()?,
-            source,
-            source_reversed,
-            target,
-            target_reversed,
-        )?;
-        self.harness_project_commit("Paste shape", cs)
+        let mut p = p.clone();
+        if let Some(deg) = ring.and_then(|d| handles3d::pattern_turn(at, p.rotation, d)) {
+            p.rotation = deg;
+            out.push(handles3d::text(at, format!("{deg:.1}°")));
+        }
+        for d in p.cells().unwrap_or_default().into_iter().skip(1) {
+            let edges = shapes.of(&self.selection3d).flat_map(|s| s.edges());
+            handles3d::lines(out, edges.map(|(a, b)| (*a + d, *b + d)), PREVIEW);
+        }
     }
 }
 
-/// The Patterns and alignment section of the document panel.
+/// The Patterns section of the document panel.
 pub fn section(
     state: &AppState,
     ui: &mut egui::Ui,
@@ -175,47 +119,32 @@ pub fn section(
     asks: &mut Vec<Ask>,
 ) {
     let Ok(doc) = state.project_doc() else { return };
-    let selected = state.selection3d.clone();
-    egui::CollapsingHeader::new(i.tr("Patterns and alignment"))
+    d.open = false;
+    egui::CollapsingHeader::new(i.tr("Patterns"))
         .id_salt(("harness_patterns", document))
         .show(ui, |ui| {
-            egui::Grid::new(("harness_pattern_grid", document)).show(ui, |ui| {
-                ui.label(i.tr("Number"));
-                for t in d.counts.iter_mut() {
-                    ui.add(egui::TextEdit::singleline(t).desired_width(30.0));
-                }
-                ui.end_row();
-                ui.label(i.tr("Distance (mm)"));
-                for t in d.distance.iter_mut() {
-                    ui.add(egui::TextEdit::singleline(t).desired_width(30.0));
-                }
-                ui.end_row();
-                ui.label(i.tr("Naming"));
-                ui.add(egui::TextEdit::singleline(&mut d.prefix).desired_width(30.0));
-                ui.add(egui::TextEdit::singleline(&mut d.separator).desired_width(20.0));
-                ui.add(egui::TextEdit::singleline(&mut d.first).desired_width(30.0));
-                ui.end_row();
+            d.open = true;
+            crate::harness_window3d_tools_ui::pattern_fields(ui, i, &mut d.pattern);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut d.accessories.mandatory, i.tr("Mandatory accessories"));
+                ui.checkbox(&mut d.accessories.optional, i.tr("Optional accessories"));
             });
-            if ui
-                .add_enabled(
-                    !selected.is_empty(),
-                    egui::Button::new(i.tr("Create pattern")),
-                )
-                .clicked()
-            {
-                let (p, sel) = (d.pattern(), selected.clone());
+            let selected = state.selection3d.clone();
+            let create = egui::Button::new(i.tr("Create pattern"));
+            if ui.add_enabled(!selected.is_empty(), create).clicked() {
+                let (p, accessories) = (d.pattern.clone(), d.accessories);
                 asks.push(Box::new(move |s: &mut AppState| {
-                    s.create_harness_pattern(&sel, &p?).map(drop)
+                    let id = s.create_harness_pattern(&selected, &p, accessories)?;
+                    s.selection3d = vec![id];
+                    Ok(())
                 }));
             }
             for p in pt::patterns(doc, document) {
                 let id = p.id;
                 ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} ({})",
-                        p.text(pt::NAME_KEY),
-                        pt::members(doc, document, id).len()
-                    ));
+                    let name = p.text(pt::NAME_KEY);
+                    let members = pt::members(doc, document, id).len();
+                    ui.label(format!("{name} ({members})"));
                     if ui.small_button(i.tr("Delete")).clicked() {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.delete_harness_pattern(id, true)
@@ -228,71 +157,6 @@ pub fn section(
                     }
                 });
             }
-            ui.separator();
-            // HPRJ-070: the first selected object goes onto the second.
-            let pair = (selected.len() == 2).then(|| (selected[0], selected[1]));
-            ui.horizontal(|ui| {
-                for (v, salt) in [(&mut d.source_face, "src"), (&mut d.target_face, "dst")] {
-                    egui::ComboBox::from_id_salt(("harness_face", salt, document))
-                        .selected_text(Face::ALL[*v].label())
-                        .width(40.0)
-                        .show_ui(ui, |ui| {
-                            for (k, f) in Face::ALL.iter().enumerate() {
-                                ui.selectable_value(v, k, f.label());
-                            }
-                        })
-                        .response
-                        .accessible_name(i.tr("Face"));
-                }
-                // N flips the face (HPRJ-070).
-                if ui.input(|k| k.key_pressed(egui::Key::N))
-                    && !ui.ctx().egui_wants_keyboard_input()
-                {
-                    d.flip = !d.flip;
-                }
-                ui.checkbox(&mut d.flip, i.tr("Flip (N)"));
-                if ui
-                    .add_enabled(
-                        pair.is_some(),
-                        egui::Button::new(i.tr("Place surface on surface")),
-                    )
-                    .clicked()
-                    && let Some((a, b)) = pair
-                {
-                    let (sf, tf, flip) =
-                        (Face::ALL[d.source_face], Face::ALL[d.target_face], d.flip);
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.align_harness_surfaces(a, sf, b, tf, flip)
-                    }));
-                }
-                if ui
-                    .add_enabled(
-                        pair.is_some(),
-                        egui::Button::new(i.tr("Place point on point")),
-                    )
-                    .clicked()
-                    && let Some((a, b)) = pair
-                {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.align_harness_points(a, b)
-                    }));
-                }
-            });
-            // HPRJ-072: the first selected path's shape onto the second.
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut d.source_reversed, i.tr("Source from its end"));
-                ui.checkbox(&mut d.target_reversed, i.tr("Target from its end"));
-                if ui
-                    .add_enabled(pair.is_some(), egui::Button::new(i.tr("Copy shape")))
-                    .clicked()
-                    && let Some((a, b)) = pair
-                {
-                    let (sr, tr) = (d.source_reversed, d.target_reversed);
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.copy_harness_shape(a, sr, b, tr)
-                    }));
-                }
-            });
         });
 }
 
@@ -300,12 +164,8 @@ pub fn section(
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_core::harness_doc as hd;
-    use seized_core::harness_manipulate as hm;
     use seized_core::harness_navigator::At;
-    use seized_core::harness_paths::{self as hpa, PathKind};
     use seized_core::harness_project as hpj;
-    use seized_geom::view3d::v3;
 
     fn setup(tmp: &std::path::Path) -> (crate::actions::tests::Checked, ObjectId) {
         let mut s = test_state(tmp);
@@ -342,12 +202,15 @@ mod tests {
             .unwrap();
         let p = Pattern {
             counts: [3, 2, 1],
-            distance: [30.0, -40.0, 0.0],
+            offsets: [30.0, -40.0, 0.0],
             prefix: "X".into(),
             separator: "-".into(),
-            first: 10,
+            start: 10,
+            ..Pattern::default()
         };
-        let node = s.create_harness_pattern(&[c], &p).unwrap();
+        let node = s
+            .create_harness_pattern(&[c], &p, Accessories::default())
+            .unwrap();
         let doc = &s.session().unwrap().doc;
         let members = pt::members(doc, ws, node);
         assert_eq!(members.len(), 6);
@@ -369,7 +232,10 @@ mod tests {
             s.move_harness_objects(&[c], [1.0, 0.0, 0.0], false)
                 .is_err()
         );
-        assert!(s.create_harness_pattern(&[c], &p).is_err());
+        assert!(
+            s.create_harness_pattern(&[c], &p, Accessories::default())
+                .is_err()
+        );
         s.move_harness_objects(&[node], [0.0, 0.0, 5.0], false)
             .unwrap();
         assert_eq!(
@@ -393,8 +259,15 @@ mod tests {
             counts: [2, 1, 1],
             ..Pattern::default()
         };
-        let node = s.create_harness_pattern(&[c], &p2).unwrap();
-        s.delete_harness_pattern(node, true).unwrap();
+        let node = s
+            .create_harness_pattern(&[c], &p2, Accessories::default())
+            .unwrap();
+        let doc = s.project_doc().unwrap();
+        let copy = pt::members(doc, ws, node).into_iter().find(|m| *m != c);
+        // Replacing one of them is refused, deleting one takes them all.
+        assert!(s.replace_harness_objects(&[c], "C-1", "").is_err());
+        s.selection3d = vec![copy.unwrap()];
+        s.delete_harness_selection().unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
             doc.children(ws)
@@ -405,79 +278,31 @@ mod tests {
     }
 
     #[test]
-    fn faces_aligned_and_flipped_and_a_shape_copied() {
-        // HPRJ-070, HPRJ-072 AC.
+    fn the_accessories_of_a_part_come_along_when_asked() {
+        // HPRJ-061: Mandatory and Optional accessory inclusion.
+        use seized_core::harness_accessories as ac;
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, ws) = setup(tmp.path());
-        let a = s
-            .place_harness_part(
-                ws,
-                crate::harness_place_ui::Source::Library,
-                "C-1",
-                "",
-                At::Free([0.0; 3]),
-            )
+        let library = crate::harness_place_ui::Source::Library;
+        let c = s
+            .place_harness_part(ws, library, "C-1", "", At::Free([0.0; 3]))
             .unwrap();
-        let b = s
-            .place_harness_part(
-                ws,
-                crate::harness_place_ui::Source::Library,
-                "C-1",
-                "",
-                At::Free([100.0, 0.0, 0.0]),
-            )
-            .unwrap();
-        // A's +X face against B's -X face: no turn, A moves next to B.
-        let (sb, tb) = (s.box_of(a).unwrap(), s.box_of(b).unwrap());
-        s.align_harness_surfaces(a, Face::ALL[1], b, Face::ALL[0], false)
-            .unwrap();
-        let na = s.box_of(a).unwrap();
-        assert!((na.1[0] - tb.0[0]).abs() < 1e-9, "{na:?} {tb:?}");
-        assert!((na.1[0] - na.0[0] - (sb.1[0] - sb.0[0])).abs() < 1e-9);
-        // N flips: A turns half round to face the same way as B's face.
-        s.align_harness_surfaces(a, Face::ALL[1], b, Face::ALL[0], true)
-            .unwrap();
-        let o = s.session().unwrap().doc.get(a).unwrap().clone();
-        let x = hm::orientation(&o).rotate(v3(1.0, 0.0, 0.0));
-        assert!((x.x + 1.0).abs() < 1e-9, "{x:?}");
-        // Point on point: A's origin on B's.
-        s.align_harness_points(a, b).unwrap();
-        assert_eq!(
-            hd::position(s.session().unwrap().doc.get(a).unwrap()),
-            [100.0, 0.0, 0.0]
-        );
-        // HPRJ-072: a 4-point bundle's shape copied to another bundle.
-        let draw = |s: &mut AppState, pts: &[[f64; 3]]| {
-            s.start_harness_path(PathKind::Bundle).unwrap();
-            for p in pts {
-                s.harness_path_point(*p).unwrap();
-            }
-            s.finish_harness_path(None).unwrap()
+        let doc = s.project_doc().unwrap();
+        let (_, a) = ac::attach(doc, ws, (c, None), "C-1", "", "2").unwrap();
+        s.harness_project_commit("accessory", vec![a]).unwrap();
+        let mut accessories = Accessories {
+            mandatory: true,
+            optional: false,
         };
-        let src = draw(
-            &mut s,
-            &[
-                [0.0; 3],
-                [10.0, 0.0, 0.0],
-                [10.0, 10.0, 0.0],
-                [20.0, 10.0, 0.0],
-            ],
-        );
-        let dst = draw(&mut s, &[[0.0, 100.0, 0.0], [50.0, 100.0, 0.0]]);
-        s.copy_harness_shape(src, false, dst, false).unwrap();
-        let doc = &s.session().unwrap().doc;
-        let pts = |id: ObjectId| -> Vec<[f64; 3]> {
-            hpa::points(doc, doc.get(id).unwrap())
-                .iter()
-                .map(|p| [p.at.x, p.at.y, p.at.z])
-                .collect()
-        };
-        let (ps, pd) = (pts(src), pts(dst));
-        assert_eq!(ps.len(), pd.len());
-        for (p, q) in ps.iter().zip(&pd) {
-            assert_eq!([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [0.0, 100.0, 0.0]);
+        for (optional, n) in [(false, 0), (true, 1)] {
+            accessories.optional = optional;
+            let p = pt::default_pattern();
+            let node = s.create_harness_pattern(&[c], &p, accessories).unwrap();
+            let doc = s.project_doc().unwrap();
+            let members = pt::members(doc, ws, node);
+            let copy = members.into_iter().find(|m| *m != c).unwrap();
+            assert_eq!(ac::of_host(doc, ws, copy).len(), n);
+            s.undo(1).unwrap();
         }
-        let short = draw(&mut s, &[[0.0; 3], [1.0, 0.0, 0.0]]);
-        assert!(s.copy_harness_shape(short, false, dst, false).is_err());
     }
 }

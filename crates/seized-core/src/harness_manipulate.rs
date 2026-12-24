@@ -152,6 +152,13 @@ pub(crate) fn set_normal(c: &mut Object, master: &Object, normal: Vec3) {
     c.props.insert_raw(NORMAL_KEY, 0, Value::Text(text));
 }
 
+/// The offset of constraint `c`; `None` where it has none: only a part placed on a surface
+/// has a direction to be moved out in.
+pub fn offset(c: &Object) -> Option<f64> {
+    (!c.text(NORMAL_KEY).is_empty())
+        .then(|| c.get(OFFSET_KEY).and_then(Value::as_dec).unwrap_or(0.0))
+}
+
 /// Sets offset constraint `c`'s offset (HPRJ-060): its slave moves out of the surface it
 /// sits on, or towards it.
 pub fn set_offset(

@@ -69,6 +69,8 @@ pub enum On {
         on: ObjectId,
         normal: Vec3,
     },
+    /// A snap point or the sheet of an auxiliary object: a part put here follows it (HWS-020).
+    Auxiliary(ObjectId),
     /// A mounting point of a placed part, by its number.
     Mounting {
         target: ObjectId,
@@ -98,6 +100,12 @@ impl Aim {
                 on,
                 point: self.point(),
                 normal: [normal.x, normal.y, normal.z],
+                offset,
+            },
+            On::Auxiliary(on) => hn::At::Surface {
+                on,
+                point: self.point(),
+                normal: [0.0, 0.0, 1.0],
                 offset,
             },
             _ => hn::At::Free(self.point()),
@@ -155,10 +163,13 @@ pub fn targets(doc: &Document, document: ObjectId) -> Vec<Aim> {
             },
         }));
     }
-    let keys = seized_core::harness_measure::key_points(doc, document);
-    out.extend(keys.into_iter().map(|at| Aim {
+    let keys = seized_core::harness_measure::owned_key_points(doc, document);
+    out.extend(keys.into_iter().map(|(id, at)| Aim {
         at,
-        on: On::KeyPoint,
+        on: match doc.get(id) {
+            Some(o) if o.class == ax::CLASS => On::Auxiliary(id),
+            _ => On::KeyPoint,
+        },
     }));
     out
 }
@@ -252,12 +263,15 @@ impl AppState {
             let at = ray.at(t);
             // A face is met from outside, whichever way round its triangles are.
             let normal = if n.dot(c.dir) > 0.0 { n * -1.0 } else { n };
-            return Some(match on {
-                Some(on) => Aim {
+            return Some(match doc.get(on) {
+                Some(o) if o.class == ax::CLASS => gridded(Aim {
+                    at,
+                    on: On::Auxiliary(on),
+                }),
+                _ => Aim {
                     at,
                     on: On::Surface { on, normal },
                 },
-                None => gridded(free(at)),
             });
         }
         if !aids.free {
@@ -282,18 +296,17 @@ impl AppState {
         shapes: &crate::harness_scene_ui::Shapes,
         doc: &Document,
         c: &Click,
-    ) -> Option<(f64, Option<ObjectId>, Vec3)> {
+    ) -> Option<(f64, ObjectId, Vec3)> {
         shapes
             .all
             .iter()
             .filter_map(|s| {
                 let o = doc.get(s.id).filter(|o| hd::selectable(o))?;
-                let part = o.class == hd::PLACEMENT_CLASS;
-                if !part && o.class != ax::CLASS {
+                if ![hd::PLACEMENT_CLASS, ax::CLASS].contains(&o.class.as_str()) {
                     return None;
                 }
                 let (t, triangle) = ray_hit(c.origin, c.dir, &s.mesh)?;
-                Some((t, part.then_some(s.id), s.mesh.normal(triangle)))
+                Some((t, s.id, s.mesh.normal(triangle)))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
@@ -325,6 +338,7 @@ impl AppState {
     pub(crate) fn harness_waits_for_points(&self) -> bool {
         self.harness_drawing.is_some()
             || self.harness_add_point.is_some()
+            || self.harness_aid.is_some()
             || self.harness_placing().is_some()
             || self.hub_placing()
             || self
@@ -357,6 +371,9 @@ impl AppState {
             let start = || d.draft.start.and_then(|e| hpa::end_position(doc, e));
             return last.or_else(start).map(|[x, y, z]| v3(x, y, z));
         }
+        if let Some(a) = &self.harness_aid {
+            return a.first();
+        }
         let m = &self.harness_panel.as_ref()?.measure;
         (m.active && !m.done)
             .then(|| m.points.last().copied())
@@ -377,6 +394,7 @@ impl AppState {
         }
         self.drawing_marks(out, aim.as_ref());
         self.ghost_marks(out, aim.as_ref());
+        self.harness_aid_marks(out, aim.as_ref());
         let measured = self
             .harness_panel
             .as_ref()
@@ -531,6 +549,9 @@ impl AppState {
     /// G takes its next point in hand and the arrows go through the mounting points.
     pub(crate) fn harness_command_uses(&self, key: egui::Key) -> bool {
         use egui::Key::*;
+        if key == N && self.view3d.hovered && self.harness_align.is_some() {
+            return true;
+        }
         if !self.view3d.hovered || !self.harness_waits_for_points() {
             return false;
         }
@@ -557,6 +578,11 @@ impl AppState {
                 let held = &mut self.harness_mouse.aids.lock;
                 *held = (*held != Some(lock)).then_some(lock);
             }
+        }
+        if self.harness_command_uses(N)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, N))
+        {
+            self.flip_harness_align();
         }
         for key in [R, T, G, ArrowLeft, ArrowRight] {
             if !self.harness_command_uses(key)

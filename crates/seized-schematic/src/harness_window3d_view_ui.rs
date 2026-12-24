@@ -11,12 +11,12 @@ use seized_core::harness_pins as pn;
 use seized_core::harness_visibility as vis;
 use seized_core::harness_window3d as w3;
 use seized_core::object::{Document, Object, ObjectId};
-use seized_geom::design::{self, Aux};
+use seized_geom::design::{self, Aux, Picked};
 use seized_geom::primitives::{Placement, ray_mesh};
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::handles3d::*;
-use crate::harness_window3d_tools_ui::{AlignMode, Picked, Tool};
+use crate::harness_window3d_tools_ui::{AlignMode, Tool};
 use crate::state::AppState;
 use crate::viewport3d::{Click, Dragged, Mark3d};
 
@@ -143,42 +143,6 @@ pub struct View {
     left: Option<(ObjectId, std::time::Instant)>,
 }
 
-/// The face, point or edge an alignment picks, highlighted (HLIB-044).
-pub fn picked_marks(out: &mut Vec<Mark3d>, shape: Option<&Shape>, p: &Picked) {
-    let color = HOVER;
-    match p {
-        Picked::Point(at) => out.push(Mark3d::Point {
-            at: *at,
-            color,
-            filled: true,
-        }),
-        Picked::Edge(a, b) => out.push(Mark3d::Line {
-            points: vec![*a, *b],
-            color,
-            width: 4.0,
-        }),
-        Picked::Face(f) => {
-            let n = f.normal.normalized();
-            let Some(m) = shape.map(|s| &s.mesh) else {
-                return;
-            };
-            let fill = egui::Color32::from_rgba_unmultiplied(230, 160, 0, 110);
-            out.extend(
-                m.triangles
-                    .iter()
-                    .filter(|t| m.normal(**t).dot(n) > 1.0 - 1e-6)
-                    .map(|t| t.map(|k| m.positions[k as usize]))
-                    .filter(|t| (t[0] - f.point).dot(n).abs() < 1e-6)
-                    .take(MAX_LINES)
-                    .map(|t| Mark3d::Fill {
-                        points: t.to_vec(),
-                        color: fill,
-                    }),
-            );
-        }
-    }
-}
-
 impl AppState {
     /// The open window's shapes, read again only after a change of the library.
     pub fn window3d_shapes(&mut self) -> Option<Arc<Shapes>> {
@@ -279,12 +243,7 @@ impl AppState {
             return Vec::new();
         };
         if w.tools.pattern_open {
-            return vec![Grip {
-                handle: Handle::Pattern,
-                points: ring(frame.t, 2, seized_geom::model3d::Quat::IDENTITY, size),
-                area: false,
-                color: axis_color(2),
-            }];
+            return vec![crate::handles3d::pattern_grip(frame.t, size)];
         }
         // A control point has a place only.
         let mode = w
@@ -298,16 +257,8 @@ impl AppState {
     fn window3d_drag(&self, handle: Handle, d: &Dragged) -> Option<Drag> {
         let frame = self.handle_frame()?;
         if handle == Handle::Pattern {
-            let n = v3(0.0, 0.0, 1.0);
-            let on = |c: &Click| design::ray_plane(c.origin, c.dir, frame.t, n);
-            let turned = design::angle_about((frame.t, frame.t + n), on(&d.from)?, on(&d.to)?)?;
-            let deg = self.harness_w3d.as_ref()?.tools.pattern.rotation + turned;
-            let deg = if d.to.ctrl {
-                (deg / STEP).round() * STEP
-            } else {
-                (deg * 10.0).round() / 10.0
-            };
-            return Some(Drag::Pattern(seized_geom::view3d::wrap(deg)));
+            let before = self.harness_w3d.as_ref()?.tools.pattern.rotation;
+            return crate::handles3d::pattern_turn(frame.t, before, d).map(Drag::Pattern);
         }
         motion(handle, &frame, &self.view3d.camera, &d.from, &d.to).map(Drag::Motion)
     }
@@ -759,7 +710,7 @@ impl AppState {
                     Handle::Axis(_) | Handle::Plane(_) => format!("{:.2} mm", m.t.length()),
                     Handle::Ring(k) => format!("{:.1}°", turned(&m, frame.q.rotate(AXES[k]))),
                     Handle::Scale => format!("× {:.3}", m.scale),
-                    Handle::Pattern => return,
+                    Handle::Pattern | Handle::Arm(_) => return,
                 };
                 out.push(text(m.apply(frame.t), label));
             }

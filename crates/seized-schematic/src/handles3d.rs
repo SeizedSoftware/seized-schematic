@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use eframe::egui;
 use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
-use seized_geom::design;
+use seized_geom::design::{self, Picked};
 use seized_geom::pick3d;
 use seized_geom::primitives::Placement;
 use seized_geom::view3d::{Camera, Mesh, Vec3, v3};
@@ -115,6 +115,8 @@ pub enum Handle {
     Scale,
     /// The pattern's rows and columns about Z (HLIB-046).
     Pattern,
+    /// A fold's way in (0) or out (1) (HPRJ-078).
+    Arm(usize),
 }
 
 /// A handle's shape: closed areas are taken inside too.
@@ -283,7 +285,7 @@ pub fn motion(
                 ..Placement::default()
             })
         }
-        Handle::Pattern => None,
+        Handle::Pattern | Handle::Arm(_) => None,
     }
 }
 
@@ -387,4 +389,79 @@ pub fn framed(m: &Mesh, camera: &Camera, a: (f64, f64), b: (f64, f64)) -> bool {
                 .map(|t| t.map(|k| m.positions[k as usize]));
             pick3d::frame_touches(triangles, camera, a, b)
         })
+}
+
+/// How long the axes of a picked coordinate system are drawn, mm.
+const FRAME: f64 = 15.0;
+
+/// The face, point or edge an alignment picks, highlighted (HLIB-044, HPRJ-070).
+pub fn picked_marks(out: &mut Vec<Mark3d>, shape: Option<&Shape>, p: &Picked) {
+    let color = HOVER;
+    match p {
+        Picked::Point(at) => out.push(Mark3d::Point {
+            at: *at,
+            color,
+            filled: true,
+        }),
+        Picked::Edge(a, b) => out.push(Mark3d::Line {
+            points: vec![*a, *b],
+            color,
+            width: 4.0,
+        }),
+        Picked::Frame(f) => {
+            out.extend((0..3).map(|k| Mark3d::Line {
+                points: vec![f.t, f.t + f.q.rotate(AXES[k]) * FRAME],
+                color: axis_color(k),
+                width: 3.0,
+            }));
+            out.push(Mark3d::Point {
+                at: f.t,
+                color,
+                filled: true,
+            });
+        }
+        Picked::Face(f) => {
+            let n = f.normal.normalized();
+            let Some(m) = shape.map(|s| &s.mesh) else {
+                return;
+            };
+            let fill = egui::Color32::from_rgba_unmultiplied(230, 160, 0, 110);
+            out.extend(
+                m.triangles
+                    .iter()
+                    .filter(|t| m.normal(**t).dot(n) > 1.0 - 1e-6)
+                    .map(|t| t.map(|k| m.positions[k as usize]))
+                    .filter(|t| (t[0] - f.point).dot(n).abs() < 1e-6)
+                    .take(MAX_LINES)
+                    .map(|t| Mark3d::Fill {
+                        points: t.to_vec(),
+                        color: fill,
+                    }),
+            );
+        }
+    }
+}
+
+/// The handle turning a pattern's rows and columns about Z (HLIB-046, HPRJ-061).
+pub fn pattern_grip(at: Vec3, size: f64) -> Grip {
+    Grip {
+        handle: Handle::Pattern,
+        points: ring(at, 2, seized_geom::model3d::Quat::IDENTITY, size),
+        area: false,
+        color: axis_color(2),
+    }
+}
+
+/// The degrees drag `d` of [`pattern_grip`] turns a pattern to that was turned by `before`:
+/// in steps with Ctrl.
+pub fn pattern_turn(at: Vec3, before: f64, d: &Dragged) -> Option<f64> {
+    let on = |c: &Click| design::ray_plane(c.origin, c.dir, at, AXES[2]);
+    let turned = design::angle_about((at, at + AXES[2]), on(&d.from)?, on(&d.to)?)?;
+    let deg = before + turned;
+    let deg = if d.to.ctrl {
+        (deg / STEP).round() * STEP
+    } else {
+        (deg * 10.0).round() / 10.0
+    };
+    Some(seized_geom::view3d::wrap(deg))
 }

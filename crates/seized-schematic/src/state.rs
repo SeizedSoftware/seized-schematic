@@ -787,6 +787,11 @@ pub struct AppState {
     pub harness_attaching: Option<crate::harness_attach_ui::Attaching>,
     /// The command waiting for points of paths (HPRJ-077).
     pub harness_points: Option<crate::harness_points_ui::PointClicks>,
+    /// The alignment waiting for clicks (HPRJ-070), and the path whose shape was copied.
+    pub harness_align: Option<crate::harness_align_ui::Align>,
+    pub harness_shape: Option<crate::harness_align_ui::Shape>,
+    /// The auxiliary object or annotation being placed by clicks (HWS-020, HWS-021).
+    pub harness_aid: Option<crate::harness_auxiliary_ui::Aid>,
     /// Objects waiting for the box, complex entity or strip they go into (HWS-031).
     pub harness_adding: Option<crate::harness_add_to_ui::Adding>,
     /// Objects going into a complex entity with what is related to them (HWS-034).
@@ -1575,6 +1580,9 @@ impl AppState {
             harness_reshape: None,
             harness_attaching: None,
             harness_points: None,
+            harness_align: None,
+            harness_shape: None,
+            harness_aid: None,
             harness_adding: None,
             harness_relating: None,
             harness_entity_clipboard: None,

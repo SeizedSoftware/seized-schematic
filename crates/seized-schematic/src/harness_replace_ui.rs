@@ -39,6 +39,11 @@ impl AppState {
         if kinds.windows(2).any(|w| w[0] != w[1]) {
             return Err("Replace objects of one kind at a time".into());
         }
+        // HPRJ-061: a pattern's members stay alike.
+        let (nodes, members) = seized_core::harness_pattern::whole(doc, document, ids);
+        if !nodes.is_empty() && !members.iter().all(|m| ids.contains(m)) {
+            return Err("Replace all parts of a pattern, or delete its node first".into());
+        }
         let part = seized_core::part_reference::stored(doc, n, v)
             .ok_or("The part is not in the project")?
             .clone();

@@ -723,6 +723,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         }
                     });
                 }
+                if n == Node::Project {
+                    crate::harness_options_ui::options_section(ui, &i, doc, &mut props_asks);
+                }
                 // T10.77: project and 3D document settings.
                 crate::harness_doc_settings_ui::section(
                     ui,
@@ -794,6 +797,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     });
                 }
             });
+            // HPRJ-022: a column for each option needs the window's whole width.
+            if let Some(Node::Variant(v)) = t.selected {
+                ui.separator();
+                crate::harness_options_ui::configurations_section(ui, &i, doc, v, &mut props_asks);
+            }
             if let Some(m) = &t.message {
                 ui.label(m.as_str());
             }

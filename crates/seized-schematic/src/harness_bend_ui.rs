@@ -9,7 +9,7 @@ use seized_core::harness_workdesk as wd;
 use seized_core::object::ObjectId;
 use seized_geom::view3d::{Vec3, v3};
 
-use crate::handles3d::{self, PREVIEW};
+use crate::handles3d;
 use crate::harness_mouse_ui::PathPoint;
 use crate::state::AppState;
 use crate::viewport3d::{Click, Mark3d};
@@ -94,7 +94,7 @@ impl AppState {
         let (path, base, next, degrees) = self.harness_bend_at(c).ok_or("Nothing to bend")?;
         let doc = self.project_doc()?;
         let o = doc.get(path).ok_or("No such path")?;
-        let cs = wd::bend(doc, o, base, next, degrees)?;
+        let cs = wd::bend(doc, o, base, next, wd::flat(degrees))?;
         self.harness_project_commit("Bend path segment", cs)
     }
 
@@ -120,23 +120,10 @@ impl AppState {
         let Some((path, base, next, degrees)) = self.harness_bend_at(c) else {
             return;
         };
-        let Some((doc, o)) = self
-            .project_doc()
-            .ok()
-            .and_then(|d| Some((d, d.get(path)?)))
-        else {
-            return;
-        };
-        let mut points = hpa::points(doc, o);
-        for (k, [x, y, z]) in wd::bent(doc, o, base, next, degrees).unwrap_or_default() {
-            points[k].at = v3(x, y, z);
+        let base = PathPoint { path, k: base };
+        if let Some(at) = self.bent_path_marks(out, base, next, wd::flat(degrees)) {
+            out.push(handles3d::text(at, format!("{degrees:.1}°")));
         }
-        out.push(Mark3d::Line {
-            points: hpa::evaluate_through(o, &points).polyline,
-            color: PREVIEW,
-            width: 3.0,
-        });
-        out.push(handles3d::text(points[next].at, format!("{degrees:.1}°")));
     }
 
     /// The radial grid's centre while a path is being bent, and how far it reaches: past the

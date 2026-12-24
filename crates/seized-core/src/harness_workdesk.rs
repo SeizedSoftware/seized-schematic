@@ -10,6 +10,9 @@
 //! neighbouring points has one, worked out from the path, and the path keeps the ones the
 //! user deleted, flipped or spaced out by segment number.
 
+use seized_geom::model3d::Quat;
+use seized_geom::view3d::v3;
+
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_paths::{self as hpa, End, EndSide};
@@ -594,18 +597,23 @@ pub fn segment_angle(doc: &Document, o: &Object, base: usize, next: usize) -> Op
     (d.x.hypot(d.y) > 1e-9).then(|| d.y.atan2(d.x).to_degrees())
 }
 
-/// Bend path segment (HWS-032): what of path `o` lies beyond point `base` on the side of its
-/// neighbour `next` turns about `base` by `degrees`, flat on the workdesk. An end on a pin
+/// `degrees` flat on the workdesk, for [`bend`] (HWS-032).
+pub fn flat(degrees: f64) -> Quat {
+    Quat::axis_angle(v3(0.0, 0.0, 1.0), degrees)
+}
+
+/// Bend path segment (HWS-032) and the handle of a fold (HPRJ-078): what of path `o` lies
+/// beyond point `base` on the side of its neighbour `next` turns about `base`. An end on a pin
 /// stays there and only the points up to it turn.
 pub fn bend(
     doc: &Document,
     o: &Object,
     base: usize,
     next: usize,
-    degrees: f64,
+    turn: Quat,
 ) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
-    for (k, to) in bent(doc, o, base, next, degrees)? {
+    for (k, to) in bent(doc, o, base, next, turn)? {
         out.extend(move_point(doc, o, k, to)?);
     }
     Ok(out)
@@ -617,7 +625,7 @@ pub fn bent(
     o: &Object,
     base: usize,
     next: usize,
-    degrees: f64,
+    turn: Quat,
 ) -> Result<Vec<(usize, [f64; 3])>, String> {
     let pts = hpa::points(doc, o);
     let last = pts.len().saturating_sub(1);
@@ -626,15 +634,10 @@ pub fn bent(
     }
     let beyond = if next > base { next..=last } else { 0..=next };
     let pivot = pts[base].at;
-    let (sin, cos) = degrees.to_radians().sin_cos();
     let mut out = Vec::new();
     for k in beyond {
-        let d = pts[k].at - pivot;
-        let to = [
-            pivot.x + d.x * cos - d.y * sin,
-            pivot.y + d.x * sin + d.y * cos,
-            pts[k].at.z,
-        ];
+        let p = pivot + turn.rotate(pts[k].at - pivot);
+        let to = [p.x, p.y, p.z];
         match move_point(doc, o, k, to) {
             Ok(_) => out.push((k, to)),
             // Only the far end may stay behind; without a point turning nothing bends.
@@ -774,8 +777,8 @@ mod tests {
         };
         let o = doc.get(id).unwrap();
         assert_eq!(segment_angle(&doc, o, 1, 2), Some(0.0));
-        assert!(bend(&doc, o, 1, 3, 90.0).is_err());
-        let cs = bend(&doc, o, 1, 2, 90.0).unwrap();
+        assert!(bend(&doc, o, 1, 3, flat(90.0)).is_err());
+        let cs = bend(&doc, o, 1, 2, flat(90.0)).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(
             at(&doc),
@@ -787,7 +790,7 @@ mod tests {
             ]
         );
         // The other way round the start turns.
-        let cs = bend(&doc, doc.get(id).unwrap(), 1, 0, 90.0).unwrap();
+        let cs = bend(&doc, doc.get(id).unwrap(), 1, 0, flat(90.0)).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(at(&doc)[0], [50.0, -50.0, 0.0]);
     }

@@ -299,6 +299,52 @@ pub fn align_edges(src: (Vec3, Vec3), dst: (Vec3, Vec3)) -> Placement {
     motion(src.0, q, dst.0 - src.0)
 }
 
+/// What an alignment picks on an object (HLIB-044, HPRJ-070).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Picked {
+    Face(Face),
+    Point(Vec3),
+    Edge(Vec3, Vec3),
+    /// A coordinate system, handle or mounting point.
+    Frame(Placement),
+}
+
+impl Picked {
+    /// The point that is brought onto the target's.
+    pub fn at(&self) -> Vec3 {
+        match self {
+            Picked::Face(f) => f.point,
+            Picked::Point(p) | Picked::Edge(p, _) => *p,
+            Picked::Frame(f) => f.t,
+        }
+    }
+}
+
+/// The motion bringing what was picked on the source onto what was picked on the target,
+/// surfaces `offset` apart; none for two of different kinds. `flip` turns the direction round:
+/// surfaces face the same way, an edge runs the other way, a frame stands half round about X.
+pub fn align(src: Picked, dst: Picked, offset: f64, flip: bool) -> Option<Placement> {
+    Some(match (src, dst) {
+        (Picked::Face(a), Picked::Face(b)) if flip => {
+            let back = Face {
+                normal: -b.normal,
+                ..b
+            };
+            align_surfaces(a, back, -offset)
+        }
+        (Picked::Face(a), Picked::Face(b)) => align_surfaces(a, b, offset),
+        (Picked::Point(a), Picked::Point(b)) => align_points(a, b),
+        (Picked::Edge(a, b), Picked::Edge(c, d)) if flip => align_edges((a, b), (d, c)),
+        (Picked::Edge(a, b), Picked::Edge(c, d)) => align_edges((a, b), (c, d)),
+        (Picked::Frame(a), Picked::Frame(b)) => {
+            let half = if flip { 180.0 } else { 0.0 };
+            let q = b.q * Quat::axis_angle(v3(1.0, 0.0, 0.0), half) * a.q.conjugate();
+            motion(a.t, q.normalized(), b.t - a.t)
+        }
+        _ => return None,
+    })
+}
+
 /// A pattern (HLIB-046): copies per axis (the original counts), the offset between copies
 /// per axis (negative reverses), an X offset of the odd rows, and the naming.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
