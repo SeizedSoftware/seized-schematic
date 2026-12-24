@@ -9,12 +9,15 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::arrange3d as ar;
+use crate::catalogue3d::{self as cat, Drawing, EQUIPMENT_KEY};
 use crate::command::{Change, remove_subtree};
-use crate::devices3d::{self as d3, Body};
+use crate::devices3d as d3;
 use crate::function;
 use crate::logic3d::{self as lg, Kind};
-use crate::mechanics3d::{self as m3, EnclosureType, Store};
+use crate::mechanics3d::{self as m3, Store};
 use crate::object::{Document, Object, ObjectId};
+use crate::part_reference::{self as pr, Row};
+use crate::part_structure as ps;
 use crate::placement3d as p3;
 use crate::value::Value;
 use seized_geom::model3d::Rigid;
@@ -24,10 +27,20 @@ pub const MISPLACED_KEY: &str = "misplaced3d";
 
 /// The enclosure put in the old one's place.
 pub struct NewEnclosure<'a> {
-    /// Width, depth and height.
-    pub size: (f64, f64, f64),
-    /// What its part's 3D macro draws; without one it is built from its size.
-    pub body: Option<&'a Body>,
+    /// Its part, in parts database `db`.
+    pub db: &'a Document,
+    pub part: ObjectId,
+    /// What the part's 3D macro draws; without one it is built from its sizes and tables.
+    pub drawing: Option<Drawing<'a>>,
+}
+
+/// An exchange, to be committed as a system change since sizes are read-only.
+pub struct Exchanged {
+    pub changes: Vec<Change>,
+    /// The part numbers of accessories the new part does not have.
+    pub without: Vec<String>,
+    /// The items that have no place in the new enclosure.
+    pub unplaced: Vec<ObjectId>,
 }
 
 /// Whether item `o` is an enclosure.
@@ -38,6 +51,11 @@ pub fn is_enclosure(o: &Object) -> bool {
 /// Whether item `o` collects what is incorrectly placed.
 pub fn is_misplaced(o: &Object) -> bool {
     matches!(o.get(MISPLACED_KEY), Some(Value::Bool(true)))
+}
+
+/// Whether `o` came with its enclosure's part.
+fn is_equipment(o: &Object) -> bool {
+    matches!(o.get(EQUIPMENT_KEY), Some(Value::Bool(true)))
 }
 
 fn definition(o: &Object) -> &str {
@@ -51,24 +69,36 @@ fn name(o: &Object) -> &str {
 /// The items drawing enclosure `o`, itself first, with their transforms relative to it, and
 /// the front left corner of its base.
 fn drawn(doc: &Document, o: &Object) -> Result<(Vec<(ObjectId, Rigid)>, Rigid), String> {
+    let equipment = |c: &&Object| p3::is_item(c) && is_equipment(c);
     if let Some(corner) = p3::corner(o) {
-        return Ok((d3::drawing_of(doc, o), corner));
+        let mut out = d3::drawing_of(doc, o);
+        let equipped = doc.children(o.id).filter(equipment);
+        out.extend(equipped.map(|c| (c.id, p3::placement(c))));
+        return Ok((out, corner));
     }
     if !o.text(crate::macros::INSTANCE_KEY).is_empty() {
         return Err("The enclosure was placed without its corner: place it again".into());
     }
-    // Built from its size: one body, door and mounting panel each. Any more were added.
+    // Built from its size: one body, door and mounting panel each, or as many as its part
+    // has. Any more were added.
     let mut out = vec![(o.id, Rigid::IDENTITY)];
     for d in [
         m3::BODY_DEFINITION,
         m3::DOOR_DEFINITION,
         m3::MOUNTING_PANEL_DEFINITION,
     ] {
-        let part = doc
+        let mut parts = doc
             .children(o.id)
-            .find(|c| p3::is_item(c) && definition(c) == d);
-        out.extend(part.map(|c| (c.id, p3::placement(c))));
+            .filter(|c| p3::is_item(c) && definition(c) == d);
+        if !doc
+            .children(o.id)
+            .any(|c| equipment(&c) && definition(c) == d)
+        {
+            out.extend(parts.next().map(|c| (c.id, p3::placement(c))));
+        }
     }
+    let equipped = doc.children(o.id).filter(equipment);
+    out.extend(equipped.map(|c| (c.id, p3::placement(c))));
     Ok((out, Rigid::IDENTITY))
 }
 
@@ -103,14 +133,12 @@ fn surfaces<'a>(all: impl Iterator<Item = &'a Object>, item: ObjectId) -> Vec<&'
 }
 
 /// Exchange parts (P3D-042): enclosure `id` drawn anew as `to`, on the corner it stands on.
-/// Returns the changes, to be committed as a system change since sizes are read-only, and
-/// the items that have no place in the new enclosure.
 pub fn enclosure(
     doc: &Document,
     id: ObjectId,
     to: &NewEnclosure<'_>,
     store: &mut Store<'_>,
-) -> Result<(Vec<Change>, Vec<ObjectId>), String> {
+) -> Result<Exchanged, String> {
     let o = doc
         .get(id)
         .filter(|o| is_enclosure(o))
@@ -120,29 +148,32 @@ pub fn enclosure(
     let (old, corner) = drawn(doc, o)?;
     let base = was.then_inner(&corner);
 
-    let placed = match to.body {
-        Some(body) => d3::stand_body(doc, space, body, &base)?,
-        None => {
-            let component = old.iter().any(|(i, _)| {
-                doc.get(*i)
-                    .is_some_and(|x| definition(x) == m3::BODY_DEFINITION)
-            });
-            let kind = if component {
-                EnclosureType::Component
-            } else {
-                EnclosureType::Body
-            };
-            m3::enclosure(doc, space, &base, to.size, kind, store)?.2
-        }
-    };
-    let made: Vec<Object> = placed
+    let placed = cat::enclosure(doc, (space, &base), to.db, to.part, to.drawing, store)?;
+    let mut made: Vec<Object> = placed
+        .items
         .into_iter()
         .filter_map(|c| match c {
             Change::Insert(n) => Some(n),
             _ => None,
         })
         .collect();
-    let new_root = made.first().ok_or("The 3D macro is empty")?.id;
+    let new_root = placed.enclosure;
+    // A door gets its surfaces with what is first put on it: the new one needs them too.
+    let fitted_door = |i: &ObjectId| {
+        doc.get(*i)
+            .is_some_and(|d| definition(d) == m3::DOOR_DEFINITION)
+            && !surfaces(doc.children(*i), *i).is_empty()
+    };
+    if old.iter().any(|(i, _)| fitted_door(i)) {
+        let bare = made
+            .iter()
+            .filter(|n| surfaces(made.iter(), n.id).is_empty());
+        let added: Vec<Change> = bare.flat_map(|n| m3::door_surfaces(doc, n)).collect();
+        made.extend(added.into_iter().filter_map(|c| match c {
+            Change::Insert(n) => Some(n),
+            _ => None,
+        }));
+    }
 
     // What both have.
     let before: Vec<&Object> = old.iter().filter_map(|(i, _)| doc.get(*i)).collect();
@@ -161,7 +192,7 @@ pub fn enclosure(
     let stays: HashMap<ObjectId, ObjectId> = kept.iter().map(|(a, b)| (b.id, a.id)).collect();
     let now = |n: ObjectId| stays.get(&n).copied().unwrap_or(n);
 
-    let mut out = Vec::new();
+    let mut out = placed.stored;
     // Before anything is moved below them.
     for mut n in made.iter().filter(|n| !stays.contains_key(&n.id)).cloned() {
         n.parent = n.parent.map(now);
@@ -194,7 +225,20 @@ pub fn enclosure(
                 None => false,
             };
             if of_drawing {
-                out.extend(remove_subtree(doc, c.id));
+                // The user's locked areas and cut-outs go over to the surface in its place.
+                let to = same.iter().find(|(a, _)| a.id == c.id && !from_macro);
+                let mut goes = remove_subtree(doc, c.id);
+                for own in doc.children(c.id).filter(|x| !is_equipment(x)) {
+                    if let Some((_, b)) = to {
+                        let below: HashSet<ObjectId> = doc.subtree(own.id).into_iter().collect();
+                        goes.retain(|g| !matches!(g, Change::Remove(id) if below.contains(id)));
+                        out.push(Change::SetParent {
+                            id: own.id,
+                            parent: Some(b.id),
+                        });
+                    }
+                }
+                out.extend(goes);
                 continue;
             }
             if !p3::is_item(c) {
@@ -233,6 +277,8 @@ pub fn enclosure(
             p3::CORNER_KEY,
             crate::macros::INSTANCE_KEY,
             crate::macros::SOURCE_FILE_KEY,
+            m3::DOOR_SIZE_KEY,
+            EQUIPMENT_KEY,
         ];
         for key in shape.iter().chain(&m3::PANEL_SIZE_KEYS) {
             out.push(Change::SetProp {
@@ -243,7 +289,7 @@ pub fn enclosure(
             });
         }
     }
-    let (w, d, h) = to.size;
+    let (w, d, h) = placed.size;
     out.push(Change::set(
         id,
         m3::ENCLOSURE_SIZE_KEY,
@@ -277,7 +323,52 @@ pub fn enclosure(
             out.push(Change::Remove(*item));
         }
     }
-    Ok((out, lost.into_iter().map(|(c, _)| c).collect()))
+
+    // The parts: the enclosure keeps those of its accessories that the new part has too.
+    let mut copy = doc.clone();
+    crate::collision3d::apply(&mut copy, &out);
+    let holder = p3::part_holder(doc, o).id;
+    let record = to.db.get(to.part).ok_or("the part no longer exists")?;
+    let provided = ps::accessory_parts(to.db, record);
+    let mut without = Vec::new();
+    let mut given: Vec<(ObjectId, Vec<Row>)> = Vec::new();
+    for (item, mut rows) in placed.rows {
+        if item != new_root {
+            given.push((now(item), rows));
+            continue;
+        }
+        for r in pr::rows(doc, holder).into_iter().skip(1) {
+            if rows.iter().any(|n| n.number == r.number) {
+                continue;
+            }
+            if provided.contains(&r.number) {
+                rows.push(r);
+            } else {
+                without.push(r.number);
+            }
+        }
+        given.push((holder, rows));
+    }
+    // A door or panel of the old part that the new one leaves without a part.
+    for (a, _) in &kept {
+        if a.id != id && is_equipment(a) && given.iter().all(|(i, _)| *i != a.id) {
+            given.push((a.id, Vec::new()));
+        }
+    }
+    for (item, rows) in given {
+        if !rows.is_empty() {
+            // As a mounting panel, each is its device's main function, which carries parts.
+            let main = Change::set(item, function::MAIN_KEY, Value::Bool(true));
+            crate::collision3d::apply(&mut copy, std::slice::from_ref(&main));
+            out.push(main);
+        }
+        out.extend(pr::set_rows(&copy, item, &rows)?);
+    }
+    Ok(Exchanged {
+        changes: out,
+        without,
+        unplaced: lost.into_iter().map(|(c, _)| c).collect(),
+    })
 }
 
 /// Removes the "Incorrectly placed" entries that `changes` leave empty.
@@ -317,15 +408,13 @@ pub(crate) fn misplaced_issues(ctx: &crate::check::CheckContext) -> Vec<crate::c
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalogue3d::tests::{Db, cabinet, store};
     use crate::collision3d::apply;
     use crate::command::Session;
+    use crate::devices3d::Body;
+    use crate::mechanics3d::EnclosureType;
     use crate::props::{PropertyRegistry, class};
-    use seized_geom::model3d::Model;
     use seized_geom::view3d::{Vec3, v3};
-
-    fn store() -> impl FnMut(&Model) -> Result<String, String> {
-        |_m| Ok("0".repeat(64))
-    }
 
     /// A project with an enclosure 800 × 300 × 1000 standing at (500, 0, 0), a rail on its
     /// mounting panel and another one on a second panel added to it.
@@ -405,14 +494,28 @@ mod tests {
                     .to_string();
             let items = |s: &Session| s.doc.iter().filter(|o| p3::is_item(o)).count();
             let n = items(&p.s);
+            let mut db = Db::new();
+            let part = db.part("New", Some([1000.0, 1200.0, 400.0]));
+            if kind == EnclosureType::Body {
+                db.set(part, crate::parts::SUBGROUP_KEY, Value::Text("body".into()));
+            }
+            // The user's locked area on the panel.
+            let area =
+                crate::collision3d::locked_area(front(&p.s.doc, p.panel), 10.0, 20.0, 30.0, 40.0);
+            let area = area.unwrap();
+            let area_id = area.id;
+            p.s.commit_system("l", vec![Change::Insert(area)]).unwrap();
             let to = NewEnclosure {
-                size: (1000.0, 400.0, 1200.0),
-                body: None,
+                db: &db.0.doc,
+                part,
+                drawing: None,
             };
-            let (c, lost) = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
-            p.s.commit_system("x", c).unwrap();
+            let x = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
+            p.s.commit_system("x", x.changes).unwrap();
             let doc = &p.s.doc;
-            assert!(lost.is_empty());
+            assert!(x.unplaced.is_empty());
+            let on = doc.get(area_id).unwrap().parent;
+            assert_eq!(on, Some(front(doc, p.panel).id));
             assert_eq!(items(&p.s), n);
             let panel = doc.get(p.panel).unwrap();
             assert_eq!(m3::panel_size(panel), Some((950.0, 1150.0, 3.0)));
@@ -452,14 +555,17 @@ mod tests {
             source: ("Shell".into(), 'A'),
         };
         let size = (800.0, 300.0, 1000.0);
+        let mut db = Db::new();
+        let part = db.part("New", Some([800.0, 1000.0, 300.0]));
         let to = NewEnclosure {
-            size,
-            body: Some(&body),
+            db: &db.0.doc,
+            part,
+            drawing: Some(Drawing { body: &body, size }),
         };
         let was = stands(&p.s.doc, p.rail).1;
-        let (c, lost) = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
-        p.s.commit_system("x", c).unwrap();
-        assert_eq!(lost, [p.rail]);
+        let x = enclosure(&p.s.doc, p.enclosure, &to, &mut store()).unwrap();
+        p.s.commit_system("x", x.changes).unwrap();
+        assert_eq!(x.unplaced, [p.rail]);
         let doc = &p.s.doc;
         assert!(doc.get(p.panel).is_none());
         assert!(doc.get(p.added).is_some());
@@ -473,11 +579,14 @@ mod tests {
         );
 
         // Back: the holder stays while something is in it, and goes with the last.
-        let to = NewEnclosure { size, body: None };
-        let (c, lost) = enclosure(doc, p.enclosure, &to, &mut store()).unwrap();
-        assert!(lost.is_empty());
+        let to = NewEnclosure {
+            drawing: None,
+            ..to
+        };
+        let x = enclosure(doc, p.enclosure, &to, &mut store()).unwrap();
+        assert!(x.unplaced.is_empty());
         let mut copy = doc.clone();
-        apply(&mut copy, &c);
+        apply(&mut copy, &x.changes);
         assert!(copy.get(holder.id).is_some());
         let moved = [Change::SetParent {
             id: p.rail,
@@ -486,5 +595,57 @@ mod tests {
         let gone = emptied(doc, &moved);
         assert!(matches!(gone[..], [Change::Remove(id)] if id == holder.id));
         assert!(emptied(doc, &[Change::Remove(p.added)]).is_empty());
+    }
+
+    #[test]
+    fn the_equipment_of_the_old_part_goes_with_it() {
+        // P3D-042, PART-031: to a part with doors, panels and areas of its own, and back.
+        let mut p = project(EnclosureType::Component);
+        let door_of = |doc: &Document| -> Vec<ObjectId> {
+            doc.children(p.enclosure)
+                .filter(|c| definition(c) == m3::DOOR_DEFINITION)
+                .map(|c| c.id)
+                .collect()
+        };
+        // A lamp on the door, whose surfaces came with it.
+        let door = door_of(&p.s.doc)[0];
+        let c = m3::door_surfaces(&p.s.doc, p.s.doc.get(door).unwrap());
+        p.s.commit_system("d", c).unwrap();
+        let on = p3::placement(front(&p.s.doc, door));
+        let lamp = p3::new_item(door, "Lamp", &"2".repeat(64), &on, "");
+        let lamp_id = lamp.id;
+        p.s.commit_system("l", vec![Change::Insert(lamp)]).unwrap();
+
+        let mut db = Db::new();
+        let part = cabinet(&mut db);
+        let plain = db.part("Plain", Some([800.0, 1000.0, 300.0]));
+        let to = |part| NewEnclosure {
+            db: &db.0.doc,
+            part,
+            drawing: None,
+        };
+        let x = enclosure(&p.s.doc, p.enclosure, &to(part), &mut store()).unwrap();
+        assert!(x.unplaced.is_empty());
+        p.s.commit_system("x", x.changes).unwrap();
+        let doc = &p.s.doc;
+        assert_eq!(door_of(doc).len(), 2);
+        assert_eq!(doc.get(lamp_id).unwrap().parent, Some(door));
+        assert_eq!(pr::rows(doc, door)[0].number, "DOOR");
+        let areas = |doc: &Document| doc.of_class(crate::collision3d::LOCKED_CLASS).count();
+        assert_eq!(areas(doc), 2);
+
+        let x = enclosure(doc, p.enclosure, &to(plain), &mut store()).unwrap();
+        p.s.commit_system("x", x.changes).unwrap();
+        let doc = &p.s.doc;
+        assert_eq!(door_of(doc), [door]);
+        assert!(pr::rows(doc, door).is_empty());
+        assert_eq!(areas(doc), 0);
+        // The generated panel and the one the user added.
+        let panels = doc
+            .children(p.enclosure)
+            .filter(|c| definition(c) == m3::MOUNTING_PANEL_DEFINITION);
+        assert_eq!(panels.count(), 2);
+        assert!(doc.get(p.added).is_some() && doc.get(p.rail).is_some());
+        assert_eq!(pr::rows(doc, p.enclosure)[0].number, "Plain");
     }
 }

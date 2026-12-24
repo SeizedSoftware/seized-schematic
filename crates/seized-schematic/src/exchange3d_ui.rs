@@ -3,17 +3,12 @@
 
 use std::path::PathBuf;
 
-use seized_core::command::Change;
 use seized_core::exchange3d as x3;
 use seized_core::macros::Kind;
 use seized_core::object::ObjectId;
-use seized_core::part_reference::{self as pr, Row};
-use seized_core::part_structure as ps;
-use seized_core::parts::Part;
-use seized_core::placement3d as p3;
-use seized_core::value::Value;
 use seized_store::macro_file;
 
+use crate::macro3d_ui::DeviceBody;
 use crate::parts_editor::PartsEditor;
 use crate::state::AppState;
 
@@ -53,6 +48,21 @@ impl AppState {
         (Kind::of_path(&at.0) == Some(Kind::Layout3d)).then_some(at)
     }
 
+    /// What the 3D macro of enclosure part `part` draws, its models stored in the project:
+    /// variant `letter`, else the one the part names; none for a part without a 3D macro.
+    pub(crate) fn enclosure_body(
+        &mut self,
+        part: ObjectId,
+        letter: Option<char>,
+    ) -> Result<Option<DeviceBody>, String> {
+        let Some((path, named)) = self.enclosure_macro(part) else {
+            return Ok(None);
+        };
+        let body = crate::macro3d_ui::read_body(&path, letter.or(named))?;
+        self.store_body(&body)?;
+        Ok(Some(body))
+    }
+
     /// Exchanges enclosures `ids` for part `part` of the parts database, drawn by variant
     /// `letter` of its 3D macro when it has one. Returns what was not taken over.
     pub fn exchange_enclosures(
@@ -61,64 +71,23 @@ impl AppState {
         part: ObjectId,
         letter: Option<char>,
     ) -> Result<Vec<String>, String> {
-        let body = match self.enclosure_macro(part) {
-            Some((path, named)) => Some(crate::macro3d_ui::read_body(&path, letter.or(named))?),
-            None => None,
-        };
-        if let Some(b) = &body {
-            self.store_body(b)?;
-        }
+        let body = self.enclosure_body(part, letter)?;
         let central = self.parts.as_ref().ok_or("no parts database is open")?;
         let central = central.session.doc.clone();
-        let record = central.get(part).ok_or("the part no longer exists")?;
-        let row = Row::new(Part(record).number(), Part(record).variant());
-        // The box of the macro where the part says no size.
-        let [w, h, d] = seized_core::devices3d::dimensions(record);
-        let drawn = body.as_ref().map(|b| b.size);
-        let size = (
-            w.or(drawn.map(|s| s.0)),
-            d.or(drawn.map(|s| s.1)),
-            h.or(drawn.map(|s| s.2)),
-        );
-        let (Some(w), Some(d), Some(h)) = size else {
-            return Err("The part has neither a 3D macro nor width, height and depth".into());
-        };
         let to = x3::NewEnclosure {
-            size: (w, d, h),
-            body: body.as_ref().map(|b| &*b.body),
+            db: &central,
+            part,
+            drawing: body.as_ref().map(DeviceBody::drawing),
         };
-        let provided = ps::accessory_parts(&central, record);
-
         let (changes, without, unplaced) = self.with_store(|doc, store| {
-            let wanted = [(row.number.clone(), row.variant.clone())];
-            let mut changes = pr::store_parts(doc, &central, &wanted)?;
             let mut copy = doc.clone();
-            seized_core::collision3d::apply(&mut copy, &changes);
-            let (mut without, mut unplaced) = (Vec::new(), Vec::new());
+            let (mut changes, mut without, mut unplaced) = (Vec::new(), Vec::new(), Vec::new());
             for id in ids {
-                let (c, lost) = x3::enclosure(&copy, *id, &to, store)?;
-                seized_core::collision3d::apply(&mut copy, &c);
-                changes.extend(c);
-                unplaced.extend(lost);
-                // The accessories stay that the new enclosure takes too.
-                let o = copy.get(*id).ok_or("the enclosure no longer exists")?;
-                let holder = p3::part_holder(&copy, o).id;
-                // As a mounting panel, an enclosure is its device's main function, which
-                // carries the part.
-                let main = Change::set(holder, seized_core::function::MAIN_KEY, Value::Bool(true));
-                seized_core::collision3d::apply(&mut copy, std::slice::from_ref(&main));
-                changes.push(main);
-                let mut rows = vec![row.clone()];
-                for r in pr::rows(&copy, holder).into_iter().skip(1) {
-                    if provided.contains(&r.number) {
-                        rows.push(r);
-                    } else {
-                        without.push(r.number);
-                    }
-                }
-                let c = pr::set_rows(&copy, holder, &rows)?;
-                seized_core::collision3d::apply(&mut copy, &c);
-                changes.extend(c);
+                let x = x3::enclosure(&copy, *id, &to, store)?;
+                seized_core::collision3d::apply(&mut copy, &x.changes);
+                changes.extend(x.changes);
+                without.extend(x.without);
+                unplaced.extend(x.unplaced);
             }
             Ok((changes, without, unplaced))
         })?;
@@ -204,8 +173,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seized_core::command::Change;
     use seized_core::mechanics3d::{self as m3, EnclosureType, LengthKind};
     use seized_core::object::Document;
+    use seized_core::part_reference::{self as pr, Row};
+    use seized_core::part_structure as ps;
+    use seized_core::placement3d as p3;
+    use seized_core::value::Value;
     use seized_core::{part_data, parts};
 
     #[test]

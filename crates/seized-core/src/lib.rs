@@ -32,6 +32,7 @@ pub mod cable;
 pub mod cable_auto;
 pub mod cable_parts;
 pub mod catalog;
+pub mod catalogue3d;
 pub mod check;
 pub mod cleanup;
 pub mod cloud;

@@ -2143,3 +2143,161 @@ fn a_simplified_layout_space_draws_a_rail_as_a_cuboid_that_is_still_picked() {
     command(&mut h, "Tools", "Simplified representation");
     assert!(!seized_core::simplified3d::is_on(doc(&h), space));
 }
+
+/// A part of the parts database in use, with its width, height and depth and more values.
+fn sized_part(
+    h: &mut Checked,
+    number: &str,
+    size: [f64; 3],
+    more: &[(&str, seized_core::value::Value)],
+) -> ObjectId {
+    use seized_core::value::Value;
+    let db = h.state_mut().state.parts.as_mut().unwrap();
+    let (id, c) = seized_core::parts::new_part(&db.session.doc, db.root, number, "").unwrap();
+    let mut changes = vec![c];
+    let keys = [
+        seized_core::part_data::WIDTH_KEY,
+        seized_core::part_data::HEIGHT_KEY,
+        seized_core::devices3d::PART_DEPTH_KEY,
+    ];
+    let sizes = keys.iter().zip(size).map(|(k, v)| (*k, Value::Dec(v)));
+    let values = sizes.chain(more.iter().cloned());
+    changes.extend(values.map(|(k, v)| seized_core::command::Change::set(id, k, v)));
+    db.session.commit("p", changes).unwrap();
+    id
+}
+
+/// Chooses `part` for the running command.
+fn choose_part_3d(h: &mut Checked, part: ObjectId) {
+    h.get_by_role_and_label(Role::Button, "Part…").click();
+    h.run_steps(4);
+    let (_, chooser) = h.state_mut().state.tools3d.part_chooser.as_mut().unwrap();
+    chooser.sel = Some(crate::parts_editor::Sel::Record(part));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(4);
+    assert!(h.state().state.tools3d.part_chooser.is_none());
+}
+
+#[test]
+fn an_enclosure_is_placed_from_its_part_with_its_equipment() {
+    // P3D-014, PART-031: size, doors and mounting panels of the part; everything in it is
+    // grouped below it and moves along.
+    use seized_core::part_reference as pr;
+    use seized_core::part_structure as ps;
+    use seized_core::value::Value;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    sized_part(&mut h, "DOOR", [400.0, 1000.0, 20.0], &[]);
+    let part = sized_part(&mut h, "CAB", [800.0, 1000.0, 300.0], &[]);
+    let db = h.state_mut().state.parts.as_mut().unwrap();
+    for x in [0.0, 400.0] {
+        let row = [
+            (ps::DOOR_KEYS[0].0, Value::Dec(x)),
+            (ps::DOOR_KEYS[3].0, Value::Text("DOOR".into())),
+        ];
+        let (_, c) = ps::DOORS.add(&db.session.doc, part, &row);
+        db.session.commit("d", vec![c]).unwrap();
+    }
+    let was: Vec<ObjectId> = doc(&h).iter().map(|o| o.id).collect();
+    command(&mut h, "Place", "Enclosure");
+    choose_part_3d(&mut h, part);
+    h.get_by_role_and_label(Role::CheckBox, "Integrate into enclosure hierarchy")
+        .click();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().state.logic_ui.mechanics.enclosure,
+        (800.0, 300.0, 1000.0)
+    );
+    // By its rear right corner.
+    let spot = on(&h, panel, (500.0, 400.0));
+    point(&mut h, spot);
+    h.run_steps(2);
+    h.key_press(egui::Key::A);
+    h.run_steps(2);
+    h.key_press(egui::Key::A);
+    h.run_steps(2);
+    click_on(&mut h, panel, (500.0, 400.0));
+    let status = h.state().state.status.clone();
+    h.state_mut().state.cancel_tool3d();
+    h.run_steps(3);
+    let d = doc(&h);
+    let new = |o: &&seized_core::object::Object| !was.contains(&o.id);
+    let made = d
+        .iter()
+        .find(|o| new(o) && seized_core::exchange3d::is_enclosure(o));
+    let made = made.unwrap_or_else(|| panic!("{status}"));
+    let id = made.id;
+    let stands = p3::world(d, made).translation;
+    let corner = on(&h, panel, (500.0, 400.0)) - v3(800.0, 300.0, 0.0);
+    assert!((stands - corner).length() < 1e-3, "{stands:?}");
+    assert_eq!(pr::rows(d, id)[0].number, "CAB");
+    let doors: Vec<_> = d
+        .children(id)
+        .filter(|o| o.text(seized_core::function::DEFINITION_KEY) == m3::DOOR_DEFINITION)
+        .collect();
+    assert_eq!(doors.len(), 2);
+    assert_eq!(pr::rows(d, doors[0].id)[0].number, "DOOR");
+    // The check for overlaps finds nothing to refuse in it.
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let state = &h.state().state;
+    let bounds = |o: &seized_core::object::Object| state.item_bounds(d, o);
+    let hits = seized_core::collision3d::collisions(d, space, &bounds, false);
+    let own = |x: &ObjectId| d.subtree(id).contains(x);
+    assert!(!hits.iter().any(|(a, b)| own(a) && own(b)), "{hits:?}");
+}
+
+#[test]
+fn panels_and_rails_are_placed_from_their_parts() {
+    // P3D-015, P3D-016: in the size the part says, which they carry.
+    use seized_core::part_reference as pr;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    let plate = sized_part(&mut h, "PLATE", [120.0, 90.0, 2.0], &[]);
+    let duct = sized_part(&mut h, "DUCT", [2000.0, 50.0, 70.0], &[]);
+    let newest = |h: &Checked, was: &[ObjectId]| {
+        let d = doc(h);
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let items = p3::items_in(d, space);
+        let new = items.iter().find(|o| !was.contains(&o.id));
+        new.unwrap_or_else(|| panic!("{}", h.state().state.status))
+            .id
+    };
+    let all = |h: &Checked| -> Vec<ObjectId> { doc(h).iter().map(|o| o.id).collect() };
+
+    let was = all(&h);
+    command(&mut h, "Place", "Free mounting panel");
+    choose_part_3d(&mut h, plate);
+    h.get_by_role_and_label(Role::CheckBox, "Integrate into enclosure hierarchy")
+        .click();
+    h.run_steps(3);
+    click_on(&mut h, panel, (200.0, 500.0));
+    h.state_mut().state.cancel_tool3d();
+    h.run_steps(3);
+    let id = newest(&h, &was);
+    let o = doc(&h).get(id).unwrap();
+    assert_eq!(m3::panel_size(o), Some((120.0, 90.0, 2.0)));
+    assert_eq!(pr::rows(doc(&h), id)[0].number, "PLATE");
+
+    let was = all(&h);
+    command(&mut h, "Place", "Wire duct");
+    choose_part_3d(&mut h, duct);
+    click_on(&mut h, panel, (100.0, 200.0));
+    click_on(&mut h, panel, (400.0, 200.0));
+    let id = newest(&h, &was);
+    let o = doc(&h).get(id).unwrap();
+    assert_eq!(m3::profile_of(o), (50.0, 70.0));
+    assert_eq!(pr::rows(doc(&h), id)[0].number, "DUCT");
+    // Without a part the next one has none.
+    h.get_by_role_and_label(Role::Button, "No part").click();
+    h.run_steps(3);
+    let was = all(&h);
+    click_on(&mut h, panel, (100.0, 300.0));
+    click_on(&mut h, panel, (400.0, 300.0));
+    let id = newest(&h, &was);
+    assert!(pr::rows(doc(&h), id).is_empty());
+}
