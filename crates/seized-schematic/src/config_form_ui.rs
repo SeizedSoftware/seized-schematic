@@ -1122,6 +1122,9 @@ fn error(ui: &mut egui::Ui, e: &str) {
     r.on_hover_text(e);
 }
 
+/// The height of a web page without a size of its own.
+const WEB_PAGE_HEIGHT: f32 = 300.0;
+
 fn elements(ui: &mut egui::Ui, p: &mut Page, els: &[Element], ro: bool, path: &str) {
     for (k, e) in els.iter().enumerate() {
         let path = format!("{path}.{k}");
@@ -1397,7 +1400,7 @@ fn element(
                 open(ui, p, o, ro)?;
             }
         }
-        // ECU-036: on the desktop the page opens in the system browser.
+        // ECU-036: the page itself, where the system has a web view for it.
         Element::Browser {
             url,
             readonly,
@@ -1407,8 +1410,13 @@ fn element(
         } => {
             if cfm::flag(&p.scope(), visible, true)? {
                 let url = cfm::text_attr(&p.scope(), url)?;
-                let enabled = !cfm::readonly(&p.scope(), readonly.as_deref(), ro)?;
-                if pressable(ui, Press::Link, &url, None, look, enabled).clicked() {
+                let ro = cfm::readonly(&p.scope(), readonly.as_deref(), ro)?;
+                let unit = look::character(ui);
+                let size = egui::vec2(
+                    look.size.width.of(ui.available_width(), unit.x),
+                    look.size.height.of(WEB_PAGE_HEIGHT, unit.y),
+                );
+                if crate::web_page::show(ui, p.i, &url, size, ro) {
                     p.asks.push(Box::new(move |s: &mut AppState| {
                         s.launch = Some(url);
                         Ok(())
@@ -4234,7 +4242,7 @@ pub(crate) mod tests {
         h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::S);
         h.run();
         assert_eq!(place(&h), Datum::Str("alt".into()));
-        // ECU-036: on the desktop the page opens in the browser.
+        // ECU-036: where the page is not shown in the form, it opens in the browser.
         h.get_by_label("https://example.com/alt").click();
         h.run();
         assert_eq!(
@@ -4505,6 +4513,62 @@ pub(crate) mod tests {
         h.run();
         assert_eq!(held(h.state()), ["V.Optical"]);
         assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
+    }
+
+    #[test]
+    fn the_sample_models_form_holds_elements_to_copy() {
+        // ECU-001: the feeder sample brings a form that saves and shows without a fault.
+        use seized_core::config_examples as ex;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.settings
+            .set(CONNECTION_SETTING, Value::Text(String::new()))
+            .unwrap();
+        s.open_configurator().unwrap();
+        s.switch_model(&tmp.path().join("feeder.sscm"), false)
+            .unwrap();
+        s.add_feeder_sample().unwrap();
+        let name = ex::class_name(s.config_doc().unwrap(), "Feeder").unwrap();
+        let class = cc::class_named(s.config_doc().unwrap(), &name).unwrap().id;
+        assert_eq!(cfm::form_ui(s.config_doc().unwrap(), class), ex::DEMO_FORM);
+        let faults = seized_io::config_form_schema::check(ex::DEMO_FORM);
+        assert!(faults.is_empty(), "{faults:?}");
+        let p = s
+            .new_config_assembly(
+                AssemblyKind::Project,
+                "Plant",
+                &[ex::ARCHITECTURE.into(), ex::MECHATRONIC.into()],
+            )
+            .unwrap();
+        let root = cm::mechatronic_root_of(s.config_doc().unwrap(), p).unwrap();
+        let feeder = s.drop_config_class(root, &name).unwrap();
+        s.open_config_form(feeder, "elements").unwrap();
+        let key = cfm::page_key("elements");
+        let mut h = Harness::<crate::actions::tests::Checked>::builder()
+            .with_size(egui::vec2(700.0, 600.0))
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| {
+                    show(s, ui, feeder, key)
+                },
+                s,
+            );
+        h.run();
+        assert!(
+            h.query_all_by_label("Insert").count() > 0,
+            "the table's rows"
+        );
+        h.get_by_label("Buttons").click();
+        h.run();
+        h.get_by_label("With inspection").click();
+        h.run();
+        assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
+        let doc = h.state().config_doc().unwrap();
+        assert!(
+            cc::structure(doc, feeder)
+                .iter()
+                .any(|i| cm::name(doc.get(*i).unwrap()) == "Inspect")
+        );
+        h.state_mut().config_workbench = None;
     }
 
     #[test]

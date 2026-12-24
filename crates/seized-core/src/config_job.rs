@@ -447,6 +447,106 @@ impl WorkerStatus {
     }
 }
 
+/// The parameter of a web request that names its job while it is queued (ECC-044).
+pub const QUEUED_NAME: &str = "queuedName";
+
+/// The severity of line `line` of a job's log (ECC-045), as the server's log has them: what a
+/// worker writes for an action done, one failed, a stop and the outcome.
+pub fn line_severity(line: &str) -> &'static str {
+    if line == "failed" || line.starts_with("FAILED") || line.starts_with("model") {
+        "error"
+    } else if line == "stopped" {
+        "warning"
+    } else if line.starts_with("ok ") {
+        "detail"
+    } else {
+        "info"
+    }
+}
+
+/// Time `t` (seconds since 1970) as the job server's views show it, by the computer's clock.
+pub fn time_text(t: i64) -> String {
+    chrono::DateTime::from_timestamp(t, 0).map_or(String::new(), |d| {
+        d.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    })
+}
+
+/// How old a line of the server's log is (ECC-045): the groups it is shown in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogAge {
+    Today,
+    Week,
+    Older,
+}
+
+impl LogAge {
+    pub const ALL: [LogAge; 3] = [LogAge::Today, LogAge::Week, LogAge::Older];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LogAge::Today => "Today",
+            LogAge::Week => "This week",
+            LogAge::Older => "Older than a week",
+        }
+    }
+
+    /// The age now of a line written at `at` (seconds since 1970).
+    pub fn now(at: i64) -> LogAge {
+        LogAge::of(at, chrono::Utc::now().timestamp())
+    }
+
+    /// The age at `now` of a line written at `at`: today by the computer's calendar, else
+    /// within the last seven days.
+    pub fn of(at: i64, now: i64) -> LogAge {
+        let day = |t: i64| {
+            chrono::DateTime::from_timestamp(t, 0)
+                .map(|d| d.with_timezone(&chrono::Local).date_naive())
+        };
+        if day(at) == day(now) {
+            LogAge::Today
+        } else if now - at < 7 * 86_400 {
+            LogAge::Week
+        } else {
+            LogAge::Older
+        }
+    }
+}
+
+/// The address of `path` when it names a place in the network (ECC-043), a UNC path; the
+/// folders of a worker's own disks are reachable on that computer only.
+pub fn network_link(path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    let rest = path.strip_prefix("//").filter(|r| {
+        // `//?/C:/…` and `//./…` are devices of the computer itself.
+        r.split('/').filter(|p| !p.is_empty()).count() >= 2 && !r.starts_with(['/', '?', '.'])
+    })?;
+    let mut out = String::from("file://");
+    for b in rest.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~$".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(out)
+}
+
+/// The details (ECC-043) in which `details` differ from the reference's, with what the
+/// reference has.
+pub fn expected(
+    reference: &std::collections::BTreeMap<String, String>,
+    details: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    reference
+        .keys()
+        .chain(details.keys())
+        .filter(|k| reference.get(*k) != details.get(*k))
+        .map(|k| (k.clone(), reference.get(k).cloned().unwrap_or_default()))
+        .collect()
+}
+
 /// How a same-named definition on one worker compares with the others (ECC-043).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Consistency {
@@ -558,6 +658,48 @@ mod tests {
     use crate::config_formula as cf;
     use crate::object::{Document, ObjectId};
     use std::time::Duration;
+
+    #[test]
+    fn network_places_are_links_and_log_lines_have_a_severity() {
+        assert_eq!(
+            network_link(r"\\files\Jobs\in box").as_deref(),
+            Some("file://files/Jobs/in%20box")
+        );
+        assert_eq!(
+            network_link("//files/jobs").as_deref(),
+            Some("file://files/jobs")
+        );
+        for own in ["/srv/jobs", r"C:\jobs", r"\\?\C:\jobs", r"\\files", ""] {
+            assert_eq!(network_link(own), None, "{own}");
+        }
+        let lines = [
+            "ok config.save",
+            "FAILED x: y",
+            "stopped",
+            "failed",
+            "succeeded",
+        ];
+        assert_eq!(
+            lines.map(line_severity),
+            ["detail", "error", "warning", "error", "info"]
+        );
+        let now = 1_800_000_000;
+        assert_eq!(LogAge::of(now, now), LogAge::Today);
+        assert_eq!(LogAge::of(now - 2 * 86_400, now), LogAge::Week);
+        assert_eq!(LogAge::of(now - 8 * 86_400, now), LogAge::Older);
+        let map = |v: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            expected(
+                &map(&[("model", "a"), ("priority", "high"), ("name", "N")]),
+                &map(&[("model", "b"), ("mutex", "m"), ("name", "N")]),
+            ),
+            map(&[("model", "a"), ("mutex", ""), ("priority", "high")])
+        );
+    }
 
     #[test]
     fn data_and_json_convert_both_ways() {

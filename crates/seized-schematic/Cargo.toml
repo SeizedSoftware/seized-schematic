@@ -31,6 +31,7 @@ seized-core.workspace = true
 seized-geom.workspace = true
 seized-io.workspace = true
 seized-store.workspace = true
+seized-webview.workspace = true
 # The online services (ADR-0146).
 seized-cloud.workspace = true
 # What a client of remote control and the program both know (ADR-0223).

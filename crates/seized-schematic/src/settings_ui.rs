@@ -730,6 +730,39 @@ fn settings_rows(state: &mut AppState, ui: &mut egui::Ui, id: &str, defs: Vec<Se
                             new_value = texts.map(Value::Text);
                             r
                         }
+                        SettingType::Secret => {
+                            let stored = !current.as_text().unwrap_or_default().is_empty();
+                            let typed = state.settings_ui.editing.get(d.path);
+                            let is_editing = typed.is_some();
+                            let mut text = typed.map(|(_, t)| t.clone()).unwrap_or_default();
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut text)
+                                    .password(true)
+                                    .hint_text(if stored {
+                                        "••••••••"
+                                    } else {
+                                        ""
+                                    })
+                                    .desired_width(320.0),
+                            );
+                            if r.has_focus() {
+                                let edit = (pass, text);
+                                state.settings_ui.editing.insert(d.path.to_string(), edit);
+                            } else if is_editing {
+                                state.settings_ui.editing.remove(d.path);
+                                // Left empty, the stored one stays; its menu resets it.
+                                if !text.is_empty() {
+                                    let sealed = state
+                                        .config_key()
+                                        .and_then(|k| seized_core::config_secret::seal(&k, &text));
+                                    match sealed {
+                                        Ok(s) => new_value = Some(Value::Text(s)),
+                                        Err(e) => state.settings_ui.message = Some(e),
+                                    }
+                                }
+                            }
+                            r
+                        }
                         SettingType::Dec
                         | SettingType::Length
                         | SettingType::Text

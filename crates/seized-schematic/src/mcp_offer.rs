@@ -19,7 +19,7 @@ use crate::state::AppState;
 /// drawing tool, the view. An agent would get an empty answer and leave the user with a
 /// window they did not open. Other programs may still call them (remote control, API-002).
 const WINDOW: &str = "\
-CleanWorkspace InformationPortal InsertDevice JobServerOpen OpenWorkspace PartSelection Preview
+CleanWorkspace InformationPortal InsertDevice OpenWorkspace PartSelection Preview
 SaveWorkspace StartInteraction UpdatesOpen app.backstage app.exit config.open_popup
 configurator.workbench data.align_connection_designations data.cables data.cloud
 data.cloud_master_data data.compare_projects data.comparison_results data.connection_tables

@@ -115,6 +115,12 @@ impl Engine {
         }
     }
 
+    /// The key store a job server of this configuration answers over HTTPS with (ECA-013), and
+    /// its password.
+    pub fn job_server_key_store(&self) -> Result<(PathBuf, String), String> {
+        self.state.job_server_key_store()
+    }
+
     /// Ends the engine. Open projects are closed; their data is already stored.
     pub fn exit(self) {}
 

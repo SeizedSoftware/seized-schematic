@@ -3240,6 +3240,16 @@ impl PropertyRegistry {
             )
             .internal(),
         );
+        // ECA-027: which state of its template a generated project was made from.
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                "configurator_template",
+                "Configurator template",
+                ValueType::Text,
+            )
+            .internal(),
+        );
         // T10.10: the integration hub (ADR-0157).
         use crate::harness_hub as hh;
         for (k, n) in [

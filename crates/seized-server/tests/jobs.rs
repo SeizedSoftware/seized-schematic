@@ -455,6 +455,85 @@ fn unavailable_workers_lose_their_jobs_and_stopped_jobs_start_again() {
 }
 
 #[test]
+fn jobs_are_cancelled_named_while_queued_and_keep_a_note() {
+    // ECC-044: a queued job goes by its file or the name its request gives, a running one by
+    // its definition and time; a user's cancelling ends either for good.
+    let (_tmp, _, c) = server();
+    let w = worker(&c, "one", 1, vec![web_def("feed.jmx", "json")]);
+    let by_file = c
+        .submit_job(&NewJob {
+            definition: "feed.jmx".into(),
+            file: Some(r"C:\in\order 7.xml".into()),
+        })
+        .unwrap();
+    assert_eq!(by_file.name, "order 7.xml");
+    let request = |body: serde_json::Value| c.request_job("feed.jmx", &body).unwrap();
+    let named = request(serde_json::json!({"params": {"queuedName": "Plant 3"}}));
+    assert_eq!(named.name, "Plant 3");
+    let plain = request(serde_json::json!({}));
+    assert_eq!(plain.name, "feed", "the definition's without one");
+
+    assert_eq!(c.take_job(&w).unwrap().unwrap().id, by_file.id);
+    let running = c.job(&by_file.id).unwrap();
+    assert!(running.name.starts_with("feed_"), "{}", running.name);
+    // Stopped, it waits under its first name again.
+    c.stop_job(&by_file.id).unwrap();
+    done(&c, &w, &by_file.id, false, None);
+    assert_eq!(c.job(&by_file.id).unwrap().name, "order 7.xml");
+
+    assert_eq!(c.take_job(&w).unwrap().unwrap().id, by_file.id);
+    c.cancel_job(&by_file.id).unwrap();
+    assert_eq!(c.job_stops(&w).unwrap(), std::slice::from_ref(&by_file.id));
+    done(&c, &w, &by_file.id, false, None);
+    let over = c.job(&by_file.id).unwrap();
+    assert_eq!(over.state, JobState::Cancelled);
+    assert!(over.finished.is_some());
+    // Queued, it never runs.
+    let cancelled = c.cancel_job(&named.id).unwrap();
+    assert_eq!(cancelled.state, JobState::Cancelled);
+    assert_eq!(c.take_job(&w).unwrap().unwrap().id, plain.id);
+    done(&c, &w, &plain.id, true, None);
+    assert!(c.cancel_job(&plain.id).is_err(), "it is over");
+
+    c.set_job_note(&plain.id, "for Ada").unwrap();
+    assert_eq!(c.job(&plain.id).unwrap().note, "for Ada");
+    assert!(c.set_job_note(&plain.id, &"x".repeat(2001)).is_err());
+}
+
+#[test]
+fn a_differing_definition_names_what_the_reference_has() {
+    // ECC-043: the tooltip's expected value, and the network places as links.
+    let (_tmp, _, c) = server();
+    let with = |model: &str, digest: &str| JobDefinitionInfo {
+        details: [
+            ("model", model),
+            ("incoming folder", "//files/jobs/in"),
+            ("priority", "high"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect(),
+        ..def_with("a.jmx", digest, None)
+    };
+    worker(&c, "one", 1, vec![with("/srv/a.sscm", "x")]);
+    worker(&c, "two", 1, vec![with("/srv/b.sscm", "y")]);
+    let states = c.job_definitions().unwrap();
+    assert!(states[0].expected.is_empty());
+    let expected: Vec<(&str, &str)> = states[1]
+        .expected
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(expected, [("model", "/srv/a.sscm")]);
+    let links: Vec<(&str, &str)> = states[1]
+        .links
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(links, [("incoming folder", "file://files/jobs/in")]);
+}
+
+#[test]
 fn definitions_moves_logs_and_url_groups() {
     // ECC-043 AC: differing same-name definitions on two workers show a yellow marker; one
     // that does not read is red and logged as an error.
@@ -554,7 +633,10 @@ fn a_custom_status_page_and_the_administration_page() {
     .unwrap();
     assert_eq!(
         r.get(&format!("/jobs/status/{j}")).1,
-        "<h1>Order order: running</h1>&lt;b&gt;half&lt;/b&gt;"
+        format!(
+            "<h1>Order {}: running</h1>&lt;b&gt;half&lt;/b&gt;",
+            c.job(&j).unwrap().name
+        )
     );
     // ECC-041, ECC-045: the administration page with its views and severity filters.
     let (status, admin) = r.get("/jobs/admin");

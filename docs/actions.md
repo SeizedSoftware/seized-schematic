@@ -658,9 +658,15 @@ Channels: menus, command line, scripts.
 | `TargetPoints` | Connection point designations, separated by semicolons; empty: every free point | yes |  |  |
 | `Cable` | The cable DT; empty: wire connections | yes |  |  |
 
+## `JobServerBrowser`
+
+Job server in the browser: Open the job server's workers, jobs and logs in the browser (ECC-042)
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `JobServerOpen`
 
-Job server: Open the job server's workers, jobs and logs in the browser (ECC-042)
+Job server: Show the job server's workers, jobs and logs (ECC-030, ECC-042)
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -1378,6 +1384,9 @@ Channels: menus, command line, scripts.
 | `Description` | How to reproduce the problem | yes |  |  |
 | `Priority` | low, medium or high | yes | low |  |
 | `IncludeModel` | true: the model file goes into the archive | yes | true |  |
+| `IncludeResources` | true: the files of the global resource path go into it | yes | true |  |
+| `IncludePlugins` | true: the plug-ins go into it | yes | true |  |
+| `IncludeQueries` | true: the recorded database queries go into it | yes | true |  |
 | `SendViaEmail` | true: a mail draft to support is opened | yes | false |  |
 | `Folder` | Where the archive is written; none: the model's folder | yes |  |  |
 

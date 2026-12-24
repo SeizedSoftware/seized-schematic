@@ -72,6 +72,8 @@ An action puts commands on a context menu. Enter a name in the library catalog a
 
 A form is an XML document inside a class. The form source panel edits it, as text or as a tree. It offers the elements allowed at the cursor and lists errors.
 
+**Add the feeder sample** in the library catalog adds a small example model. The form "Elements" of its class Feeder holds the usual elements, which you can copy into your own forms. To write forms in another XML editor, give it the schema file formui.xsd from the program's folder.
+
 <a id="config-3d"></a>
 ### Describe a control panel in 3D
 
@@ -148,3 +150,5 @@ The command browser lists all commands a button in a form can run, with their pa
 ### In the browser
 
 The same forms can run in a web browser without the program installed. Your administrator sets up the server. Tables, trees and images in a form are shown by the desktop program only.
+
+A form can also show a web page. Some sites forbid that: use the link below the page. On Linux the desktop program needs WebKitGTK for it and a session with X11, otherwise it shows only the link.

@@ -1070,6 +1070,31 @@ impl Client {
         self.post(&format!("/jobs/{id}/stop"), &())
     }
 
+    /// Ends job `id`: a queued one at once, a running one at its next safe point (ECC-044).
+    pub fn cancel_job(&self, id: &str) -> Result<seized_core::cloud::JobInfo, String> {
+        self.post(&format!("/jobs/{id}/cancel"), &())
+    }
+
+    /// Keeps the free text `note` with job `id` (ECC-044).
+    pub fn set_job_note(
+        &self,
+        id: &str,
+        note: &str,
+    ) -> Result<seized_core::cloud::JobInfo, String> {
+        let b = serde_json::to_vec(note).map_err(|e| e.to_string())?;
+        Self::answer(self.transport.send(
+            "PUT",
+            &format!("/jobs/{id}/note"),
+            &self.token,
+            Some(b),
+        )?)
+    }
+
+    /// The job server's settings as its views show them (ECC-044: how long jobs are kept).
+    pub fn job_settings(&self) -> Result<seized_core::cloud::JobServerSettings, String> {
+        self.get("/jobs/settings")
+    }
+
     /// The jobs worker `worker` is to stop (ECC-041).
     pub fn job_stops(&self, worker: &str) -> Result<Vec<String>, String> {
         self.get(&format!("/jobs/workers/{worker}/stops"))

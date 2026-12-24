@@ -68,6 +68,8 @@ th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line
 th { font-size: 13px; color: var(--muted); font-weight: 500; }
 td select { margin: 0; }
 td:last-child { text-align: right; }
+/* The lines of a log are text, not actions. */
+tr[class^="sev-"] td { text-align: left; }
 .scroll { overflow-x: auto; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); width: 480px;
          max-width: calc(100vw - 24px); padding: 22px; }
@@ -95,6 +97,7 @@ input[type=range] { width: 100%; }
 pre { overflow: auto; max-height: 300px; margin: 4px 0; font-size: 12px; text-align: left; }
 .marker-differs { background: #fff3b0; color: #111; }
 .marker-error { background: #ffd6d6; color: #111; }
+.expected { background: #ffe066; color: #111; }
 .sev-startstop { color: #1a7f37; }
 .sev-error { color: var(--bad); }
 .sev-warning { color: #d06a00; }
