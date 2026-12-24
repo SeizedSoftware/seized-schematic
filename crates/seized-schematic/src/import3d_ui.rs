@@ -29,6 +29,10 @@ const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
 const PATH_ITEM_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
 /// How opaque a wire duct is while its filling shows (RTE-026).
 const FILLED_DUCT: f32 = 0.2;
+/// Placements of the net being connected: none, one, all of their wires (RTE-030).
+const OPEN_COLOR: [f32; 4] = [0.86, 0.22, 0.2, 1.0];
+const HALF_JOINED_COLOR: [f32; 4] = [0.95, 0.82, 0.2, 1.0];
+const JOINED_COLOR: [f32; 4] = [0.25, 0.72, 0.32, 1.0];
 const SELECTED_COLOR: [f32; 4] = [0.95, 0.6, 0.2, 1.0];
 
 /// What a STEP file becomes: items of a layout space in a macro project (P3D-048), or the
@@ -118,7 +122,7 @@ fn rows(items: &[(p3::Imported, Arc<Model>)], scheme: &ImportScheme, definition:
         .collect()
 }
 
-/// A file being read in the background (ADR-0244).
+/// A file being read in the background (ADR-0241).
 #[derive(Debug)]
 struct Job {
     /// The project it was started for: the models are stored there.
@@ -262,26 +266,32 @@ impl AppState {
             .view3d
             .only
             .map(|k| seized_core::devices3d::with_definition(&s.doc, space, k.definition()));
+        // RTE-030: while a net is connected its placements show, hidden ones too.
+        let net = self.net_highlights();
+        let in_net = |id: ObjectId| net.as_ref().is_some_and(|n| n.contains_key(&id));
         let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
             .into_iter()
             .filter(|o| !simplified.contains(&o.id))
             // DEV-058: fully transparent items are not drawn.
             .filter(|o| {
                 !o.text(p3::MODEL_KEY).is_empty()
-                    && m3_visible(o)
-                    && !seized_core::devices3d::hidden(&s.doc, o)
+                    && (in_net(o.id)
+                        || (m3_visible(o) && !seized_core::devices3d::hidden(&s.doc, o)))
             })
             .filter(|o| {
-                [&only, &kind]
-                    .iter()
-                    .all(|set| set.as_ref().is_none_or(|on| on.contains(&o.id)))
+                in_net(o.id)
+                    || [&only, &kind]
+                        .iter()
+                        .all(|set| set.as_ref().is_none_or(|on| on.contains(&o.id)))
             })
             .map(|o| {
                 (
                     o.id,
                     o.text(p3::MODEL_KEY).to_string(),
                     p3::world(&s.doc, o),
-                    if self.view3d.collisions.contains(&o.id) {
+                    if let Some(of_net) = &net {
+                        of_net.get(&o.id).copied().unwrap_or(Highlight::None)
+                    } else if self.view3d.collisions.contains(&o.id) {
                         Highlight::Colliding
                     } else if self.selection3d.contains(&o.id) {
                         Highlight::Selected
@@ -334,6 +344,12 @@ impl AppState {
             let shut = items.iter().filter(|(.., h)| *h != Highlight::Path);
             clear.extend(shut.map(|(id, ..)| *id));
             key.push(("paths".into(), [0; 7], Highlight::None));
+        }
+        // RTE-030: all but the placements of the net being connected.
+        if net.is_some() {
+            let others = items.iter().filter(|(.., h)| *h == Highlight::None);
+            clear.extend(others.map(|(id, ..)| *id));
+            key.push(("net".into(), [0; 7], Highlight::None));
         }
         let ducts: std::collections::HashSet<ObjectId> = items
             .iter()
@@ -437,6 +453,9 @@ impl AppState {
                 Highlight::Selected => SELECTED_COLOR,
                 Highlight::None => ITEM_COLOR,
                 Highlight::Path => PATH_ITEM_COLOR,
+                Highlight::Open => OPEN_COLOR,
+                Highlight::HalfJoined => HALF_JOINED_COLOR,
+                Highlight::Joined => JOINED_COLOR,
             };
             color[3] *= alpha(id);
             match self.drawn3d(hash) {
@@ -640,7 +659,7 @@ impl AppState {
     }
 
     /// Says how many faces of an imported file are missing, and why the first one is
-    /// (ADR-0244): the import went on without them, so nobody else would notice.
+    /// (ADR-0241): the import went on without them, so nobody else would notice.
     pub(crate) fn report_missing_faces(&mut self, missing: &[String]) {
         if let Some(first) = missing.first() {
             self.status = self

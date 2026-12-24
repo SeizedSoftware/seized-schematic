@@ -76,6 +76,9 @@ pub struct SchemeSet {
     schemes: BTreeMap<String, Scheme>,
     /// The scheme a refused import would have replaced, until the user decided (NEWS-009).
     pub undecided: Option<String>,
+    /// What dialogs call the shipped `Default` scheme, when it has a name of its own
+    /// (RTE-034: the manufacturer's).
+    pub default_label: Option<&'static str>,
 }
 
 /// What an import does with a scheme whose name the set already has (NEWS-009).
@@ -119,7 +122,29 @@ impl SchemeSet {
             group: group.into(),
             schemes,
             undecided: None,
+            default_label: None,
         }
+    }
+
+    /// What dialogs call scheme `name`.
+    pub fn label<'a>(&self, name: &'a str) -> &'a str {
+        self.default_label
+            .filter(|_| name == DEFAULT_SCHEME)
+            .unwrap_or(name)
+    }
+
+    /// The name of the scheme called `label`, in any case; `Default` when empty.
+    pub fn find(&self, label: &str) -> Option<&str> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Some(DEFAULT_SCHEME);
+        }
+        let exact = self.schemes.get(label).map(|s| s.name.as_str());
+        exact.or_else(|| {
+            self.names().find(|n| {
+                n.eq_ignore_ascii_case(label) || self.label(n).eq_ignore_ascii_case(label)
+            })
+        })
     }
 
     pub fn get(&self, name: &str) -> Option<&Scheme> {

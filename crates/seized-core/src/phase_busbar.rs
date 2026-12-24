@@ -10,6 +10,7 @@ use crate::function::Function;
 use crate::identifier::{Block, DEVICE_BLOCKS};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
+use seized_geom::view3d::{Vec3, v3};
 
 /// The connection definition of a phase busbar connection.
 pub fn connection_definition() -> String {
@@ -151,13 +152,13 @@ pub fn revert(doc: &Document, ids: &[ObjectId], options: &Options) -> Result<Vec
 }
 
 /// Assign phase busbar (RTE-009): the busbar with DT `tag` (created, on no page, when there
-/// is none) gets part `part` when given, and connections `ids` take its DT. The busbar is
-/// then a device of the 3D mounting layout navigator.
+/// is none) gets part `part` (number and variant) when given, and connections `ids` take its
+/// DT. The busbar is then a device of the 3D mounting layout navigator.
 pub fn assign(
     doc: &Document,
     ids: &[ObjectId],
     tag: &[(Block, String)],
-    part: &str,
+    part: Option<(&str, &str)>,
     options: &Options,
     c: &Completion,
 ) -> Result<Vec<Change>, String> {
@@ -194,14 +195,12 @@ pub fn assign(
             id
         }
     };
-    if !part.trim().is_empty() && crate::part_reference::references(doc, busbar).is_empty() {
+    if let Some((number, variant)) = part
+        && crate::part_reference::references(doc, busbar).is_empty()
+    {
         out.extend(crate::part_reference::new_references(
             busbar,
-            &[crate::part_reference::Row {
-                number: part.trim().into(),
-                count: 1,
-                ..Default::default()
-            }],
+            &[crate::part_reference::Row::new(number, variant)],
         )?);
     }
     for id in ids {
@@ -219,6 +218,74 @@ pub fn assign(
         out.extend(crate::unplaced::set_data(doc, *id, &values, options)?);
     }
     Ok(out)
+}
+
+/// Where a phase busbar goes on a mounting surface to lie on its connection points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seat {
+    /// Its middle, in the surface's coordinates.
+    pub at: (f64, f64),
+    /// Its height over the surface.
+    pub z: f64,
+    /// 90 degrees when the points lie one above the other.
+    pub angle: f64,
+    /// How far apart the outer points are.
+    pub length: f64,
+}
+
+/// The 3D connection points `busbar` joins: the ends of the phase busbar connections with
+/// its DT.
+fn joined_points(doc: &Document, busbar: &Object, c: &Completion) -> Vec<Vec3> {
+    let dt = |o: &Object| crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax);
+    let own = dt(busbar);
+    connection::connections(doc)
+        .filter(|k| is_connection(k.0) && dt(k.0) == own)
+        .flat_map(|k| [k.source(), k.target()])
+        .flatten()
+        .filter_map(|e| {
+            let f = doc.get(e.function)?;
+            let (item, _) = crate::route3d::placement_of(doc, e.function, c)?;
+            let designation = crate::routing::designation(f, e.point);
+            Some(crate::route3d::end_point(doc, item, &designation, c).position)
+        })
+        .collect()
+}
+
+/// How far apart the outer connection points of `busbar` are, mm.
+pub fn reach(doc: &Document, busbar: &Object, c: &Completion) -> f64 {
+    let points = joined_points(doc, busbar, c);
+    let apart = |a: &Vec3| {
+        points
+            .iter()
+            .map(|b| (*a - *b).length())
+            .fold(0.0, f64::max)
+    };
+    points.iter().map(apart).fold(0.0, f64::max)
+}
+
+/// The seat of `busbar` on mounting surface `surface` (RTE-010); none while none of its
+/// connection points is placed.
+pub fn seat(doc: &Document, busbar: &Object, surface: &Object, c: &Completion) -> Option<Seat> {
+    let to_surface = crate::logic3d::world(doc, surface).inverse();
+    let points: Vec<Vec3> = joined_points(doc, busbar, c)
+        .into_iter()
+        .map(|p| to_surface.apply(p))
+        .collect();
+    let first = *points.first()?;
+    let (lo, hi) = points.iter().fold((first, first), |(lo, hi), p| {
+        (
+            v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+            v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+        )
+    });
+    let size = hi - lo;
+    Some(Seat {
+        at: ((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0),
+        // On the highest point: it lies on none of the devices' bodies.
+        z: hi.z,
+        angle: if size.y > size.x { 90.0 } else { 0.0 },
+        length: size.x.max(size.y),
+    })
 }
 
 #[cfg(test)]
@@ -340,8 +407,8 @@ pub(crate) mod tests {
         assert!(crate::wirefab::wires(&p.s.doc, None, Default::default(), &c).is_empty());
         // Assign: a busbar device on no page, with its part; the connection takes its DT.
         let tag = [(Block::Device, "WB1".to_string())];
-        assert!(assign(&p.s.doc, &[k], &[], "", &o, &c).is_err());
-        let ch = assign(&p.s.doc, &[k], &tag, "CU-10x3", &o, &c).unwrap();
+        assert!(assign(&p.s.doc, &[k], &[], None, &o, &c).is_err());
+        let ch = assign(&p.s.doc, &[k], &tag, Some(("CU-10x3", "")), &o, &c).unwrap();
         p.s.commit_system("assign", ch).unwrap();
         let busbar =
             p.s.doc

@@ -723,7 +723,7 @@ fn automatic_paths(doc: &Document, c: &Completion) -> Vec<Change> {
 
 /// The designation connection point `point` of function `f` routes by: a terminal's own
 /// designation, else the point's designation.
-pub(crate) fn designation(f: &Object, point: usize) -> String {
+pub fn designation(f: &Object, point: usize) -> String {
     if crate::terminal::is_terminal(f) {
         return crate::terminal::designation(f).to_string();
     }

@@ -113,7 +113,7 @@ impl Profile {
 
     /// Where the cut-out of a wiring comb lies in the section, its low corner, and its width
     /// and depth (MD-057): below the line between the front points, down to the rear point.
-    pub fn comb_cutout(&self) -> Option<((f64, f64), (f64, f64))> {
+    pub(crate) fn comb_cutout(&self) -> Option<crate::routing_aids3d::CombCutout> {
         let (width, depth) = ol::comb_cutout(&self.outline)?;
         let front = |sub: u8| {
             let mut points = self.outline.points.iter();

@@ -1,4 +1,4 @@
-//! What a STEP file says around its geometry (ADR-0244): units, solids, names, colours and
+//! What a STEP file says around its geometry (ADR-0241): units, solids, names, colours and
 //! where its representations and assemblies place each solid.
 
 use std::collections::{HashMap, HashSet};

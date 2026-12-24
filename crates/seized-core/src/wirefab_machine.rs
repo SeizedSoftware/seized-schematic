@@ -333,6 +333,71 @@ impl KomaxRow {
     }
 }
 
+/// The Komax commands for an end with `termination` and the pressed-on `part` (RTE-037), as
+/// `command key=value …`: of the rows for one command those with the part, else those without
+/// one, and of these the lowest limit at or above `cross_section`, mm². `stripping` is the
+/// connection's own stripping length, which comes before the row's.
+pub fn komax_commands(
+    rows: &[KomaxRow],
+    termination: &str,
+    part: &str,
+    cross_section: Option<f64>,
+    stripping: Option<f64>,
+) -> Vec<String> {
+    let fits = |r: &&KomaxRow| {
+        let limit = parse_cross_section(&r.to_cross_section);
+        let within = limit.is_none_or(|l| l + 1e-9 >= cross_section.unwrap_or(0.0));
+        let same_part = r.part.trim().is_empty() || r.part.trim() == part;
+        within && same_part && r.termination.eq_ignore_ascii_case(termination.trim())
+    };
+    let key = |r: &&KomaxRow| {
+        let limit = parse_cross_section(&r.to_cross_section).unwrap_or(f64::INFINITY);
+        (r.part.trim().is_empty(), limit)
+    };
+    let command = |command: KomaxCommand| {
+        let of = rows.iter().filter(|r| r.command == command).filter(fits);
+        of.min_by(|a, b| {
+            let (a, b) = (key(a), key(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+    };
+    let written = |r: &KomaxRow| {
+        let mut out = r.command.label().to_lowercase();
+        let mut add = |name: &str, v: Option<f64>| {
+            if let Some(v) = v {
+                out.push_str(&format!(" {name}={v}"));
+            }
+        };
+        if r.command == KomaxCommand::Strip {
+            add("length", stripping.or_else(|| parse_mm(&r.stripping)));
+            add("pull-off", parse_mm(&r.pulloff));
+        }
+        add("compaction", parse_mm(&r.compaction));
+        add("tinning", parse_mm(&r.tinning));
+        if !r.terminal_key.trim().is_empty() {
+            out.push_str(&format!(" terminal={}", r.terminal_key.trim()));
+        }
+        if r.twist {
+            out.push_str(" twist");
+        }
+        out
+    };
+    let all = KomaxCommand::ALL.into_iter();
+    all.filter_map(command).map(written).collect()
+}
+
+/// The master data of wire `w` among `rows` (RTE-038): by its part, else by colour and
+/// cross-section.
+pub fn wire_row<'a>(rows: &'a [WireRow], w: &Wire) -> Option<&'a WireRow> {
+    let by_part = rows.iter().find(|r| !w.part.is_empty() && r.part == w.part);
+    let same_section = |r: &WireRow| {
+        let own = parse_cross_section(&r.cross_section);
+        own.zip(w.area).is_some_and(|(a, b)| (a - b).abs() < 1e-3)
+    };
+    let by_data = || rows.iter().find(|r| r.color == w.color && same_section(r));
+    by_part.or_else(by_data)
+}
+
 /// Update (RTE-037): a row for every termination of `terminations` no row has yet.
 pub fn update_komax_rows(rows: &mut Vec<KomaxRow>, terminations: &[String]) {
     for t in terminations {
@@ -397,16 +462,16 @@ impl WireRow {
     }
 }
 
-/// Update (RTE-038): a row for each colour, cross-section and part of `wires` (with the
-/// part numbers `parts` per wire) that no row has.
-pub fn update_wire_rows(rows: &mut Vec<WireRow>, wires: &[(Wire, String)]) {
-    for (w, part) in wires {
+/// Update (RTE-038): a row for each part, colour and cross-section of `wires` that no row
+/// has.
+pub fn update_wire_rows(rows: &mut Vec<WireRow>, wires: &[Wire]) {
+    for w in wires {
         let same = |r: &WireRow| {
-            r.color == w.color && r.cross_section == w.cross_section && r.part == *part
+            r.color == w.color && r.cross_section == w.cross_section && r.part == w.part
         };
         if !rows.iter().any(same) {
             rows.push(WireRow {
-                part: part.clone(),
+                part: w.part.clone(),
                 color: w.color.clone(),
                 cross_section: w.cross_section.clone(),
                 tube_text_size: 2,
@@ -489,7 +554,7 @@ impl Element {
 }
 
 /// The text printed for routing direction `d` (RTE-039: the routing direction texts).
-fn direction_text(d: &str, texts: &[String; 4]) -> String {
+pub(crate) fn direction_text(d: &str, texts: &[String; 4]) -> String {
     match d {
         "Up" => texts[0].clone(),
         "Down" => texts[1].clone(),
@@ -553,7 +618,14 @@ pub struct Labeling {
     pub tube_end: [Vec<Element>; 2],
     pub hose_length: String,
     pub max_characters: usize,
+    /// The longest continuous text, at most 100 characters.
+    #[serde(default = "continuous_length")]
+    pub max_continuous: usize,
     pub invert: bool,
+}
+
+fn continuous_length() -> usize {
+    39
 }
 
 impl Default for Labeling {
@@ -572,6 +644,7 @@ impl Default for Labeling {
             tube_end: Default::default(),
             hose_length: String::new(),
             max_characters: 39,
+            max_continuous: continuous_length(),
             invert: false,
         }
     }
@@ -627,6 +700,34 @@ impl Labeling {
         out
     }
 
+    /// The Komax text repeated along wire `w` and the distance between two of it, mm
+    /// (RTE-039); none on a wire shorter than asked for.
+    pub fn continuous_label(&self, w: &Wire, directions: &[String; 4]) -> Option<(String, f64)> {
+        let from = parse_mm(&self.from_length).unwrap_or(0.0);
+        if !self.continuous || w.length < from {
+            return None;
+        }
+        let text = render(
+            &self.continuous_text,
+            w,
+            false,
+            directions,
+            self.max_continuous,
+        );
+        (!text.is_empty()).then(|| (text, parse_mm(&self.spacing).unwrap_or(0.0)))
+    }
+
+    /// The lines on the Komax marker tubes of wire `w` at its source and target (RTE-039),
+    /// when tubes are pushed on.
+    pub fn tube_texts(&self, w: &Wire, directions: &[String; 4]) -> Option<[[String; 2]; 2]> {
+        let ends = [(&self.tube_start, false), (&self.tube_end, true)];
+        self.tubes.then(|| {
+            ends.map(|(lines, at_target)| {
+                [0, 1].map(|k| render(&lines[k], w, at_target, directions, self.max_characters))
+            })
+        })
+    }
+
     /// The Rittal WT texts of wire `w` (RTE-039): source, target and centre.
     pub fn wt_texts(&self, w: &Wire, directions: &[String; 4]) -> [String; 3] {
         [0, 1, 2].map(|k| render(&self.wt[k], w, k == 1, directions, self.max_characters))
@@ -644,6 +745,12 @@ mod tests {
             number: 3,
             color: "BK".into(),
             cross_section: "1.5".into(),
+            area: Some(1.5),
+            stripping_source: None,
+            stripping_target: None,
+            part: String::new(),
+            termination_part_source: String::new(),
+            termination_part_target: String::new(),
             source: "-K1".into(),
             source_point: "A1".into(),
             target: "-K2".into(),
@@ -743,6 +850,62 @@ mod tests {
     }
 
     #[test]
+    fn komax_rows_apply_by_part_cross_section_and_command() {
+        // RTE-037: a row's part decides when it was pressed on; else termination and limit.
+        let row = |part: &str, command, to: &str, key: &str| KomaxRow {
+            termination: "Crimp".into(),
+            part: part.into(),
+            command,
+            to_cross_section: to.into(),
+            terminal_key: key.into(),
+            ..KomaxRow::default()
+        };
+        let mut strip = row("", KomaxCommand::Strip, "", "");
+        strip.stripping = "8".into();
+        let rows = [
+            row("", KomaxCommand::Crimp, "6", "WIDE"),
+            row("", KomaxCommand::Crimp, "AWG 14", "NARROW"),
+            row("FER.1", KomaxCommand::Crimp, "6", "FERRULE"),
+            strip,
+        ];
+        let of = |part: &str, cs, own| komax_commands(&rows, "crimp", part, Some(cs), own);
+        assert_eq!(
+            of("", 1.5, None),
+            ["strip length=8", "crimp terminal=NARROW"]
+        );
+        assert_eq!(
+            of("", 4.0, Some(10.0))[0],
+            "strip length=10",
+            "its own first"
+        );
+        assert_eq!(of("", 4.0, None)[1], "crimp terminal=WIDE");
+        assert_eq!(of("FER.1", 1.5, None)[1], "crimp terminal=FERRULE");
+        assert_eq!(of("", 10.0, None).len(), 1, "above the crimp limits");
+    }
+
+    #[test]
+    fn continuous_texts_and_marker_tubes_follow_the_labeling() {
+        // RTE-039: repeated along wires from a length on; two lines on each tube.
+        let d: [String; 4] = Default::default();
+        let mut l = Labeling {
+            continuous: true,
+            continuous_text: vec![Element::Designation, Element::Text(" ".into())],
+            spacing: "2 inch".into(),
+            from_length: "400".into(),
+            ..Labeling::default()
+        };
+        let mut w = wire();
+        assert_eq!(l.continuous_label(&w, &d), Some(("W1 ".into(), 50.8)));
+        assert_eq!(l.tube_texts(&w, &d), None);
+        w.length = 399.0;
+        assert_eq!(l.continuous_label(&w, &d), None);
+        l.tubes = true;
+        l.tube_end[1] = vec![Element::TargetDt];
+        let [start, end] = l.tube_texts(&w, &d).unwrap();
+        assert_eq!((start[0].as_str(), end[1].as_str()), ("", "-K2"));
+    }
+
+    #[test]
     fn choosing_a_wire_part_fills_colour_and_cross_section() {
         // RTE-038 AC.
         let mut part = Object::new(crate::parts::CLASS);
@@ -768,16 +931,16 @@ mod tests {
         );
         // Update adds what the routed wires use and no row has.
         let mut rows = vec![row];
-        let w = wire();
-        update_wire_rows(
-            &mut rows,
-            &[
-                (w.clone(), "H07V-K 1.5 BK".into()),
-                (w, "H07V-K 1.5 BK".into()),
-            ],
-        );
+        let mut w = wire();
+        w.part = "H07V-K 1.5 BK".into();
+        assert!(wire_row(&rows, &w).is_none());
+        update_wire_rows(&mut rows, &[w.clone(), w]);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].tube_text_size, 2);
+        let mut plain = wire();
+        assert_eq!(wire_row(&rows, &plain), Some(&rows[1]), "by its data");
+        plain.color = "RD".into();
+        assert!(wire_row(&rows, &plain).is_none());
         assert!((awg_mm2(14.0) - 2.08).abs() < 0.01);
         assert_eq!(
             parse_cross_section("AWG 14").map(|x| (x * 100.0).round()),

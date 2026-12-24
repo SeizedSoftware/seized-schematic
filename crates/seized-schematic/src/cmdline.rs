@@ -450,6 +450,10 @@ impl crate::state::AppState {
         if quiet && id == "RegisterScript" && args.get("RegisterAgain").is_none() {
             args.set("RegisterAgain", "1");
         }
+        // API-052: a file the export finds there is replaced unasked.
+        if quiet && id == "ExportEnclosureMachiningAml" && args.get("OVERWRITE").is_none() {
+            args.set("OVERWRITE", "1");
+        }
         let via = seized_core::action::Channel::CommandLine;
         let mut result = self.run_action(Some(via), id, args);
         if matches!(result, Err(seized_core::action::ActionError::Disabled(_)))
@@ -460,8 +464,11 @@ impl crate::state::AppState {
             result = self.run_action(Some(via), id, args);
         }
         result.map_err(|e| e.to_string())?;
-        if quiet && (self.dialog.is_some() || self.backstage.is_some()) {
+        let asks =
+            self.dialog.is_some() || self.backstage.is_some() || self.production_dialog.is_some();
+        if quiet && asks {
             self.dialog = None;
+            self.production_dialog = None;
             self.backstage = None;
             return Err("it needs a dialog; give its parameters on the command line".into());
         }

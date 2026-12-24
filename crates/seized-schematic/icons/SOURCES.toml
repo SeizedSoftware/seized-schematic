@@ -649,3 +649,5 @@
 "insert.outline_field_size" = { kind = "own", from = "a dimension between two edges" }
 "insert.outline_comb_front" = { kind = "own", from = "a comb with its front line" }
 "insert.outline_comb_rear" = { kind = "own", from = "a comb with its rear line" }
+"tools.wire_fabrication" = { kind = "own", from = "stripped wire + arrow-down" }
+"tools.wire_removal_list" = { kind = "own", from = "stripped wire + list + cross" }

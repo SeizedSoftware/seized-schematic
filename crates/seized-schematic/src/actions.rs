@@ -5510,6 +5510,10 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::routing3d_ui::register(&mut r);
     crate::routing3d_ui::register_routing(&mut r);
     crate::routing_aids_ui::register(&mut r);
+    crate::busbar3d_ui::register(&mut r);
+    crate::wiring_commands3d_ui::register(&mut r);
+    crate::net3d_ui::register(&mut r);
+    crate::bundling3d_ui::register(&mut r);
     crate::wiring3d_ui::register(&mut r);
     crate::wirefab_ui::register(&mut r);
     crate::standard_change_ui::register(&mut r);
@@ -6243,7 +6247,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("tools.project_reports"),
                             button("tools.labeling"),
                             button("tools.model_views"),
-                            button("tools.machining_export"),
+                            Item::Split {
+                                main: Entry::new("tools.machining_export"),
+                                more: vec![
+                                    Entry::new("tools.wire_fabrication"),
+                                    Entry::new("tools.wire_removal_list"),
+                                ],
+                            },
                             Item::Split {
                                 main: Entry::new("tools.automation_run"),
                                 more: vec![Entry::new("tools.automation_settings")],

@@ -1,8 +1,9 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
+use seized_core::command::Change;
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, ObjectId};
 use seized_core::outline::Outline;
 use seized_core::profile3d::Profile;
 use seized_geom::model3d::Rigid;
@@ -101,7 +102,6 @@ impl Default for MechanicsUi {
     }
 }
 
-/// Upright at `at` in the layout space.
 impl AppState {
     /// Enclosure (P3D-014) in layout space `space` at its origin.
     #[cfg(test)]
@@ -167,15 +167,11 @@ impl AppState {
             .mechanics
             .outline_of(kind)
             .map(|(_, o)| o.clone());
-        self.place_built(kind.label(), |doc, store| {
+        self.place_combs(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            let outline = outline.as_ref();
-            match outline {
-                _ if kind == LengthKind::WiringComb => seized_core::routing_aids3d::wiring_comb(
-                    doc, s, profile, outline, points, handle, store,
-                ),
+            match &outline {
                 Some(o) => m3::outlined_item(s, kind, o, points, handle, store),
                 None => m3::length_item(s, kind, profile, points, handle, store),
             }
@@ -191,9 +187,23 @@ impl AppState {
 
     /// Adopt length (P3D-016): a parallel copy of length-variable item `item`.
     pub fn adopt_length(&mut self, item: ObjectId, offset: f64) -> Result<ObjectId, String> {
-        self.place_built("Adopt length", |doc, store| {
+        self.place_combs("Adopt length", |doc, store| {
             let o = doc.get(item).ok_or("the item no longer exists")?;
-            m3::adopt_length(o, offset, store)
+            m3::adopt_length(doc, o, offset, store)
+        })
+    }
+
+    /// [`Self::place_built`], a wiring comb's cut-out as a device of its own (RTE-011).
+    fn place_combs(
+        &mut self,
+        label: &str,
+        build: impl FnOnce(&Document, &mut m3::Store<'_>) -> Result<(ObjectId, Vec<Change>), String>,
+    ) -> Result<ObjectId, String> {
+        let c = self.completion();
+        self.place_built(label, |doc, store| {
+            let (id, mut changes) = build(doc, store)?;
+            changes.extend(seized_core::routing_aids3d::tag_cutouts(doc, &changes, &c)?);
+            Ok((id, changes))
         })
     }
 }
@@ -202,9 +212,56 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_core::command::Change;
     use seized_core::logic3d as lg;
     use seized_core::placement3d as p3;
+
+    #[test]
+    fn a_comb_takes_its_cut_out_from_an_outline() {
+        // RTE-011, MD-057: the outline chosen in the options gives both their measures.
+        use seized_core::outline::{Element, Kind, Outline, PointKind, add_point};
+        use seized_geom::pt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let mut o = Outline::new(Kind::Extrusion);
+        o.elements = vec![Element::Rectangle {
+            corner: pt(0.0, 0.0),
+            width: 30.0,
+            height: 40.0,
+        }];
+        for (kind, x, y) in [
+            (PointKind::WiringCombFront, 5.0, 40.0),
+            (PointKind::WiringCombFront, 25.0, 40.0),
+            (PointKind::WiringCombRear, 15.0, 0.0),
+        ] {
+            add_point(&mut o, kind, pt(x, y), None).unwrap();
+        }
+        let mechanics = &mut s.logic_ui.mechanics;
+        mechanics
+            .set_outline(LengthKind::WiringComb, Some(("Comb 30".into(), o)))
+            .unwrap();
+        let space = s.new_layout_space().unwrap();
+        let panel = s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let surface = lg::of_item(&s.session().unwrap().doc, panel)
+            .into_iter()
+            .find(|o| o.text(lg::NAME_KEY) == "Front")
+            .unwrap()
+            .id;
+        let profile = s.logic_ui.mechanics.profile_of(LengthKind::WiringComb);
+        assert_eq!(profile, (30.0, 40.0));
+        let points = ((50.0, 700.0), (250.0, 700.0));
+        s.place_length_item(surface, LengthKind::WiringComb, profile, points)
+            .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let aids = seized_core::routing_aids3d::aids_in(doc, space);
+        assert_eq!(aids.len(), 1);
+        let cut = seized_core::routing_aids3d::Cuboid::of(aids[0]).unwrap();
+        assert_eq!((cut.size.x, cut.size.y, cut.size.z), (200.0, 20.0, 40.0));
+        let tag = seized_core::routing_aids3d::tag_of(doc, aids[0]);
+        assert_eq!(tag, Some("U1"));
+        let id = aids[0].id;
+        s.delete_logic_element(id).unwrap();
+    }
 
     #[test]
     fn an_enclosure_with_a_rail_and_a_free_panel_through_the_app() {

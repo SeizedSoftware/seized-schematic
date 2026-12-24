@@ -3002,10 +3002,14 @@ impl eframe::App for SeizedSchematicApp {
         crate::trade_ui::window(&mut self.state, &ctx);
         crate::hose_ui::window(&mut self.state, &ctx);
         crate::hose_settings_ui::window(&mut self.state, &ctx);
+        crate::wirefab_ui::windows(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
         crate::topology_tabs::filter_window(&mut self.state, &ctx);
-        crate::wiring_tools3d_ui::bundle_window(&mut self.state, &ctx);
+        self.state.follow_frame(&ctx);
+        crate::busbar3d_ui::windows(&mut self.state, &ctx);
+        crate::net3d_ui::windows(&mut self.state, &ctx);
+        crate::bundling3d_ui::windows(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
         crate::harness_sync_ui::windows(&mut self.state, &ctx);
         crate::nav_commands::marker_window(&mut self.state, &ctx);
@@ -3193,6 +3197,7 @@ mod ui_tests {
     mod standard_change;
     mod translation;
     mod view3d_mouse;
+    mod wire_nets;
     mod wiring_tools;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a

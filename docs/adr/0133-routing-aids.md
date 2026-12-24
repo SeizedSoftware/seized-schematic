@@ -1,6 +1,6 @@
 # ADR-0133: Routing aids
 
-**Status:** accepted (2026-11-20); the entry distance superseded by ADR-0238 · **Spec:** RTE-003, RTE-007, RTE-011, RTE-014…017 (T8.17) · **Builds on:** ADR-0121
+**Status:** accepted (2026-11-20); the entry distance superseded by ADR-0238, clamps and combs extended by ADR-0243 · **Spec:** RTE-003, RTE-007, RTE-011, RTE-014…017 (T8.17) · **Builds on:** ADR-0121
 (the 3D routing network)
 
 ## Context

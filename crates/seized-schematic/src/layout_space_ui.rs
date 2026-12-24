@@ -154,7 +154,6 @@ enum Ask {
     MountingList(ObjectId, bool),
     Interpret,
     Aid(crate::routing_aids_ui::AidAsk),
-    Wiring(crate::wiring_tools3d_ui::WiringAsk),
     ApplyInterpretation(ObjectId),
     ToggleClearances,
 }
@@ -217,11 +216,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     let mut state_supports = state.place_ui.supports;
     let mut cui = std::mem::take(&mut state.layout_copy_ui);
     let mut mui = std::mem::take(&mut state.macro3d_ui);
-    let mut wui = std::mem::take(&mut state.wiring_tools);
-    if !wui.schemes_loaded {
-        wui.schemes = state.bundling_schemes();
-        wui.schemes_loaded = true;
-    }
     let clipboard = state
         .layout_clipboard
         .as_ref()
@@ -295,10 +289,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         let aids = crate::routing_aids_ui::listed(&i, &s.doc, space);
         if let Some(a) = crate::routing_aids_ui::section(ui, &i, edit, &aids, &state.selection3d) {
             ask = Some(Ask::Aid(a));
-        }
-        // ADR-0135: phase busbars, net optimisation and bundling.
-        if let Some(a) = crate::wiring_tools3d_ui::section(ui, &mut wui, &i, edit) {
-            ask = Some(Ask::Wiring(a));
         }
     }
     // P3D-034: the selected imported items interpreted from a template enclosure.
@@ -755,7 +745,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     state.place_ui.supports = state_supports;
     state.layout_copy_ui = cui;
     state.macro3d_ui = mui;
-    state.wiring_tools = wui;
     let r = match ask {
         // P3D-004: New asks for the properties of the layout space.
         Some(Ask::New) => state
@@ -845,7 +834,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::MountingList(id, on)) => state.flag_mounting_list(id, on),
         Some(Ask::Interpret) => state.interpret_selection().map(|_| ()),
         Some(Ask::Aid(a)) => state.run_aid(a),
-        Some(Ask::Wiring(a)) => state.run_wiring_tool(a),
         Some(Ask::ApplyInterpretation(t)) => state.apply_interpretation(t).map(|_| ()),
         Some(Ask::Copy(id)) => state.copy_layout_space(id),
         Some(Ask::Cut(id)) => state.cut_layout_space(id),

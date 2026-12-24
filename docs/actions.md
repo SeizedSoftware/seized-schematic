@@ -121,7 +121,11 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `FILENAME` | The AutomationML file to write | no |  |  |
+| `PROJECTPATH` | An open project by file or name; the current one when empty or not open | yes |  |  |
+| `DATABASEID` | The id of an open project, instead of PROJECTPATH | yes |  |  |
+| `FILENAME` | The AutomationML file to write; the export dialog opens when empty | yes |  |  |
+| `OVERWRITE` | 1 replaces an existing file; 0 (default) asks in the export dialog | yes | 0 | 0, 1 |
+| `CONFIGSCHEME` | The export scheme of the dialog; Default when empty | yes |  |  |
 | `WHOLEPROJECT` | 1 (default) every layout space; 0 those selected in the layout space navigator | yes | 1 | 0, 1 |
 
 ## `ExportFunctionsForEdit`
@@ -148,7 +152,9 @@ Channels: menus, command line, scripts.
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
 | `MACHINETYPE` | nc_dxf, drilling_template, perforex_bc, perforex_lc, steinhauer, copper_nc, copper_dxf or pipe_bending | no |  |  |
-| `MATERIALNAME` | Perforex: the material of the scheme, by name or number | yes |  |  |
+| `MATERIALNAME` | Perforex: the material of the scheme, by name or number; copper NC: the material written | yes |  |  |
+| `PROJECTNAME` | The project; the open one when empty | yes |  |  |
+| `TARGETFILE` | Copper NC: the file for the one busbar exported, in the output directory | yes |  |  |
 | `MACHINENAME` | The machine scheme; Default when empty | yes |  |  |
 | `TARGETDIRECTORY` | Overrides the scheme's output directory | yes |  |  |
 | `USESELECTION` | 1 exports the selection; 0 (default) the whole project | yes | 0 | 0, 1 |
@@ -3282,6 +3288,9 @@ Channels: menus, command line, scripts.
 | `TARGETDIRECTORY` | Overrides the scheme's folder | yes |  |  |
 | `FILENAME` | Overrides the scheme's file name | yes |  |  |
 | `MULTIPLECONNECTIONS` | 1 exports wires already exported again; 0 (default) only new ones | yes | 0 | 0, 1 |
+| `PROJECTNAME` | The project; the open one when empty | yes |  |  |
+| `USESELECTION` | 1 exports the connections of the selection; 0 (default) the whole project | yes | 0 | 0, 1 |
+| `LANGUAGE` | The language of routing directions the scheme does not name, such as de_DE or en | yes | de_DE |  |
 
 ## `exportToGraphics`
 
@@ -5241,6 +5250,12 @@ Channels: menus, command line, scripts.
 | `MODE` | DUCT (default) routes through the routing path network; FREE routes without ducts | yes | DUCT | DUCT, FREE |
 | `CONNECTIONS` | Connection ids separated by semicolons; every routable connection when empty | yes |  |  |
 
+## `routing3d.bundle`
+
+Bundle routing connections: Number the bundles the routed connections are made up in
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.check_bundles`
 
 Check bundles: Compare the wires through ties and protections with the diameters they take
@@ -5301,15 +5316,39 @@ Connection filter: Choose which connections may use the selected wire ducts, rou
 
 Channels: menus, command line, scripts.
 
+## `routing3d.free_route`
+
+Free routing: Route the selected or framed connections along curves of their own, pipes with elbows
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.generate`
 
 Generate routing path network: Join the wire ducts and routing paths of the chosen layout spaces, else of the open one, into their routing path networks
 
 Channels: menus, command line, scripts.
 
+## `routing3d.optimize_nets`
+
+Optimize nets: Connect the points of nets along the shortest daisy chains
+
+Channels: menus, command line, scripts.
+
+## `routing3d.phase_busbars`
+
+Generate phase busbar connections: Replace the connections between framed devices by a phase busbar
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.route`
 
 Route: Route every connection whose ends are placed in a layout space through its routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.undo_net_optimization`
+
+Undo net optimization: Go back from the daisy chains to the connections of the schematic
 
 Channels: menus, command line, scripts.
 
@@ -5731,6 +5770,18 @@ Verify project…: Verify the project against a comparison project: settings, pr
 
 Channels: menus, command line, scripts.
 
+## `tools.wire_fabrication`
+
+Wire fabrication…: Export the routed wires of the selection or the project for a wire processing machine
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.wire_removal_list`
+
+Removal list…: List the exported wires whose connections were deleted or changed since
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `topology.change_route`
 
 Change route…: Move connections routed through the selected path to another path
@@ -6099,6 +6150,12 @@ Base point: Define a named base point of an item
 
 Channels: menus, command line, scripts.
 
+## `view3d.bend_angle`
+
+Change elbow angle: Give an elbow of a piping run an angle other than 90°
+
+Channels: menus, command line, scripts.
+
 ## `view3d.bend_radius`
 
 Change bend radius: Give an elbow of a piping run a radius of its own
@@ -6384,6 +6441,12 @@ Channels: menus, command line, scripts.
 ## `view3d.only_mounting_panels`
 
 Only mounting panels: Show only the mounting panels with what is mounted on them
+
+Channels: menus, command line, scripts.
+
+## `view3d.optimize_nets`
+
+Optimize nets manually: Connect the placements of a net in the order they are clicked
 
 Channels: menus, command line, scripts.
 

@@ -1,4 +1,4 @@
-//! The 3D import dialog (T14.11, ADR-0244; spec P3D-048, MFG-039).
+//! The 3D import dialog (T14.11, ADR-0241; spec P3D-048, MFG-039).
 
 use super::*;
 use seized_core::macro_box as mb;

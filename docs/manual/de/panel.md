@@ -151,8 +151,7 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 1. Platzieren Sie Kanäle. Wo Drähte außerhalb von Kanälen laufen, zeichnen Sie Wege mit {cmd:view3d.routing_path}: Jeder Klick setzt den letzten Weg fort, bis Sie Esc drücken, und die Enden von Kanälen und Wegen fangen den Klick.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
-4. {cmd:routing3d.wiring_manager} listet die Verbindungen dessen auf, was Sie zuletzt auswählen: eines Bauraums, eines Geräts, einer Seite oder einer Verbindung. Jede hat ihre Länge, ihren Status und die erste Meldung dazu. Klicken Sie auf einen Status, um nur dessen Verbindungen zu sehen. Das Kontextmenü führt zur Verbindung und ihren Enden im Schaltplan und in der 3D-Ansicht und routet. **Export** schreibt die Daten für Ablängautomaten.
-5. **Bündeln…** im Kontextmenü des Verbindungsnavigators fasst die Drähte der ausgewählten Verbindungen zusammen, nach den Schemas, die Sie dort wählen.
+4. {cmd:routing3d.wiring_manager} listet die Verbindungen dessen auf, was Sie zuletzt auswählen: eines Bauraums, eines Geräts, einer Seite oder einer Verbindung. Jede hat ihre Länge, ihren Status und die erste Meldung dazu. Klicken Sie auf einen Status, um nur dessen Verbindungen zu sehen. Das Kontextmenü führt zur Verbindung und ihren Enden im Schaltplan und in der 3D-Ansicht und routet. **Exportieren…** [schreibt die Daten für Drahtkonfektionierer](#wire-fabrication).
 
 Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
 
@@ -181,7 +180,30 @@ Das Menü **Verlegewege ändern** über der 3D-Ansicht enthält die Befehle. Weg
 
 Ein Klick auf einen Draht wählt seine Verbindung aus.
 
-Rohre haben gerade Abschnitte und Bögen. {cmd:view3d.move_bend} verschiebt einen Abschnitt, {cmd:view3d.new_bend} zieht einen neuen Bogen heraus, {cmd:view3d.delete_bend} nimmt einen Bogen weg, und {cmd:view3d.bend_radius} gibt einem Bogen einen eigenen Radius. Klicken Sie den Ring an, dann einen der Pfeile, dann die neue Stelle, oder tippen Sie den Abstand ein. Ein Bogen, der enger ist, als der Artikel erlaubt, ist hellblau.
+{cmd:routing3d.free_route} führt die ausgewählten Verbindungen außerhalb der Kanäle: Drähte und Schläuche über Kurven, Rohre mit Bögen. Ist nichts ausgewählt, ziehen Sie einen Rahmen um die Geräte. Escape beendet den Befehl.
+
+Rohre haben gerade Abschnitte und Bögen. {cmd:view3d.move_bend} verschiebt einen Abschnitt oder Bogen, {cmd:view3d.new_bend} zieht einen neuen Bogen heraus, {cmd:view3d.delete_bend} nimmt einen Bogen weg, {cmd:view3d.bend_radius} gibt einem Bogen einen eigenen Radius und {cmd:view3d.bend_angle} einen anderen Winkel als 90°. Klicken Sie den Ring an, dann einen der Pfeile, dann die neue Stelle, oder tippen Sie den Abstand ein. Ein Radius braucht keinen Pfeil: Ziehen Sie nach innen, oder tippen Sie ihn ein. Ein Bogen, der enger ist, als der Artikel erlaubt, ist hellblau.
+
+<a id="nets"></a>
+### Geräte mit weniger Drähten verbinden
+
+Für eine Phasenschiene wählen Sie {cmd:routing3d.phase_busbars} und ziehen einen Rahmen um die Geräte. Das Fenster listet die Verbindungen auf, die darin beginnen und enden. Wählen Sie die aus, die die Schiene herstellt, und klicken Sie auf **Phasenschienenverbindung erzeugen**: Sie brauchen keinen Draht mehr. **Phasenschiene zuordnen…** gibt ihnen ein BMK und einen Artikel. Platzieren Sie die Schiene aus dem Navigator des 3D-Montageaufbaus: Nahe den Anschlüssen, die sie verbindet, legt sie sich auf diese. Eine Schiene ohne 3D-Makro fragt nach ihrer Größe.
+
+{cmd:routing3d.optimize_nets} bildet Daisy-Chains: Der Befehl verbindet die Anschlüsse jedes Netzes auf dem kürzesten Weg, bei Netzen mit bis zu 40 Anschlüssen durch die Kanäle gemessen. Er gilt für die Netze der ausgewählten Verbindungen oder Geräte oder für das gesamte Projekt. Die Vorschau zeigt die neuen Verbindungen, bevor Sie sie übernehmen. Brücken und andere feste Verbindungen bleiben. Netze über der Höchstzahl werden übersprungen und in den Systemmeldungen aufgeführt.
+
+Für eine eigene Reihenfolge wählen Sie eine Verbindung des Netzes aus und dann {cmd:view3d.optimize_nets}. Die Geräte des Netzes sind rot. Klicken Sie sie in der Reihenfolge des Drahts an: Gelb hat einen Draht, Grün braucht keinen mehr. N beginnt eine weitere Kette. Ist alles verbunden, fragt das Programm, ob es die Ketten zum Ring schließen und routen soll.
+
+{cmd:routing3d.undo_net_optimization} kehrt zu den Verbindungen des Schaltplans zurück.
+
+<a id="wire-bundles"></a>
+### Drahtbündel nummerieren
+
+1. Routen Sie die Drähte, wählen Sie sie im Verbindungsnavigator aus und wählen Sie im Kontextmenü **Bündeln…**. {cmd:routing3d.bundle} nimmt die Auswahl der 3D-Ansicht.
+2. Klicken Sie auf **Neu** und dann in der Zeile auf **…**. Geben Sie dem Schema einen Filter, etwa alle roten Drähte. **Sortierung** legt fest, welche Drähte zusammengehören. **Neues Bündel bei Änderung des Eigenschaftswerts** beginnt darin ein neues Bündel.
+3. Fügen Sie weitere Schemas hinzu. Sie laufen von oben nach unten, und jedes nimmt nur Drähte, die kein Schema darüber genommen hat.
+4. Legen Sie, wenn nötig, die Grenzen für ein Bündel fest und klicken Sie auf **OK**. Die Vorschau zeigt die Nummern. Tippen Sie eine andere Nummer, um einen Draht in ein anderes Bündel zu legen.
+
+Die Sortierung nach der X-, Y- oder Z-Position der Quelle fasst Drähte derselben Anschlussebene zusammen. **Gliederungszeichen für Gegenstandsbezeichnung** macht ein Bündel je Schrank oder Montageplatte.
 
 <a id="routing-aids"></a>
 ### Drähte außerhalb von Kanälen führen
@@ -192,8 +214,9 @@ Das Menü **Verlegehilfen** platziert, was Drähte führt, wo es keine Kanäle g
 * {cmd:view3d.control_point} fügt einer Kurve einen Punkt hinzu, {cmd:view3d.curve_run} verschiebt einen, und {cmd:view3d.align_curve} lässt ein Ende parallel zu einer Kante austreten. Mit Umschalt tritt es in Gegenrichtung aus.
 * {cmd:view3d.routing_range} zeichnet einen Raum, in dem Drähte den direkten Weg nehmen, etwa hinter einer Montageplatte.
 * {cmd:view3d.wiring_cutout} zeichnet eine Öffnung durch eine Platte. Jeder Draht darin erhält die **Zusatzlänge**.
-* {cmd:view3d.aid_size} verschiebt eine Ecke eines Bereichs oder Ausschnitts entlang eines Pfeils.
-* {cmd:view3d.clamp}, {cmd:view3d.tie} und {cmd:view3d.protection} halten und schützen Drähte. **Artikelauswahl…** gibt ihnen einen Artikel, der dann in der Stückliste zählt. {cmd:routing3d.check_bundles} meldet Binder und Schutzhüllen, deren Drähte zu dünn oder zu dick für sie sind.
+* {cmd:view3d.aid_size} verschiebt eine Ecke eines Bereichs oder Ausschnitts entlang eines Pfeils. Bei einem Ausschnitt zeigt die Ansicht die Abstände zu dem, was daneben liegt.
+* Ein Verdrahtungskamm bringt einen Ausschnitt mit. Wählen Sie über der Ansicht eine **Kontur**, während Sie den Kamm platzieren: Ihre Punkte für Verdrahtungskämme sagen, wo die Öffnung ist.
+* {cmd:view3d.clamp}, {cmd:view3d.tie} und {cmd:view3d.protection} halten und schützen Drähte. **Artikelauswahl…** gibt ihnen einen Artikel, der dann in der Stückliste zählt. Hat der Artikel ein 3D-Makro, sieht die Schelle so aus, und Drähte nehmen die Routingstrecke im Makro. {cmd:routing3d.check_bundles} meldet Binder und Schutzhüllen, deren Drähte zu dünn oder zu dick für sie sind.
 
 Doppelklicken Sie auf eine Kurve, einen Bereich oder einen Ausschnitt, um Punkte oder Größe als Zahlen zu ändern. Der Layoutraum-Navigator listet alle Verlegehilfen auf.
 
@@ -251,6 +274,33 @@ Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
 * {cmd:file.export_design_space} schreibt eine STEP-Datei je Artikel und eine XML-Liste, wo die Artikel stehen, für ein mechanisches CAD-System.
 * {cmd:file.export_production_planning} schreibt die Bearbeitung von Gehäusen als AutomationML.
 * {cmd:view.drilling_view_3d} zeigt alle Bohrungen durch die Geräte hindurch.
+
+<a id="wire-fabrication"></a>
+### Drähte für eine Maschine exportieren
+
+1. Routen Sie die Drähte. Wählen Sie sie im Verdrahtungsmanager, in einem Navigator oder in der 3D-Ansicht aus, oder wählen Sie nichts aus, wenn Sie das ganze Projekt exportieren wollen.
+2. Wählen Sie {cmd:tools.wire_fabrication} oder **Exportieren…** im Verdrahtungsmanager.
+3. Wählen Sie die Maschine. Die **Allgemeine Drahtliste** ist eine Tabelle, die jedes Programm liest.
+4. Wählen Sie ein **Schema**. **…** öffnet die Schemata der Maschine: Ordner, Dateiname, Grenzen, Befehle und Beschriftungen.
+5. Klicken Sie auf **OK**. Das Ergebnis zeigt, wie viele Drähte exportiert wurden, wo die Dateien liegen und welche Drähte die Maschine warum nicht verarbeiten kann.
+
+Ein Draht wird einmal exportiert. **Gefertigte Verdrahtungen erneut exportieren** wiederholt es. Zu kurze Drähte werden mit der kleinsten Länge der Maschine geschrieben.
+
+Die Dateien sind Tabellen mit einer Spalte je Wert. Es sind nicht die eigenen Dateiformate der Maschinen, die Software der Maschine muss also eine Tabelle lesen.
+
+Die Registerkarten eines Schemas hängen von der Maschine ab. **Leiterendbearbeitung** sagt, was eine Crimpung oder ein Kabelschuh für die Maschine bedeutet, und **Maschinenbefehl**, welcher Befehl das bis zu welchem Querschnitt ausführt. Bei Komax hat **Drahtendbearbeitung** eine Zeile für jeden Schritt an einem Drahtende. Eine Zeile mit Artikelnummer gilt nur für Drähte, die diesen Artikel bekommen haben. Unter **Beschriftung** ergeben **Formatelemente** die Texte. **Aktualisieren** ergänzt Zeilen für das, was die gerouteten Drähte haben.
+
+Das mitgelieferte Schema lässt sich nicht ändern. Geben Sie einen Namen ein und klicken Sie auf **Neu…**, um ein eigenes anzulegen. Die Firmeneinstellungen **Drahtkonfektionierung** schalten Maschinen ab, die Sie nicht haben.
+
+<a id="wire-removal"></a>
+### Nicht mehr benötigte Drähte auflisten
+
+{cmd:tools.wire_removal_list} listet Drähte auf, die exportiert wurden und deren Verbindung seitdem gelöscht wurde. Ohne **Nur gelöschte Verbindungen** führt die Liste auch Drähte auf, deren Länge sich geändert hat.
+
+<a id="category-terminations"></a>
+### Drahtendbearbeitung nach Anschlusskategorie festlegen
+
+Normalerweise sagt das Anschlussbild, wie ein Draht dort endet. Für Anschlussbilder ohne diese Angabe öffnen Sie die Projekteinstellungen **Drahtendbearbeitung** und klicken auf **Drahtendbearbeitung nach Anschlusskategorie…**. Geben Sie jeder Kategorie, etwa **Schraube** oder **Push-in**, eine Bearbeitung. Die Standardbearbeitung gilt für Anschlüsse ohne Kategorie.
 
 ## Referenz
 
