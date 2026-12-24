@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 
 use seized_core::arrange3d::Arrangement;
-use seized_core::devices3d::{self as d3, Busbars, ToPlace, Unit};
+use seized_core::busbars3d::{self as bb, Busbars};
+use seized_core::devices3d::{self as d3, ToPlace, Unit};
 use seized_core::function;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
@@ -287,14 +288,14 @@ impl AppState {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            d3::busbar_system(s, start, &b, supports, store)
+            bb::busbar_system(s, start, &b, supports, store)
         })
     }
 
     /// Changes busbar system `system`'s supports to `count` (P3D-017).
     pub fn set_busbar_supports(&mut self, system: ObjectId, count: u32) -> Result<(), String> {
         self.place_built("Supports", |doc, store| {
-            d3::set_supports(doc, system, count, store).map(|c| ((), c))
+            bb::set_supports(doc, system, count, store).map(|c| ((), c))
         })
     }
 

@@ -644,6 +644,7 @@ impl PropertyRegistry {
             );
         }
         // Placing devices (T8.6): hidden items and busbar system parts.
+        use crate::busbars3d as bb;
         use crate::devices3d as d3;
         self.define(
             crate::function::CLASS,
@@ -651,9 +652,9 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
-            PropertyDef::new(d3::BUSBAR_ROLE_KEY, "Busbar system part", ValueType::Text).internal(),
+            PropertyDef::new(bb::BUSBAR_ROLE_KEY, "Busbar system part", ValueType::Text).internal(),
         );
-        for key in d3::BUSBAR_KEYS {
+        for key in bb::BUSBAR_KEYS {
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(key, key, ValueType::Dec).internal(),

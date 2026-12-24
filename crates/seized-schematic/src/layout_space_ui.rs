@@ -646,7 +646,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ui.separator();
                     // P3D-017: a busbar system's supports, changed keeping what is on it.
                     if item.text(seized_core::function::DEFINITION_KEY)
-                        == seized_core::devices3d::BUSBAR_SYSTEM_DEFINITION
+                        == seized_core::busbars3d::BUSBAR_SYSTEM_DEFINITION
                     {
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(&mut state_supports).range(0..=20));

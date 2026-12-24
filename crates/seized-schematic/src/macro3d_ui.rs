@@ -500,7 +500,12 @@ pub(crate) mod tests {
         let on = surface(&s);
         let (device, file) = device_with_macro(&mut s, tmp.path(), on);
         let bodies = s.device_bodies(&[device.into()]);
-        assert_eq!(bodies[&device.into()].size, (80.0, 95.0, 7.5), "{}", s.status);
+        assert_eq!(
+            bodies[&device.into()].size,
+            (80.0, 95.0, 7.5),
+            "{}",
+            s.status
+        );
         let at = (300.0, 400.0);
         let none = (0.0, 0.0, 0.0);
         let placed = s

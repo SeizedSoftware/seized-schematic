@@ -29,6 +29,7 @@ pub mod bom_exchange;
 pub mod boxes;
 pub mod building_automation;
 pub mod bundle;
+pub mod busbars3d;
 pub mod cable;
 pub mod cable_auto;
 pub mod cable_parts;

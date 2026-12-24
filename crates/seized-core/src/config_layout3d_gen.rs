@@ -10,12 +10,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::busbars3d::{self as bb, Busbars};
 use crate::command::{Change, apply_raw};
 use crate::config_component::{self as cc, Datum};
 use crate::config_discipline::Structure;
 use crate::config_layout3d::{self as l3, AngleUnit, Class3d, Mate};
 use crate::config_model as cm;
-use crate::devices3d::{self as d3, Body, Busbars};
+use crate::devices3d::{self as d3, Body};
 use crate::drilling::{self, Cutout, DrillType, Subtype};
 use crate::identifier::{Block, DEVICE_BLOCKS, Syntax};
 use crate::logic3d::{self as lg, Kind};
@@ -1172,7 +1173,7 @@ fn place_one(
                 return Err("A busbar system has 2 to 12 bars".into());
             }
             let (_, ph, pd) = shape(cx, work, c, macros)?.part.unzip3();
-            let half = d3::SUPPORT_WIDTH / 2.0;
+            let half = bb::SUPPORT_WIDTH / 2.0;
             let first = map_number(&spec, &["startoffset"])?.unwrap_or(half);
             let last = length + map_number(&spec, &["endoffset"])?.unwrap_or(-half);
             let n = count as u32;
@@ -1187,14 +1188,14 @@ fn place_one(
                 support_height: 30.0,
             };
             let start = (coordinate.unwrap_or((0.0, 0.0)), dims.angle.unwrap_or(0.0));
-            let (id, mut cs) = d3::busbar_system_with(sobj, start, &b, &holders, store)?;
+            let (id, mut cs) = bb::busbar_system_with(sobj, start, &b, &holders, store)?;
             let poles: Vec<(String, ObjectId)> = cs
                 .iter()
                 .filter_map(|ch| match ch {
                     Change::Insert(o) if p3::is_item(o) && o.parent == Some(id) => Some(o),
                     _ => None,
                 })
-                .filter(|o| o.text(d3::BUSBAR_ROLE_KEY) == "pole")
+                .filter(|o| o.text(bb::BUSBAR_ROLE_KEY) == "pole")
                 .filter_map(|o| {
                     inserted_surface(&cs, o.id, "Top")
                         .map(|s| (o.text(p3::NAME_KEY).to_string(), s))
@@ -1338,7 +1339,7 @@ fn place_device(
             ..
         } => {
             let mut all: Vec<(f64, f64)> =
-                holders.iter().map(|x| (*x, d3::SUPPORT_WIDTH)).collect();
+                holders.iter().map(|x| (*x, bb::SUPPORT_WIDTH)).collect();
             all.extend(st.bus_holders.get(&pc).into_iter().flatten());
             all.sort_by(|a, b| a.0.total_cmp(&b.0));
             Some(Carrier::Busbar {
@@ -2233,8 +2234,8 @@ mod tests {
         // Holders 20 from both ends and in the middle.
         let mut centres: Vec<f64> = sdoc
             .children(id_of(bus))
-            .filter(|o| o.text(d3::BUSBAR_ROLE_KEY) == "support")
-            .map(|o| p3::placement(o).translation.x + d3::SUPPORT_WIDTH / 2.0)
+            .filter(|o| o.text(bb::BUSBAR_ROLE_KEY) == "support")
+            .map(|o| p3::placement(o).translation.x + bb::SUPPORT_WIDTH / 2.0)
             .collect();
         centres.sort_by(f64::total_cmp);
         assert_eq!(centres, [20.0, 250.0, 480.0]);
@@ -2571,7 +2572,7 @@ mod tests {
         assert!(
             !sdoc
                 .children(*id)
-                .any(|o| o.text(d3::BUSBAR_ROLE_KEY) == "support")
+                .any(|o| o.text(bb::BUSBAR_ROLE_KEY) == "support")
         );
         let line = lg::world(&sdoc, sdoc.get(poles[0].1).unwrap());
         let up = line.apply_direction(v3(1.0, 0.0, 0.0));
