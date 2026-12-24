@@ -923,7 +923,8 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
     let (mut h, left) = with_panel(tmp.path());
     let s = &mut h.state_mut().state;
     let space = s.view3d.layout_space.unwrap();
-    s.place_free_panel_at(space, v3(600.0, 0.0, 0.0), (600.0, 800.0, 3.0))
+    let beside = seized_core::edit3d::shift(v3(600.0, 0.0, 0.0));
+    s.place_free_panel_at(space, &beside, (600.0, 800.0, 3.0))
         .unwrap();
     h.run_steps(4);
     look(&mut h, Viewpoint::Top);
@@ -1433,4 +1434,56 @@ fn a_device_goes_to_a_grid_a_mounting_point_or_the_surface_as_chosen() {
     click_on(&mut h, panel, (200.0, 400.0));
     assert_eq!(count(&h), before + 4, "{}", h.state().state.status);
     near(newest(&h).0, (200.0, 400.0));
+}
+
+#[test]
+fn a_panel_is_hung_below_the_one_it_is_put_on_only_when_asked_to() {
+    // P3D-013: Integrate into enclosure hierarchy, while placing and afterwards.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let base = doc(&h).get(panel).unwrap().parent.unwrap();
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let option = "Integrate into enclosure hierarchy";
+    let tick = |h: &mut Checked| {
+        h.get_by_role_and_label(Role::CheckBox, option).click();
+        h.run_steps(3);
+    };
+    h.state_mut().state.logic_ui.mechanics.panel = (100.0, 100.0, 3.0);
+    command(&mut h, "Place", "Free mounting panel");
+    tick(&mut h);
+    click_on(&mut h, panel, (200.0, 300.0));
+    h.state_mut().state.cancel_tool3d();
+    h.run_steps(3);
+    let items = p3::items_in(doc(&h), space);
+    let new = items.iter().find(|o| o.parent == Some(base)).unwrap().id;
+    let at = |h: &Checked| p3::world(doc(h), doc(h).get(new).unwrap()).translation;
+    let start = at(&h);
+    assert!((start - on(&h, panel, (200.0, 300.0))).length() < 1e-3);
+
+    // Picked up again it stays below the panel, unless that is unticked.
+    let move_by = |h: &mut Checked, untick: bool, to: (f64, f64)| {
+        let s = &mut h.state_mut().state;
+        s.selection3d = vec![new];
+        s.start_tool3d(Command::Move).unwrap();
+        h.run_steps(3);
+        if untick {
+            tick(h);
+        }
+        let from = at(h);
+        click(h, from);
+        click_on(h, panel, to);
+        h.state_mut().state.cancel_tool3d();
+        h.run_steps(3);
+    };
+    move_by(&mut h, false, (300.0, 300.0));
+    assert_eq!(doc(&h).get(new).unwrap().parent, Some(base));
+    assert!(
+        (at(&h) - start - v3(100.0, 0.0, 0.0)).length() < 1e-2,
+        "{:?}",
+        at(&h)
+    );
+    move_by(&mut h, true, (300.0, 400.0));
+    let status = h.state().state.status.clone();
+    assert_eq!(doc(&h).get(new).unwrap().parent, Some(space), "{status}");
+    assert!((at(&h).x - start.x - 100.0).abs() < 1e-2, "{:?}", at(&h));
 }

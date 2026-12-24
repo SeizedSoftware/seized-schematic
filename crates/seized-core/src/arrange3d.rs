@@ -326,13 +326,15 @@ pub enum Target {
     Surface(ObjectId, (f64, f64)),
     /// By a vector of the layout space, keeping what the items stand on.
     By(Vec3),
+    /// By a vector, no longer hung below any item but free in layout space `.0`.
+    Free(ObjectId, Vec3),
 }
 
 impl Target {
     /// How far a point of the layout space goes that is picked up at `base` and put down here.
     pub fn from(self, doc: &Document, base: Vec3) -> Result<Vec3, String> {
         match self {
-            Target::By(v) => Ok(v),
+            Target::By(v) | Target::Free(_, v) => Ok(v),
             Target::Surface(s, (x, y)) => {
                 let s = doc.get(s).ok_or("the mounting surface no longer exists")?;
                 Ok(lg::world(doc, s).apply(v3(x, y, 0.0)) - base)
@@ -359,14 +361,13 @@ pub fn moved(
             .ok_or("Select 3D items")?;
         let parent = o.parent.ok_or("The item is not placed")?;
         let world = p3::world(doc, o);
+        let along = |v: Vec3| Rigid {
+            translation: world.translation + v,
+            rotation: world.rotation,
+        };
         let (parent, world) = match target {
-            Target::By(v) => (
-                parent,
-                Rigid {
-                    translation: world.translation + v,
-                    rotation: world.rotation,
-                },
-            ),
+            Target::By(v) => (parent, along(v)),
+            Target::Free(space, v) => (space, along(v)),
             Target::Surface(s, at) => {
                 let surface = doc
                     .get(s)
@@ -443,6 +444,7 @@ pub fn copy_items(
         let k = f64::from(k);
         let target = match target {
             Target::By(v) => Target::By(v * k),
+            Target::Free(space, v) => Target::Free(space, v * k),
             Target::Surface(id, at) => {
                 let s = doc.get(id).ok_or("the mounting surface no longer exists")?;
                 let from = lg::world(doc, s).inverse().apply(base);

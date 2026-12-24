@@ -88,6 +88,7 @@ impl Command {
                 | Command::InsertMacro
                 | Command::Cutout
                 | Command::CutoutPattern
+                | Command::Move
                 | Command::Copy
                 | Command::Rotate
                 | Command::Measure
@@ -296,6 +297,9 @@ pub struct Tools3d {
     /// The mounting surface with grids that was clicked, and the grid to whose crossings
     /// devices on it are kept; none to place them freely (P3D-030).
     pub snap_on: Option<(ObjectId, Option<ObjectId>)>,
+    /// Panels and enclosures are hung below the item they are put on, else they stand free in
+    /// the layout space (P3D-013).
+    pub in_hierarchy: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
     /// How far a handle, mounting point or base point being defined is turned about the
@@ -790,12 +794,17 @@ fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// Whether item `id` stands in the layout space itself and stays there when it is moved.
-fn stands_free(doc: &Document, id: ObjectId) -> bool {
-    doc.get(id).is_some_and(|o| {
+fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
+    ids.iter().filter_map(|id| doc.get(*id)).any(|o| {
         let d = o.text(seized_core::function::DEFINITION_KEY);
-        (d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION)
-            && !o.parent.and_then(|p| doc.get(p)).is_some_and(p3::is_item)
+        d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION
     })
+}
+
+/// Whether item `id` hangs below another item.
+fn hangs(doc: &Document, id: ObjectId) -> bool {
+    let above = doc.get(id).and_then(|o| doc.get(o.parent?));
+    above.is_some_and(p3::is_item)
 }
 
 /// How many mm the pointer's reach may be for designations of connection points to be drawn.
@@ -933,6 +942,10 @@ impl AppState {
         self.tools3d.measure_hidden = false;
         self.tools3d.free_handles = false;
         self.tools3d.snap_on = None;
+        self.tools3d.in_hierarchy = matches!(command, Command::Move | Command::Copy)
+            && self
+                .session()
+                .is_some_and(|s| items.iter().any(|id| hangs(&s.doc, *id)));
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -979,7 +992,11 @@ impl AppState {
 
     /// What the mouse at `c` picks for the running command's step.
     fn under_mouse(&self, r: &Running, c: &Click) -> Option<Pick> {
-        let (want, _) = *r.command.steps().get(r.picks.len())?;
+        let (mut want, _) = *r.command.steps().get(r.picks.len())?;
+        let hangs = self.tools3d.in_hierarchy;
+        if hangs && want == Want::Ground {
+            want = Want::Surface;
+        }
         let doc = &self.session()?.doc;
         if let Some(names) = self.permitted(r) {
             let ray = c.ray();
@@ -991,8 +1008,8 @@ impl AppState {
                 .map(|(_, p)| p);
         }
         let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
-        if want == Want::Drop && r.items.iter().any(|id| stands_free(doc, *id)) {
-            // An enclosure is not hung on another one's panel: it stays on the ground.
+        if want == Want::Drop && !hangs && has_structure(doc, &r.items) {
+            // A panel or enclosure is hung on another one only when asked to.
             let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
             p = Pick {
                 at: v3(at.x, at.y, r.picks.first()?.at.z),
@@ -1259,7 +1276,15 @@ impl AppState {
     fn drop_target(&self, doc: &Document, r: &Running, to: &Pick) -> Option<(Vec3, Target)> {
         let base = r.picks.first()?.at;
         let Some((id, mut at)) = to.surface else {
-            return Some((base, Target::By(to.at - base)));
+            let by = to.at - base;
+            let taken_off = !self.tools3d.in_hierarchy
+                && has_structure(doc, &r.items)
+                && r.items.iter().any(|id| hangs(doc, *id));
+            let space = self.view3d.layout_space.filter(|_| taken_off);
+            return Some((
+                base,
+                space.map_or(Target::By(by), |space| Target::Free(space, by)),
+            ));
         };
         // Across a rail the item is held by its middle, wherever it was picked up.
         if let Some(centre) = ar::centre_line(doc, doc.get(id)?)
@@ -1370,6 +1395,28 @@ impl AppState {
         axes.then_inner(&lg::about_z(self.tools3d.point_angle))
     }
 
+    /// What a panel or enclosure put down at `p` belongs to, and where it stands there: the
+    /// item of the mounting surface picked, else layout space `space`.
+    fn standing_at(&self, space: ObjectId, p: &Pick) -> Result<(ObjectId, Rigid), String> {
+        let at = |v: Vec3| Rigid {
+            translation: v,
+            rotation: Quat::IDENTITY,
+        };
+        let Some((surface, (x, y))) = p.surface else {
+            return Ok((space, at(p.at)));
+        };
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let s = doc
+            .get(surface)
+            .ok_or("the mounting surface no longer exists")?;
+        let item = s
+            .parent
+            .and_then(|id| doc.get(id))
+            .ok_or("The mounting surface is not on an item")?;
+        let on = lg::world(doc, s).then_inner(&at(v3(x, y, 0.0)));
+        Ok((item.id, p3::world(doc, item).inverse().then_inner(&on)))
+    }
+
     /// Carries out command `r` with all its picks.
     fn finish_tool3d(&mut self, r: &Running) -> Result<(), String> {
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
@@ -1408,10 +1455,12 @@ impl AppState {
             Command::Enclosure => {
                 let m = &self.logic_ui.mechanics;
                 let (size, kind) = (m.enclosure, m.enclosure_type());
-                self.place_enclosure_at(space, last.at, size, kind)?;
+                let (parent, t) = self.standing_at(space, &last)?;
+                self.place_enclosure_at(parent, &t, size, kind)?;
             }
             Command::Panel => {
-                self.place_free_panel_at(space, last.at, self.logic_ui.mechanics.panel)?;
+                let (parent, t) = self.standing_at(space, &last)?;
+                self.place_free_panel_at(parent, &t, self.logic_ui.mechanics.panel)?;
             }
             Command::Busbars => {
                 let (surface, at) = on(&last)?;
@@ -1664,11 +1713,11 @@ impl AppState {
             }
             (Command::Enclosure, _, _) => {
                 let (w, d, h) = self.logic_ui.mechanics.enclosure;
-                out.extend(self.standing_marks(doc, p.at, v3(w, d, h)));
+                out.extend(self.standing_marks(doc, p, v3(w, d, h)));
             }
             (Command::Panel, _, _) => {
                 let (w, h, d) = self.logic_ui.mechanics.panel;
-                out.extend(self.standing_marks(doc, p.at, v3(w, h, d)));
+                out.extend(self.standing_marks(doc, p, v3(w, h, d)));
             }
             (Command::Busbars, _, Some(w)) => {
                 let b = &self.place_ui.busbars;
@@ -1883,17 +1932,14 @@ impl AppState {
     }
 
     /// A box of `size` standing at `at` in the layout space.
-    fn standing_marks(&self, doc: &Document, at: Vec3, size: Vec3) -> Vec<Mark3d> {
-        let t = Rigid {
-            translation: at,
-            rotation: Quat::IDENTITY,
+    fn standing_marks(&self, doc: &Document, p: &Pick, size: Vec3) -> Vec<Mark3d> {
+        let space = self.view3d.layout_space;
+        let Some(Ok((parent, t))) = space.map(|s| self.standing_at(s, p)) else {
+            return Vec::new();
         };
-        self.placed_marks(
-            doc,
-            &[(t, Vec3::default(), size)],
-            self.view3d.layout_space,
-            &[],
-        )
+        let above = doc.get(parent).filter(|o| p3::is_item(o));
+        let world = above.map_or(t, |o| p3::world(doc, o).then_inner(&t));
+        self.placed_marks(doc, &[(world, Vec3::default(), size)], Some(parent), &[])
     }
 
     /// The boxes of the drawn items `ids` and of all mounted on them.
@@ -2749,6 +2795,14 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
 
 /// Which drilling pattern the devices the next click places use, for each part among them
 /// that has one for each way of mounting it (P3D-018).
+/// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
+fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    ui.checkbox(
+        &mut state.tools3d.in_hierarchy,
+        i.tr("Integrate into enclosure hierarchy"),
+    );
+}
+
 /// Whether the devices in hand keep to the crossings of a grid on the surface clicked last or
 /// go anywhere on it (P3D-030).
 fn grid_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
@@ -2899,6 +2953,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add(egui::DragValue::new(v).range(60.0..=10_000.0));
             }
             ui.checkbox(&mut m.component_type, i.tr("Component-type enclosure"));
+            hierarchy_option(state, ui, i);
         }
         Command::Panel => {
             let m = &mut state.logic_ui.mechanics;
@@ -2906,6 +2961,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut m.panel.0, &mut m.panel.1, &mut m.panel.2] {
                 ui.add(egui::DragValue::new(v).range(0.5..=10_000.0));
             }
+            hierarchy_option(state, ui, i);
         }
         Command::Busbars => {
             let p = &mut state.place_ui;
@@ -2933,10 +2989,18 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             ui.add(egui::TextEdit::singleline(&mut state.cutout_ui.pattern).desired_width(100.0))
                 .labelled_by(l.id);
         }
-        Command::Copy => {
-            let l = ui.label(i.tr("Total"));
-            ui.add(egui::DragValue::new(&mut state.edit3d_ui.total).range(2..=100))
-                .labelled_by(l.id);
+        Command::Move | Command::Copy => {
+            if command == Command::Copy {
+                let l = ui.label(i.tr("Total"));
+                ui.add(egui::DragValue::new(&mut state.edit3d_ui.total).range(2..=100))
+                    .labelled_by(l.id);
+            }
+            let items = state.tools3d.running.as_ref().map(|r| &r.items[..]);
+            if let (Some(items), Some(s)) = (items, state.session())
+                && has_structure(&s.doc, items)
+            {
+                hierarchy_option(state, ui, i);
+            }
         }
         Command::Rotate => number(ui, i, "Angle", &mut state.edit3d_ui.angle, "°"),
         Command::Measure => {
