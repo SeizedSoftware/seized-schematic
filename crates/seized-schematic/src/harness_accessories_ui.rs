@@ -80,8 +80,14 @@ impl AppState {
     /// Repeat cable tie (HPRJ-083).
     pub fn repeat_harness_tie(&mut self, tie: ObjectId, r: Repeat) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let cs = ti::repeat(self.project_doc()?, document, tie, r)?;
-        self.harness_project_commit("Repeat cable tie", cs)
+        let (cs, on_points) = ti::repeat(self.project_doc()?, document, tie, r)?;
+        self.harness_project_commit("Repeat cable tie", cs)?;
+        match on_points.first() {
+            Some(k) => Err(format!(
+                "Tie {k} sits on a control point: another number or spacing avoids it"
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Opens the Accessories dialog (HWS-017) for placement `host` when its library part
@@ -136,7 +142,14 @@ impl AppState {
                 apply_raw(&mut work, cs.clone());
                 changes.extend(cs);
             } else {
-                let (_, ch) = ac::attach(&work, document, host, &c.number, &c.variant, &c.amount)?;
+                let (_, ch) = ac::attach(
+                    &work,
+                    document,
+                    (host, None),
+                    &c.number,
+                    &c.variant,
+                    &c.amount,
+                )?;
                 apply_raw(&mut work, vec![ch.clone()]);
                 changes.push(ch);
             }
@@ -144,11 +157,12 @@ impl AppState {
         self.harness_project_commit("Accessories", changes)
     }
 
-    /// The navigator's part as an accessory of `host` (HWS-019): graphical (placed with a
+    /// The navigator's part as an accessory of `host`, or of one of its pins (HWS-019): graphical (placed with a
     /// placed host) or not.
     pub fn attach_harness_accessory(
         &mut self,
         host: ObjectId,
+        pin: Option<ObjectId>,
         graphical: bool,
     ) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
@@ -161,7 +175,7 @@ impl AppState {
             self.harness_project_commit("Graphical accessory", cs)?;
             Ok(id)
         } else {
-            let (id, c) = ac::attach(doc, document, host, &n, &v, "1")?;
+            let (id, c) = ac::attach(doc, document, (host, pin), &n, &v, "1")?;
             self.harness_project_commit("Accessory", vec![c])?;
             Ok(id)
         }
@@ -258,7 +272,28 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }
                 });
                 ui.data_mut(|x| x.insert_temp(salt, length));
-                let length_now = hpa::evaluate(doc, o).length();
+                // HWS-012, HWS-013: offset from the chosen control point, within its segment.
+                let point = state
+                    .chosen_harness_point()
+                    .filter(|(p, _)| p.path == id && p.k > 0)
+                    .and_then(|(p, _)| hpa::control_points(doc, id).get(p.k - 1).map(|c| c.id));
+                if let Some(cp) = point {
+                    let salt = salt.with("offset");
+                    let mut offset: f64 = ui.data_mut(|x| x.get_temp(salt)).unwrap_or(10.0);
+                    ui.horizontal(|ui| {
+                        ui.label(i.tr("From the chosen point"))
+                            .on_hover_text(i.tr("Below zero: towards the start of the path"));
+                        ui.add(egui::DragValue::new(&mut offset).suffix(" mm"));
+                        if ui.button(i.tr("Place at this distance")).clicked() {
+                            asks.push(Box::new(move |s: &mut AppState| {
+                                s.place_harness_tie(id, Err((cp, offset > 0.0, offset.abs())))
+                                    .map(drop)
+                            }));
+                        }
+                    });
+                    ui.data_mut(|x| x.insert_temp(salt, offset));
+                }
+                let length_now = ti::length(doc, o);
                 ui.label(format!("{} {length_now:.1} mm", i.tr("Path length")));
             }
             // A cable tie on a path: Repeat.
@@ -303,14 +338,14 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Attach accessory")).clicked() {
                     asks.push(Box::new(move |s: &mut AppState| {
-                        s.attach_harness_accessory(id, false).map(drop)
+                        s.attach_harness_accessory(id, None, false).map(drop)
                     }));
                 }
                 if o.class == hd::PLACEMENT_CLASS
                     && ui.button(i.tr("Attach graphical accessory")).clicked()
                 {
                     asks.push(Box::new(move |s: &mut AppState| {
-                        s.attach_harness_accessory(id, true).map(drop)
+                        s.attach_harness_accessory(id, None, true).map(drop)
                     }));
                 }
             });

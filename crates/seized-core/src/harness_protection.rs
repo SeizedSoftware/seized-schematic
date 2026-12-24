@@ -5,6 +5,8 @@
 //! bundle sharing a point and shrunk off an end one; flexible tubing's fill; and
 //! non-graphical shrink tubing on a part with its overlaps.
 
+use std::collections::BTreeMap;
+
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
@@ -16,6 +18,7 @@ use crate::harness_routing::{self as hr, Segment};
 use crate::harness_special as hs;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts::Part;
+use crate::routing3d::{Edge, Entry, Network};
 use crate::value::Value;
 
 /// A surface protection, under its document.
@@ -54,7 +57,7 @@ pub fn covers(o: &Object) -> Vec<Segment> {
     hr::segments(o.text(COVERS_KEY))
 }
 
-fn set_covers(id: ObjectId, segs: &[Segment]) -> Change {
+pub(crate) fn set_covers(id: ObjectId, segs: &[Segment]) -> Change {
     Change::set(id, COVERS_KEY, Value::Text(hr::segments_text(segs)))
 }
 
@@ -92,22 +95,31 @@ pub fn place(
     part: &Object,
     on: ObjectId,
 ) -> Result<(ObjectId, Change), String> {
+    let b = bundle(doc, on)?;
+    cover(doc, document, part, &all_segments(doc, b))
+}
+
+/// A protection of `part` over `segs`, of the wire harness of the first bundle.
+fn cover(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    segs: &[Segment],
+) -> Result<(ObjectId, Change), String> {
     if !hl::item_type(part).is_some_and(is_protection) {
         return Err(format!("{} is no surface protection", Part(part).number()));
     }
-    let b = bundle(doc, on)?;
     let mut o = Object::new(CLASS);
     o.parent = Some(document);
-    o.props
-        .insert_raw(PART_KEY, 0, Value::Text(Part(part).number().into()));
-    o.props
-        .insert_raw(VARIANT_KEY, 0, Value::Text(Part(part).variant().into()));
-    o.props.insert_raw(
-        COVERS_KEY,
-        0,
-        Value::Text(hr::segments_text(&all_segments(doc, b))),
-    );
-    if let Some(h) = b.get(hg::MEMBER_KEY) {
+    for (key, v) in [
+        (PART_KEY, Part(part).number().to_string()),
+        (VARIANT_KEY, Part(part).variant().to_string()),
+        (COVERS_KEY, hr::segments_text(segs)),
+    ] {
+        o.props.insert_raw(key, 0, Value::Text(v));
+    }
+    let first = segs.first().and_then(|s| doc.get(s.organizer));
+    if let Some(h) = first.and_then(|b| b.get(hg::MEMBER_KEY)) {
         o.props.insert_raw(hg::MEMBER_KEY, 0, h.clone());
     }
     Ok((o.id, Change::Insert(o)))
@@ -125,27 +137,106 @@ fn snap(doc: &Document, document: ObjectId, p: [f64; 3]) -> [f64; 3] {
         .map_or(p, |(k, _)| [k.x, k.y, k.z])
 }
 
-/// Place a surface protection freely (HPRJ-090, Free mode): through `points`, each snapped
-/// to a bundle point within reach, a bundle is made and covered.
-pub fn place_free(
+/// The bundles of `document` as a network: their points, one where two bundles meet, and
+/// their segments.
+fn network(doc: &Document, document: ObjectId) -> (Network, BTreeMap<(usize, usize), Segment>) {
+    let mut net = Network::default();
+    let mut segs = BTreeMap::new();
+    for o in doc.children(document) {
+        if bundle(doc, o.id).is_err() || hd::hidden(o) {
+            continue;
+        }
+        let mut before = None;
+        for (index, p) in hpa::points(doc, o).into_iter().enumerate() {
+            let k = net.nodes.iter().position(|n| same(*n, p.at));
+            let k = k.unwrap_or_else(|| {
+                net.nodes.push(p.at);
+                net.nodes.len() - 1
+            });
+            if let Some(j) = before.filter(|j| *j != k) {
+                let s = Segment {
+                    organizer: o.id,
+                    index: index - 1,
+                };
+                net.edges.push(Edge {
+                    a: j,
+                    b: k,
+                    length: hr::span(doc, o, index - 1),
+                    source: o.id,
+                    entry: Entry::Ends,
+                });
+                segs.insert((j, k), s);
+                segs.insert((k, j), s);
+            }
+            before = Some(k);
+        }
+    }
+    (net, segs)
+}
+
+/// Place a surface protection by points (HWS-028, HPRJ-090): from one of `points` to the next
+/// along the bundles between them, each point snapped to a bundle's within reach. Where no
+/// bundle leads from one to the other, one is made between them and covered with the rest.
+/// Returns the protection and the bundles made.
+pub fn place_along(
     doc: &Document,
     document: ObjectId,
     part: &Object,
     points: &[[f64; 3]],
-) -> Result<(ObjectId, ObjectId, Vec<Change>), String> {
-    if points.len() < 2 {
+) -> Result<(ObjectId, Vec<ObjectId>, Vec<Change>), String> {
+    let mut pts: Vec<[f64; 3]> = points.iter().map(|p| snap(doc, document, *p)).collect();
+    pts.dedup();
+    if pts.len() < 2 {
         return Err("A protection needs two points".into());
     }
-    let pts: Vec<[f64; 3]> = points.iter().map(|p| snap(doc, document, *p)).collect();
-    let mut d = Draft::new(PathKind::Bundle, Default::default());
-    d.start = Some(End::Free(pts[0]));
-    d.points = pts[1..pts.len() - 1].to_vec();
-    let (b, mut out) = hpa::finish(doc, document, &d, End::Free(pts[pts.len() - 1]), None)?;
+    let (net, segs) = network(doc, document);
+    let node = |p: [f64; 3]| {
+        let q = v3(p[0], p[1], p[2]);
+        net.nodes.iter().position(|n| same(*n, q))
+    };
+    let mut covered: Vec<Segment> = Vec::new();
+    let (mut made, mut out) = (Vec::new(), Vec::new());
     let mut work = doc.clone();
-    crate::command::apply_raw(&mut work, out.clone());
-    let (p, c) = place(&work, document, part, b)?;
+    // The points no bundle joins, collected into one bundle for as long as they go on.
+    let mut free: Vec<[f64; 3]> = Vec::new();
+    let mut bridge = |free: &mut Vec<[f64; 3]>, covered: &mut Vec<Segment>| {
+        let Some((last, rest)) = free.split_last().filter(|(_, r)| !r.is_empty()) else {
+            return Ok::<(), String>(());
+        };
+        let mut d = Draft::new(PathKind::Bundle, Default::default());
+        d.start = Some(End::Free(rest[0]));
+        d.points = rest[1..].to_vec();
+        let (b, cs) = hpa::finish(&work, document, &d, End::Free(*last), None)?;
+        crate::command::apply_raw(&mut work, cs.clone());
+        out.extend(cs);
+        covered.extend(all_segments(&work, bundle(&work, b)?));
+        made.push(b);
+        free.clear();
+        Ok(())
+    };
+    for w in pts.windows(2) {
+        let way = node(w[0]).zip(node(w[1])).and_then(|(a, b)| {
+            let (nodes, _) = crate::route3d::shortest(&net, a, b)?;
+            let step = |n: &[usize]| segs.get(&(n[0], n[1])).copied();
+            nodes.windows(2).map(step).collect::<Option<Vec<_>>>()
+        });
+        match way {
+            Some(way) => {
+                bridge(&mut free, &mut covered)?;
+                covered.extend(way);
+            }
+            None if free.is_empty() => free.extend(w),
+            None => free.push(w[1]),
+        }
+    }
+    bridge(&mut free, &mut covered)?;
+    // HPRJ-084: a single path, not both arms of a branch.
+    if (1..covered.len()).any(|k| covered[..k].contains(&covered[k])) {
+        return Err("A protection covers a single way, without going back on it".into());
+    }
+    let (id, c) = cover(&work, document, part, &covered)?;
     out.push(c);
-    Ok((b, p, out))
+    Ok((id, made, out))
 }
 
 fn ends_of(doc: &Document, b: &Object) -> Option<(Vec3, Vec3)> {
@@ -177,15 +268,40 @@ fn run_ends(doc: &Document, segs: &[Segment]) -> Option<(Vec<Vec3>, Vec<Vec3>)> 
     Some((vec![start], vec![end]))
 }
 
-/// Whether protection `o` covers one connected run (HWS-038: the surface protection check):
-/// each segment shares a point with the next.
+/// `segs` in connected runs: each segment of one shares a point with the next.
+fn runs(doc: &Document, segs: &[Segment]) -> Vec<Vec<Segment>> {
+    let meet = |x: Segment, y: Segment| match (segment_points(doc, x), segment_points(doc, y)) {
+        (Some((a, b)), Some((c, d))) => same(a, c) || same(a, d) || same(b, c) || same(b, d),
+        _ => false,
+    };
+    let mut out: Vec<Vec<Segment>> = Vec::new();
+    for s in segs {
+        match out.last_mut() {
+            Some(run) if run.last().is_some_and(|l| meet(*l, *s)) => run.push(*s),
+            _ => out.push(vec![*s]),
+        }
+    }
+    out
+}
+
+/// Whether protection `o` covers one connected run (HWS-038: the surface protection check).
 pub fn connected(doc: &Document, o: &Object) -> bool {
-    covers(o).windows(2).all(
-        |w| match (segment_points(doc, w[0]), segment_points(doc, w[1])) {
-            (Some((a, b)), Some((c, d))) => same(a, c) || same(a, d) || same(b, c) || same(b, d),
-            _ => false,
-        },
-    )
+    runs(doc, &covers(o)).len() <= 1
+}
+
+/// Protection `id` over `segments`, in order, in place of what it covers (HPRJ-054: a
+/// protection routed by hand).
+pub fn lay(doc: &Document, id: ObjectId, segments: &[Segment]) -> Result<Vec<Change>, String> {
+    doc.get(id)
+        .filter(|o| o.class == CLASS)
+        .ok_or("Choose a surface protection")?;
+    for s in segments {
+        bundle(doc, s.organizer)?;
+    }
+    match runs(doc, segments).len() {
+        1 => Ok(vec![set_covers(id, segments)]),
+        _ => Err("The segments do not join".into()),
+    }
 }
 
 /// Stretch surface protection (HPRJ-084): protection `id` onto bundle `onto`, which shares
@@ -199,47 +315,60 @@ pub fn stretch(doc: &Document, id: ObjectId, onto: ObjectId) -> Result<Vec<Chang
     if bundles(o).contains(&onto) {
         return Err("The protection covers that bundle already".into());
     }
-    let mut segs = covers(o);
-    let (starts, ends) = run_ends(doc, &segs).ok_or("The protection covers nothing")?;
+    let mut runs = runs(doc, &covers(o));
+    if runs.is_empty() {
+        return Err("The protection covers nothing".into());
+    }
     let (ba, bb) = ends_of(doc, b).ok_or("No such bundle")?;
     let mut add = all_segments(doc, b);
     let at = |pts: &[Vec3], p: Vec3| pts.iter().any(|q| same(*q, p));
-    if at(&ends, ba) {
-        segs.extend(add);
-    } else if at(&ends, bb) {
-        add.reverse();
-        segs.extend(add);
-    } else if at(&starts, bb) {
-        add.extend(segs);
-        segs = add;
-    } else if at(&starts, ba) {
-        add.reverse();
-        add.extend(segs);
-        segs = add;
-    } else {
-        return Err("The bundle shares no point with an end of the protection".into());
+    // Where one was taken out in between, another way may close the gap.
+    for k in 0..runs.len() {
+        let Some((starts, ends)) = run_ends(doc, &runs[k]) else {
+            continue;
+        };
+        let (at_end, turned) = if at(&ends, ba) {
+            (true, false)
+        } else if at(&ends, bb) {
+            (true, true)
+        } else if at(&starts, bb) {
+            (false, false)
+        } else if at(&starts, ba) {
+            (false, true)
+        } else {
+            continue;
+        };
+        if turned {
+            add.reverse();
+        }
+        if at_end {
+            runs[k].extend(add);
+        } else {
+            add.append(&mut runs[k]);
+            runs[k] = add;
+        }
+        return Ok(vec![set_covers(id, &runs.concat())]);
     }
-    Ok(vec![set_covers(id, &segs)])
+    Err("The bundle shares no point with an end of the protection".into())
 }
 
-/// Shrink surface protection (HPRJ-084): protection `id` off bundle `off`, the first or the
-/// last it covers; the last one left removes the protection.
+/// Shrink surface protection (HPRJ-084): protection `id` off bundle `off`, also from between
+/// two others, to be stretched another way there; the last one left removes the protection.
 pub fn shrink(doc: &Document, id: ObjectId, off: ObjectId) -> Result<Vec<Change>, String> {
     let o = doc
         .get(id)
         .filter(|o| o.class == CLASS)
         .ok_or("Choose a surface protection")?;
-    let covered = bundles(o);
-    if covered.first() != Some(&off) && covered.last() != Some(&off) {
-        return Err("Shrink takes the protection off its first or last bundle".into());
-    }
-    if covered.len() == 1 {
-        return Ok(vec![Change::Remove(id)]);
-    }
     let segs: Vec<Segment> = covers(o)
         .into_iter()
         .filter(|s| s.organizer != off)
         .collect();
+    if segs.len() == covers(o).len() {
+        return Err("The protection does not cover that bundle".into());
+    }
+    if segs.is_empty() {
+        return Ok(vec![Change::Remove(id)]);
+    }
     Ok(vec![set_covers(id, &segs)])
 }
 
@@ -409,6 +538,36 @@ mod tests {
     }
 
     #[test]
+    fn a_middle_bundle_taken_out_is_closed_another_way() {
+        let (mut doc, document, b1, b2) = fixture();
+        let mut bundle = |a: f64, m: [f64; 3], b: f64| {
+            let mut dr = Draft::new(PathKind::Bundle, Interpolation::Spline);
+            dr.start = Some(End::Free([a, 0.0, 0.0]));
+            dr.points = vec![m];
+            let (id, cs) =
+                hpa::finish(&doc, document, &dr, End::Free([b, 0.0, 0.0]), None).unwrap();
+            apply_raw(&mut doc, cs);
+            id
+        };
+        let b3 = bundle(200.0, [250.0, 0.0, 0.0], 300.0);
+        let round = bundle(200.0, [150.0, 50.0, 0.0], 100.0);
+        let (l, c) = place(&doc, document, part(&doc, "LOOM"), b1).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        for b in [b2, b3] {
+            let cs = stretch(&doc, l, b).unwrap();
+            apply_raw(&mut doc, cs);
+        }
+        let cs = shrink(&doc, l, b2).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(bundles(doc.get(l).unwrap()), vec![b1, b3]);
+        assert!(!connected(&doc, doc.get(l).unwrap()));
+        let cs = stretch(&doc, l, round).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(bundles(doc.get(l).unwrap()), vec![b1, round, b3]);
+        assert!(connected(&doc, doc.get(l).unwrap()));
+    }
+
+    #[test]
     fn twelve_mm_in_ten_mm_tubing_fills_120_percent() {
         let (mut doc, document, b1, _) = fixture();
         apply_raw(
@@ -428,22 +587,39 @@ mod tests {
 
     #[test]
     fn a_free_shrink_tube_snaps_to_bundle_points_and_shrink_tubing_on_a_part() {
-        let (mut doc, document, _, _) = fixture();
+        let (mut doc, document, b1, b2) = fixture();
         // HPRJ-090 AC: clicked near the bundle's points, it lands on them.
-        let (b, p, cs) = place_free(
+        // HWS-028: where a bundle runs between them, that is covered.
+        let shrink = part(&doc, "SHRINK");
+        let way = [[1.0, 2.0, 0.0], [49.0, -3.0, 0.0], [151.0, 0.0, 0.0]];
+        let (p, made, cs) = place_along(&doc, document, shrink, &way).unwrap();
+        assert!(made.is_empty());
+        apply_raw(&mut doc, cs);
+        assert_eq!(covers(doc.get(p).unwrap()).len(), 3);
+        assert_eq!(bundles(doc.get(p).unwrap()), [b1, b2]);
+        // A point added to a bundle splits what is covered of it (HWS-024).
+        let cs = hpa::add_control_point(&doc, doc.get(b1).unwrap(), [20.0, 0.0, 0.0]);
+        apply_raw(&mut doc, cs);
+        assert_eq!(covers(doc.get(p).unwrap()).len(), 4);
+        assert!(connected(&doc, doc.get(p).unwrap()));
+        let back = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [50.0, 0.0, 0.0]];
+        assert!(place_along(&doc, document, part(&doc, "SHRINK"), &back).is_err());
+        // From there into the open a bundle is made for it.
+        let (p, made, cs) = place_along(
             &doc,
             document,
             part(&doc, "SHRINK"),
-            &[[1.0, 2.0, 0.0], [49.0, -3.0, 0.0]],
+            &[[150.0, 0.0, 0.0], [201.0, 2.0, 0.0], [260.0, 0.0, 0.0]],
         )
         .unwrap();
         apply_raw(&mut doc, cs);
+        let b = made[0];
         let pts: Vec<[f64; 3]> = hpa::points(&doc, doc.get(b).unwrap())
             .iter()
             .map(|c| [c.at.x, c.at.y, c.at.z])
             .collect();
-        assert_eq!(pts, vec![[0.0, 0.0, 0.0], [50.0, 0.0, 0.0]]);
-        assert_eq!(bundles(doc.get(p).unwrap()), vec![b]);
+        assert_eq!(pts, vec![[200.0, 0.0, 0.0], [260.0, 0.0, 0.0]]);
+        assert_eq!(bundles(doc.get(p).unwrap()), vec![b2, b]);
         // HWS-030 AC: a 30 mm inner overlap is drawn as 20.
         let (x1, c) = hd::new_placement(document, "C", "", ItemType::Connector, "X1", [0.0; 3]);
         apply_raw(&mut doc, vec![c]);

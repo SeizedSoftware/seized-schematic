@@ -4,6 +4,7 @@
 //!
 //! Pure: no UI, no storage. Shapes serialize with serde for storage by `seized-core`.
 
+pub mod band;
 mod construct;
 pub mod design;
 mod dimension;

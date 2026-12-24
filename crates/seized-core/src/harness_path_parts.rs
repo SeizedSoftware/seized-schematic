@@ -8,7 +8,6 @@ use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_library as hl;
 use crate::harness_navigator as hn;
-use crate::harness_part_logic as lg;
 use crate::harness_paths as hpa;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts::Part;
@@ -116,13 +115,18 @@ pub fn place_on_path(
 /// `to`; the control point stays on the path.
 pub fn remove_from_path(doc: &Document, id: ObjectId, to: [f64; 3]) -> Result<Vec<Change>, String> {
     let o = doc.get(id).ok_or("No such part")?;
-    on_point(o).ok_or("The part sits on no path")?;
-    let mut out = vec![Change::SetProp {
-        id,
-        key: ON_POINT_KEY.into(),
-        slot: 0,
-        value: None,
-    }];
+    let mut out = if crate::harness_merge::joins(o).is_empty() {
+        on_point(o).ok_or("The part sits on no path")?;
+        vec![Change::SetProp {
+            id,
+            key: ON_POINT_KEY.into(),
+            slot: 0,
+            value: None,
+        }]
+    } else {
+        let document = o.parent.ok_or("The part is in no document")?;
+        crate::harness_merge::taken_out(doc, document, o)
+    };
     out.extend(
         hd::TRANSFORM_KEYS[..3]
             .iter()
@@ -130,55 +134,6 @@ pub fn remove_from_path(doc: &Document, id: ObjectId, to: [f64; 3]) -> Result<Ve
             .map(|(k, v)| Change::set(id, k, Value::Dec(v))),
     );
     Ok(out)
-}
-
-/// The first clip point of placed leading part `clip` (HWS-010).
-fn clip_point(doc: &Document, clip: &Object) -> Result<[f64; 3], String> {
-    lg::placed_clip_points(doc, clip)
-        .first()
-        .map(|(_, p)| *p)
-        .ok_or_else(|| format!("{} has no clip point", clip.text(hd::NAME_KEY)))
-}
-
-/// Merge control points with a clip (HWS-010): control point `cp` moves onto clip `clip`'s
-/// clip point.
-pub fn point_onto_clip(
-    doc: &Document,
-    cp: ObjectId,
-    clip: ObjectId,
-) -> Result<Vec<Change>, String> {
-    doc.get(cp)
-        .filter(|c| c.class == hpa::CONTROL_POINT_CLASS)
-        .ok_or("Choose a control point")?;
-    let at = clip_point(doc, doc.get(clip).ok_or("No such clip")?)?;
-    Ok(hpa::CP_POSITION_KEYS
-        .iter()
-        .zip(at)
-        .map(|(k, v)| Change::set(cp, k, Value::Dec(v)))
-        .collect())
-}
-
-/// The other way round (HWS-010): clip `clip` moves so its clip point lands on control
-/// point `cp`.
-pub fn clip_onto_point(
-    doc: &Document,
-    document: ObjectId,
-    clip: ObjectId,
-    cp: ObjectId,
-) -> Result<Vec<Change>, String> {
-    let c = doc
-        .get(cp)
-        .filter(|c| c.class == hpa::CONTROL_POINT_CLASS)
-        .ok_or("Choose a control point")?;
-    let from = clip_point(doc, doc.get(clip).ok_or("No such clip")?)?;
-    let to = position(c);
-    crate::harness_manipulate::move_objects(
-        doc,
-        document,
-        &[clip],
-        [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
-        false,
-    )
 }
 
 /// A bill of materials line: part number, variant, how many, and of parts used by the length
@@ -224,6 +179,7 @@ mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_library::ItemType;
+    use crate::harness_part_logic as lg;
     use crate::harness_paths::{Draft, End, PathKind};
     use seized_geom::harness_path::Interpolation;
 
@@ -334,6 +290,7 @@ mod tests {
 
     #[test]
     fn a_bundle_point_merged_with_a_clip_and_a_clip_onto_a_point() {
+        use crate::harness_merge::{Spot, merge};
         let (mut doc, document, b) = fixture();
         let (clip, c) = hd::new_placement(
             document,
@@ -346,7 +303,15 @@ mod tests {
         apply_raw(&mut doc, vec![c]);
         let cp = hpa::control_points(&doc, b)[0].id;
         // HWS-010 AC: the control point sits on the clip point.
-        let cs = point_onto_clip(&doc, cp, clip).unwrap();
+        let on = |doc: &Document| Spot::Path {
+            path: b,
+            at: hpa::points(doc, doc.get(b).unwrap())[1].at,
+        };
+        let held = Spot::Part {
+            part: clip,
+            at: None,
+        };
+        let cs = merge(&doc, document, on(&doc), held).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(position(doc.get(cp).unwrap()), [50.0, 50.0, 10.0]);
         // The other way: the clip moves so its clip point is on the point.
@@ -356,10 +321,9 @@ mod tests {
             .map(|(k, v)| Change::set(cp, k, Value::Dec(v)))
             .collect();
         apply_raw(&mut doc, cs);
-        let cs = clip_onto_point(&doc, document, clip, cp).unwrap();
+        let cs = merge(&doc, document, held, on(&doc)).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(hd::position(doc.get(clip).unwrap()), [100.0, 0.0, -10.0]);
-        assert!(point_onto_clip(&doc, cp, b).is_err());
         // HLIB-052: the clip takes 1 to 20 mm; a thicker bundle through it is a task.
         let limits = |doc: &mut Document, d: f64| {
             let c = Change::set(b, hpa::DIAMETER_KEY, Value::Dec(d));
@@ -413,7 +377,8 @@ mod tests {
         // HPRT-029: what the assembly has without graphics counts by its amount or length.
         for amount in ["3", "150 mm", "5 cm"] {
             let (_, c) =
-                crate::harness_accessories::attach(&doc, document, a, "CLIP", "", amount).unwrap();
+                crate::harness_accessories::attach(&doc, document, (a, None), "CLIP", "", amount)
+                    .unwrap();
             apply_raw(&mut doc, vec![c]);
         }
         let clip = bill_of_materials(&doc, document)

@@ -57,6 +57,10 @@
 "data.cloud_delete_local" = { kind = "own", from = "a cloud with a cross" }
 "parts.cloud_sync" = { kind = "own", from = "a cloud with two turning arrows" }
 "parts.cloud_upload" = { kind = "own", from = "a cloud with an arrow up" }
+"harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
+"harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
+"harness.place_loop" = { kind = "own", from = "a line with a loop in it" }
+"harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
 "parts.upload_to_library" = { kind = "own", from = "library books with an arrow up" }
@@ -74,6 +78,10 @@
 "harness.draw_bundle" = { kind = "own", from = "a thick curve with a thinner one beside it" }
 "harness.draw_twist" = { kind = "own", from = "two curves twisting round each other" }
 "harness.place_cable" = { kind = "own", from = "a sheathed cable with two cores leaving its end" }
+"harness.attach" = { kind = "own", from = "an arrow down onto a part" }
+"harness.attach_graphical" = { kind = "own", from = "a solid on a part" }
+"harness.attach_accessory" = { kind = "own", from = "the lines of a list above a part" }
+"harness.place_protection" = { kind = "own", from = "a wrap wound round a bundle" }
 "harness.place_cable_tray" = { kind = "own", from = "an open tray seen end-on with two runs in it" }
 "harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
 "harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }

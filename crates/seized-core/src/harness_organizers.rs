@@ -277,26 +277,6 @@ pub fn merge(
     Ok(out)
 }
 
-/// A point of an organizer: its place in the path's points (0 the start, the last one the
-/// end, the others its control points in order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PointRef {
-    pub path: ObjectId,
-    pub index: usize,
-}
-
-/// Whether `p` is an end of its path.
-fn is_end(doc: &Document, p: PointRef) -> bool {
-    doc.get(p.path)
-        .is_some_and(|o| p.index == 0 || p.index + 1 == hpa::points(doc, o).len())
-}
-
-fn point_at(doc: &Document, p: PointRef) -> Option<Vec3> {
-    hpa::points(doc, doc.get(p.path)?)
-        .get(p.index)
-        .map(|c| c.at)
-}
-
 /// The organizer points of `document` common to two or more organizers (HPRJ-077), drawn
 /// in the shared point colour.
 pub fn shared_points(doc: &Document, document: ObjectId) -> Vec<Vec3> {
@@ -317,48 +297,6 @@ pub fn shared_points(doc: &Document, document: ObjectId) -> Vec<Vec3> {
         }
     }
     out
-}
-
-/// Merge control points (HPRJ-077: connect two bundles): point `from` moves onto point
-/// `to`, which shares it from then on. An inner point moves only onto an end or a shared
-/// point; an end moves onto any point. An end on a pin does not move.
-pub fn merge_points(
-    doc: &Document,
-    document: ObjectId,
-    from: PointRef,
-    to: PointRef,
-) -> Result<Vec<Change>, String> {
-    if from.path == to.path {
-        return Err("Choose points of two organizers".into());
-    }
-    let target = point_at(doc, to).ok_or("No such target point")?;
-    point_at(doc, from).ok_or("No such point")?;
-    let shared = shared_points(doc, document)
-        .iter()
-        .any(|p| (*p - target).length() <= SAME);
-    if !is_end(doc, from) && !is_end(doc, to) && !shared {
-        return Err("An inner point merges only with an end or a shared point".into());
-    }
-    let o = doc.get(from.path).ok_or("No such path")?;
-    let at = [target.x, target.y, target.z];
-    let n = hpa::points(doc, o).len();
-    if from.index == 0 || from.index + 1 == n {
-        let side = if from.index == 0 {
-            EndSide::A
-        } else {
-            EndSide::B
-        };
-        if !matches!(hpa::end(o, side), End::Free(_)) {
-            return Err("An end on a pin does not move".into());
-        }
-        return Ok(hpa::end_changes(o.id, side, End::Free(at)));
-    }
-    let cp = hpa::control_points(doc, o.id)[from.index - 1];
-    Ok(hpa::CP_POSITION_KEYS
-        .iter()
-        .zip(at)
-        .map(|(k, v)| Change::set(cp.id, k, Value::Dec(v)))
-        .collect())
 }
 
 #[cfg(test)]
@@ -461,11 +399,18 @@ mod tests {
             &[[50.0, 50.0, 0.0], [50.0, 80.0, 0.0], [50.0, 100.0, 0.0]],
         );
         assert!(shared_points(&doc, document).is_empty());
-        let inner = PointRef { path: a, index: 1 };
+        use crate::harness_merge::{Spot, merge};
+        let on = |path, k: usize, doc: &Document| {
+            let at = hpa::points(doc, doc.get(path).unwrap())[k].at;
+            Spot::Path { path, at }
+        };
+        let onto = |doc: &Document, from: (ObjectId, usize), to: (ObjectId, usize)| {
+            merge(doc, document, on(from.0, from.1, doc), on(to.0, to.1, doc))
+        };
         // Inner onto inner is refused.
-        assert!(merge_points(&doc, document, inner, PointRef { path: b, index: 1 }).is_err());
+        assert!(onto(&doc, (a, 1), (b, 1)).is_err());
         // HPRJ-077 AC: a's inner point onto b's end: shared, in the shared colour.
-        let cs = merge_points(&doc, document, inner, PointRef { path: b, index: 0 }).unwrap();
+        let cs = onto(&doc, (a, 1), (b, 0)).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(shared_points(&doc, document), vec![v3(50.0, 50.0, 0.0)]);
         assert_eq!(shared_color(&doc, document), DEFAULT_SHARED_COLOR);
@@ -480,13 +425,7 @@ mod tests {
         let want = crate::connection_data::rgba("#102030").unwrap();
         assert_eq!(shared_color(&doc, document), want);
         // An end moves onto an inner point.
-        let cs = merge_points(
-            &doc,
-            document,
-            PointRef { path: b, index: 2 },
-            PointRef { path: a, index: 2 },
-        )
-        .unwrap();
+        let cs = onto(&doc, (b, 2), (a, 2)).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(shared_points(&doc, document).len(), 2);
     }

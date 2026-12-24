@@ -39,6 +39,12 @@ Harness projects and libraries are files of their own, beside the schematic proj
 * {cmd:harness.project_from_schematic} creates one with the data of the open schematic.
 * {cmd:harness.project_structure} shows variants and documents. The context menu adds, copies and revises them. Project files such as data sheets can be attached there too.
 
+For machine cabling choose **Cable assembly (machine cabling in cablespaces)** in the wizard. Such a project has cablespaces instead of workspaces and workdesks:
+
+1. Import the machine as a 3D model.
+2. Bring in the parts, cables, cable units and wire harnesses with {cmd:harness.hub} or the document panel's **Import**. In a cablespace units and harnesses are not made by hand.
+3. Route the cables, then look at the tasks list for bending radii, missing attached parts and contradictions.
+
 <a id="hub"></a>
 <!-- help: #harness_hub -->
 ### Take over schematic data
@@ -65,17 +71,63 @@ Above the view are the handles and what your clicks aim at.
 * While you place a part, R turns it and G holds it by its next point.
 * The right button finishes what you draw. Otherwise it opens the commands of the object under it.
 
+To place a cable, choose **Place cable** and its part, then draw it. When it ends in the open, its levels follow: jackets, twisted groups and wires.
+
+1. The window names the level and the end whose turn it is. Click points for its way, then the pin it goes to.
+2. The right button ends it at its last point. Without a point it stays where the level around it ends.
+3. Wires on a grouped pin are assigned to its pins in the window that opens at the end.
+
+A ribbon cable goes to ribbon grouped pins only. Under **Organizers** each of its points can be folded, or sends off a branch with the wires you choose.
+
+The **Tree view** of the document panel lists every object under what it belongs to. A connector holds its pins, a pin the wires on it, a wire its two ends. The keys + and - open and close the selected row, * and / all of them. While you draw a wire, click a pin in the tree to use it. The context menu of a row has its commands, for example **Activate wire** or **Connect shield**.
+
 The document panel beside the view shows the properties of what is selected. It has sections for ties and labels, protections, options, dimensions and tasks. Seals, plugs and wire terminals can be placed for all pins at once with **Auto place attached parts**.
 
 * A wire terminal comes with the crimp applicators of its part. Choose one for it under **Attached parts**; reports and wire lists show it.
 * A label shows its text and the value of each variable under **Ties, labels and accessories**.
 * The ends of a conductive shield have **Connect** and **Disconnect** under **Shield ends**, once its cable is attached to a connector.
 
+<a id="harness-attach"></a>
+<!-- help: #harness_attach -->
+### Attach parts and lay protections
+
+Choose the part in the part navigator first.
+
+1. {cmd:harness.attach}: click what the part goes on, in the view or in the tree. A cavity seal goes on a pin with a wire, a cavity plug on a pin without one. A wire terminal goes on a wire end or a pin, a cable tie or a label on a path. Any other part becomes an accessory of what you click.
+2. On a grouped pin you are asked for the pin.
+3. Click the next place, or press Esc to stop.
+
+An object you selected before takes the part at once. {cmd:harness.attach_graphical} gives a wire terminal or an accessory its geometry. {cmd:harness.attach_accessory} attaches any part for the lists and reports only.
+
+Ties and labels keep their distance along the path when the path changes. **Repeat cable tie** spreads them evenly, on a surface protection over what that covers.
+
+{cmd:harness.place_protection} lays a tape, sleeve or tube over the bundles between the points you click. Points in the open make a bundle of their own. With **Stretch and shrink** under **Surface protections**, each click on a neighbouring bundle covers it, or uncovers it again.
+
+<a id="harness-trays"></a>
+### Place cable trays and ducts
+
+1. {cmd:harness.place_cable_tray} or {cmd:harness.place_cable_duct}, then set width and height. For a duct choose a part, or leave the part empty for a rapid prototype.
+2. Click the points. Started on a face, the open side points away from that face.
+3. **Angle** holds the next segment of a tray or duct to an angle. **Vertical** makes a tray climb; back in **Horizontal**, the first point levels it out.
+
+A tray that starts or ends on another is joined to it. Drag the common end and all of them follow. Into a duct with fingers wires go at the nearest slot, into a solid one at its ends. Hold the pointer over a tray or duct to see the length of the segment.
+
+<a id="harness-points"></a>
+<!-- help: #harness_points -->
+### Join, split and loop bundles
+
+* {cmd:harness.merge_points}: click what is moved, then where it goes. A point of a bundle goes onto another bundle and makes a branch there. A bundle and a clip, a leading part or a component join the same way. What was joined stays together when one of them moves.
+* {cmd:harness.merge_bundles}: click the point where two bundles meet. One bundle is left.
+* {cmd:harness.split}: click a bundle or a cable tray where it is to be split.
+* {cmd:harness.place_loop}: click where a path stores extra length. Set diameter, turns or the length under **Organizers**.
+
+Each command goes on until you press Esc. In the tree you can click clips and components too.
+
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->
 ### Route wires through bundles
 
-In the routing window choose what wires may use, for example bundles and cable ducts, and click **Auto route all**. **Manual route** takes the segments you click. The diameter of each bundle follows from the wires in it.
+In the routing window choose what wires may use, for example bundles and cable ducts, and click **Auto route all**. **Manual route** takes the segments you click, also for a surface protection. **Route path segment** pulls a path through one more segment; click the path itself first to choose which stretch goes there. The diameter of each bundle follows from the wires in it.
 
 <a id="nailboard"></a>
 <!-- help: #harness_nailboard_wizard; #harness_nailboard_sources; #harness_board_window -->

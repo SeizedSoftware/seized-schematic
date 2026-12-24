@@ -7,7 +7,6 @@ use std::sync::{Arc, OnceLock};
 
 use seized_core::harness_doc as hd;
 use seized_core::harness_doc_exchange as hx;
-use seized_core::harness_paths as hpa;
 use seized_core::object::{Document, ObjectId};
 use seized_geom::pick3d::Ray;
 use seized_geom::primitives::ray_mesh;
@@ -168,10 +167,11 @@ impl AppState {
                 .filter(|o| o.class == hd::PATH_CLASS)
                 // A bundle drawn as the wires in it (HDOC-073) is still taken along its line.
                 .filter(|o| stamp.looks.of(o).pickable())
+                .filter(|o| !seized_core::harness_cable_place::latent(o))
                 .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
                 .map(|o| Line {
                     id: o.id,
-                    points: hpa::evaluate(doc, o).polyline,
+                    points: seized_core::harness_course::course(doc, o),
                 })
                 .collect()
         });

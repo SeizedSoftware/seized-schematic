@@ -5,6 +5,7 @@
 //! coating in the panel.
 
 use eframe::egui;
+use seized_core::harness_cable_place as cp;
 use seized_core::harness_connections::{self as hc, Connections, WireEnd};
 use seized_core::harness_doc as hd;
 use seized_core::harness_paths::{self as hpa, End, EndSide};
@@ -20,6 +21,8 @@ pub struct Editor {
     pub pin: Option<ObjectId>,
     pub end: Option<(ObjectId, EndSide)>,
     pub message: Option<String>,
+    /// The parts whose turn comes when this one's is over.
+    pub after: Vec<ObjectId>,
 }
 
 /// Reconnect in progress (HPRJ-073): the wire, the end it leaves, and the part clicked to
@@ -140,14 +143,7 @@ impl AppState {
         pin: ObjectId,
     ) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let cs = seized_core::harness_cable_place::attach(
-            self.project_doc()?,
-            document,
-            cable,
-            side,
-            placement,
-            pin,
-        )?;
+        let cs = cp::attach(self.project_doc()?, document, cable, side, placement, pin)?;
         self.harness_project_commit("Attach cable", cs)?;
         if self
             .harness_connections(placement)
@@ -161,11 +157,79 @@ impl AppState {
         Ok(())
     }
 
-    /// Activate wire (HWS-006): latent wire `wire` of an empty cable.
+    /// Activate wire (HWS-006): latent wire `wire` of a cable, its pins to be chosen in the
+    /// connections editor.
     pub fn activate_harness_wire(&mut self, wire: ObjectId) -> Result<(), String> {
         let doc = self.project_doc()?;
-        let c = seized_core::harness_cable_place::activate(doc.get(wire).ok_or("No such wire")?)?;
-        self.harness_project_commit("Activate wire", vec![c])
+        let cs = cp::activate(doc, doc.get(wire).ok_or("No such wire")?)?;
+        self.harness_project_commit("Activate wire", cs)?;
+        self.assign_harness_pins(wire);
+        Ok(())
+    }
+
+    /// Deactivate wire (HPRJ-026).
+    pub fn deactivate_harness_wire(&mut self, wire: ObjectId) -> Result<(), String> {
+        let doc = self.project_doc()?;
+        let cs = cp::deactivate(doc, doc.get(wire).ok_or("No such wire")?)?;
+        self.harness_project_commit("Deactivate wire", cs)
+    }
+
+    /// Connect or Disconnect shield (HPRJ-026) at the ends `sides`.
+    pub fn connect_harness_shield(
+        &mut self,
+        shield: ObjectId,
+        sides: &[EndSide],
+        on: bool,
+    ) -> Result<(), String> {
+        let doc = self.project_doc()?;
+        let o = doc.get(shield).ok_or("No such shield")?;
+        if !on {
+            let cs = cp::free(doc, o, sides)?;
+            return self.harness_project_commit("Disconnect shield", cs);
+        }
+        let cs = cp::connect_shield(doc, o, sides)?;
+        self.harness_project_commit("Connect shield", cs)?;
+        self.assign_harness_pins(shield);
+        Ok(())
+    }
+
+    /// Opens the connections editor where conductor `id` is on a part but on none of its pins
+    /// (HWS-003: Assign wires to pins).
+    fn assign_harness_pins(&mut self, id: ObjectId) {
+        let Some(o) = self.project_doc().ok().and_then(|d| d.get(id)) else {
+            return;
+        };
+        let on = [EndSide::A, EndSide::B].map(|s| hpa::end(o, s));
+        let host = on.into_iter().find_map(|e| match e {
+            End::Pin { placement, .. } => self
+                .harness_connections(placement)
+                .is_ok_and(|c| c.unconnected.iter().any(|w| w.wire == id))
+                .then_some(placement),
+            _ => None,
+        });
+        if host.is_some() {
+            self.harness_connections_editor = Some(Editor {
+                host,
+                ..Editor::default()
+            });
+        }
+    }
+
+    /// Assign wires to pins (HWS-003) for every part cable `cable` has wires on without a
+    /// pin of their own, one after the other.
+    pub(crate) fn assign_harness_cable(&mut self, cable: ObjectId) {
+        let (Ok(doc), Some(document)) = (self.project_doc(), self.open_harness_document_id())
+        else {
+            return;
+        };
+        let mut after = seized_core::harness_levels::to_assign(doc, document, cable);
+        if !after.is_empty() {
+            self.harness_connections_editor = Some(Editor {
+                host: Some(after.remove(0)),
+                after,
+                ..Editor::default()
+            });
+        }
     }
 
     /// The placements of the open document with a grouped or connection pin: where a cable
@@ -352,6 +416,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
     if open {
         state.harness_connections_editor = Some(ed);
+    } else if !ed.after.is_empty() {
+        state.harness_connections_editor = Some(Editor {
+            host: Some(ed.after.remove(0)),
+            after: ed.after,
+            ..Editor::default()
+        });
     }
 }
 
@@ -422,7 +492,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         return;
     }
     // HWS-003: a cable's ends attach with its whole content to a grouped pin.
-    if o.class == hd::PATH_CLASS && seized_core::harness_cable_place::cable_of(o) == Some(id) {
+    if o.class == hd::PATH_CLASS && cp::cable_of(o) == Some(id) {
         let targets = state.harness_attach_targets();
         egui::CollapsingHeader::new(i.tr("Cable ends"))
             .id_salt(("harness_cable_ends", id))
@@ -446,12 +516,12 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             });
         return;
     }
-    if o.class != hd::PATH_CLASS || !seized_core::harness_cable_place::conductor(doc, o) {
+    if o.class != hd::PATH_CLASS || !cp::conductor(doc, o) {
         return;
     }
-    let shield = seized_core::harness_cable_place::shield(doc, o).is_some();
+    let shield = cp::shield(doc, o).is_some();
     // HWS-006: a latent wire of an empty cable is activated first.
-    if seized_core::harness_cable_place::latent(o) {
+    if cp::latent(o) {
         if ui.button(i.tr("Activate wire")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.activate_harness_wire(id)
@@ -582,7 +652,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::harness_place_ui::{Source, tests::library_connector};
@@ -679,11 +749,51 @@ mod tests {
         );
     }
 
+    /// Cable `number` of type `kind` in the open library: a jacket holding `wires`, in a
+    /// twisted group of the name `twisted` if given.
+    pub(crate) fn library_cable(
+        s: &mut AppState,
+        kind: seized_core::harness_library::ItemType,
+        number: &str,
+        twisted: Option<&str>,
+        wires: &[&str],
+    ) {
+        use seized_core::harness_cable::{self as hcab, Node};
+        use seized_core::harness_library as hl;
+        use seized_core::harness_part as hp;
+        let l = s.harness_library.as_mut().unwrap();
+        let cats = hl::categories(&l.db.session.doc);
+        let cats = hl::add_category(&cats, &[], number, kind).unwrap();
+        let c = seized_core::command::Change::set(
+            l.db.root,
+            hl::CATEGORIES_KEY,
+            seized_core::value::Value::Text(hl::categories_text(&cats)),
+        );
+        l.db.session.commit("cats", vec![c]).unwrap();
+        let data = hp::NewItem {
+            number: number.into(),
+            category: number.into(),
+            ..hp::NewItem::default()
+        };
+        let (cab, c) = hp::new_item(&l.db.session.doc, l.db.root, kind, &data).unwrap();
+        l.db.session.commit("cable", vec![c]).unwrap();
+        let mut add = |parent, node, name: &str| {
+            let (id, c) = hcab::add_node(&l.db.session.doc, cab, parent, node, name).unwrap();
+            l.db.session.commit("node", vec![c]).unwrap();
+            id
+        };
+        let mut holder = add(cab, Node::Insulator, "Jacket");
+        if let Some(t) = twisted {
+            holder = add(holder, Node::Twisted, t);
+        }
+        for w in wires {
+            add(holder, Node::Wire, w);
+        }
+    }
+
     #[test]
     fn a_cable_placed_attached_to_a_grouped_pin_and_its_wires_assigned() {
-        use seized_core::harness_cable::{self as hcab, Node};
-        use seized_core::harness_library::{self as hl, ItemType};
-        use seized_core::harness_part as hp;
+        use seized_core::harness_library::ItemType;
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
         let lib = s.create_harness_library(tmp.path(), "Lib", "").unwrap();
@@ -696,38 +806,7 @@ mod tests {
         )
         .unwrap();
         library_connector(&mut s, "C-1");
-        // Cable CAB: a jacket holding wires a and b.
-        {
-            let l = s.harness_library.as_mut().unwrap();
-            let cats = hl::add_category(
-                &hl::categories(&l.db.session.doc),
-                &[],
-                "Cables",
-                ItemType::Cable,
-            )
-            .unwrap();
-            let c = seized_core::command::Change::set(
-                l.db.root,
-                hl::CATEGORIES_KEY,
-                seized_core::value::Value::Text(hl::categories_text(&cats)),
-            );
-            l.db.session.commit("cats", vec![c]).unwrap();
-            let data = hp::NewItem {
-                number: "CAB".into(),
-                category: "Cables".into(),
-                ..hp::NewItem::default()
-            };
-            let (cab, c) =
-                hp::new_item(&l.db.session.doc, l.db.root, ItemType::Cable, &data).unwrap();
-            l.db.session.commit("cable", vec![c]).unwrap();
-            let (jacket, c) =
-                hcab::add_node(&l.db.session.doc, cab, cab, Node::Insulator, "Jacket").unwrap();
-            l.db.session.commit("jacket", vec![c]).unwrap();
-            for n in ["a", "b"] {
-                let (_, c) = hcab::add_node(&l.db.session.doc, cab, jacket, Node::Wire, n).unwrap();
-                l.db.session.commit("wire", vec![c]).unwrap();
-            }
-        }
+        library_cable(&mut s, ItemType::Cable, "CAB", None, &["a", "b"]);
         let doc = &s.session().unwrap().doc;
         let v = hpj::variants(doc)[0].id;
         let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
@@ -741,8 +820,10 @@ mod tests {
         s.harness_path_point([0.0; 3]).unwrap();
         s.harness_path_point([300.0, 0.0, 0.0]).unwrap();
         let cable = s.finish_harness_path(None).unwrap();
+        // Its wires' turn comes; they are left for now.
+        assert!(s.harness_drawing.take().unwrap().levels.is_some());
         let doc = &s.session().unwrap().doc;
-        let content = seized_core::harness_cable_place::content(doc, ws, cable);
+        let content = cp::content(doc, ws, cable);
         assert_eq!(content.len(), 2);
         // Attached to X1's grouped pin: the editor opens to assign the wires.
         let targets = s.harness_attach_targets();
@@ -767,14 +848,10 @@ mod tests {
         s.harness_path_point([300.0, 50.0, 0.0]).unwrap();
         let empty = s.finish_harness_path(None).unwrap();
         let doc = &s.session().unwrap().doc;
-        let latent = seized_core::harness_cable_place::content(doc, ws, empty)[0].id;
-        assert!(seized_core::harness_cable_place::latent(
-            doc.get(latent).unwrap()
-        ));
+        let latent = cp::content(doc, ws, empty)[0].id;
+        assert!(cp::latent(doc.get(latent).unwrap()));
         s.activate_harness_wire(latent).unwrap();
         let doc = &s.session().unwrap().doc;
-        assert!(!seized_core::harness_cable_place::latent(
-            doc.get(latent).unwrap()
-        ));
+        assert!(!cp::latent(doc.get(latent).unwrap()));
     }
 }

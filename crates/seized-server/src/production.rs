@@ -9,6 +9,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud_access::Role;
 use seized_core::prod_admin::{self as pa, Admin, Help, ProductionSettings, SettingsChange};
 
+use crate::accounts::{clear_attempts, count_attempt};
+use crate::orders::may_work;
 use crate::{ApiError, AppState, Caller, forbidden, hash, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
@@ -75,12 +77,16 @@ fn admit(
         return Err(forbidden("open the production administration"));
     }
     let (access, settings) = load(c, &who.organization)?;
+    // Four digits are soon tried through.
+    let tries = format!("access-code:{}:{}", who.organization, who.account.id);
+    count_attempt(c, &tries)?;
     if hash(code) != access {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "The access code is wrong".into(),
         ));
     }
+    clear_attempts(c, &tries)?;
     Ok((access, settings))
 }
 
@@ -191,6 +197,7 @@ pub(crate) async fn help(
     h: HeaderMap,
 ) -> Result<axum::Json<Help>, ApiError> {
     with(s, h, |c, who| {
+        may_work(&who)?;
         let (_, settings) = load(c, &who.organization)?;
         Ok(axum::Json(Help {
             help_url: settings.help_url,
@@ -207,11 +214,15 @@ pub(crate) async fn sign_in(
     axum::Json(r): axum::Json<seized_core::prod_devices::SignIn>,
 ) -> Result<axum::Json<seized_core::prod_devices::SignedIn>, ApiError> {
     with(s, h, move |c, who| {
+        may_work(&who)?;
         let (_, settings) = load(c, &who.organization)?;
+        let tries = format!("workplace:{}:{}", who.organization, who.account.id);
+        count_attempt(c, &tries)?;
         let w = settings
             .workplaces
             .sign_in(r.id, &r.pin)
             .map_err(|e| ApiError(StatusCode::FORBIDDEN, e))?;
+        clear_attempts(c, &tries)?;
         Ok(axum::Json(w.into()))
     })
     .await
@@ -224,6 +235,7 @@ pub(crate) async fn workflow(
     h: HeaderMap,
 ) -> Result<axum::Json<seized_core::prod_schemes::WorkflowView>, ApiError> {
     with(s, h, |c, who| {
+        may_work(&who)?;
         let (_, settings) = load(c, &who.organization)?;
         Ok(axum::Json(seized_core::prod_schemes::WorkflowView {
             workflow: settings.workflow,

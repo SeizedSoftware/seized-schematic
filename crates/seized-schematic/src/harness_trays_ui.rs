@@ -6,10 +6,13 @@
 //! junctions as boxes of the tallest and widest tray, ducts as boxes of their part.
 
 use eframe::egui;
-use seized_core::harness_trays::{self as ct, Direction, Mode, Tray};
+use seized_core::harness_ducts as du;
+use seized_core::harness_paths::{self as hpa, PathKind};
+use seized_core::harness_trays::{self as ct, Direction, Mode};
 use seized_core::object::{Document, Object, ObjectId};
 use seized_geom::view3d::{Mesh, v3};
 
+use crate::harness_draw_ui::Drawing;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
@@ -30,32 +33,55 @@ impl AppState {
     }
 }
 
-/// The drawing window's tray settings: dimensions, and the mode once there is a first
-/// point (HWS-026: switchable after it).
-pub fn draw_bar(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    t: &mut Tray,
-    mode: &mut Mode,
-    started: bool,
-) {
+/// The drawing window's tray and duct settings: dimensions (a duct's for a rapid prototype,
+/// while no part is chosen), the angle of the next segment, and a tray's mode once there is a
+/// first point (HWS-026: switchable after it).
+pub fn draw_bar(ui: &mut egui::Ui, i: &crate::i18n::I18n, d: &mut Drawing) {
+    let tray = d.draft.kind == PathKind::Tray;
+    let started = d.draft.start.is_some();
+    let t = &mut d.tray;
+    let sizes = [
+        ("Width", &mut t.width, tray || d.part.0.is_empty()),
+        ("Height", &mut t.height, tray || d.part.0.is_empty()),
+        ("Bending radius", &mut t.radius, tray),
+    ];
     egui::Grid::new("harness_tray_draw").show(ui, |ui| {
-        for (label, v) in [
-            ("Width", &mut t.width),
-            ("Height", &mut t.height),
-            ("Bending radius", &mut t.radius),
-        ] {
-            ui.label(i.tr(label));
-            ui.add(egui::DragValue::new(v).range(0.0..=10_000.0).suffix(" mm"));
+        for (label, v, on) in sizes {
+            if on {
+                ui.label(i.tr(label));
+                ui.add(egui::DragValue::new(v).range(0.0..=10_000.0).suffix(" mm"));
+                ui.end_row();
+            }
+        }
+        if started {
+            let mut held = d.angle.is_some();
+            ui.checkbox(&mut held, i.tr("Angle"))
+                .on_hover_text(i.tr("Of the next segment to the one before it"));
+            let mut angle = d.angle.unwrap_or(90.0);
+            ui.add_enabled(
+                held,
+                egui::DragValue::new(&mut angle)
+                    .range(-180.0..=180.0)
+                    .suffix("\u{b0}"),
+            );
+            d.angle = held.then_some(angle);
             ui.end_row();
         }
     });
-    ui.add_enabled_ui(started, |ui| {
-        ui.horizontal(|ui| {
-            ui.radio_value(mode, Mode::Horizontal, i.tr("Horizontal"));
-            ui.radio_value(mode, Mode::Vertical, i.tr("Vertical"));
+    if tray {
+        ui.add_enabled_ui(started, |ui| {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut d.mode, Mode::Horizontal, i.tr("Horizontal"));
+                ui.radio_value(&mut d.mode, Mode::Vertical, i.tr("Vertical"));
+            });
         });
-    });
+        // Back from vertical, one point levels the curve out before it may turn.
+        if d.mode == Mode::Vertical {
+            d.levelling = true;
+        } else if d.levelling {
+            ui.label(i.tr("The next point levels the tray out"));
+        }
+    }
 }
 
 fn up(o: &Object) -> seized_geom::view3d::Vec3 {
@@ -127,20 +153,47 @@ pub fn junction_meshes(doc: &Document, document: ObjectId) -> Vec<(ObjectId, Mes
         .collect()
 }
 
-/// The document panel's Cable tray section, for a selected tray.
+/// What the pointer shows over a tray or duct (HWS-026, HWS-027): the name and the length of
+/// the segment nearest to `at`.
+pub fn hint(doc: &Document, id: ObjectId, ray: &crate::viewport3d::Click) -> Option<String> {
+    let o = doc.get(id).filter(|o| ct::is_tray(o) || du::is_duct(o))?;
+    let ray = ray.ray();
+    let points = hpa::points(doc, o);
+    let far = |w: &[seized_geom::harness_path::ControlPoint]| {
+        (0..=20)
+            .map(|k| {
+                ray.beside(w[0].at + (w[1].at - w[0].at) * (k as f64 / 20.0))
+                    .1
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let (k, _) = points
+        .windows(2)
+        .enumerate()
+        .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))?;
+    let long = seized_core::harness_routing::span(doc, o, k);
+    let name = o.text(seized_core::harness_doc::NAME_KEY);
+    Some(match points.len() {
+        2 => format!("{name}: {long:.1} mm"),
+        _ => format!("{name}.{}: {long:.1} mm", k + 1),
+    })
+}
+
+/// The document panel's Cable tray section, for a selected tray or duct.
 pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks: &mut Vec<Ask>) {
     let Ok(doc) = state.project_doc() else { return };
     let Some(document) = state.open_harness_document_id() else {
         return;
     };
-    let Some(o) = state
-        .selection3d
-        .first()
-        .and_then(|id| doc.get(*id))
-        .filter(|o| ct::is_tray(o))
-    else {
+    let Some(o) = state.selection3d.first().and_then(|id| doc.get(*id)) else {
         return;
     };
+    if du::is_duct(o) {
+        duct_section(doc, document, o, ui, i, asks);
+    }
+    if !ct::is_tray(o) {
+        return;
+    }
     let id = o.id;
     let t = ct::dimensions(o);
     egui::CollapsingHeader::new(i.tr("Cable tray"))
@@ -196,6 +249,62 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.straighten_harness_tray(id)
                 }));
+            }
+        });
+}
+
+/// The Cable duct section (HWS-027): its size and slots, which are its part's, whether the
+/// slots are shown, how full it is and what it is connected to.
+fn duct_section(
+    doc: &Document,
+    document: ObjectId,
+    o: &Object,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    asks: &mut Vec<Ask>,
+) {
+    let id = o.id;
+    egui::CollapsingHeader::new(i.tr("Cable duct"))
+        .id_salt(("harness_duct", id))
+        .default_open(true)
+        .show(ui, |ui| {
+            let (w, h) = du::dimensions(doc, o);
+            let fingers = du::fingers(doc, o);
+            egui::Grid::new(("harness_duct_grid", id)).show(ui, |ui| {
+                let mut row = |label: &str, text: String| {
+                    ui.label(i.tr(label));
+                    ui.label(text);
+                    ui.end_row();
+                };
+                row("Width", format!("{w:.1} mm"));
+                row("Height", format!("{h:.1} mm"));
+                if let Some((finger, slot)) = fingers {
+                    row("Finger width", format!("{finger:.1} mm"));
+                    row("Slot width", format!("{slot:.1} mm"));
+                    row("Finger pitch", format!("{:.1} mm", finger + slot));
+                }
+                if let Some((least, most)) = du::fill(doc, document, o) {
+                    row("Minimum fill ratio", format!("{least:.0} %"));
+                    row("Maximum fill ratio", format!("{most:.0} %"));
+                }
+                let names: Vec<&str> = du::connected(o)
+                    .iter()
+                    .filter_map(|d| doc.get(*d))
+                    .map(|d| d.text(seized_core::harness_doc::NAME_KEY))
+                    .collect();
+                if !names.is_empty() {
+                    row("Connected ducts", names.join(", "));
+                }
+            });
+            if fingers.is_some() {
+                let mut on = du::shows_slots(o);
+                if ui.checkbox(&mut on, i.tr("Show slots")).changed() {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        let v = seized_core::value::Value::Bool(on);
+                        let c = seized_core::command::Change::set(id, du::SHOW_SLOTS_KEY, v);
+                        s.harness_project_commit("Show slots", vec![c])
+                    }));
+                }
             }
         });
 }
@@ -313,10 +422,8 @@ mod tests {
         let v = hpj::variants(doc)[0].id;
         let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
         s.open_harness_document(ws).unwrap();
-        // Without a part it is refused.
         s.start_harness_path(PathKind::Duct).unwrap();
         s.harness_path_point([0.0; 3]).unwrap();
-        assert!(s.finish_harness_path(None).is_err());
         s.harness_drawing.as_mut().unwrap().part = ("D-1".into(), String::new());
         let d1 = s.finish_harness_path(None).unwrap();
         s.start_harness_path(PathKind::Duct).unwrap();

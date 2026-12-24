@@ -9,6 +9,7 @@ use seized_core::cloud::{
 };
 use seized_core::cloud_access::{External, Permission, Role};
 use seized_server::{InProcess, Options};
+use serde_json::json;
 
 /// A project backup as the desktop writes one: a project database with the backup's
 /// description among its package files, and `marker` to tell contents apart.
@@ -276,6 +277,57 @@ fn a_copy_for_an_older_version_is_a_separate_entry() {
     // Generating again replaces the earlier copy.
     o.designer.older(&item.id, 1).unwrap();
     assert_eq!(o.designer.items().unwrap().len(), 2);
+}
+
+#[test]
+fn a_copy_for_an_older_version_replaces_no_project_of_somebody_else() {
+    let o = org();
+    let f = folder(&o.designer, None, "Machines");
+    let plant = backup(&o.work, "p.sschbak", "p");
+    let own = backup(&o.work, "q.sschbak", "q");
+    let upload =
+        |c: &Client, name: &str, file: &Path| c.upload(&f, ItemKind::Project, name, file).unwrap();
+    let item = upload(&o.designer, "Plant.sschbak", &plant);
+    let other = upload(&o.second, "Plant (format 1).sschbak", &own);
+    assert!(o.designer.older(&item.id, 1).is_err());
+    assert_eq!(o.second.items().unwrap()[0].id, other.id);
+    o.second
+        .download(&other.id, &o.work.join("back.sschbak"))
+        .unwrap();
+    o.second.delete_item(&other.id).unwrap();
+    // One's own goes, with its file.
+    upload(&o.designer, "Plant (format 1).sschbak", &own);
+    let copy = o.designer.older(&item.id, 1).unwrap();
+    assert_eq!(copy.format, Some(1));
+    assert_eq!(blobs(&o.data), 2);
+}
+
+#[test]
+fn what_the_viewer_showed_goes_with_the_project() {
+    let o = org();
+    let form = |text: &str| {
+        let page = json!({"name": "1", "svg": "<svg/>", "texts": [text]});
+        let form = json!({"project": "Plant", "pages": [page], "models": []});
+        text_file(&o.work, "form.json", form.to_string().as_bytes())
+    };
+    let p = backup(&o.work, "p.sschbak", "p");
+    let published = |folder: &str| {
+        let item = o
+            .designer
+            .upload(folder, ItemKind::Project, "Plant.sschbak", &p)
+            .unwrap();
+        o.designer.publish_viewer(&item.id, &form("one")).unwrap();
+        o.designer.publish_viewer(&item.id, &form("two")).unwrap();
+        assert_eq!(blobs(&o.data), 3);
+        item
+    };
+    let f = folder(&o.designer, None, "Machines");
+    let item = published(&f);
+    o.designer.delete_item(&item.id).unwrap();
+    assert_eq!(blobs(&o.data), 0);
+    published(&f);
+    o.designer.delete_folder(&f).unwrap();
+    assert_eq!(blobs(&o.data), 0);
 }
 
 #[test]

@@ -819,11 +819,23 @@ pub(crate) async fn delete_item(
     .await
 }
 
-/// Removes `item`; its grants and links go with it.
+/// Removes `item`; its grants, its links and what the web viewer shows of it go with it.
 fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> {
+    let files = files_of(c, item)?;
     c.execute("DELETE FROM items WHERE id = ?1", params![item.id])
         .map_err(internal)?;
-    collect(c, dir, &item.sha256)
+    files.iter().try_for_each(|sha| collect(c, dir, sha))
+}
+
+/// The hashes of the files that belong to `item`: its content and its published versions.
+fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
+    c.prepare(
+        "SELECT sha256 FROM items WHERE id = ?1
+         UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.item = ?1",
+    )
+    .and_then(|mut q| q.query_map(params![item.id], |r| r.get(0))?.collect())
+    .map_err(internal)
 }
 
 /// The work of publishing item `id`, among what the program does.
@@ -952,21 +964,28 @@ pub(crate) async fn older(
     with(s, h, move |c, who| {
         // The source may have gone meanwhile.
         let (source, _) = checked(c, &who, &source.id, Op::GenerateOlderVersion)?;
-        incoming.store(&dir, &sha)?;
         let name = older_name(&source.name, o.format);
-        let old: Option<(String, String)> = c
+        let old: Option<(String, bool)> = c
             .query_row(
-                "SELECT id, sha256 FROM items WHERE folder = ?1 AND kind = 'project' AND name = ?2",
+                "SELECT id, format IS NOT NULL FROM items
+                 WHERE folder = ?1 AND kind = 'project' AND name = ?2",
                 params![source.folder, name],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        if let Some((old, old_sha)) = old {
-            c.execute("DELETE FROM items WHERE id = ?1", params![old])
-                .map_err(internal)?;
-            collect(c, &dir, &old_sha)?;
+        if let Some((old, copy)) = old {
+            // Whoever may make a copy may make it again; a project somebody gave that name
+            // goes only by who may delete it.
+            let op = if copy {
+                Op::GenerateOlderVersion
+            } else {
+                Op::Delete
+            };
+            let (old, _) = checked(c, &who, &old, op)?;
+            remove_item(c, &dir, &old)?;
         }
+        incoming.store(&dir, &sha)?;
         let id = uuid::Uuid::new_v4().to_string();
         c.execute(
             "INSERT INTO items (id, organization, folder, name, kind, size, sha256, author, owner,
@@ -1366,6 +1385,10 @@ pub(crate) async fn delete_folder(
         folder_of(c, &who, &id)?;
         let below = subtree(c, &id)?;
         let items = items_below(c, &who, &below, Op::Delete)?;
+        let mut files = Vec::new();
+        for item in &items {
+            files.append(&mut files_of(c, item)?);
+        }
         let tx = c.unchecked_transaction().map_err(internal)?;
         for item in &items {
             tx.execute("DELETE FROM items WHERE id = ?1", params![item.id])
@@ -1379,8 +1402,8 @@ pub(crate) async fn delete_folder(
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        for item in &items {
-            collect(c, &dir, &item.sha256)?;
+        for sha in &files {
+            collect(c, &dir, sha)?;
         }
         let projects = items.iter().filter(|i| i.kind == ItemKind::Project).count() as u64;
         Ok(axum::Json(Removed {

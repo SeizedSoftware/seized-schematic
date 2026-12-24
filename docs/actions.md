@@ -3637,6 +3637,24 @@ On surfaces: Whether points are taken on the surfaces of parts
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: L (in the 3D view of a harness document).
 
+## `harness.attach`
+
+Attach part: Attach the part chosen in the part navigator to what is clicked: seals and plugs to pins, ties and labels to paths
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.attach_accessory`
+
+Attach as accessory: Attach the part chosen in the part navigator to what is clicked for the lists and reports only
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.attach_graphical`
+
+Attach graphically: Attach the wire terminal or accessory chosen in the part navigator with its geometry
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.cable_drawing_create`
 
 Create cable drawing: Derive a cable drawing from the cable units of the open workspace or workdesk
@@ -3750,6 +3768,18 @@ Manual route: Route the selected path through the segments clicked next
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+M (in the 3D view of a harness document).
 
+## `harness.merge_bundles`
+
+Merge bundles: Make one bundle of the two that meet at the point clicked
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.merge_points`
+
+Merge control points: Bring two bundles, cable trays, a bundle and a clip, a leading part or a component together at a point
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.move`
 
 Move: Move the selection with handles
@@ -3783,6 +3813,18 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `harness.place_cable_tray`
 
 Cable tray: Place a cable tray through points of the open 3D document
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.place_loop`
+
+Loop: Store extra length in a loop where a path is clicked
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.place_protection`
+
+Surface protection: Place the surface protection chosen in the part navigator through points of the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3888,6 +3930,12 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+H (i
 Show auxiliary objects: Show or hide the auxiliary objects and annotations
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: V (in the 3D view of a harness document).
+
+## `harness.split`
+
+Split: Split a bundle or a cable tray where it is clicked
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.toggle_cutting`
 

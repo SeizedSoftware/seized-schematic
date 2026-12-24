@@ -111,7 +111,9 @@ pub fn accessory(doc: &Document, kind: RowKind, a: &Object) -> Entry {
 /// The accessories among `objects`: those no graphics have, and the attached seals, plugs
 /// and terminals; graphical ones are placed parts.
 fn is_accessory(o: &Object) -> bool {
-    o.class == ha::CLASS || o.class == at::CLASS && o.text(at::SHOWN_KEY).is_empty()
+    // HPRJ-059: a terminal several wires share is one.
+    let counted = || o.text(at::SHOWN_KEY).is_empty() && o.text(at::SHARED_KEY).is_empty();
+    o.class == ha::CLASS || o.class == at::CLASS && counted()
 }
 
 /// Every piece the bills of materials count (HDOC-026, HDOC-055): placed parts (an assembly

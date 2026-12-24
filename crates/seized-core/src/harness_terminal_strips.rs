@@ -389,7 +389,7 @@ mod tests {
         let cs = add(&doc, document, s, &[t]).unwrap();
         apply_raw(&mut doc, cs);
         for host in [s, t] {
-            let (_, c) = ac::attach(&doc, document, host, "END", "", "1").unwrap();
+            let (_, c) = ac::attach(&doc, document, (host, None), "END", "", "1").unwrap();
             apply_raw(&mut doc, vec![c]);
         }
         let cs = place_all_accessories(&doc, document, s).unwrap();

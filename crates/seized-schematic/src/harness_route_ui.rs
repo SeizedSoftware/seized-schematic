@@ -6,6 +6,7 @@
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
+use seized_core::harness_protection as pr;
 use seized_core::harness_route_class as rc;
 use seized_core::harness_routing::{self as hr, Scope, Segment};
 use seized_core::object::ObjectId;
@@ -18,8 +19,9 @@ use crate::state::AppState;
 pub enum Step {
     /// Manual route (HPRJ-054): the segments clicked so far, routed on Finish.
     Manual(Vec<Segment>),
-    /// Route path segment (HPRJ-055): each clicked segment is routed at once.
-    Segment,
+    /// Route path segment (HPRJ-055): each clicked segment is routed at once, taking the
+    /// stretch clicked before on one of the paths, by its number.
+    Segment(Option<(ObjectId, usize)>),
     /// Unroute path segment (HPRJ-055): each clicked segment is left at once.
     Unsegment,
     /// Semi-automatic routing (HPRJ-056): the start point, then the end point routes.
@@ -56,7 +58,7 @@ impl AppState {
         let document = self.required_harness_document()?;
         let t = self.harness_targets;
         if !t.enabled() {
-            return Err("Choose Into bundles or Into cables".into());
+            return Err("Choose what to route into first, for example Into bundles".into());
         }
         let doc = &self.session().ok_or("No project is open")?.doc;
         let mut ids = hr::routable(doc, document, scope, &self.selection3d);
@@ -98,11 +100,20 @@ impl AppState {
         else {
             return Err("Manual route is not running".into());
         };
-        let path = *paths.first().ok_or("Select the path to route")?;
+        if paths.is_empty() {
+            return Err("Select the path to route".into());
+        }
         let t = self.harness_targets;
-        self.harness_route_commit("Manual route", |doc, d| {
-            hr::manual_route(doc, d, path, &segments, &t)
-        })
+        for path in paths {
+            self.harness_route_commit("Manual route", |doc, d| {
+                match doc.get(path).is_some_and(|o| o.class == pr::CLASS) {
+                    // HPRJ-054: a surface protection over the segments clicked.
+                    true => pr::lay(doc, path, &segments),
+                    false => hr::manual_route(doc, d, path, &segments, &t),
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// Takes the 3D view's click during a routing command: Manual route collects the
@@ -122,7 +133,11 @@ impl AppState {
             return true;
         };
         let t = self.harness_targets;
-        let segment = hr::pick_segment(doc, document, c.origin, c.dir);
+        // A selected bundle is no target of its own.
+        let segment = hr::pick_segment(doc, document, c.origin, c.dir)
+            .filter(|s| !r.paths.contains(&s.organizer));
+        let stretch = |id: &ObjectId| Some((*id, hr::pick_stretch(doc, *id, c.origin, c.dir)?));
+        let own = r.paths.iter().find_map(stretch);
         let result = match (&r.step, segment) {
             (Step::Manual(_), Some(s)) => {
                 if let Some(RouteClicks {
@@ -134,11 +149,27 @@ impl AppState {
                 }
                 Ok(())
             }
-            (Step::Segment, Some(s)) => r.paths.iter().try_for_each(|id| {
-                self.harness_route_commit("Route path segment", |doc, d| {
-                    hr::route_segment(doc, d, *id, s, &t)
+            // A click on the path itself, where no target is nearer, says which stretch.
+            (Step::Segment(_), s) if own.is_some() && s.is_none() => {
+                self.harness_route_clicks = Some(RouteClicks {
+                    step: Step::Segment(own),
+                    ..r.clone()
+                });
+                Ok(())
+            }
+            (Step::Segment(from), Some(s)) => {
+                let from = *from;
+                self.harness_route_clicks = Some(RouteClicks {
+                    step: Step::Segment(None),
+                    ..r.clone()
+                });
+                r.paths.iter().try_for_each(|id| {
+                    let k = from.filter(|(path, _)| path == id).map(|(_, k)| k);
+                    self.harness_route_commit("Route path segment", |doc, d| {
+                        hr::route_segment(doc, d, *id, k, s, &t)
+                    })
                 })
-            }),
+            }
             (Step::Unsegment, Some(s)) => r.paths.iter().try_for_each(|id| {
                 self.harness_route_commit("Unroute path segment", |doc, d| {
                     hr::unroute_segment(doc, d, *id, s)
@@ -217,10 +248,19 @@ fn class_list(text: &str) -> Vec<String> {
 /// The points of the document's bundles and cables, where semi-automatic routing starts
 /// and ends (HPRJ-056).
 fn organizer_points(doc: &seized_core::object::Document, document: ObjectId) -> Vec<Vec3> {
-    doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS && hr::is_organizer(o.text(hd::PATH_KIND_KEY)))
-        .flat_map(|o| seized_core::harness_paths::points(doc, o))
-        .map(|p| p.at)
+    hr::organizers(doc, document)
+        .flat_map(|o| match seized_core::harness_leading::kind(o) {
+            Some(_) => {
+                let ways = seized_core::harness_leading::ways(doc, o);
+                ways.iter()
+                    .flat_map(|w| [w[0], w[w.len() - 1]])
+                    .collect::<Vec<_>>()
+            }
+            None => {
+                let points = seized_core::harness_paths::points(doc, o);
+                points.into_iter().map(|p| p.at).collect()
+            }
+        })
         .collect()
 }
 
@@ -247,6 +287,8 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
         ui.checkbox(&mut t.into_cables, i.tr("Into cables"));
         ui.checkbox(&mut t.into_trays, i.tr("Into cable trays"));
         ui.checkbox(&mut t.into_ducts, i.tr("Into cable ducts"));
+        ui.checkbox(&mut t.into_leading, i.tr("Into leading parts"));
+        ui.checkbox(&mut t.into_clips, i.tr("Into clips"));
         ui.checkbox(&mut t.control_points, i.tr("Control points"));
     });
     let on = state.harness_targets.enabled();
@@ -270,7 +312,7 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
             state
                 .session()
                 .and_then(|s| s.doc.get(*id))
-                .is_some_and(|o| o.class == hd::PATH_CLASS)
+                .is_some_and(|o| [hd::PATH_CLASS, pr::CLASS].contains(&o.class.as_str()))
         })
         .collect();
     let path = paths.first().copied();
@@ -284,9 +326,9 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
                         "Click the segments the path runs through, then Finish",
                     ),
                     (
-                        Step::Segment,
+                        Step::Segment(None),
                         "Route path segment",
-                        "Click a segment the path is pulled through; again for more",
+                        "Click a segment the path is pulled through; before it, if you like, the stretch of the path that goes there",
                     ),
                     (
                         Step::Unsegment,
@@ -304,6 +346,7 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
                         .on_hover_text(i.tr(hint))
                         .clicked()
                     {
+                        state.harness_clicks_anew();
                         state.harness_route_clicks = Some(RouteClicks {
                             paths: paths.clone(),
                             step,
@@ -326,7 +369,7 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
                             "Click the end point"
                         }));
                     }
-                    Step::Segment | Step::Unsegment => {
+                    Step::Segment(_) | Step::Unsegment => {
                         ui.label(i.tr("Click a segment"));
                     }
                 }
@@ -530,7 +573,7 @@ mod tests {
                 screen: egui::Pos2::ZERO,
             });
         };
-        for (step, inside) in [(Step::Unsegment, false), (Step::Segment, true)] {
+        for (step, inside) in [(Step::Unsegment, false), (Step::Segment(None), true)] {
             s.harness_route_clicks = Some(RouteClicks {
                 paths: vec![inner],
                 step,

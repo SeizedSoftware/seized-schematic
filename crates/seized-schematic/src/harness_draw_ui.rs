@@ -8,6 +8,7 @@
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
+use seized_core::harness_levels::{self as lv, Level};
 use seized_core::harness_library::ItemType;
 use seized_core::harness_paths::{self as hpa, Draft, End, EndField, EndSide, PathKind};
 use seized_core::harness_trays as ct;
@@ -26,6 +27,8 @@ pub struct Drawing {
     pub part: (String, String),
     /// Place an empty cable: its wires latent (HWS-006).
     pub empty: bool,
+    /// A surface protection of that part along the points, not a path (HWS-028).
+    pub protection: bool,
     /// The pin picker: the placement and its pin.
     pub placement: Option<ObjectId>,
     pub pin: Option<ObjectId>,
@@ -34,9 +37,36 @@ pub struct Drawing {
     pub coords: seized_core::harness_workdesk::Coords,
     pub measure: seized_core::harness_workdesk::Measure,
     pub message: Option<String>,
+    /// The cable whose levels are being connected, one end after the other (HWS-003).
+    pub levels: Option<Levels>,
     /// A cable tray's dimensions and placement mode (HWS-026).
     pub tray: ct::Tray,
     pub mode: ct::Mode,
+    /// The next point levels the curve out: the one before it was a vertical one.
+    pub levelling: bool,
+    /// How far off the faces it is clicked on the path runs, mm (HWS-028).
+    pub offset: f64,
+    /// The angle of the next segment to the one before it, when it is held to one.
+    pub angle: Option<f64>,
+}
+
+/// The levels of a cable just placed on their way to pins of their own (HWS-003).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Levels {
+    pub cable: ObjectId,
+    /// The end the points belong to now.
+    pub now: Level,
+    /// Those left where the level above them ends.
+    left: Vec<Level>,
+}
+
+impl Drawing {
+    /// Takes the last point back. Where a cable's level starts is no point of its own.
+    fn backspace(&mut self) {
+        if self.levels.is_none() || !self.draft.points.is_empty() {
+            self.draft.backspace();
+        }
+    }
 }
 
 fn length(t: &str) -> Option<f64> {
@@ -48,19 +78,78 @@ impl AppState {
     /// kind used last (HWS-022).
     pub fn start_harness_path(&mut self, kind: PathKind) -> Result<(), String> {
         self.required_harness_document()?;
+        self.harness_clicks_anew();
         self.harness_drawing = Some(Drawing {
             draft: self.harness_remembered.start(kind),
-            part: Default::default(),
+            part: self.harness_part_in_hand(kind),
             empty: false,
+            protection: false,
             placement: None,
             pin: None,
             typed: ["0".into(), "0".into(), "0".into()],
             coords: Default::default(),
             measure: Default::default(),
             message: None,
-            tray: Default::default(),
+            levels: None,
+            tray: ct::Tray {
+                up: self.harness_up(),
+                ..Default::default()
+            },
             mode: Default::default(),
+            levelling: false,
+            offset: 0.0,
+            angle: None,
         });
+        Ok(())
+    }
+
+    /// The up direction of trays and ducts placed now, from the settings (HWS-026, HWS-027).
+    fn harness_up(&self) -> [f64; 3] {
+        use seized_core::harness_prefs as prefs;
+        if self.settings.text(prefs::UP_AXIS_SETTING) == "y" {
+            [0.0, 1.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        }
+    }
+
+    /// The part chosen in the part navigator, when paths of `kind` are made of such parts.
+    fn harness_part_in_hand(&self, kind: PathKind) -> (String, String) {
+        let chosen = || {
+            let nav = self.harness_navigator.as_ref()?;
+            let (number, variant) = nav.chosen.clone()?;
+            let source = self.harness_part_source(nav.from).ok()?;
+            let part = seized_core::parts::find(source, &number, &variant)?;
+            let t = seized_core::harness_library::item_type(part)?;
+            let fits = match kind {
+                PathKind::Wire => t == ItemType::Wire,
+                PathKind::Cable => matches!(
+                    t,
+                    ItemType::Cable | ItemType::PrefabricatedCable | ItemType::RibbonCable
+                ),
+                PathKind::Duct => t == ItemType::CableDuct,
+                _ => false,
+            };
+            fits.then_some((number, variant))
+        };
+        chosen().unwrap_or_default()
+    }
+
+    /// Places the surface protection chosen in the part navigator by points (HWS-028,
+    /// HPRJ-090): along the bundles between them, or with a bundle of its own.
+    pub fn start_harness_protection(&mut self) -> Result<(), String> {
+        let part = self.store_navigator_part()?;
+        let doc = self.project_doc()?;
+        let stored = seized_core::part_reference::stored(doc, &part.0, &part.1)
+            .and_then(seized_core::harness_library::item_type);
+        if !stored.is_some_and(seized_core::harness_protection::is_protection) {
+            return Err(format!("{} is no surface protection", part.0));
+        }
+        self.start_harness_path(PathKind::Bundle)?;
+        if let Some(d) = &mut self.harness_drawing {
+            d.protection = true;
+            d.part = part;
+        }
         Ok(())
     }
 
@@ -107,6 +196,8 @@ impl AppState {
             None => d.draft.start = Some(End::Free(at)),
             Some(_) => d.draft.points.push(at),
         }
+        d.levelling = false;
+        d.angle = None;
         Ok(())
     }
 
@@ -114,7 +205,7 @@ impl AppState {
     /// mode (HWS-026).
     pub(crate) fn held_harness_point(&self, at: [f64; 3]) -> [f64; 3] {
         match &self.harness_drawing {
-            Some(d) if d.draft.kind == PathKind::Tray => {
+            Some(d) if matches!(d.draft.kind, PathKind::Tray | PathKind::Duct) => {
                 let mut placed: Vec<[f64; 3]> = d
                     .draft
                     .start
@@ -125,7 +216,14 @@ impl AppState {
                     .into_iter()
                     .collect();
                 placed.extend(&d.draft.points);
-                ct::constrain(d.mode, d.tray.up, &placed, at)
+                let up = d.tray.up;
+                match (d.angle, d.mode) {
+                    // A duct goes where it is drawn, a tray's mode holds it.
+                    (Some(a), ct::Mode::Horizontal) => ct::at_angle(up, &placed, a, at),
+                    _ if d.draft.kind == PathKind::Duct => at,
+                    (_, ct::Mode::Horizontal) if d.levelling => ct::level(up, &placed, at),
+                    _ => ct::constrain(d.mode, up, &placed, at),
+                }
             }
             _ => at,
         }
@@ -151,6 +249,9 @@ impl AppState {
             .harness_drawing
             .clone()
             .ok_or("Nothing is being drawn")?;
+        if let Some(l) = d.levels.take() {
+            return self.finish_harness_level(document, d, l, end);
+        }
         if d.draft.kind == PathKind::Duct {
             return self.finish_harness_duct(document, &d);
         }
@@ -158,6 +259,9 @@ impl AppState {
             Some(e) => e,
             None => End::Free(d.draft.points.pop().ok_or("Choose where the path ends")?),
         };
+        if d.protection {
+            return self.finish_harness_protection(document, d, end);
+        }
         let mut changes = Vec::new();
         let part = (!d.part.0.trim().is_empty()).then(|| (d.part.0.trim(), d.part.1.trim()));
         if d.draft.kind == PathKind::Cable && part.is_none() {
@@ -242,19 +346,115 @@ impl AppState {
         self.harness_remembered.finished(&d.draft);
         self.harness_drawing = None;
         self.selection3d = vec![id];
+        if d.draft.kind == PathKind::Cable {
+            self.connect_harness_levels(id)?;
+        }
+        Ok(id)
+    }
+
+    /// Takes the levels of cable `cable` that end free to pins of their own, the outer ones
+    /// first (HWS-003); with none left, Assign wires to pins opens for what is on a grouped
+    /// pin.
+    pub fn connect_harness_levels(&mut self, cable: ObjectId) -> Result<(), String> {
+        self.next_harness_level(cable, Vec::new())
+    }
+
+    fn next_harness_level(&mut self, cable: ObjectId, left: Vec<Level>) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        let doc = self.project_doc()?;
+        let next = lv::open_ends(doc, document, cable)
+            .into_iter()
+            .find(|l| !left.contains(l));
+        let Some((now, at)) = next.and_then(|l| Some((l, lv::start(doc, l)?))) else {
+            self.harness_drawing = None;
+            self.assign_harness_cable(cable);
+            return Ok(());
+        };
+        self.start_harness_path(PathKind::Cable)?;
+        if let Some(d) = &mut self.harness_drawing {
+            d.draft.start = Some(End::Free(at));
+            d.levels = Some(Levels { cable, now, left });
+        }
+        Ok(())
+    }
+
+    /// The level being connected goes to `end`, or to its last point; without one it stays
+    /// where it is, and its turn is over.
+    fn finish_harness_level(
+        &mut self,
+        document: ObjectId,
+        mut d: Drawing,
+        mut l: Levels,
+        end: Option<End>,
+    ) -> Result<ObjectId, String> {
+        match end.or_else(|| d.draft.points.pop().map(End::Free)) {
+            Some(e) => {
+                let doc = self.project_doc()?;
+                let mut cs = lv::connect(doc, document, l.now, &d.draft.points, e)?;
+                let how = hpa::interpolation_key(d.draft.interpolation);
+                cs.push(seized_core::command::Change::set(
+                    l.now.path,
+                    hpa::INTERPOLATION_KEY,
+                    Value::Text(how.into()),
+                ));
+                self.harness_project_commit("Connect cable level", cs)?;
+                if matches!(e, End::Free(_)) {
+                    l.left.push(l.now);
+                }
+            }
+            None => l.left.push(l.now),
+        }
+        self.next_harness_level(l.cable, l.left)?;
+        Ok(l.cable)
+    }
+
+    fn finish_harness_protection(
+        &mut self,
+        document: ObjectId,
+        d: Drawing,
+        end: End,
+    ) -> Result<ObjectId, String> {
+        use seized_core::harness_protection as pr;
+        let doc = self.project_doc()?;
+        let (n, v) = &d.part;
+        let part = seized_core::part_reference::stored(doc, n, v)
+            .ok_or("The part is not in the project")?;
+        let ends = [d.draft.start.ok_or("Choose where it starts")?, end];
+        let [a, b] = ends.map(|e| hpa::end_position(doc, e));
+        let points: Vec<[f64; 3]> = a
+            .into_iter()
+            .chain(d.draft.points.iter().copied())
+            .chain(b)
+            .collect();
+        let (id, _, cs) = pr::place_along(doc, document, part, &points)?;
+        self.harness_project_commit("Surface protection", cs)?;
+        self.harness_drawing = None;
+        self.selection3d = vec![id];
         Ok(id)
     }
 
     /// A cable duct (HWS-027) of the drawing's library part from its first point to its
     /// second, or by the part's delivery length along X with one point.
     fn finish_harness_duct(&mut self, document: ObjectId, d: &Drawing) -> Result<ObjectId, String> {
-        let (n, v) = (d.part.0.trim(), d.part.1.trim());
-        if n.is_empty() {
-            return Err("Choose the duct part".into());
-        }
         let Some(End::Free(a)) = d.draft.start else {
             return Err("Choose where the cable duct starts".into());
         };
+        let b = d.draft.points.first().copied();
+        if d.part.0.trim().is_empty() {
+            // No part chosen: a rapid prototype of the size given.
+            let doc = self.project_doc()?;
+            let size = (d.tray.width, d.tray.height);
+            let (n, mut made) = seized_core::harness_prototypes::duct(doc, size.0, size.1)?;
+            let mut work = doc.clone();
+            seized_core::command::apply_raw(&mut work, made.clone());
+            let part = seized_core::part_reference::stored(&work, &n, "")
+                .ok_or("The part is not in the project")?;
+            let (id, cs) =
+                seized_core::harness_ducts::place(&work, document, part, a, b, d.tray.up)?;
+            made.extend(cs);
+            return self.harness_duct_done(d, id, made);
+        }
+        let (n, v) = (d.part.0.trim(), d.part.1.trim());
         let lib = self
             .harness_library
             .as_ref()
@@ -271,13 +471,16 @@ impl AppState {
         let doc = &self.session().ok_or("No project is open")?.doc;
         let part = seized_core::part_reference::stored(doc, n, v)
             .ok_or("The part is not in the project")?;
-        let (id, made) = seized_core::harness_ducts::place(
-            doc,
-            document,
-            part,
-            a,
-            d.draft.points.first().copied(),
-        )?;
+        let (id, made) = seized_core::harness_ducts::place(doc, document, part, a, b, d.tray.up)?;
+        self.harness_duct_done(d, id, made)
+    }
+
+    fn harness_duct_done(
+        &mut self,
+        d: &Drawing,
+        id: ObjectId,
+        made: Vec<seized_core::command::Change>,
+    ) -> Result<ObjectId, String> {
         self.harness_project_commit("Place cable duct", made)?;
         self.harness_remembered.finished(&d.draft);
         self.harness_drawing = None;
@@ -369,12 +572,24 @@ impl AppState {
             }
             return true;
         }
-        let wire = self
+        let pins = self
             .harness_drawing
             .as_ref()
-            .is_some_and(|d| d.draft.kind == PathKind::Wire);
+            .is_some_and(|d| d.draft.kind.ends_on_pins());
+        // HWS-026, HWS-027: started on a face, its open side is away from that.
+        if let (Ok(a), Some(d)) = (&aim, &mut self.harness_drawing)
+            && d.draft.start.is_none()
+            && let crate::harness_aim_ui::On::Surface { normal, .. } = a.on
+        {
+            d.tray.up = [normal.x, normal.y, normal.z];
+        }
+        let offset = self.harness_drawing.as_ref().map_or(0.0, |d| d.offset);
         let r = aim.map_err(String::from).and_then(|a| match a.on {
-            crate::harness_aim_ui::On::Pin(e) if wire => self.harness_path_end(e).map(drop),
+            crate::harness_aim_ui::On::Surface { normal, .. } => {
+                let p = a.at + normal * offset;
+                self.harness_path_point([p.x, p.y, p.z])
+            }
+            crate::harness_aim_ui::On::Pin(e) if pins => self.harness_path_end(e).map(drop),
             _ => self.harness_path_point(a.point()),
         });
         if let Some(d) = &mut self.harness_drawing {
@@ -428,7 +643,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             return;
         }
         if back && let Some(d) = &mut state.harness_drawing {
-            d.draft.backspace();
+            d.backspace();
         }
         if enter {
             let r = state.finish_harness_path(None);
@@ -444,6 +659,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let mut open = true;
     let mut ask: Option<crate::harness_library_ui::Ask> = None;
     let title = match d.draft.kind {
+        _ if d.protection => i.tr("Surface protection"),
         PathKind::Wire => i.tr("Draw wire"),
         PathKind::Bundle => i.tr("Draw bundle"),
         PathKind::Twist => i.tr("Draw twist"),
@@ -471,16 +687,29 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     i.tr("Rounded corners"),
                 );
             });
-            if d.draft.kind == PathKind::Tray {
-                crate::harness_trays_ui::draw_bar(
-                    ui,
-                    &i,
-                    &mut d.tray,
-                    &mut d.mode,
-                    d.draft.start.is_some(),
-                );
+            if d.protection {
+                ui.strong(&d.part.0);
+                ui.label(i.tr("Click points of the bundles it covers, or points in the open"));
             }
-            if matches!(
+            if matches!(d.draft.kind, PathKind::Bundle | PathKind::Twist) {
+                ui.horizontal(|ui| {
+                    ui.label(i.tr("Offset from surfaces"));
+                    ui.add(egui::DragValue::new(&mut d.offset).suffix(" mm"));
+                });
+            }
+            if matches!(d.draft.kind, PathKind::Tray | PathKind::Duct) {
+                crate::harness_trays_ui::draw_bar(ui, &i, &mut d);
+            }
+            if let Some(l) = &d.levels {
+                // HWS-003: the level whose turn it is, and where it leaves the one above it.
+                let name = doc.get(l.now.path).map_or("", |o| o.text(hd::NAME_KEY));
+                let side = match l.now.side {
+                    EndSide::A => i.tr("Start"),
+                    EndSide::B => i.tr("End"),
+                };
+                ui.strong(format!("{name}: {side}"));
+                ui.label(i.tr("Click the pin it goes to; the right button leaves it here"));
+            } else if matches!(
                 d.draft.kind,
                 PathKind::Wire | PathKind::Cable | PathKind::Duct
             ) {
@@ -600,7 +829,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ));
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Backspace")).clicked() {
-                    d.draft.backspace();
+                    d.backspace();
                 }
                 if ui.button(i.tr("Add auxiliary pin")).clicked() {
                     let at = d.typed.clone().map(|t| length(&t).unwrap_or(0.0));
@@ -842,52 +1071,30 @@ pub fn path_meshes(
     document: ObjectId,
     looks: &crate::harness_visibility_ui::Looks,
 ) -> Vec<(ObjectId, seized_geom::view3d::Mesh)> {
-    doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS)
-        // HPRJ-023: the document's electrical configuration.
-        .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
-        .flat_map(|o| {
-            let line = seized_core::harness_doc_exchange::sheath_line(
-                doc,
-                o,
-                hpa::evaluate(doc, o).polyline,
-            );
+    // HPRJ-023: the document's electrical configuration.
+    let shown = |o: &Object| !seized_core::harness_options::filtered_out(doc, document, o);
+    seized_core::harness_course::drawn(doc, document, &shown)
+        .into_iter()
+        .filter_map(|d| {
+            let o = doc.get(d.path)?;
             let kind = o.text(hd::PATH_KIND_KEY);
             if kind == PathKind::Tray.key() {
-                let mesh = crate::harness_trays_ui::tray_mesh(doc, o, &line, looks);
-                return mesh.map(|m| (o.id, m)).into_iter().collect();
+                let mesh = crate::harness_trays_ui::tray_mesh(doc, o, &d.line, looks)?;
+                return Some((o.id, mesh));
             }
             if kind == PathKind::Duct.key() {
-                let mesh = crate::harness_trays_ui::duct_mesh(doc, o, &line, looks);
-                return mesh.map(|m| (o.id, m)).into_iter().collect();
+                let mesh = crate::harness_trays_ui::duct_mesh(doc, o, &d.line, looks)?;
+                return Some((o.id, mesh));
             }
-            // HDOC-073: a bundle as the wires and cables in it, each as it looks by itself
-            // unless the bundle is picked out; an empty one stays a tube.
-            let content = seized_core::harness_doc_exchange::true_content(doc, o, &line);
-            let meshes = if content.is_empty() {
-                vec![(
-                    o,
-                    seized_core::harness_doc_exchange::path_mesh(doc, o, &line),
-                )]
-            } else {
-                content
-                    .into_iter()
-                    .filter_map(|(id, m)| Some((doc.get(id)?, m)))
-                    .collect()
+            // HPRJ-065, HPRJ-079: drawn as its look says; HDOC-073: what is seen in a bundle
+            // looks as it does by itself, unless the bundle is picked out.
+            let look = match d.within.and_then(|b| doc.get(b)).map(|b| looks.of(b)) {
+                None | Some(Look::Normal) => looks.of(o),
+                Some(other) => other,
             };
-            let outer = looks.of(o);
-            meshes
-                .into_iter()
-                .filter_map(|(drawn, mut mesh)| {
-                    // HPRJ-065, HPRJ-079: drawn as its look says.
-                    let look = match outer {
-                        Look::Normal => looks.of(drawn),
-                        other => other,
-                    };
-                    mesh.color = look.color(path_color(doc, drawn))?;
-                    Some((drawn.id, mesh))
-                })
-                .collect::<Vec<_>>()
+            let mut mesh = seized_core::harness_doc_exchange::path_mesh(doc, o, &d.line);
+            mesh.color = look.color(path_color(doc, o))?;
+            Some((o.id, mesh))
         })
         .collect()
 }
@@ -1036,6 +1243,15 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             move |s: &mut AppState, _| s.start_harness_path(kind).map_err(ActionError::Failed),
         );
     }
+    r.register(
+        ActionDef::new(
+            "harness.place_protection",
+            "Surface protection",
+            "Place the surface protection chosen in the part navigator through points of the open 3D document",
+        )
+        .scope(KeyScope::View3d),
+        |s: &mut AppState, _| s.start_harness_protection().map_err(ActionError::Failed),
+    );
 }
 
 #[cfg(test)]

@@ -747,6 +747,12 @@ pub struct AppState {
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
     /// Reconnect in progress (HPRJ-073).
     pub harness_reconnect: Option<crate::harness_connections_ui::Reconnect>,
+    /// The surface protection that clicks stretch onto bundles and shrink off them (HPRJ-084).
+    pub harness_reshape: Option<ObjectId>,
+    /// The part being attached to what is clicked (HWS-014 … HWS-019).
+    pub harness_attaching: Option<crate::harness_attach_ui::Attaching>,
+    /// The command waiting for points of paths (HPRJ-077).
+    pub harness_points: Option<crate::harness_points_ui::PointClicks>,
     /// A complex entity copied, to paste into any open 3D document (HWS-034).
     pub harness_entity_clipboard: Option<seized_core::harness_complex::Fragment>,
     /// The routing command taking clicks in the 3D view (HPRJ-054 … HPRJ-056).
@@ -1512,6 +1518,9 @@ impl AppState {
             harness_route_clicks: None,
             harness_connections_editor: None,
             harness_reconnect: None,
+            harness_reshape: None,
+            harness_attaching: None,
+            harness_points: None,
             harness_entity_clipboard: None,
             harness_accessory_dialog: None,
             harness_auto_place: None,

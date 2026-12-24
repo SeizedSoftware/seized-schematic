@@ -149,6 +149,18 @@ impl AppState {
             k if k == last => Some(EndSide::B),
             _ => None,
         };
+        // HWS-003: a cable's end takes what is in it along.
+        if let (Some(side), On::Pin(to @ End::Pin { placement, pin })) = (side, aim.on)
+            && o.text(hd::PATH_KIND_KEY) == hpa::PathKind::Cable.key()
+        {
+            if seized_core::harness_levels::above(doc, o).is_none() {
+                return self.attach_harness_cable(p.path, side, placement, pin);
+            }
+            let level = seized_core::harness_levels::Level { path: p.path, side };
+            let document = self.required_harness_document()?;
+            let cs = seized_core::harness_levels::connect(doc, document, level, &[], to)?;
+            return self.harness_project_commit("Connect cable level", cs);
+        }
         let wire = o.text(hd::PATH_KIND_KEY) == hpa::PathKind::Wire.key();
         if let (Some(side), On::Pin(to), true) = (side, aim.on, wire) {
             let from = hpa::end(o, side);
@@ -353,7 +365,10 @@ impl AppState {
             }
             return Ok(true);
         }
-        if self.harness_add_point.take().is_some() || self.harness_reconnect.take().is_some() {
+        if self.harness_add_point.take().is_some()
+            || self.harness_reconnect.take().is_some()
+            || self.end_harness_clicks()
+        {
             return Ok(true);
         }
         if let Some(r) = &self.harness_route_clicks {
@@ -425,6 +440,15 @@ impl AppState {
         self.harness_mouse.hovered = hover
             .filter(|_| self.view3d.dragged.is_none())
             .and_then(|c| self.harness_objects_under(&c).first().copied());
+        let hint =
+            self.harness_mouse.hovered.zip(hover).and_then(|(id, c)| {
+                crate::harness_trays_ui::hint(self.project_doc().ok()?, id, &c)
+            });
+        if let Some(text) = hint {
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                ui.label(text);
+            });
+        }
         // While the wheel button turns the view there is no hover: it keeps turning about
         // the object the turn began over.
         if hover.is_some() {
@@ -468,6 +492,21 @@ impl AppState {
         }
     }
 
+    /// Before a command that waits for clicks: whichever waited until now is over, or it would
+    /// take the new one's clicks.
+    pub(crate) fn harness_clicks_anew(&mut self) {
+        self.end_harness_clicks();
+        self.harness_drawing = None;
+        self.harness_route_clicks = None;
+    }
+
+    /// Ends the commands that wait for clicks one after the other. `true` when one did.
+    fn end_harness_clicks(&mut self) -> bool {
+        self.harness_reshape.take().is_some()
+            | self.harness_attaching.take().is_some()
+            | self.harness_points.take().is_some()
+    }
+
     /// Esc lets go of the point, then the handles; Delete takes the chosen control point,
     /// else the selection away.
     fn harness_mouse_keys(&mut self, ctx: &egui::Context) {
@@ -483,6 +522,9 @@ impl AppState {
                 i.key_pressed(egui::Key::Delete),
             )
         });
+        if esc && self.end_harness_clicks() {
+            return;
+        }
         let m = &mut self.harness_mouse;
         if esc && !std::mem::take(&mut m.zoom_area) && m.point.take().is_none() {
             m.handles = None;
@@ -610,9 +652,17 @@ impl AppState {
         }
     }
 
-    /// The segments clicked so far for Manual route, and its first point for the
-    /// semi-automatic one (HPRJ-054, HPRJ-056).
+    /// The segments clicked so far for Manual route, its first point for the semi-automatic
+    /// one (HPRJ-054, HPRJ-056), the stretch Route path segment takes (HPRJ-055), and what
+    /// Merge control points moves (HPRJ-077).
     fn route_marks(&self, out: &mut Vec<Mark3d>) {
+        if let Some(at) = self.harness_first_spot() {
+            out.push(Mark3d::Point {
+                at,
+                color: HOVER,
+                filled: true,
+            });
+        }
         let (Some(r), Ok(doc)) = (&self.harness_route_clicks, self.project_doc()) else {
             return;
         };
@@ -622,14 +672,23 @@ impl AppState {
                     let Some(o) = doc.get(s.organizer) else {
                         continue;
                     };
-                    let points = hpa::points(doc, o);
-                    if let Some(w) = points.get(s.index..s.index + 2) {
+                    if let Some(points) = seized_core::harness_course::segment(doc, o, s.index) {
                         out.push(Mark3d::Line {
-                            points: w.iter().map(|p| p.at).collect(),
+                            points,
                             color: HOVER,
                             width: 5.0,
                         });
                     }
+                }
+            }
+            Step::Segment(Some((path, k))) => {
+                let points = doc.get(*path).map(|o| hpa::points(doc, o));
+                if let Some(w) = points.as_ref().and_then(|p| p.get(*k..k + 2)) {
+                    out.push(Mark3d::Line {
+                        points: w.iter().map(|p| p.at).collect(),
+                        color: HOVER,
+                        width: 5.0,
+                    });
                 }
             }
             Step::Between(Some(at)) => out.push(Mark3d::Point {
@@ -747,6 +806,7 @@ impl AppState {
             Handle::Pattern => String::new(),
         };
         match changes {
+            Ok(cs) if !self.harness_shows_lengths() => drop(cs),
             Ok(cs) => {
                 for (text, within) in fl::live(doc, document, &cs) {
                     label += &format!("\n{}{text}", if within { "" } else { "! " });
