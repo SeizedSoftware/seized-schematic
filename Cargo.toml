@@ -30,3 +30,9 @@ seized-remote = { path = "crates/seized-remote" }
 seized-schematic = { path = "crates/seized-schematic" }
 seized-server = { path = "crates/seized-server" }
 seized-store = { path = "crates/seized-store" }
+
+# The libraries are optimised in debug builds too, the program itself is not: its tests draw whole
+# windows, which takes egui without optimisation most of their time. A library is built once and
+# then cached, so a change to the program compiles as fast as before (ADR-0312).
+[profile.dev.package."*"]
+opt-level = 2

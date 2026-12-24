@@ -132,11 +132,11 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
    screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
-   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green. If `main` has
-   moved since that run, first merge it in on your machine: `cargo clippy --workspace --all-targets`,
-   `tools/check_i18n.py` and the plan checks must pass there. Push that merge only when there was a conflict or a repair,
-   which starts CI again. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower
-   number goes first.
+   more. Then put it in the merge queue, the only way into `main`:
+   `gh api -X PUT repos/SeizedSoftware/seized-schematic/pulls/N/merge-async -f merge_action=merge_queue -f sha=<head>`.
+   The queue tests it on top of `main` and of those before it, and merges it. Do not push meanwhile. When it was taken
+   out (`removed_from_merge_queue` in the timeline), merge `main` into the branch, repair what the queue's run shows and
+   queue it again. macOS runs on `main` after the merge: do not wait for it or start `ci.yml` by hand for it.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
