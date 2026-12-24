@@ -629,3 +629,5 @@
 "insert.container" = { kind = "own", from = "container" }
 "insert.container_box" = { kind = "own", from = "container-box" }
 "insert.container_connection_point" = { kind = "own", from = "container-connection-point" }
+"tools.wire_fabrication" = { kind = "own", from = "stripped wire + arrow-down" }
+"tools.wire_removal_list" = { kind = "own", from = "stripped wire + list + cross" }

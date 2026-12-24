@@ -34,10 +34,12 @@ pub fn scheme_bar(
     let editable = set.get(selected).is_some_and(|s| !s.origin.read_only());
     ui.horizontal(|ui| {
         let label = ui.label(i.tr("Scheme"));
-        choice(ui, id_salt, selected, |ui| {
+        choice(ui, id_salt, set.label(selected), |ui| {
             for s in set.iter() {
                 let text = match s.origin {
-                    SchemeOrigin::Shipped => format!("{} ({})", s.name, i.tr("shipped")),
+                    SchemeOrigin::Shipped => {
+                        format!("{} ({})", set.label(&s.name), i.tr("shipped"))
+                    }
                     SchemeOrigin::Project => format!("{} ({})", s.name, i.tr("project")),
                     // A cloud scheme's name carries its suffix already (MD-004).
                     SchemeOrigin::Cloud => s.name.clone(),

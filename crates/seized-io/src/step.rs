@@ -1,4 +1,4 @@
-//! STEP import (T8.3, T14.11; ADR-0120, ADR-0244; spec P3D-048): AP203, AP214 and AP242
+//! STEP import (T8.3, T14.11; ADR-0120, ADR-0241; spec P3D-048): AP203, AP214 and AP242
 //! (ADR-0161) files read into part models with face tags, colours and feature edges, placed
 //! as the file's assembly structure places them.
 //!

@@ -1,4 +1,4 @@
-//! The curves of STEP geometry (ISO 10303-42), evaluated and projected onto (ADR-0244).
+//! The curves of STEP geometry (ISO 10303-42), evaluated and projected onto (ADR-0241).
 //! Everything is in mm and radians; the reader converts the file's units.
 
 use std::f64::consts::{FRAC_PI_4, TAU};
