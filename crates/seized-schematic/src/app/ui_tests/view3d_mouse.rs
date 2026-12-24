@@ -2711,7 +2711,7 @@ fn a_busbar_system_goes_between_two_clicks_as_its_part_says() {
     click_on(&mut h, panel, (100.0, 400.0));
     click_on(&mut h, panel, (500.0, 400.0));
     let system = doc(&h).iter().find(|o| bb::busbars_of(o).is_some());
-    let system = system.expect(&h.state().state.status).id;
+    let system = system.unwrap().id;
     let poles = doc(&h).children(system).filter(|o| bb::is_pole(o));
     let poles: Vec<ObjectId> = poles.map(|o| o.id).collect();
     assert_eq!(part_numbers(&h, &poles), ["RAIL"; 4]);

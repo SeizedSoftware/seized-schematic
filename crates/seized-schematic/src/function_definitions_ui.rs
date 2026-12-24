@@ -822,7 +822,7 @@ fn point_data(ui: &mut egui::Ui, i: &I18n, def: &Definition) {
 pub(crate) fn name(i: &I18n, key: &str) -> String {
     seized_core::function_definitions::library()
         .get(key)
-        .map_or_else(|| key.to_string(), |d| i.tr(&d.name()).to_string())
+        .map_or_else(|| key.to_string(), |d| i.tr(d.name()).to_string())
 }
 
 #[cfg(test)]

@@ -2575,7 +2575,7 @@ mod tests {
             panic!("{:?}", g.placed[&bus]);
         };
         assert_eq!((poles.len(), holders.len()), (4, 0));
-        assert!(!sdoc.children(*id).any(|o| bb::is_support(o)));
+        assert!(!sdoc.children(*id).any(bb::is_support));
         let line = lg::world(&sdoc, sdoc.get(poles[0].1).unwrap());
         let up = line.apply_direction(v3(1.0, 0.0, 0.0));
         assert!((up.y - 1.0).abs() < 1e-9, "turned upright: {up:?}");
