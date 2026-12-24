@@ -273,6 +273,66 @@ pub fn place_devices_at(
     Ok((ids, changes))
 }
 
+/// Update main elements (P3D-041): the parts given to the 3D placements of layout spaces
+/// `spaces` go to the main functions on the pages that have the same full device tag, in
+/// place of theirs. The placements give theirs up, since they show their device's from then
+/// on ([`p3::part_holder`]) and the lists would count both. Refused for a protected device.
+pub fn update_main_elements(doc: &Document, spaces: &[ObjectId]) -> Result<Vec<Change>, String> {
+    use crate::part_reference as pr;
+    let mut rows: Vec<(ObjectId, Vec<pr::Row>)> = Vec::new();
+    let mut out = Vec::new();
+    let items = spaces.iter().flat_map(|s| p3::items_in(doc, *s));
+    for o in items.filter(|o| is_mounted(doc, o)) {
+        let own = pr::rows(doc, o.id);
+        let Some(main) = main_on_page(doc, o).filter(|_| !own.is_empty()) else {
+            continue;
+        };
+        out.extend(
+            pr::references(doc, o.id)
+                .iter()
+                .map(|r| Change::Remove(r.id)),
+        );
+        match rows.iter_mut().find(|(id, _)| *id == main) {
+            None => rows.push((main, own)),
+            Some((_, all)) => {
+                for r in own {
+                    let same = |x: &&mut pr::Row| x.number == r.number && x.variant == r.variant;
+                    match all.iter_mut().find(same) {
+                        Some(x) => x.count += r.count,
+                        None => all.push(r),
+                    }
+                }
+            }
+        }
+    }
+    for (main, rows) in rows {
+        out.extend(pr::set_rows(doc, main, &rows)?);
+    }
+    Ok(out)
+}
+
+/// Whether item `o` stands on another one, not free in the layout space.
+fn is_mounted(doc: &Document, o: &Object) -> bool {
+    o.parent.and_then(|p| doc.get(p)).is_some_and(p3::is_item)
+}
+
+/// The main function on a page with the full device tag of 3D item `o`.
+fn main_on_page(doc: &Document, o: &Object) -> Option<ObjectId> {
+    let tag = o.text(crate::identifier::Block::Device.key());
+    if tag.is_empty() {
+        return None;
+    }
+    function::with_identifier(doc, tag)
+        .into_iter()
+        .filter(|f| function::Function(f).is_main() && crate::find::page_of(doc, f).is_some())
+        .find(|f| {
+            DEVICE_BLOCKS
+                .iter()
+                .all(|b| f.text(b.key()) == o.text(b.key()))
+        })
+        .map(|f| f.id)
+}
+
 /// The navigator's label of item `o` (P3D-003): its designation after the nearest grouping
 /// sign, so a mounting panel's "MP<n>" prefixes everything beneath it.
 pub fn label(doc: &Document, o: &Object) -> String {
@@ -884,6 +944,58 @@ mod tests {
         let id = f.id;
         s.commit_system("f", vec![Change::Insert(f)]).unwrap();
         id
+    }
+
+    #[test]
+    fn main_functions_take_the_parts_given_to_their_3d_placements() {
+        // P3D-041.
+        use crate::part_reference as pr;
+        let (mut s, root, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let mut page = Object::new(class::PAGE);
+        page.parent = Some(root);
+        let on_page = page.id;
+        s.commit_system("page", vec![Change::Insert(page)]).unwrap();
+        let definition = crate::panel_layout::PLACEMENT;
+        let drawn = function(&mut s, on_page, "K1", definition);
+        let undrawn = function(&mut s, root, "K2", definition);
+        for id in [drawn, undrawn] {
+            let main = Change::set(id, function::MAIN_KEY, Value::Bool(true));
+            s.commit_system("main", vec![main]).unwrap();
+        }
+        let old = pr::set_rows(&s.doc, drawn, &[pr::Row::new("OLD", "")]).unwrap();
+        s.commit("old", old).unwrap();
+        let devices = [drawn, undrawn].map(|function| ToPlace {
+            function,
+            size: (40.0, 60.0, 50.0),
+            body: None,
+            pattern: None,
+        });
+        let on = s.doc.get(surface).unwrap();
+        let gap = (10.0, m3::DistanceReference::Edges);
+        let (ids, c) = place_devices(&s.doc, on, (50.0, 50.0), &devices, gap, &mut st).unwrap();
+        s.commit("place", c).unwrap();
+        assert!(update_main_elements(&s.doc, &[space]).unwrap().is_empty());
+        for id in &ids {
+            let c = pr::new_references(*id, &[pr::Row::new("NEW", "")]).unwrap();
+            s.commit("part", c).unwrap();
+        }
+        let c = update_main_elements(&s.doc, &[space]).unwrap();
+        s.commit("update", c).unwrap();
+        let parts = |id: ObjectId| -> Vec<(String, i64)> {
+            let rows = pr::rows(&s.doc, id).into_iter();
+            rows.map(|r| (r.number, r.count)).collect()
+        };
+        assert_eq!(parts(drawn), [("NEW".to_string(), 1)]);
+        assert!(parts(ids[0]).is_empty(), "shown from its device");
+        assert_eq!(
+            p3::part_holder(&s.doc, s.doc.get(ids[0]).unwrap()).id,
+            drawn
+        );
+        // Not drawn on a page: left as it is.
+        assert!(parts(undrawn).is_empty());
+        assert_eq!(parts(ids[1]).len(), 1);
     }
 
     #[test]

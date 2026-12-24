@@ -7,6 +7,7 @@ use seized_core::layout_space;
 use seized_core::object::ObjectId;
 
 use crate::filter_ui::NavList;
+use crate::panel_layout_ui::PartsFrom;
 use crate::state::AppState;
 use crate::{icons, nav_commands};
 
@@ -103,6 +104,7 @@ enum Ask {
     /// A layout space ctrl-clicked for the production-planning export (NEWS-019).
     ChooseSpace(ObjectId),
     Properties(ObjectId),
+    MainElements(Vec<ObjectId>),
     /// Of the main function of an item's device and all its representations (P3D-004).
     PropertiesGlobal(ObjectId),
     GoTo(Vec<ObjectId>),
@@ -388,6 +390,18 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     .clicked()
                 {
                     ask = Some(Ask::Cut(o.id));
+                    ui.close();
+                }
+                // P3D-041: of the layout spaces chosen, else this one.
+                if ui
+                    .add_enabled(edit, egui::Button::new(i.tr("Update main elements")))
+                    .clicked()
+                {
+                    let these = match chosen {
+                        true => state.layout_space_selection.clone(),
+                        false => vec![o.id],
+                    };
+                    ask = Some(Ask::MainElements(these));
                     ui.close();
                 }
                 // RTE-019: of the layout spaces chosen, each its own network.
@@ -819,6 +833,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::GeneratePattern(id)) => state.generate_point_pattern(id),
         Some(Ask::Run(id)) => {
             state.pending_action = Some((id.into(), seized_core::action::ActionContext::new()));
+            Ok(())
+        }
+        Some(Ask::MainElements(spaces)) => {
+            state.ask_update_main_elements(PartsFrom::LayoutSpaces(spaces));
             Ok(())
         }
         Some(Ask::UpdatePlacement(id)) => state.update_part_placement(id),
