@@ -100,8 +100,8 @@ impl Busbars {
         own.unwrap_or(poles + 2.0 * self.support.offset)
     }
 
-    /// The system between two points of a surface: where its first pole starts, the angle it
-    /// lies at, and itself with its length. The points are the handles of the first and the
+    /// The system between two points of a surface: where its first pole starts, the angle in
+    /// degrees it lies at, and itself with its length. The points are the handles of the first and the
     /// last support: the one of their macro, else the first one's left and the last one's right
     /// side, on the line `handle` says.
     pub fn between(
@@ -130,7 +130,8 @@ impl Busbars {
             from.0 - x * before + y * line,
             from.1 - y * before - x * line,
         );
-        Ok((Busbars { length, ..*self }, start, y.atan2(x)))
+        let angle = y.atan2(x).to_degrees();
+        Ok((Busbars { length, ..*self }, start, angle))
     }
 
     /// The pieces each pole is put together of: where they start and how long they are.
@@ -289,8 +290,8 @@ fn new_supports(
     Ok(out)
 }
 
-/// Where a busbar system goes: its first pole's start on the surface, the angle it lies at
-/// there, and where its supports start along the bars.
+/// Where a busbar system goes: its first pole's start on the surface, the angle in degrees it
+/// lies at there, and where its supports start along the bars.
 pub struct Place<'a> {
     pub start: (f64, f64),
     pub angle: f64,
@@ -540,13 +541,8 @@ mod tests {
     use crate::devices3d::{ToPlace, place_devices};
     use crate::props::PropertyRegistry;
 
-    #[test]
-    fn a_fourth_support_keeps_the_devices_on_the_poles() {
-        // P3D-017 AC: a four-pole system with three supports takes a fourth.
-        let (mut s, root, space) = project();
-        let mut st = store();
-        let (_, surface) = panel(&mut s, space, &mut st);
-        let b = Busbars {
+    fn four_poles() -> Busbars {
+        Busbars {
             poles: 4,
             length: 500.0,
             spacing: 60.0,
@@ -554,7 +550,16 @@ mod tests {
             support_height: 40.0,
             support: Support::default(),
             delivery: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_fourth_support_keeps_the_devices_on_the_poles() {
+        // P3D-017 AC: a four-pole system with three supports takes a fourth.
+        let (mut s, root, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let b = four_poles();
         let starts = b.even_supports(3);
         let at = Place {
             start: (50.0, 300.0),
@@ -751,5 +756,30 @@ mod tests {
         assert_eq!(start.1 + b.low() + 12.0, 50.0);
         // The first pole's lower edge lies the offset above the handle.
         assert_eq!(start.1 - 15.0, 55.0);
+    }
+
+    #[test]
+    fn a_busbar_system_lies_in_the_direction_of_its_points() {
+        let (mut s, _, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let from = (300.0, 100.0);
+        for to in [(300.0, 400.0), (100.0, 100.0), (450.0, 300.0)] {
+            let ends = (from, to);
+            let (b, start, angle) = four_poles().between(ends, LengthHandle::Center).unwrap();
+            let at = Place {
+                start,
+                angle,
+                supports: &[],
+            };
+            let on = s.doc.get(surface).unwrap();
+            let (system, c) = busbar_system(&s.doc, on, &at, &b, (None, None), &mut st).unwrap();
+            s.commit("busbars", c).unwrap();
+            let own = p3::placement(s.doc.get(system).unwrap());
+            let along = own.rotation.rotate(v3(1.0, 0.0, 0.0));
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let off = (along.x * b.length - dx).hypot(along.y * b.length - dy);
+            assert!(off < 1e-6, "{to:?}: {along:?}");
+        }
     }
 }
