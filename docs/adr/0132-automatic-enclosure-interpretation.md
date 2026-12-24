@@ -61,3 +61,5 @@ the cloning of ADR-0129.
 * Scaling is linear. A margin of 25 mm around a mounting surface becomes 27.5 mm on a panel a tenth larger; Change
   size corrects it.
 * A macro file is read again for each comparison. The dialog compares only what was chosen, so this stays short.
+* "Inherit superior layers", one of the characteristics the spec transfers, has no counterpart here: a 3D item lies on
+  its own layer or on the default one, and no requirement defines what inheriting would do. It is not transferred.
