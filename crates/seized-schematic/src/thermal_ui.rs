@@ -6,10 +6,15 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use seized_core::action::{ActionContext, ActionError, ActionRegistry, Param};
+use seized_core::command::Change;
 use seized_core::enclosure_weight as ew;
+use seized_core::format::Choice;
+use seized_core::layout_space;
 use seized_core::object::ObjectId;
 use seized_core::thermal as th;
-use seized_geom::view3d::Mesh;
+use seized_core::thermal_air as air;
+use seized_core::value::Value;
+use seized_geom::view3d::{Mesh, v3};
 
 use crate::export3d_scheme_ui::{self as su, Chosen, Pending};
 use crate::export3d_ui::{Written, write_all};
@@ -43,6 +48,83 @@ pub fn density_meshes(doc: &seized_core::object::Document, space: ObjectId) -> V
         .collect()
 }
 
+/// Which of the airflow views are on (MFG-041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AirViews {
+    pub flow: bool,
+    pub cooled: bool,
+    pub reserved: bool,
+}
+
+const COLD: [f32; 4] = [0.15, 0.4, 0.95, 1.0];
+const WARM: [f32; 4] = [0.9, 0.2, 0.1, 1.0];
+const COOLED: [f32; 4] = [0.3, 0.6, 1.0, 0.25];
+const RESERVED: [f32; 4] = [1.0, 0.6, 0.1, 0.3];
+
+/// The airflow views' meshes for layout space `space` (MFG-041).
+pub fn air_meshes(
+    doc: &seized_core::object::Document,
+    space: ObjectId,
+    views: AirViews,
+) -> Vec<Mesh> {
+    let mut out = Vec::new();
+    if views.flow {
+        for a in air::airflow(doc, space) {
+            let color = if a.cold { COLD } else { WARM };
+            let along = a.to - a.from;
+            let size = along.length();
+            // Two strokes back from the tip, square to the line.
+            let dir = along.normalized();
+            let across = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)]
+                .map(|x| x.cross(dir))
+                .into_iter()
+                .max_by(|p, q| p.length().total_cmp(&q.length()));
+            let side = across.unwrap_or_default().normalized() * (size * 0.2);
+            let back = a.to - dir * (size * 0.3);
+            for end in [a.from, back + side, back - side] {
+                out.extend(crate::routing3d_ui::bar(end, a.to, size * 0.03, color));
+            }
+        }
+    }
+    for o in seized_core::placement3d::items_in(doc, space) {
+        let cooled = views.cooled.then(|| air::cooled(doc, o)).flatten();
+        let reserved = views.reserved.then(|| air::reserved(doc, o)).flatten();
+        for (zone, color) in [(cooled, COOLED), (reserved, RESERVED)] {
+            let Some(z) = zone else { continue };
+            let mut m = Mesh::cuboid(z.min, z.max, color);
+            for p in &mut m.positions {
+                *p = z.at.apply(*p);
+            }
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The Calculate total power dissipation dialog (MFG-042).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PowerDialog {
+    /// Of the project: voltage, frequency and simultaneity factor.
+    voltage: i64,
+    frequency: i64,
+    factor: f64,
+    /// The fields of the other layout spaces too.
+    whole_project: bool,
+    rows: Vec<PowerRow>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PowerRow {
+    of: th::FieldRow,
+    on: bool,
+    name: String,
+    space: String,
+    /// As in [`th::TEMPERATURES`]; none was entered where empty.
+    temperatures: [Option<f64>; 4],
+    situation: Option<i64>,
+}
+
 /// The thermal results window's content.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThermalReport {
@@ -58,6 +140,14 @@ pub struct ProductionDialog {
     whole_project: bool,
     asking: Option<Pending>,
     message: Option<Result<String, String>>,
+}
+
+const NO_FIELD: &str = "No placement lies in an air-conditioning field: give an enclosure or mounting panel a field number";
+
+impl PowerDialog {
+    fn shows(&self, r: &PowerRow, state: &AppState) -> bool {
+        self.whole_project || r.of.space == state.view3d.layout_space
+    }
 }
 
 impl AppState {
@@ -85,10 +175,7 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let fields = th::fields(doc);
         if fields.is_empty() {
-            return Err(
-                "No placement lies in an air-conditioning field: give an enclosure or mounting panel a field number"
-                    .into(),
-            );
+            return Err(NO_FIELD.into());
         }
         let changes = th::calculate(doc, only);
         self.commit_computed("Calculate total power dissipation", changes)?;
@@ -99,8 +186,134 @@ impl AppState {
             .collect())
     }
 
+    /// The dialog of Calculate total power dissipation (MFG-042), with the project's and the
+    /// enclosures' data as they are.
+    pub fn power_dialog(&self) -> Result<PowerDialog, String> {
+        let s = self.session().ok_or("no project is open")?;
+        let doc = &s.doc;
+        let rows = th::field_rows(doc);
+        if rows.is_empty() {
+            return Err(NO_FIELD.into());
+        }
+        let open = self.view3d.layout_space;
+        let here = |r: &th::FieldRow| open.is_some() && r.space == open;
+        let whole_project = !rows.iter().any(here);
+        let rows = rows
+            .into_iter()
+            .map(|r| {
+                let o = doc.get(r.item);
+                let of = |key| o.and_then(|o| th::number(o, key));
+                let space = r.space.and_then(|id| doc.get(id));
+                PowerRow {
+                    on: whole_project || here(&r),
+                    name: self.item_name_3d(r.item),
+                    space: space.map(layout_space::label).unwrap_or_default(),
+                    temperatures: th::TEMPERATURES.map(|(key, _)| of(key)),
+                    situation: of(th::SITUATION_KEY).map(|v| v as i64),
+                    of: r,
+                }
+            })
+            .collect();
+        let project = doc.get(self.project.as_ref().ok_or("no project is open")?.root);
+        let of = |key| project.and_then(|o| th::number(o, key)).unwrap_or(0.0);
+        Ok(PowerDialog {
+            voltage: of(th::VOLTAGE_KEY) as i64,
+            frequency: of(th::FREQUENCY_KEY) as i64,
+            factor: th::project_factor(doc),
+            whole_project,
+            rows,
+            error: None,
+        })
+    }
+
+    /// OK of the dialog: what was entered is stored, then the fields chosen are calculated
+    /// and reported.
+    fn run_power_dialog(&mut self, d: &PowerDialog) -> Result<(), String> {
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        let doc = &p.session.doc;
+        let mut entered = vec![
+            (p.root, th::VOLTAGE_KEY, Some(Value::Int(d.voltage))),
+            (p.root, th::FREQUENCY_KEY, Some(Value::Int(d.frequency))),
+            (
+                p.root,
+                th::PROJECT_SIMULTANEITY_KEY,
+                Some(Value::Dec(d.factor)),
+            ),
+        ];
+        for r in &d.rows {
+            let item = r.of.item;
+            for ((key, _), t) in th::TEMPERATURES.iter().zip(r.temperatures) {
+                entered.push((item, key, t.map(Value::Dec)));
+            }
+            entered.push((item, th::SITUATION_KEY, r.situation.map(Value::Int)));
+        }
+        // Zero is what a project without the value has.
+        let zero =
+            |v: &Option<Value>| matches!(v, Some(Value::Int(0))) || *v == Some(Value::Dec(0.0));
+        let changes: Vec<Change> = entered
+            .into_iter()
+            .filter(|(id, key, v)| {
+                let now = doc.get(*id).and_then(|o| o.get(key));
+                now != v.as_ref() && !(now.is_none() && zero(v) && *id == p.root)
+            })
+            .map(|(id, key, value)| Change::SetProp {
+                id,
+                key: key.into(),
+                slot: 0,
+                value,
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.commit_3d("Calculate total power dissipation", changes)?;
+        }
+        let shown = d.rows.iter().filter(|r| r.on && d.shows(r, self));
+        let mut fields: Vec<i64> = shown.map(|r| r.of.field).collect();
+        fields.dedup();
+        if fields.is_empty() {
+            return Err("Choose the air-conditioning fields to calculate".into());
+        }
+        let totals = self.calculate_power_dissipation(Some(&fields))?;
+        let field = self.i18n.tr("Air-conditioning field").to_string();
+        self.thermal_report = Some(ThermalReport {
+            title: "Total power dissipation".into(),
+            lines: totals
+                .iter()
+                .map(|(f, w)| format!("{field} {f}: {w:.1} W"))
+                .collect(),
+        });
+        Ok(())
+    }
+
+    /// Enclosures placed before their size was kept with them get it from their model, so
+    /// that the connections routed in them count (MFG-045).
+    fn measure_enclosures(&mut self) -> Result<(), String> {
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        let doc = &p.session.doc;
+        let mut changes = Vec::new();
+        for e in ew::enclosures(doc) {
+            let hash = e.text(seized_core::placement3d::MODEL_KEY);
+            if hash.is_empty() || seized_core::collision3d::stored_bounds(doc, e).is_some() {
+                continue;
+            }
+            let bounds = match self.models3d.get(hash) {
+                Some(m) => m.bounds(),
+                None => seized_store::models::load(&p.path, hash)?.bounds(),
+            };
+            if let Some((_, hi)) = bounds {
+                let size = format!("{},{},{}", hi.x, hi.y, hi.z);
+                let key = seized_core::mechanics3d::ENCLOSURE_SIZE_KEY;
+                changes.push(Change::set(e.id, key, Value::Text(size)));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.commit_computed("Calculate total enclosure weight", changes)
+    }
+
     /// Calculate total enclosure weight (MFG-045): every enclosure's total; their totals.
     pub fn calculate_enclosure_weights(&mut self) -> Result<Vec<(String, f64)>, String> {
+        self.measure_enclosures()?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let totals: Vec<(String, f64)> = ew::enclosures(doc)
             .iter()
@@ -220,16 +433,10 @@ impl AppState {
     /// file; without a file name the dialog opens, which also asks before a file is replaced.
     fn enclosure_aml_action(&mut self, c: &ActionContext) -> Result<(), ActionError> {
         let given = |name: &str| c.get(name).map(str::trim).filter(|t| !t.is_empty());
-        let by_id = |id: &str| {
-            let others = self.others.iter().map(|o| &o.project);
-            let mut open = self.project.iter().chain(others);
-            open.find(|p| p.root.to_string() == id)
-                .map(|p| p.path.clone())
-        };
         // A project that is not open means the current one.
         let project = given("PROJECTPATH")
             .and_then(|name| self.open_project_named(name))
-            .or_else(|| given("DATABASEID").and_then(by_id));
+            .or_else(|| given("DATABASEID").and_then(|id| self.open_project_with_id(id)));
         if let Some(path) = project {
             self.make_current(&path).map_err(ActionError::Failed)?;
         }
@@ -260,7 +467,45 @@ impl AppState {
     /// CalcEnclosureWeight (AUTO-036, API-053~): all cabinets written, or with `Cabinet` one
     /// cabinet's total returned as `TotalWeight` and nothing written.
     fn calc_enclosure_weight_action(&mut self, c: &mut ActionContext) -> Result<(), ActionError> {
+        let given = |name: &str| c.get(name).map(str::trim).filter(|t| !t.is_empty());
+        let project = match (given("PROJECTNAME"), given("DATABASEID")) {
+            (Some(name), _) => Some(match self.open_project_named(name) {
+                Some(path) => path,
+                // Opened for the calculation and closed again.
+                None => Some(PathBuf::from(name))
+                    .filter(|p| p.exists())
+                    .ok_or_else(|| crate::actions::fail(format!("There is no project {name}")))?,
+            }),
+            (None, Some(id)) => {
+                Some(self.open_project_with_id(id).ok_or_else(|| {
+                    crate::actions::fail(format!("No open project has the id {id}"))
+                })?)
+            }
+            _ => None,
+        };
+        let Some(path) = project else {
+            return self.weigh_enclosures(c);
+        };
+        self.with_project(&path, |s| {
+            s.weigh_enclosures(c).map_err(|e| match e {
+                ActionError::Failed(e) => e,
+                e => e.to_string(),
+            })
+        })
+        .map_err(ActionError::Failed)
+    }
+
+    /// The path of the open project with the id `id`.
+    fn open_project_with_id(&self, id: &str) -> Option<PathBuf> {
+        let mut open = self.open_projects();
+        open.find(|p| p.root.to_string() == id)
+            .map(|p| p.path.clone())
+    }
+
+    /// The work of CalcEnclosureWeight in the current project.
+    fn weigh_enclosures(&mut self, c: &mut ActionContext) -> Result<(), ActionError> {
         let fail = crate::actions::fail;
+        self.measure_enclosures().map_err(fail)?;
         if let Some(id) = c.get("CABINET").filter(|t| !t.trim().is_empty()) {
             let doc = &self
                 .session()
@@ -284,6 +529,113 @@ impl AppState {
     }
 }
 
+/// The Calculate total power dissipation dialog (MFG-042).
+pub fn power_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut d) = state.power_dialog.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Calculate total power dissipation"))
+        .collapsible(false)
+        .show(ctx, |ui| {
+            egui::Grid::new("power_project")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    let mut field = |label: &str, w: egui::DragValue<'_>| {
+                        let l = ui.label(i.tr(label));
+                        ui.add(w).labelled_by(l.id);
+                        ui.end_row();
+                    };
+                    let voltage = egui::DragValue::new(&mut d.voltage).range(0..=1500);
+                    field("Voltage", voltage.suffix(" V"));
+                    let frequency = egui::DragValue::new(&mut d.frequency).range(0..=400);
+                    field("Frequency", frequency.suffix(" Hz"));
+                    let factor = egui::DragValue::new(&mut d.factor).range(0.0..=1.0);
+                    field("Simultaneity factor", factor.speed(0.01));
+                });
+            let everywhere = i.tr("Display all fields in the project");
+            ui.checkbox(&mut d.whole_project, everywhere);
+            let (whole, open) = (d.whole_project, state.view3d.layout_space);
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("power_fields")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in ["Air-conditioning field", "Item", "Layout space"] {
+                                ui.strong(i.tr(h));
+                            }
+                            for (_, h) in th::TEMPERATURES {
+                                ui.strong(i.tr(h));
+                            }
+                            for h in ["Installation situation", "Power dissipation"] {
+                                ui.strong(i.tr(h));
+                            }
+                            ui.end_row();
+                            for r in &mut d.rows {
+                                if !whole && r.of.space != open {
+                                    continue;
+                                }
+                                ui.checkbox(&mut r.on, r.of.field.to_string());
+                                ui.label(&r.name);
+                                ui.label(&r.space);
+                                for t in &mut r.temperatures {
+                                    let mut v = t.unwrap_or(0.0);
+                                    let text = t.is_none().then_some("");
+                                    let field = egui::DragValue::new(&mut v).range(-60.0..=120.0);
+                                    let field =
+                                        field.suffix(" °C").custom_formatter(move |v, _| {
+                                            text.map_or_else(|| format!("{v}"), str::to_string)
+                                        });
+                                    if ui.add(field).changed() {
+                                        *t = Some(v);
+                                    }
+                                }
+                                let mut code = r.situation.unwrap_or(0);
+                                let name = |c: i64| {
+                                    let found = th::Situation::ALL.iter().find(|s| s.code() == c);
+                                    found.map_or("", |s| i.tr(s.name()))
+                                };
+                                egui::ComboBox::from_id_salt(("situation", r.of.item))
+                                    .selected_text(name(code))
+                                    .show_ui(ui, |ui| {
+                                        for s in th::Situation::ALL {
+                                            ui.selectable_value(
+                                                &mut code,
+                                                s.code(),
+                                                i.tr(s.name()),
+                                            );
+                                        }
+                                    });
+                                if code != 0 {
+                                    r.situation = Some(code);
+                                }
+                                ui.label(format!("{:.1} W", r.of.total));
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.small(i.tr(ORIENTATION));
+            if let Some(e) = &d.error {
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
+            }
+            answer = crate::app::ok_cancel(ui, &i, "OK");
+        });
+    match answer {
+        Some(false) => return,
+        Some(true) => match state.run_power_dialog(&d) {
+            Ok(()) => return,
+            Err(e) => d.error = Some(e),
+        },
+        None => {}
+    }
+    state.power_dialog = Some(d);
+}
+
+const ORIENTATION: &str =
+    "Orientation values only: the cooling must be verified by the assembly manufacturer";
+
 /// The thermal results window.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(r) = state.thermal_report.take() else {
@@ -302,9 +654,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.label(l);
             }
             ui.separator();
-            ui.small(i.tr(
-                "Orientation values only: the cooling must be verified by the assembly manufacturer",
-            ));
+            ui.small(i.tr(ORIENTATION));
         });
     if open {
         state.thermal_report = Some(r);
@@ -408,19 +758,11 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         ActionDef::new(
             "tools.power_dissipation",
             "Calculate total power dissipation",
-            "Calculate each placement's power dissipation and the total of every air-conditioning field",
-        ),
+            "Calculate each placement's power dissipation and the total of the air-conditioning fields chosen",
+        )
+        .ui_only(),
         |s: &mut AppState, _| {
-            let totals = s
-                .calculate_power_dissipation(None)
-                .map_err(ActionError::Failed)?;
-            s.thermal_report = Some(ThermalReport {
-                title: "Total power dissipation".into(),
-                lines: totals
-                    .iter()
-                    .map(|(f, w)| format!("{} {f}: {w:.1} W", s.i18n.tr("Air-conditioning field")))
-                    .collect(),
-            });
+            s.power_dialog = Some(s.power_dialog().map_err(ActionError::Failed)?);
             Ok(())
         },
     );
@@ -479,7 +821,46 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             Ok(())
         },
     );
+    r.register(
+        ActionDef::new(
+            "view.airflow_3d",
+            "Airflow directions",
+            "Show where the placements of the open layout space draw in and blow out air",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            s.view3d.air.flow = !s.view3d.air.flow;
+            Ok(())
+        },
+    );
+    r.register(
+        ActionDef::new(
+            "view.cooled_area_3d",
+            "Air-conditioned areas",
+            "Show how far the climate control units' cold air reaches",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            s.view3d.air.cooled = !s.view3d.air.cooled;
+            Ok(())
+        },
+    );
+    r.register(
+        ActionDef::new(
+            "view.airflow_area_3d",
+            "Areas reserved for airflow",
+            "Show the areas to keep free for the airflow",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            s.view3d.air.reserved = !s.view3d.air.reserved;
+            Ok(())
+        },
+    );
     for id in [
+        "view.airflow_3d",
+        "view.cooled_area_3d",
+        "view.airflow_area_3d",
         "tools.power_dissipation",
         "tools.power_distribution_check",
         "tools.enclosure_weight",
@@ -488,7 +869,16 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         r.enabled_when(id, AppState::has_project);
     }
     const WEIGHT: &[Param] = &[
-        Param::optional("PROJECTNAME", "The project; the open one when empty", ""),
+        Param::optional(
+            "PROJECTNAME",
+            "The project by file or name; one that is not open is opened and closed again",
+            "",
+        ),
+        Param::optional(
+            "DATABASEID",
+            "The id of an open project, where PROJECTNAME is empty",
+            "",
+        ),
         Param::optional(
             "CABINET",
             "One enclosure's id: its total is returned as TotalWeight and not stored",
@@ -585,6 +975,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
 mod tests {
     use super::*;
     use seized_core::action::Channel;
+    use seized_store::project_file::OpenMode;
 
     #[test]
     fn enclosure_weight_actions_store_all_or_return_one() {
@@ -666,5 +1057,81 @@ mod tests {
         assert_eq!(s.enclosure_machining_aml(true).unwrap().0, 3);
         // Power dissipation without fields is refused; the density view toggles.
         assert!(s.calculate_power_dissipation(None).is_err());
+    }
+
+    #[test]
+    fn fields_are_calculated_with_the_inputs_of_the_dialog() {
+        // MFG-042: the open layout space's fields with their inputs; those of the others when
+        // asked for.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let body = seized_core::mechanics3d::EnclosureType::Body;
+        let mut enclosures = Vec::new();
+        for field in [1, 2] {
+            let space = s.new_layout_space().unwrap();
+            let e = s.place_enclosure(space, (800.0, 300.0, 1000.0), body);
+            let e = e.unwrap();
+            assert!(s.power_dialog().is_err() == (field == 1));
+            let c = vec![Change::set(e, th::FIELD_KEY, Value::Int(field))];
+            s.commit_3d("field", c).unwrap();
+            enclosures.push((space, e));
+        }
+        s.open_layout_space(enclosures[0].0).unwrap();
+        let mut d = s.power_dialog().unwrap();
+        assert_eq!(
+            d.rows.iter().map(|r| r.on).collect::<Vec<_>>(),
+            [true, false]
+        );
+        d.voltage = 230;
+        d.factor = 0.8;
+        d.rows[0].temperatures[2] = Some(35.0);
+        d.rows[0].situation = Some(th::Situation::SingleWall.code());
+        // Nothing gives off heat yet.
+        assert!(s.run_power_dialog(&d).is_err());
+        let doc = &s.session().unwrap().doc;
+        let enclosure = doc.get(enclosures[0].1).unwrap();
+        assert_eq!(th::number(enclosure, th::TEMPERATURES[2].0), Some(35.0));
+        assert_eq!(th::number(enclosure, th::SITUATION_KEY), Some(2.0));
+        assert!(enclosure.get(th::TEMPERATURES[0].0).is_none());
+        assert_eq!(th::project_factor(doc), 0.8);
+        assert_eq!(s.power_dialog().unwrap().voltage, 230);
+    }
+
+    #[test]
+    fn a_project_that_is_not_open_is_weighed_and_closed_again() {
+        // AUTO-036: ProjectName opens the project for the calculation; it keeps the totals.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "Closed").unwrap();
+        let space = s.new_layout_space().unwrap();
+        let body = seized_core::mechanics3d::EnclosureType::Body;
+        let e = s.place_enclosure(space, (800.0, 300.0, 1000.0), body);
+        let e = e.unwrap();
+        // As it was placed before enclosures kept their size.
+        let key = seized_core::mechanics3d::ENCLOSURE_SIZE_KEY;
+        let c = Change::SetProp {
+            id: e,
+            key: key.into(),
+            slot: 0,
+            value: None,
+        };
+        s.commit_3d("size", vec![c]).unwrap();
+        let closed = s.project.as_ref().unwrap().path.clone();
+        s.close_project();
+        s.create_project(tmp.path(), "Open").unwrap();
+        let mut c = ActionContext::from([("PROJECTNAME", closed.to_str().unwrap())]);
+        s.run_action(Some(Channel::CommandLine), "CalcEnclosureWeight", &mut c)
+            .unwrap();
+        assert_eq!(s.project.as_ref().unwrap().name(), "Open");
+        assert!(s.others.is_empty());
+        s.make_current(&closed).unwrap_err();
+        s.open_project(&closed, OpenMode::Default).unwrap();
+        let o = s.session().unwrap().doc.get(e).unwrap().clone();
+        assert_eq!(th::number(&o, ew::TOTAL_KEY), Some(0.0));
+        assert_eq!(o.text(key), "800,300,1000");
+        let mut c = ActionContext::from([("PROJECTNAME", "Nowhere")]);
+        let none = s.run_action(Some(Channel::CommandLine), "CalcEnclosureWeight", &mut c);
+        assert!(none.is_err());
     }
 }

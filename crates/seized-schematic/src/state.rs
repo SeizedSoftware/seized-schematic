@@ -658,12 +658,14 @@ pub struct AppState {
     /// T8.23: the drilling pattern frame window (MFG-037).
     pub frame_dialog: Option<crate::drilling_frame_ui::FrameDialog>,
     /// Busbar (bending) and the copper rail window (MFG-024, MFG-026).
-    pub copper_place: Option<crate::copper_ui::CopperPlace>,
-    pub copper_edit: Option<crate::copper_ui::CopperEdit>,
+    pub copper_place: crate::copper_ui::CopperPlace,
+    /// The rail the copper rail window shows.
+    pub copper_edit: Option<ObjectId>,
     /// The bending tables editor (MFG-028).
     pub bending_tables_edit: Option<crate::copper_ui::TablesEdit>,
     /// The thermal design and weight results (MFG-042, MFG-043, MFG-045).
     pub thermal_report: Option<crate::thermal_ui::ThermalReport>,
+    pub power_dialog: Option<crate::thermal_ui::PowerDialog>,
     /// The production-planning export dialog (NEWS-019).
     pub production_dialog: Option<crate::thermal_ui::ProductionDialog>,
     /// The Export PLC data dialog (PLC-041).
@@ -1413,10 +1415,11 @@ impl AppState {
             model_views: None,
             outline_editor: None,
             frame_dialog: None,
-            copper_place: None,
+            copper_place: Default::default(),
             copper_edit: None,
             bending_tables_edit: None,
             thermal_report: None,
+            power_dialog: None,
             layout_space_selection: Vec::new(),
             production_dialog: None,
             plc_export_dialog: None,

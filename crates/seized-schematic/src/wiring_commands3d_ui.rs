@@ -16,7 +16,7 @@ use seized_geom::view3d::{Mesh, Vec3, v3};
 
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
-    HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, SNAP_COLOR, Want, box_marks, line, nearer,
+    FAR, HOVER_COLOR, LINE_COLOR, PREVIEW_COLOR, Pick, SNAP_COLOR, Want, box_marks, line, nearer,
 };
 use crate::routing3d_ui::bar;
 use crate::state::AppState;
@@ -251,13 +251,13 @@ fn bent(run: &fr::Run, w: Wiring, k: usize, by: Vec3) -> Result<fr::Run, String>
 
 /// A point a command takes hold of.
 #[derive(Debug, Clone, PartialEq)]
-struct Grip {
-    owner: ObjectId,
+pub(crate) struct Grip {
+    pub owner: ObjectId,
     /// Which control point, corner, segment or elbow of it.
-    part: usize,
-    at: Vec3,
+    pub part: usize,
+    pub at: Vec3,
     /// The directions it can move in, by axis.
-    axes: Vec<(usize, Vec3)>,
+    pub axes: Vec<(usize, Vec3)>,
 }
 
 /// What the running command can pick in the layout space, worked out once per change.
@@ -390,8 +390,6 @@ impl Default for WiringTools {
 
 /// How long the arrows at a grip are, in reaches of the pointer.
 const ARROW_REACH: f64 = 8.0;
-/// How far a grip can be moved at once, mm.
-const FAR: f64 = 1e5;
 /// What one press of the key changes the bending factor by.
 const BENDING_STEP: f64 = 0.1;
 /// Rings of a protection are this far apart, mm.
@@ -714,45 +712,13 @@ impl AppState {
                     let mut boxes = t.boxes.iter();
                     boxes.find_map(|(id, c)| Some(on((*id, c.hit(ray.origin, ray.dir)?))))
                 }),
-            Target::Arrow => {
-                let g = self.grip_of(r.picks.first()?)?;
-                let length = reach * ARROW_REACH;
-                g.axes
-                    .iter()
-                    // Either way along the axis.
-                    .flat_map(|(k, a)| {
-                        [length, -length].map(|l| (*k, ray.nearest_on(g.at, g.at + *a * l)))
-                    })
-                    // Not where all of them start.
-                    .filter(|(_, at)| (*at - g.at).length() > reach)
-                    .map(|(k, at)| (ray.beside(at), k, at))
-                    .filter(|((_, beside), ..)| *beside <= reach)
-                    .min_by(|(a, ..), (b, ..)| nearer(*a, *b))
-                    .map(|(_, k, at)| Pick {
-                        item: Some(g.owner),
-                        part: Some(k),
-                        ..Pick::at(at)
-                    })
-            }
+            Target::Arrow => arrow_under(self.grip_of(r.picks.first()?)?, &ray, reach),
             Target::Along => {
                 let (from, axis, k) = self.arrow_of(r)?;
-                let snapped = self
-                    .pick_3d(Want::Point, c, &Limits::default())
-                    .filter(|p| p.snap.is_some());
-                let at = match (&snapped, self.grid_3d()) {
-                    // The projection of the snap point.
-                    (Some(p), _) => along(from, axis, p.at),
-                    (None, grid) => {
-                        let at = ray.nearest_on(from - axis * FAR, from + axis * FAR);
-                        let by = (at - from).dot(axis);
-                        from + axis * grid.map_or(by, |step| (by / step).round() * step)
-                    }
-                };
                 Some(Pick {
                     item: r.picks.first()?.item,
                     part: Some(k),
-                    snap: snapped.and_then(|p| p.snap),
-                    ..Pick::at(at)
+                    ..self.pick_along(from, axis, c)?
                 })
             }
         }
@@ -1419,26 +1385,10 @@ impl AppState {
             out.extend(lines.map(|(_, l)| line(l.clone(), LINE_COLOR, 1.5)));
         }
         if let Some(g) = r.picks.first().and_then(|p| self.grip_of(p)) {
-            // The arrows; the one picked, or under the mouse, green.
-            let chosen = r.picks.get(1).or(p).and_then(|p| p.part);
-            let length = self.view3d.reach() * ARROW_REACH;
-            for (k, a) in g.axes.iter().filter(|_| r.picks.len() < 3) {
-                let on = chosen == Some(*k);
-                let (color, width) = if on {
-                    (PREVIEW_COLOR, 5.0)
-                } else {
-                    (LINE_COLOR, 2.5)
-                };
-                let start = if *k == INWARD {
-                    g.at
-                } else {
-                    g.at - *a * length
-                };
-                out.push(line(vec![start, g.at + *a * length], color, width));
-                out.push(Mark3d::Text {
-                    at: g.at + *a * length,
-                    text: ["X", "Y", "Z", "R"][(*k).min(INWARD)].into(),
-                });
+            if r.picks.len() < 3 {
+                let chosen = r.picks.get(1).or(p).and_then(|p| p.part);
+                let (reach, inward) = (self.view3d.reach(), w == Wiring::BendRadius);
+                out.extend(arrow_marks(g, chosen, reach, &["X", "Y", "Z", "R"], inward));
             }
         }
         if w == Wiring::ManualNet {
@@ -1623,7 +1573,7 @@ impl Shown {
 }
 
 /// The grip under the mouse.
-fn grip_under(grips: &[Grip], ray: &Ray, reach: f64) -> Option<Pick> {
+pub(crate) fn grip_under(grips: &[Grip], ray: &Ray, reach: f64) -> Option<Pick> {
     grips
         .iter()
         .map(|g| (ray.beside(g.at), g))
@@ -1635,6 +1585,53 @@ fn grip_under(grips: &[Grip], ray: &Ray, reach: f64) -> Option<Pick> {
             snap: Some(SnapKind::Aid),
             ..Pick::at(g.at)
         })
+}
+
+/// The arrow of grip `g` under `ray`, either way along its axis but not where all of them
+/// start.
+pub(crate) fn arrow_under(g: &Grip, ray: &Ray, reach: f64) -> Option<Pick> {
+    let length = reach * ARROW_REACH;
+    g.axes
+        .iter()
+        .flat_map(|(k, a)| [length, -length].map(|l| (*k, ray.nearest_on(g.at, g.at + *a * l))))
+        .filter(|(_, at)| (*at - g.at).length() > reach)
+        .map(|(k, at)| (ray.beside(at), k, at))
+        .filter(|((_, beside), ..)| *beside <= reach)
+        .min_by(|(a, ..), (b, ..)| nearer(*a, *b))
+        .map(|(_, k, at)| Pick {
+            item: Some(g.owner),
+            part: Some(k),
+            ..Pick::at(at)
+        })
+}
+
+/// The arrows at grip `g`, the `chosen` one green; with `one_way` only forward. `names` are
+/// written at their tips.
+pub(crate) fn arrow_marks(
+    g: &Grip,
+    chosen: Option<usize>,
+    reach: f64,
+    names: &[&str],
+    one_way: bool,
+) -> Vec<Mark3d> {
+    let length = reach * ARROW_REACH;
+    let mut out = Vec::new();
+    for (k, a) in &g.axes {
+        let (color, width) = if chosen == Some(*k) {
+            (PREVIEW_COLOR, 5.0)
+        } else {
+            (LINE_COLOR, 2.5)
+        };
+        let start = if one_way { g.at } else { g.at - *a * length };
+        out.push(line(vec![start, g.at + *a * length], color, width));
+        if let Some(name) = names.get(*k) {
+            out.push(Mark3d::Text {
+                at: g.at + *a * length,
+                text: (*name).into(),
+            });
+        }
+    }
+    out
 }
 
 /// The options of command `w`.
@@ -1714,7 +1711,7 @@ pub(crate) fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, w: W
     }
 }
 
-fn number(
+pub(crate) fn number(
     ui: &mut egui::Ui,
     i: &I18n,
     label: &str,

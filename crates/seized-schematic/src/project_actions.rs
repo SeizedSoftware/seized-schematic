@@ -12,8 +12,9 @@ use crate::action_params::invalid;
 use crate::state::AppState;
 
 /// The actions whose `PROJECTNAME` is not simply the project they work on: `edit` refuses one
-/// that is open already, `import` and `restore` may create it.
-const READS_OWN_PROJECT: [&str; 3] = ["edit", "import", "restore"];
+/// that is open already, `import` and `restore` may create it, `CalcEnclosureWeight` closes one
+/// again that it opened (AUTO-036).
+const READS_OWN_PROJECT: [&str; 4] = ["edit", "import", "restore", "CalcEnclosureWeight"];
 
 /// The open mode AUTO-018 names: STANDARD, READONLY or EXCLUSIVE.
 fn open_mode(c: &ActionContext) -> Result<OpenMode, ActionError> {

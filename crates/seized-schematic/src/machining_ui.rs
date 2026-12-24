@@ -8,8 +8,7 @@ use eframe::egui;
 use seized_core::action::{ActionContext, ActionError, ActionRegistry, Param};
 use seized_core::format::Choice;
 use seized_core::machining::{
-    self as mc, DxfScheme, ExportKind, HoleMode, Naming, Scheme, Summary, TemplateScheme,
-    ThreadDiameter,
+    self as mc, DxfScheme, ExportKind, HoleMode, Scheme, Summary, TemplateScheme, ThreadDiameter,
 };
 use seized_core::nc_machines::{self as nc};
 use seized_core::object::ObjectId;
@@ -348,7 +347,7 @@ impl AppState {
         if objects.is_empty() {
             return Err(match scheme {
                 Scheme::PipeBending(_) => "Select freely routed pipes, or export the whole project",
-                _ => "Select bent busbars or copper bundles, or export the whole project",
+                _ => "Select busbars or copper bundles, or export the whole project",
             }
             .into());
         }
@@ -364,6 +363,20 @@ impl AppState {
             req.kind,
             &self.display_format(),
         );
+        let macros = self.macros_dir.clone();
+        let mut resolve = |name: &str| user_outline(&macros, name);
+        // The names the machine keeps the items under (MFG-032).
+        let stored: Vec<mc::Named<'_>> = objects
+            .iter()
+            .map(|(id, l)| mc::Named {
+                objects: doc.get(*id).into_iter().chain(doc.get(p.root)).collect(),
+                label: l.clone(),
+            })
+            .collect();
+        let stored = match scheme {
+            Scheme::CopperNc(s) => s.item_naming.names(&stored, &self.display_format()),
+            _ => Vec::new(),
+        };
         let base = match &req.directory {
             Some(d) => d.clone(),
             None => PathBuf::from(
@@ -383,10 +396,10 @@ impl AppState {
         if req.target_file.is_some() && objects.len() > 1 {
             return Err("TargetFile takes one busbar: select it, or leave the file out".into());
         }
-        for ((id, label), name) in objects.iter().zip(&names) {
+        for (k, ((id, label), name)) in objects.iter().zip(&names).enumerate() {
             let Some(o) = doc.get(*id) else { continue };
             let bytes = match scheme {
-                Scheme::CopperNc(s) => match be::copper_item(doc, o, label, s) {
+                Scheme::CopperNc(s) => match be::copper_item(doc, o, &stored[k], s) {
                     Ok((item, left_out)) => {
                         summary.features += item.punchings.len();
                         summary
@@ -399,21 +412,18 @@ impl AppState {
                         continue;
                     }
                 },
-                Scheme::CopperDxf(s) => match seized_core::bending::unfold(doc, o) {
-                    Some(u) => {
+                Scheme::CopperDxf(s) => match be::unfolded(doc, o) {
+                    Ok((u, _)) => {
                         summary.features += u.cutouts.len();
-                        seized_io::dxf::copper_unfold(&u, s)?
+                        seized_io::dxf::copper_unfold(&u, s, &mut resolve)?
                     }
-                    None => {
-                        summary.not_exported.push((
-                            label.clone(),
-                            "No unfold: the bending table lacks an entry".into(),
-                        ));
+                    Err(e) => {
+                        summary.not_exported.push((label.clone(), e));
                         continue;
                     }
                 },
                 Scheme::PipeBending(_) => {
-                    seized_io::bending_files::pipe_xml(&be::pipe_item(o, label), &project_name)
+                    seized_io::bending_files::pipe_xml(&be::pipe_item(doc, o, label), &project_name)
                 }
                 _ => unreachable!("bending schemes only"),
             };
@@ -1053,18 +1063,9 @@ fn copper_nc_tab(ui: &mut egui::Ui, i: &I18n, s: &mut seized_core::bending_expor
     ui.horizontal(|ui| {
         ui.label(i.tr("Material"));
         ui.add(egui::TextEdit::singleline(&mut s.material).desired_width(60.0));
-        ui.label(i.tr("Item name"));
-        ui.radio_value(
-            &mut s.item_naming,
-            Naming::Consecutive,
-            i.tr("Consecutive number"),
-        );
-        ui.radio_value(
-            &mut s.item_naming,
-            Naming::ItemDesignation,
-            i.tr("Item designation"),
-        );
     });
+    let (name, designation) = ("Item name", "Item designation");
+    su::naming_ui(ui, i, name, designation, &mut s.item_naming, NAMED_BY);
     ui.label(i.tr("Stamping tools"));
     let mut remove = None;
     egui::Grid::new("stamping_tools").show(ui, |ui| {
@@ -1323,6 +1324,7 @@ mod tests {
     use seized_core::action::Channel;
     use seized_core::command::Change;
     use seized_core::drilling::{self as dr, Cutout, DrillType, Subtype};
+    use seized_core::machining::Naming;
 
     #[test]
     fn a_panel_exported_with_default_and_with_a_copied_scheme() {
@@ -1512,15 +1514,9 @@ mod tests {
             .get(crate::devices3d_ui::surfaces(doc, space)[0].0)
             .unwrap()
             .clone();
-        let rail = cu::Rail {
-            path: vec![(0.0, 0.0), (200.0, 0.0), (200.0, 150.0)],
-            radius: 10.0,
-            radii: Vec::new(),
-            style: cu::Style::Flat,
-            width: 30.0,
-            thickness: 5.0,
-            delivery: 0.0,
-        };
+        let path = [(0.0, 0.0), (200.0, 0.0), (200.0, 150.0)];
+        let flat = seized_core::copper_rail::Style::Flat;
+        let rail = seized_core::copper_rail::Rail::in_plane(&path, flat, 10.0, (30.0, 5.0), 0.0);
         let mut table = seized_core::bending::Table::new(5.0);
         table.add_radius(10.0).unwrap();
         table.add_angle(90.0).unwrap();
@@ -1528,7 +1524,8 @@ mod tests {
             tables: vec![table],
         };
         let mut store = |_m: &seized_geom::model3d::Model| Ok("0".repeat(64));
-        let (id, mut c) = cu::place(doc, &surface, (100.0, 100.0), &rail, &mut store).unwrap();
+        let how = cu::Placing::default();
+        let (id, mut c) = cu::place(doc, &surface, (100.0, 100.0), &rail, how, &mut store).unwrap();
         c.extend(seized_core::bending::store_length(id, &rail, &tables));
         let session = &mut s.project.as_mut().unwrap().session;
         session.commit("rail", c).unwrap();
@@ -1542,7 +1539,7 @@ mod tests {
         let hole = |x, d| Cutout {
             kind: DrillType::Drill,
             subtype: Subtype::Square,
-            at: (x, 2.5),
+            at: (x, 15.0),
             angle: 0.0,
             dimensions: [d, 0.0, 0.0],
             outline: String::new(),
@@ -1588,6 +1585,8 @@ mod tests {
             kind: DrillType::Drill.code(),
             dimensions: [13.0, 0.0, 0.0],
         });
+        // The machine keeps the busbar under a property of the project.
+        copper.item_naming = Naming::Properties(vec!["'Rail'".into()]);
         let mut set = s.machining_schemes(ExportKind::CopperNc);
         set.create(
             "Press",
@@ -1621,6 +1620,7 @@ mod tests {
         let text = std::fs::read_to_string(&xml.files[0]).unwrap();
         assert_eq!(text.matches("<Punching ").count(), 1);
         assert_eq!(text.matches("<Bending ").count(), 1);
+        assert!(text.contains(" name=\"Rail\""), "{text}");
         let dxf = run(&mut s, ExportKind::CopperDxf, "");
         assert_eq!(dxf.files.len(), 1);
         let pipe = run(&mut s, ExportKind::PipeBending, "");

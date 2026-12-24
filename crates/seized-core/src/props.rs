@@ -203,6 +203,7 @@ impl PropertyRegistry {
             r.define_parts();
             r.define_interruption_messages();
             r.define_layout_spaces();
+            r.mirror_thermal();
             r.mirror_computed();
             r.describe();
             r
@@ -449,20 +450,21 @@ impl PropertyRegistry {
         }
         // MFG-023…027 (ADR-0127): bent busbars, their bundles.
         {
-            use crate::copper as cu;
+            use crate::{copper as cu, copper_rail as cr};
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(cu::COPPER_KEY, "Bent busbar", ValueType::Bool).internal(),
             );
             for (key, name, t) in [
-                (cu::PATH_KEY, "Form", ValueType::Text),
-                (cu::BEND_RADII_KEY, "Bending radii", ValueType::Text),
+                (cr::PATH_KEY, "Form", ValueType::Text),
+                (cr::BEND_RADII_KEY, "Bending radii", ValueType::Text),
                 (
                     crate::bending::CORRECTIONS_KEY,
                     "Bending corrections",
                     ValueType::Text,
                 ),
-                (cu::STYLE_KEY, "Bending style", ValueType::Text),
+                (cr::FRONT_KEY, "Front", ValueType::Text),
+                (cr::STYLE_KEY, "Bending style", ValueType::Text),
                 (cu::BUNDLE_KEY, "Copper bundle", ValueType::Text),
             ] {
                 self.define(
@@ -471,10 +473,10 @@ impl PropertyRegistry {
                 );
             }
             for (key, name) in [
-                (cu::RADIUS_KEY, "Bending radius"),
-                (cu::WIDTH_KEY, "Width"),
-                (cu::THICKNESS_KEY, "Depth"),
-                (cu::DELIVERY_KEY, "Delivery length"),
+                (cr::RADIUS_KEY, "Bending radius"),
+                (cr::WIDTH_KEY, "Width"),
+                (cr::THICKNESS_KEY, "Depth"),
+                (cr::DELIVERY_KEY, "Delivery length"),
                 (crate::bending::LENGTH_KEY, "Unfolded length"),
             ] {
                 // Written with the path by placing and reshaping only (ADR-0127): a value
@@ -492,10 +494,45 @@ impl PropertyRegistry {
                     .category("Copper"),
             );
             self.define(
+                crate::function::CLASS,
+                PropertyDef::new(
+                    cu::MULTIPLE_KEY,
+                    "Multiple cut-out possible",
+                    ValueType::Bool,
+                )
+                .category("Copper"),
+            );
+            self.define(
+                crate::function::CLASS,
+                PropertyDef::new(cu::HELD_KEY, "Cut-outs taken over held", ValueType::Bool)
+                    .internal(),
+            );
+            self.define(
+                crate::logic3d::CLASS,
+                PropertyDef::new(cu::SOURCES_KEY, "Cut-outs taken over from", ValueType::Text)
+                    .internal(),
+            );
+            self.define(
+                crate::drilling::CUTOUT_CLASS,
+                PropertyDef::new(cu::TAKEN_KEY, "Taken over", ValueType::Bool).internal(),
+            );
+            self.define(
                 cu::BUNDLE_CLASS,
                 PropertyDef::new(cu::BUNDLE_NAME_KEY, "Name", ValueType::Text)
                     .category("Copper bundle"),
             );
+            self.define(
+                cu::BUNDLE_CLASS,
+                PropertyDef::new(cu::BUNDLE_DESCRIPTION_KEY, "Description", ValueType::Text)
+                    .category("Copper bundle"),
+            );
+            // Its full device tag.
+            for b in crate::identifier::DEVICE_BLOCKS {
+                self.define(
+                    cu::BUNDLE_CLASS,
+                    PropertyDef::new(b.key(), b.label(), ValueType::Text).category("Structure"),
+                );
+            }
             self.define(
                 cu::BUNDLE_CLASS,
                 PropertyDef::new(cu::BUNDLE_NUMBER_KEY, "Number", ValueType::Int)
@@ -3963,6 +4000,43 @@ impl PropertyRegistry {
     /// ADR-0217: what the catalogue lists for strips, plugs and cables in reports and for 3D
     /// functions, on the objects it is computed for; no object has those classes, so property
     /// lists, filters and forms would never offer it.
+    /// ADR-0119, ADR-0142: a placement in a layout space is a function, so what the catalogue
+    /// says of thermal design on placements are function properties (MFG-041, MFG-042).
+    fn mirror_thermal(&mut self) {
+        use crate::thermal as th;
+        use crate::thermal_air as air;
+        let on_placements = [
+            th::FIELD_KEY,
+            th::DEVICE_FIELD_KEY,
+            th::SIMULTANEITY_KEY,
+            th::CURRENT_KEY,
+            th::LOSS_KEY,
+            th::SITUATION_KEY,
+        ];
+        let temperatures = th::TEMPERATURES.map(|(key, _)| key);
+        let angles = [air::INTAKE_KEY, air::DISCHARGE_KEY, air::REACH_KEY];
+        let reserved = air::RESERVED_KEYS.into_iter().flatten();
+        for (class, keys) in [
+            (
+                "3d_function",
+                on_placements.into_iter().chain(temperatures).collect(),
+            ),
+            ("3d_part_placement_thermal_design", angles.to_vec()),
+            ("mechanical_object", reserved.collect::<Vec<_>>()),
+        ] {
+            for key in keys {
+                let Some(mut d) = self.get(class, key).cloned() else {
+                    continue;
+                };
+                d.category = "Thermal design".into();
+                if key == th::SITUATION_KEY {
+                    d = d.choices::<th::Situation>();
+                }
+                self.define(crate::function::CLASS, d);
+            }
+        }
+    }
+
     fn mirror_computed(&mut self) {
         for (carrier, class, keys) in crate::computed::carried() {
             for key in keys {

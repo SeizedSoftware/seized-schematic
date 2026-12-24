@@ -520,7 +520,9 @@ impl SeizedSchematicApp {
             // 3D window deletes there while the page editor has nothing selected.
             // ADR-0243: nor while the running 3D command has a use of its own for it.
             if let Some(sc) = shortcut::parse(&key)
-                && !(self.state.view3d.hovered && self.state.wiring_uses(sc.logical_key))
+                && !(self.state.view3d.hovered
+                    && (self.state.wiring_uses(sc.logical_key)
+                        || self.state.copper_uses(sc.logical_key)))
                 && ctx.input(|i| i.key_pressed(sc.logical_key))
                 && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -3033,6 +3035,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::copper_ui::edit_window(&mut self.state, &ctx);
         crate::copper_ui::tables_window(&mut self.state, &ctx);
         crate::thermal_ui::window(&mut self.state, &ctx);
+        crate::thermal_ui::power_window(&mut self.state, &ctx);
         crate::thermal_ui::production_window(&mut self.state, &ctx);
         crate::plc_exchange_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);

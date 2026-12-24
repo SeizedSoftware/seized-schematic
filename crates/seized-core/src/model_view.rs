@@ -634,11 +634,50 @@ fn basis(doc: &Document, s: &Settings) -> Basis {
 
 /// The text a label shows for item `o`: its navigator label for the device tag, else the
 /// property's displayed value.
-fn label_text(doc: &Document, o: &Object, key: &str, fmt: &DisplayFormat) -> String {
+pub(crate) fn label_text(doc: &Document, o: &Object, key: &str, fmt: &DisplayFormat) -> String {
     if key == crate::identifier::Block::Device.key() || key == p3::NAME_KEY {
         return crate::devices3d::label(doc, o);
     }
     o.get(key).map(|v| v.display(fmt)).unwrap_or_default()
+}
+
+/// The texts labelling `item` at `at` on `page`, one below the other, turned by `angle`.
+pub(crate) fn label(
+    doc: &Document,
+    item: &Object,
+    keys: &[String],
+    (page, at, angle): (ObjectId, Point, f64),
+    fmt: &DisplayFormat,
+    lang: &Lang,
+) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut previous: Option<ObjectId> = None;
+    for key in keys {
+        let text = label_text(doc, item, key, fmt);
+        if text.is_empty() {
+            continue;
+        }
+        let mut props: Vec<(&'static str, Value)> = vec![
+            (
+                crate::text::CONTENT_KEY,
+                Value::MlText(MlText::single(lang.clone(), &text)),
+            ),
+            (crate::text::ANGLE_KEY, Value::Dec(angle)),
+        ];
+        if let Some(p) = previous {
+            props.push((crate::text::DOCKED_TO_KEY, Value::Text(p.to_string())));
+            props.push((crate::text::DOCK_X_KEY, Value::Dec(0.0)));
+            props.push((crate::text::DOCK_Y_KEY, Value::Dec(0.0)));
+        }
+        let (tid, mut c) = crate::text::new_text(page, at, props);
+        if let Change::Insert(o) = &mut c {
+            o.props
+                .insert_raw(ITEM_KEY, 0, Value::Text(item.id.to_string()));
+        }
+        out.push(c);
+        previous = Some(tid);
+    }
+    out
 }
 
 /// The signature of what view `o` would be generated from (ADR-0124).
@@ -656,7 +695,7 @@ pub fn signature(doc: &Document, o: &Object, from: Sources<'_>, fmt: &DisplayFor
         return format!("{:016x}", h.finish());
     }
     if s.unfold.is_some() {
-        crate::copper_unfold::signature_text(doc, &s).hash(&mut h);
+        crate::copper_unfold::signature_text(doc, &s, from, fmt).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
     for item in drawn(doc, &s) {
@@ -728,7 +767,8 @@ pub fn update(
             frame,
             offset(o),
             look,
-            lang,
+            from,
+            (fmt, lang),
         ));
         changes.push(Change::set(
             id,
@@ -877,31 +917,8 @@ pub fn update(
                 .map(|(_, d)| *d)
                 .unwrap_or((0.0, 0.0));
             let at = pt(at.x + dx, at.y + dy);
-            let mut previous: Option<ObjectId> = None;
-            for key in &keys {
-                let text = label_text(doc, item, key, fmt);
-                if text.is_empty() {
-                    continue;
-                }
-                let mut props: Vec<(&'static str, Value)> = vec![
-                    (
-                        crate::text::CONTENT_KEY,
-                        Value::MlText(MlText::single(lang.clone(), &text)),
-                    ),
-                    (crate::text::ANGLE_KEY, Value::Dec(angle)),
-                ];
-                if let Some(p) = previous {
-                    props.push((crate::text::DOCKED_TO_KEY, Value::Text(p.to_string())));
-                    props.push((crate::text::DOCK_X_KEY, Value::Dec(0.0)));
-                    props.push((crate::text::DOCK_Y_KEY, Value::Dec(0.0)));
-                }
-                let (tid, mut c) = crate::text::new_text(page, at, props);
-                if let Change::Insert(o) = &mut c {
-                    o.props
-                        .insert_raw(ITEM_KEY, 0, Value::Text(item.id.to_string()));
-                }
+            for c in label(doc, item, &keys, (page, at, angle), fmt, lang) {
                 changes.push(tag(c));
-                previous = Some(tid);
             }
         }
     }

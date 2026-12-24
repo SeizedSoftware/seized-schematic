@@ -7,18 +7,22 @@ use seized_geom::{Point, Rect, Shape, pt};
 use crate::bending;
 use crate::command::Change;
 use crate::copper as cu;
+use crate::drilling::{Cutout, DrillType};
 use crate::format::Choice;
+use crate::machining as mc;
 use crate::model_view::{self as mv, Look, Settings};
 use crate::object::{Document, Object, ObjectId};
-use crate::value::{Lang, MlText, Value};
+use crate::value::{DisplayFormat, Lang, MlText, Value};
 
-/// On a generated element: which part of the unfold it is (`outline`, `line`, `extent`,
-/// `note`, `cutout`).
+/// On a generated element: which part of the unfold it is (`outline`, `line`, `arrow`,
+/// `extent`, `note`, `cutout`, `label`, `dimension`).
 pub const PART_KEY: &str = "copper_unfold_part";
 /// The gap between two rails of one view, model mm.
 const GAP: f64 = 40.0;
 /// A note's height on the paper, mm.
 const NOTE: f64 = 2.5;
+/// How long the arrow of an edgewise bend is on the paper, mm.
+const ARROW: f64 = 4.0;
 
 /// What a copper unfold view shows (MFG-030).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,12 +85,28 @@ pub fn rails<'a>(doc: &'a Document, s: &Settings) -> Vec<&'a Object> {
 }
 
 /// What a copper unfold view's content depends on, for its signature.
-pub fn signature_text(doc: &Document, s: &Settings) -> String {
-    let unfolds: Vec<Option<bending::Unfold>> = rails(doc, s)
-        .iter()
-        .map(|o| bending::unfold(doc, o))
-        .collect();
-    format!("{unfolds:?}")
+pub fn signature_text(
+    doc: &Document,
+    s: &Settings,
+    from: mv::Sources<'_>,
+    fmt: &DisplayFormat,
+) -> String {
+    let mut out = String::new();
+    for o in rails(doc, s) {
+        let unfold = bending::unfold(doc, o);
+        let outlines: Vec<_> = unfold
+            .iter()
+            .flat_map(|u| &u.cutouts)
+            .filter(|f| f.cutout.kind == DrillType::Outline)
+            .map(|f| (from.outline)(&f.cutout.outline))
+            .collect();
+        let labels = s.labels.iter().map(|k| mv::label_text(doc, o, k, fmt));
+        out.push_str(&format!(
+            "{unfold:?} {outlines:?} {:?}\n",
+            labels.collect::<Vec<_>>()
+        ));
+    }
+    out
 }
 
 /// The generated elements of copper unfold view `id` (MFG-030), rails one above the other.
@@ -100,18 +120,19 @@ pub fn generate(
     frame: Rect,
     offset: (f64, f64),
     look: &Look,
-    lang: &Lang,
+    from: mv::Sources<'_>,
+    (fmt, lang): (&DisplayFormat, &Lang),
 ) -> Vec<Change> {
-    let unfolds: Vec<bending::Unfold> = rails(doc, s)
-        .iter()
-        .filter_map(|o| bending::unfold(doc, o))
+    let unfolds: Vec<(&Object, bending::Unfold)> = rails(doc, s)
+        .into_iter()
+        .filter_map(|o| Some((o, bending::unfold(doc, o)?)))
         .collect();
     if unfolds.is_empty() {
         return Vec::new();
     }
-    let width = unfolds.iter().map(|u| u.length).fold(0.0, f64::max);
+    let width = unfolds.iter().map(|(_, u)| u.length).fold(0.0, f64::max);
     let height: f64 =
-        unfolds.iter().map(|u| u.width).sum::<f64>() + GAP * (unfolds.len() - 1) as f64;
+        unfolds.iter().map(|(_, u)| u.width).sum::<f64>() + GAP * (unfolds.len() - 1) as f64;
     let fw = frame.max.x - frame.min.x;
     let fh = frame.max.y - frame.min.y;
     let n = mv::scale_for(s, (width, height), (fw, fh));
@@ -129,12 +150,17 @@ pub fn generate(
             if o.class == crate::props::class::GRAPHICAL_ELEMENT {
                 o.props
                     .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(look.line));
+                if s.edge_width > 0.0 && matches!(part, "outline" | "cutout") {
+                    let key = crate::graphics::LINE_THICKNESS_KEY;
+                    o.props.insert_raw(key, 0, Value::Coord(s.edge_width));
+                }
             }
         }
         changes.push(c);
     };
+    let quarter = f64::from(s.rotation % 4) * 90.0;
     let mut bottom = height;
-    for u in &unfolds {
+    for (item, u) in &unfolds {
         bottom -= u.width;
         let y0 = bottom;
         let to_paper = |x: f64, y: f64| -> Point {
@@ -142,41 +168,49 @@ pub fn generate(
             let (x, y) = seized_geom::projection::turn(local, s.rotation);
             pt(mid.0 + x, mid.1 + y)
         };
+        let line = |a: (f64, f64), b: (f64, f64)| {
+            let shape = Shape::Line {
+                a: to_paper(a.0, a.1),
+                b: to_paper(b.0, b.1),
+            };
+            crate::graphics::new_element(page, shape).1
+        };
+        let closed = |points: Vec<Point>, bulges: Vec<f64>| {
+            let shape = Shape::Polyline {
+                points,
+                closed: true,
+                bulges,
+            };
+            crate::graphics::new_element(page, shape).1
+        };
         let ring = vec![
             to_paper(0.0, 0.0),
             to_paper(u.length, 0.0),
             to_paper(u.length, u.width),
             to_paper(0.0, u.width),
         ];
-        tag(
-            crate::graphics::new_element(
-                page,
-                Shape::Polyline {
-                    points: ring,
-                    closed: true,
-                    bulges: Vec::new(),
-                },
-            )
-            .1,
-            "outline",
-        );
+        tag(closed(ring, Vec::new()), "outline");
         for b in &u.bends {
             if show.lines {
-                let shape = Shape::Line {
-                    a: to_paper(b.at, 0.0),
-                    b: to_paper(b.at, u.width),
-                };
-                tag(crate::graphics::new_element(page, shape).1, "line");
+                tag(line((b.at, 0.0), (b.at, u.width)), "line");
+                if b.edgewise {
+                    // An arrow on the edge the rail is bent toward.
+                    let (edge, out) = if b.angle >= 0.0 {
+                        (u.width, 1.0)
+                    } else {
+                        (0.0, -1.0)
+                    };
+                    let tip = (b.at, edge + out * ARROW * n);
+                    tag(line((b.at, edge), tip), "arrow");
+                    for side in [-1.0, 1.0] {
+                        let back = (b.at + side * ARROW * n / 5.0, edge + out * ARROW * n * 0.6);
+                        tag(line(tip, back), "arrow");
+                    }
+                }
             }
             if show.extents {
                 for x in [b.extents.0, b.extents.1] {
-                    let (_, mut c) = crate::graphics::new_element(
-                        page,
-                        Shape::Line {
-                            a: to_paper(x, 0.0),
-                            b: to_paper(x, u.width),
-                        },
-                    );
+                    let mut c = line((x, 0.0), (x, u.width));
                     if let Change::Insert(o) = &mut c {
                         o.props.insert_raw(
                             crate::format::LINE_TYPE_KEY,
@@ -188,37 +222,77 @@ pub fn generate(
                 }
             }
             if show.notes {
-                let at = to_paper(b.at, u.width);
-                let at = pt(at.x, at.y + NOTE / 2.0);
+                // On the bending line, along it.
+                let at = to_paper(b.at, u.width / 2.0);
                 let (_, c) = crate::text::new_text(
                     page,
                     at,
-                    vec![(
-                        crate::text::CONTENT_KEY,
-                        Value::MlText(MlText::single(lang.clone(), &b.note)),
-                    )],
+                    vec![
+                        (
+                            crate::text::CONTENT_KEY,
+                            Value::MlText(MlText::single(lang.clone(), &b.note)),
+                        ),
+                        (
+                            crate::text::ANGLE_KEY,
+                            Value::Dec((quarter + 90.0).rem_euclid(180.0)),
+                        ),
+                    ],
                 );
                 tag(c, "note");
             }
         }
         if show.pattern {
-            for c in &u.cutouts {
-                if let Some(v) = crate::machining::contour(c, false, None) {
-                    let points = v.iter().map(|(x, y, _)| to_paper(*x, *y)).collect();
-                    let bulges = v.iter().map(|(_, _, b)| *b).collect();
-                    tag(
-                        crate::graphics::new_element(
-                            page,
-                            Shape::Polyline {
-                                points,
-                                closed: true,
-                                bulges,
-                            },
-                        )
-                        .1,
-                        "cutout",
-                    );
+            for f in &u.cutouts {
+                let c = &f.cutout;
+                let outline = (c.kind == DrillType::Outline).then(|| (from.outline)(&c.outline));
+                match mc::contour(c, f.mirrored, outline.flatten().as_ref()) {
+                    Some(v) => {
+                        let points = v.iter().map(|(x, y, _)| to_paper(*x, *y)).collect();
+                        let bulges = v.iter().map(|(_, _, b)| *b).collect();
+                        tag(closed(points, bulges), "cutout");
+                    }
+                    // The cross of an outline whose file is missing.
+                    None => {
+                        let ((x, y), r) = (c.at, 3.0 * n);
+                        tag(line((x - r, y), (x + r, y)), "cutout");
+                        tag(line((x, y - r), (x, y + r)), "cutout");
+                    }
                 }
+            }
+        }
+        if !s.labels.is_empty() {
+            let at = to_paper(0.0, u.width);
+            let at = pt(at.x, at.y + NOTE);
+            for c in mv::label(doc, item, &s.labels, (page, at, 0.0), fmt, lang) {
+                tag(c, "label");
+            }
+        }
+        if s.auto_dimension {
+            // Along the lower edge the ends, the bending lines and the cut-outs, along the
+            // left one the cut-outs.
+            let places = |inner: Vec<f64>, end: f64| {
+                let mut v = inner;
+                v.extend([0.0, end]);
+                v.sort_by(f64::total_cmp);
+                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+                v
+            };
+            let holes = |of: fn(&Cutout) -> f64| -> Vec<f64> {
+                let shown = u.cutouts.iter().filter(|_| show.pattern);
+                shown.map(|f| of(&f.cutout)).collect()
+            };
+            let mut along = holes(|c| c.at.0);
+            along.extend(u.bends.iter().map(|b| b.at));
+            let along = places(along, u.length);
+            let below = along.into_iter().map(|x| to_paper(x, 0.0)).collect();
+            let across = places(holes(|c| c.at.1), u.width);
+            let left_of = across.into_iter().map(|y| to_paper(0.0, y)).collect();
+            for (points, angle, gap) in [
+                (below, quarter, -mv::DIMENSION_GAP),
+                (left_of, quarter + 90.0, mv::DIMENSION_GAP),
+            ] {
+                let d = mv::dimension(page, points, angle, gap, n);
+                tag(Change::Insert(d), "dimension");
             }
         }
         bottom -= GAP;
@@ -230,6 +304,7 @@ pub fn generate(
 mod tests {
     use super::*;
     use crate::command::Session;
+    use crate::copper_rail::{Rail, Style};
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::{Model, Rigid};
 
@@ -262,16 +337,10 @@ mod tests {
             .find(|o| crate::logic3d::kind(o) == Some(crate::logic3d::Kind::MountingSurface))
             .unwrap()
             .clone();
-        let rail = cu::Rail {
-            path: vec![(0.0, 0.0), (200.0, 0.0), (200.0, 150.0), (350.0, 150.0)],
-            radius: 10.0,
-            radii: Vec::new(),
-            style: cu::Style::Flat,
-            width: 30.0,
-            thickness: 5.0,
-            delivery: 0.0,
-        };
-        let (id, mut c) = cu::place(&s.doc, &surface, (100.0, 100.0), &rail, &mut st).unwrap();
+        let path = [(0.0, 0.0), (200.0, 0.0), (200.0, 150.0), (350.0, 150.0)];
+        let rail = Rail::in_plane(&path, Style::Flat, 10.0, (30.0, 5.0), 0.0);
+        let how = cu::Placing::default();
+        let (id, mut c) = cu::place(&s.doc, &surface, (100.0, 100.0), &rail, how, &mut st).unwrap();
         let mut table = bending::Table::new(5.0);
         table.add_radius(10.0).unwrap();
         table.add_angle(90.0).unwrap();

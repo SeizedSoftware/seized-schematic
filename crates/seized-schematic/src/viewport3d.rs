@@ -88,6 +88,8 @@ pub struct Viewport3d {
     pub drilling_view: bool,
     /// The power dissipation density view (MFG-041).
     pub power_density: bool,
+    /// The airflow, what climate control units cool, and the areas to keep free (MFG-041).
+    pub air: crate::thermal_ui::AirViews,
     /// The navigation cube turns to the nearest orientation, Shift to the exact one
     /// (HPRJ-024: harness documents).
     pub nearest_cube: bool,
@@ -132,6 +134,7 @@ pub struct Viewport3d {
 pub enum Only {
     MountingPanels,
     Doors,
+    Copper,
 }
 
 impl Only {
@@ -139,6 +142,7 @@ impl Only {
         match self {
             Only::MountingPanels => seized_core::mechanics3d::MOUNTING_PANEL_DEFINITION,
             Only::Doors => seized_core::mechanics3d::DOOR_DEFINITION,
+            Only::Copper => seized_core::copper::DEFINITION,
         }
     }
 
@@ -146,6 +150,7 @@ impl Only {
         match self {
             Only::MountingPanels => "Only mounting panels",
             Only::Doors => "Only doors",
+            Only::Copper => "Only copper",
         }
     }
 }
@@ -291,6 +296,7 @@ impl Default for Viewport3d {
             clearances: false,
             drilling_view: false,
             power_density: false,
+            air: Default::default(),
             nearest_cube: false,
             clicked: None,
             secondary: None,

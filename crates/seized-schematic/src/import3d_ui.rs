@@ -391,12 +391,14 @@ impl AppState {
         if self.view3d.power_density {
             aids.extend(crate::thermal_ui::density_meshes(&s.doc, space));
         }
+        aids.extend(crate::thermal_ui::air_meshes(
+            &s.doc,
+            space,
+            self.view3d.air,
+        ));
         // P3D-011: the drilling view's holes and cut-outs.
         if self.view3d.drilling_view {
-            aids.extend(self.drilling_meshes(
-                space,
-                self.settings.bool(seized_core::copper::INHERIT_SETTING),
-            ));
+            aids.extend(self.drilling_meshes(space));
             key.push(("drilling".into(), [0; 7], Highlight::None));
         }
         if let Some(from) = self.view3d.tracking {

@@ -1092,6 +1092,39 @@ impl Named<'_> {
     }
 }
 
+impl Naming {
+    /// The name of `file`, the one numbered `k` from 0: its number where the rule gives none.
+    fn name(&self, k: usize, file: &Named<'_>, format: &DisplayFormat) -> String {
+        let name = match self {
+            Naming::Consecutive => String::new(),
+            Naming::ItemDesignation => clean(&file.label),
+            Naming::Properties(parts) => file.joined(parts, format),
+        };
+        if name.is_empty() {
+            (k + 1).to_string()
+        } else {
+            name
+        }
+    }
+
+    /// The names of `items` in a machine (MFG-032), a repeated one numbered on.
+    pub fn names(&self, items: &[Named<'_>], format: &DisplayFormat) -> Vec<String> {
+        let mut used: BTreeMap<String, usize> = BTreeMap::new();
+        let names = items.iter().enumerate();
+        names
+            .map(|(k, item)| {
+                let name = self.name(k, item, format);
+                let n = used.entry(name.to_lowercase()).or_insert(0);
+                *n += 1;
+                match *n {
+                    1 => name,
+                    n => format!("{name}_{n}"),
+                }
+            })
+            .collect()
+    }
+}
+
 impl Output {
     /// The relative paths of `files` (MFG-014, MFG-015, P3D-047): their subdirectories and
     /// names with `extension`, a repeated name numbered on.
@@ -1106,16 +1139,7 @@ impl Output {
             .iter()
             .enumerate()
             .map(|(k, file)| {
-                let name = match &self.naming {
-                    Naming::Consecutive => String::new(),
-                    Naming::ItemDesignation => clean(&file.label),
-                    Naming::Properties(parts) => file.joined(parts, format),
-                };
-                let name = if name.is_empty() {
-                    (k + 1).to_string()
-                } else {
-                    name
-                };
+                let name = self.naming.name(k, file, format);
                 let dirs: Vec<String> = match &self.subdirectories {
                     Subdirectories::None => Vec::new(),
                     Subdirectories::ProjectStructure => [

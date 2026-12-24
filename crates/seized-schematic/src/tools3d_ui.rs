@@ -17,6 +17,7 @@ use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
+use crate::copper_commands3d_ui::{self as cc, Copper, CopperTools};
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
@@ -73,6 +74,8 @@ pub enum Command {
     PointDirection,
     /// Route control, routing aids and pipe bending (T14.10, ADR-0243).
     Wiring(Wiring),
+    /// Bent copper busbars (T14.13, ADR-0252).
+    Copper(Copper),
     /// Assign a segment to an item (PRE-021); started in the pre-planning navigator.
     AssignSegment,
 }
@@ -85,6 +88,9 @@ impl Command {
     fn has_options(self) -> bool {
         if let Command::Wiring(w) = self {
             return w.has_options();
+        }
+        if let Command::Copper(c) = self {
+            return c.has_options();
         }
         matches!(
             self,
@@ -123,6 +129,7 @@ impl Command {
         use Want::*;
         match self {
             Command::Wiring(w) => w.steps(),
+            Command::Copper(c) => c.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
             Command::Length(_) => &[
                 (Surface, "Pick the start point"),
@@ -232,6 +239,7 @@ impl Command {
                 | Command::RoutingPath
                 | Command::DefinePoint
                 | Command::PointDirection
+                | Command::Copper(_)
         )
     }
 
@@ -357,6 +365,8 @@ pub struct Tools3d {
     measure_hidden: bool,
     /// Of the commands for routes and routing aids (ADR-0243).
     pub wiring: WiringTools,
+    /// Of the commands for copper busbars (ADR-0252).
+    pub copper: CopperTools,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -827,6 +837,41 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::Wiring(Wiring::ManualNet),
     ),
+    (
+        "view3d.copper_length",
+        "Change busbar length",
+        "Pick an end of a bent busbar and where it goes, or type how much longer it gets",
+        None,
+        Command::Copper(Copper::Length),
+    ),
+    (
+        "view3d.copper_angle",
+        "Change busbar angle",
+        "Turn the legs of a bent busbar about one of its bends",
+        None,
+        Command::Copper(Copper::Angle),
+    ),
+    (
+        "view3d.copper_positions",
+        "Change busbar bending positions",
+        "Move a bend or a leg of a busbar along its arrows; both ends stay where they are",
+        None,
+        Command::Copper(Copper::Positions),
+    ),
+    (
+        "view3d.copper_new_position",
+        "New busbar bending position",
+        "Bend a busbar at the place picked: over a wide side flat, over a narrow side edgewise",
+        None,
+        Command::Copper(Copper::NewPosition),
+    ),
+    (
+        "view3d.copper_cut_outs",
+        "Update multiple cut-outs",
+        "Work out again which cut-outs busbars take over, and give those of a busbar to others",
+        None,
+        Command::Copper(Copper::CutOuts),
+    ),
 ];
 
 /// The commands on the selected items.
@@ -975,6 +1020,18 @@ const MENUS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Copper",
+        &[
+            "insert.copper_busbar",
+            "view3d.copper_length",
+            "view3d.copper_angle",
+            "view3d.copper_positions",
+            "view3d.copper_new_position",
+            "view3d.copper_cut_outs",
+            "edit.copper_rail",
+        ],
+    ),
+    (
         "Tools",
         &[
             "view3d.measure",
@@ -983,6 +1040,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.activate_surface",
             "view3d.only_mounting_panels",
             "view3d.only_doors",
+            "view3d.only_copper",
             "view3d.show_all",
         ],
     ),
@@ -1145,6 +1203,9 @@ impl AppState {
         if let Command::Wiring(w) = command {
             self.wiring_started(w);
         }
+        if let Command::Copper(c) = command {
+            self.copper_started(c)?;
+        }
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
             r.aids = aids;
@@ -1267,6 +1328,7 @@ impl AppState {
         }
         let mut p = match want {
             Want::Wiring(target) => self.wiring_pick(r, target, c)?,
+            Want::Copper(target) => self.copper_pick(r, target, c)?,
             _ => self.pick_3d(want, c, &self.limits_3d(r))?,
         };
         if let Command::Wiring(w) = r.command {
@@ -1386,7 +1448,10 @@ impl AppState {
                     // RTE-013: a path goes on where the last one ended.
                     let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
                     // The next side is one of the same surface.
-                    r.picks.truncate(usize::from(r.command.moves_sides()));
+                    r.picks.truncate(match r.command {
+                        Command::Copper(c) => c.keeps(),
+                        c => usize::from(c.moves_sides()),
+                    });
                     r.picks.extend(last);
                     self.tools3d.running = Some(r);
                 }
@@ -1407,7 +1472,7 @@ impl AppState {
     pub(crate) fn tool3d_type(&mut self, text: &str) -> Result<(), String> {
         use crate::coord_input::{Entry, parse_entry};
         let r = self.tools3d.running.clone().ok_or("No command runs")?;
-        if self.wiring_type(&r, text)? {
+        if self.wiring_type(&r, text)? || self.copper_type(&r, text)? {
             return Ok(());
         }
         let (want, _) = self.step_3d(&r).ok_or("No command runs")?;
@@ -1753,6 +1818,7 @@ impl AppState {
         let item_of = |p: &Pick| p.item.ok_or("Pick a point of an item");
         match r.command {
             Command::Wiring(w) => self.finish_wiring(w, r)?,
+            Command::Copper(c) => self.finish_copper(c, r)?,
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -2428,8 +2494,10 @@ impl AppState {
     fn mouse_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
         let typing = ui.ctx().egui_wants_keyboard_input();
         self.refresh_wiring();
+        self.refresh_copper();
         if !typing && resp.hovered() {
             self.wiring_keys(ui);
+            self.copper_keys(ui);
         }
         if self.tools3d.running.is_some()
             && !typing
@@ -2492,6 +2560,7 @@ impl AppState {
             marks.extend(self.axis_marks(&r));
             let hinted = r.under.filter(|_| at.is_some() || listed.is_some());
             marks.extend(self.wiring_marks(Some(&r), hinted.as_ref()));
+            marks.extend(self.copper_marks(&r, hinted.as_ref()));
             if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
                 let points = self.points_named(&s.doc, &names).into_iter();
                 marks.extend(points.map(|p| Mark3d::Point {
@@ -3472,6 +3541,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 offset_fields(state, ui, i);
             }
         }
+        Command::Copper(c) => cc::options_ui(state, ui, i, c),
         Command::DefinePoint => {
             let next = state.next_designation_3d();
             let l = ui.label(i.tr("Designation"));
@@ -3525,7 +3595,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     for (id, label, description, key, command) in COMMANDS.iter().copied() {
         let mut def = def(id, label, description, key);
         // They wait for clicks in the view; ADR-0298 lists the older ones.
-        def.ui_only = matches!(command, Command::Wiring(_));
+        def.ui_only = matches!(command, Command::Wiring(_) | Command::Copper(_));
         r.register(def, move |s: &mut AppState, _| {
             s.start_tool3d(command).map_err(crate::actions::fail)
         });
@@ -3702,6 +3772,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "view3d.only_doors",
             Only::Doors,
             "Show only the doors with what is mounted on them",
+        ),
+        (
+            "view3d.only_copper",
+            Only::Copper,
+            "Show only the copper busbars with what is mounted on them",
         ),
     ] {
         r.register(

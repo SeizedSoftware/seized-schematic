@@ -329,8 +329,12 @@ impl AppState {
         let s = doc
             .get(surface)
             .ok_or("the mounting surface no longer exists")?;
-        let (ids, changes) =
+        let (ids, mut changes) =
             m3d::place(doc, &loaded.objects, s, at, ui.steps, (&name, ui.variant))?;
+        // MFG-025: the macro's busbars make copper bundles of their own.
+        if let Some(space) = self.view3d.layout_space {
+            seized_core::copper::rebundle(doc, space, &mut changes);
+        }
         self.refuse_collisions(&changes)?;
         let label = self.i18n.tr("Insert 3D macro").to_string();
         self.project

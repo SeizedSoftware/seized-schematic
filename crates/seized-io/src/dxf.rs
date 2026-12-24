@@ -2249,23 +2249,16 @@ fn field_drawing(
 pub fn copper_unfold(
     unfold: &seized_core::bending::Unfold,
     s: &seized_core::bending_export::CopperDxfScheme,
+    outline: &mut seized_core::machining::OutlineResolver<'_>,
 ) -> Result<Vec<u8>, String> {
-    use seized_core::machining::{DxfLayer, Feature, Field};
+    use seized_core::machining::{DxfLayer, Field};
     // The rectangle and cut-outs through the NC-DXF writer: the unfold as a field.
     let field = Field {
         size: (unfold.length, unfold.width),
-        features: unfold
-            .cutouts
-            .iter()
-            .map(|c| Feature {
-                cutout: c.clone(),
-                item: None,
-                mirrored: false,
-            })
-            .collect(),
+        features: unfold.cutouts.clone(),
         ..Field::default()
     };
-    let (mut d, _) = field_drawing(&field, &s.dxf, &[], &mut |_| None);
+    let (mut d, _) = field_drawing(&field, &s.dxf, &[], outline);
     let layer = |d: &mut Drawing, l: &DxfLayer| -> Option<(String, u8)> {
         l.on.then(|| {
             let name = cad_name(&l.layer);
@@ -3252,7 +3245,7 @@ mod copper_tests {
             cutouts: Vec::new(),
         };
         let texts = |s: &CopperDxfScheme| {
-            let bytes = copper_unfold(&u, s).unwrap();
+            let bytes = copper_unfold(&u, s, &mut |_| None).unwrap();
             let d = Drawing::load(&mut std::io::Cursor::new(bytes)).unwrap();
             let t = d
                 .entities()

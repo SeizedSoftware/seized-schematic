@@ -1444,10 +1444,15 @@ pub fn wire_color(
 /// The diameter a routed connection is drawn at (RTE-001): its wire part's outside
 /// diameter; none without a part, drawn as a line.
 pub fn wire_diameter(doc: &Document, connection: &Object) -> Option<f64> {
+    wire_measure(doc, connection, "part.outside_diameter")
+}
+
+/// The length property `key` of the part of `connection`, mm; none without a positive one.
+pub fn wire_measure(doc: &Document, connection: &Object, key: &str) -> Option<f64> {
     let p = crate::wiring3d::wire_part(doc, connection)?;
-    match p.get("part.outside_diameter")? {
+    match p.get(key)? {
         Value::Dec(x) | Value::Coord(x) => Some(*x),
-        // The catalog's outside diameter is a length (millimetres in its base unit).
+        // The catalog has it as a length (millimetres in its base unit).
         Value::Quantity(q) => Some(q.value_in(crate::units::UnitGroup::Length.base())),
         Value::Text(t) => t.replace(',', ".").trim().parse().ok(),
         _ => None,

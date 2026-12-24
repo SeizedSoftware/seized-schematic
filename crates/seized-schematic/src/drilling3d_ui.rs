@@ -332,20 +332,17 @@ impl AppState {
 
     /// The drilling view's meshes for layout space `space` (P3D-011): every mounting
     /// surface's pattern holes (red) and placed cut-outs (blue) in their shapes, as short
-    /// prisms through the surface; with `inherit`, the cut-outs bent busbars take over from
-    /// the busbar below them (MFG-027).
-    pub(crate) fn drilling_meshes(&self, space: ObjectId, inherit: bool) -> Vec<Mesh> {
+    /// prisms through the surface; those busbars take over from others too (MFG-027).
+    pub(crate) fn drilling_meshes(&self, space: ObjectId) -> Vec<Mesh> {
         let Some(s) = self.session() else {
             return Vec::new();
         };
         let doc = &s.doc;
         let mut out = Vec::new();
         for item in seized_core::placement3d::items_in(doc, space) {
-            if inherit {
-                for (surface, c) in seized_core::copper::inherited(doc, item) {
-                    if let Some(s) = doc.get(surface) {
-                        self.hole_meshes(doc, s, &c, CUTOUT_COLOR, &mut out);
-                    }
+            for (surface, c) in seized_core::copper::inherited(doc, item) {
+                if let Some(s) = doc.get(surface) {
+                    self.hole_meshes(doc, s, &c, CUTOUT_COLOR, &mut out);
                 }
             }
             for surface in lg::of_item(doc, item.id)
@@ -719,7 +716,7 @@ mod tests {
         let id = s.place_cutouts(surface, (500.0, 500.0), false).unwrap()[0];
         let doc = &s.session().unwrap().doc;
         assert_eq!(doc.get(id).unwrap().parent, Some(surface));
-        assert_eq!(s.drilling_meshes(space, true).len(), 1);
+        assert_eq!(s.drilling_meshes(space).len(), 1);
         // Its properties: 60 wide now, and not to be moved into the restricted area.
         assert!(s.open_area_properties(id));
         let Some(Dialog::Area(mut d)) = s.dialog.take() else {

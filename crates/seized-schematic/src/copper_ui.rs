@@ -1,115 +1,138 @@
-//! Copper busbars in the application (T8.26, ADR-0127; spec MFG-021…MFG-027): Busbar
-//! (bending) placed from a part and a form, the copper rail window reshaping the selected
-//! rail and handling its bundle.
+//! Copper busbars in the application (ADR-0127, ADR-0252; spec MFG-021…MFG-029): the Busbar
+//! (bending) dialog, the copper rail window of the selected rail and the bending tables. The
+//! commands in the 3D view are in `copper_commands3d_ui`.
 
 use eframe::egui;
-use seized_core::action::ActionRegistry;
+use seized_core::action::{ActionError, ActionRegistry};
 use seized_core::command::Change;
-use seized_core::copper::{self as cu, End, Rail, Style};
-use seized_core::object::ObjectId;
+use seized_core::copper as cu;
+use seized_core::copper_rail::{Rail, Style};
+use seized_core::object::{Object, ObjectId};
 use seized_core::outline::Kind;
 use seized_core::value::Value;
-use seized_geom::view3d::v3;
 
+use crate::copper_commands3d_ui::{Copper, Ready};
+use crate::parts_editor::PartsEditor;
 use crate::state::AppState;
+use crate::tools3d_ui::Command;
 
-/// The Busbar (bending) dialog (MFG-024).
-#[derive(Debug, Clone, PartialEq)]
+/// The Busbar (bending) dialog (MFG-024). It keeps its inputs from one busbar to the next.
+#[derive(Debug, Default)]
 pub struct CopperPlace {
+    pub open: bool,
     pub part: String,
     /// The form file's name in the macros folder.
     pub form: String,
     pub radius: f64,
     pub style: Style,
-    pub surface: Option<ObjectId>,
-    pub at: (f64, f64),
-}
-
-impl Default for CopperPlace {
-    fn default() -> Self {
-        CopperPlace {
-            part: String::new(),
-            form: String::new(),
-            radius: 10.0,
-            style: Style::Flat,
-            surface: None,
-            at: (0.0, 0.0),
-        }
-    }
-}
-
-/// The copper rail window's inputs (MFG-026).
-#[derive(Debug, Clone, PartialEq)]
-pub struct CopperEdit {
-    pub rail: ObjectId,
-    pub length: f64,
-    pub bend: usize,
-    pub angle: f64,
-    pub distance: f64,
+    chooser: Option<Box<PartsEditor>>,
+    error: Option<String>,
 }
 
 /// A part's cross-section and delivery length from the parts database (MFG-023).
-fn part_section(state: &AppState, number: &str) -> Result<(f64, f64, f64), String> {
-    let db = state.parts.as_ref().ok_or("No parts database is open")?;
-    let part = seized_core::parts::find(&db.session.doc, number.trim(), "")
-        .ok_or_else(|| format!("The parts database has no part {number}"))?;
+fn part_section(part: &Object) -> (f64, f64, f64) {
     let dec = |k: &str| match part.get(k) {
         Some(Value::Dec(d) | Value::Coord(d)) => *d,
         Some(Value::Int(i)) => *i as f64,
         _ => 0.0,
     };
-    Ok((
+    (
         dec(seized_core::part_data::WIDTH_KEY),
         dec("part.depth"),
         dec("part.delivery_length"),
-    ))
+    )
+}
+
+/// Whether part `o` is a busbar rail (MFG-023).
+fn is_rail_part(o: &Object) -> bool {
+    use seized_core::parts::{GROUP_KEY, SUBGROUP_KEY};
+    o.text(GROUP_KEY) == "busbars" && o.text(SUBGROUP_KEY) == "rail"
 }
 
 impl AppState {
-    /// Busbar (bending) (MFG-024): the dialog's rail placed on its surface.
-    pub fn place_copper_busbar(&mut self, p: &CopperPlace) -> Result<ObjectId, String> {
-        let surface = p.surface.ok_or("Choose a mounting surface")?;
-        let (width, thickness, delivery) = part_section(self, &p.part)?;
-        let path = seized_store::outline_file::path_of(&self.macros_dir, p.form.trim(), Kind::Form);
+    fn copper_part(&self, number: &str) -> Result<&Object, String> {
+        let db = self.parts.as_ref().ok_or("No parts database is open")?;
+        seized_core::parts::find(&db.session.doc, number.trim(), "")
+            .ok_or_else(|| format!("The parts database has no part {number}"))
+    }
+
+    /// The bent busbar in part `number`'s 3D macro, with whether it is prefabricated
+    /// (MFG-024): the macro then gives the section, the form and the radius.
+    fn copper_of_macro(&self, number: &str) -> Option<(Rail, bool)> {
+        use seized_core::macros::Kind as MacroKind;
+        let part = self.copper_part(number).ok()?;
+        let (path, letter) = self.macro_location(&seized_core::part_macro::graphical(part)?);
+        if MacroKind::of_path(&path) != Some(MacroKind::Layout3d) {
+            return None;
+        }
+        let stored = crate::macro3d_ui::read_macro(&path, letter).ok()?;
+        let o = stored.objects.iter().find(|o| cu::is(o))?;
+        Some((cu::rail(o)?, cu::prefabricated(o)))
+    }
+
+    /// The busbar the dialog describes (MFG-024).
+    fn copper_ready(&self, d: &CopperPlace) -> Result<Ready, String> {
+        let part = d.part.trim().to_string();
+        if part.is_empty() {
+            return Err("Choose the busbar's part".into());
+        }
+        if let Some((rail, prefabricated)) = self.copper_of_macro(&part) {
+            rail.check()?;
+            return Ok(Ready {
+                rail,
+                part,
+                prefabricated,
+            });
+        }
+        let o = self.copper_part(&part)?;
+        let (mut width, mut thickness, delivery) = part_section(o);
+        if width <= 0.0 || thickness <= 0.0 {
+            // A straight rail's 3D macro has the section too.
+            let body = self.part_body(o).map(|b| b.size);
+            let (w, _, t) = body.ok_or("The part has no width and depth to bend a busbar from")?;
+            (width, thickness) = (w, t);
+        }
+        if d.form.trim().is_empty() {
+            return Err("Choose the busbar's form".into());
+        }
+        if d.radius <= 0.0 {
+            return Err("The bending radius is positive".into());
+        }
+        let path = seized_store::outline_file::path_of(&self.macros_dir, d.form.trim(), Kind::Form);
         let form = seized_store::outline_file::load(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let rail = cu::rail_of_form(&form, p.radius, p.style, (width, thickness), delivery)?;
-        let number = p.part.trim().to_string();
-        let tables = self.bending_tables();
-        self.place_built("Busbar (bending)", |doc, store| {
-            let s = doc
-                .get(surface)
-                .ok_or("the mounting surface no longer exists")?;
-            let (id, mut changes) = cu::place(doc, s, p.at, &rail, store)?;
-            // MFG-029: the corrected length with the rail.
-            changes.extend(seized_core::bending::store_length(id, &rail, &tables));
-            changes.extend(seized_core::part_reference::new_references(
-                id,
-                &[seized_core::part_reference::Row::new(&number, "")],
-            )?);
-            Ok((id, changes))
+        Ok(Ready {
+            rail: cu::rail_of_form(&form, d.radius, d.style, (width, thickness), delivery)?,
+            part,
+            prefabricated: false,
         })
     }
 
-    /// Reshape the selected rail (MFG-026) by `f`.
-    pub fn reshape_copper(
-        &mut self,
-        id: ObjectId,
-        f: impl FnOnce(&Rail) -> Result<Rail, String>,
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let rail = doc
-            .get(id)
-            .and_then(Rail::of)
-            .ok_or("Select a bent busbar")?;
-        let new = f(&rail)?;
-        let tables = self.bending_tables();
-        self.place_built("Change busbar", |doc, store| {
-            let mut changes = cu::reshape(doc, id, &new, store)?;
-            changes.extend(seized_core::bending::store_length(id, &new, &tables));
-            Ok((id, changes))
-        })?;
-        Ok(())
+    /// The radii used so far, for the dialog's list: of the busbars placed and of the bending
+    /// tables.
+    fn copper_radii(&self) -> Vec<f64> {
+        let tables = self.bending_tables().tables;
+        let mut v: Vec<f64> = tables.iter().flat_map(|t| t.radii.clone()).collect();
+        if let Some(s) = self.session() {
+            let rails = s
+                .doc
+                .of_class(seized_core::function::CLASS)
+                .filter_map(cu::rail);
+            v.extend(rails.flat_map(|r| {
+                (0..r.bends().len())
+                    .map(|k| r.bend_radius(k))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        v
+    }
+
+    /// Takes hold of the busbar the dialog describes and places it with the mouse.
+    pub fn start_copper_busbar(&mut self, d: &CopperPlace) -> Result<(), String> {
+        self.tools3d.copper.ready = Some(self.copper_ready(d)?);
+        self.start_tool3d(Command::Copper(Copper::Place))
     }
 
     /// The company's bending tables (MFG-028).
@@ -132,7 +155,7 @@ impl AppState {
         let tables = self.bending_tables();
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = seized_core::bending::update_all(doc, &tables);
-        self.commit_copper("Update part placements", changes)?;
+        self.commit_3d("Update part placements", changes)?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         Ok(doc
             .of_class(seized_core::function::CLASS)
@@ -140,263 +163,292 @@ impl AppState {
             .count())
     }
 
-    fn commit_copper(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
-        let label = self.i18n.tr(label).to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
-    }
-
-    /// Copy (MFG-025): rails `ids` again `offset` away, in new bundles.
-    pub fn copy_copper(&mut self, ids: &[ObjectId], offset: (f64, f64, f64)) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = cu::copy(doc, ids, v3(offset.0, offset.1, offset.2))?;
-        self.commit_copper("Copy busbars", changes)
-    }
-
-    /// Delete the bundle of rail `id` with its rails (MFG-025).
-    pub fn delete_copper_bundle(&mut self, id: ObjectId) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let bundle = doc
-            .get(id)
-            .and_then(cu::bundle_of)
-            .ok_or("The busbar is in no copper bundle")?;
-        let changes = cu::delete_bundle(doc, bundle);
-        self.commit_copper("Delete copper bundle", changes)
-    }
-
-    /// Toggle the prefabricated flag of rail `id` (MFG-023).
-    pub fn set_prefabricated(&mut self, id: ObjectId, on: bool) -> Result<(), String> {
-        self.commit_copper(
-            "Prefabricated",
-            vec![Change::set(id, cu::PREFABRICATED_KEY, Value::Bool(on))],
-        )
+    /// Selects the rails of copper bundle `bundle` (MFG-025).
+    pub fn select_copper_bundle(&mut self, bundle: ObjectId, add: bool) {
+        let rails = self.session().map(|s| cu::rails_of(&s.doc, bundle));
+        let ids: Vec<ObjectId> = rails.into_iter().flatten().map(|o| o.id).collect();
+        self.select_3d(&ids, add);
     }
 }
 
 /// The Busbar (bending) window.
 pub fn place_window(state: &mut AppState, ctx: &egui::Context) {
-    let Some(mut d) = state.copper_place.take() else {
+    if !state.copper_place.open {
         return;
-    };
+    }
+    let mut d = std::mem::take(&mut state.copper_place);
     let i = state.i18n.clone();
-    let mut open = true;
-    let mut go = false;
-    let surfaces: Vec<(ObjectId, String)> = state
-        .session()
-        .map(|s| {
-            seized_core::layout_space::layout_spaces(&s.doc)
-                .iter()
-                .flat_map(|sp| crate::devices3d_ui::surfaces(&s.doc, sp.id))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut answer = None;
+    let mut choose = false;
+    let forms = form_files(&state.macros_dir);
+    let radii = state.copper_radii();
+    let from_macro = state.copper_of_macro(&d.part);
     egui::Window::new(i.tr("Busbar (bending)"))
-        .open(&mut open)
+        .collapsible(false)
         .show(ctx, |ui| {
-            egui::Grid::new("copper_place").show(ui, |ui| {
-                ui.label(i.tr("Part number"));
-                ui.text_edit_singleline(&mut d.part);
-                ui.end_row();
-                ui.label(i.tr("Form"));
-                ui.text_edit_singleline(&mut d.form);
-                ui.end_row();
-                ui.label(i.tr("Bending radius"));
-                ui.add(egui::DragValue::new(&mut d.radius).range(0.0..=1000.0));
-                ui.end_row();
-                ui.label("");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut d.style, Style::Flat, i.tr("Flat bending"));
-                    ui.radio_value(&mut d.style, Style::Edgewise, i.tr("Edgewise bending"));
-                });
-                ui.end_row();
-                ui.label(i.tr("Mounting surface"));
-                let shown = surfaces
-                    .iter()
-                    .find(|(id, _)| Some(*id) == d.surface)
-                    .map_or_else(String::new, |(_, n)| n.clone());
-                egui::ComboBox::from_id_salt("copper_surface")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (id, name) in &surfaces {
-                            ui.selectable_value(&mut d.surface, Some(*id), name);
-                        }
+            egui::Grid::new("copper_place")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    let label = ui.label(i.tr("Part number"));
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut d.part).labelled_by(label.id);
+                        let button = egui::Button::new("…");
+                        choose = ui
+                            .add(button)
+                            .accessible_name(i.tr("Choose part"))
+                            .clicked();
                     });
-                ui.end_row();
-                ui.label(i.tr("Position"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut d.at.0));
-                    ui.add(egui::DragValue::new(&mut d.at.1));
+                    ui.end_row();
+                    ui.label(i.tr("Form"));
+                    ui.add_enabled_ui(from_macro.is_none(), |ui| {
+                        egui::ComboBox::from_id_salt("copper_form")
+                            .selected_text(&d.form)
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for f in &forms {
+                                    ui.selectable_value(&mut d.form, f.clone(), f);
+                                }
+                            });
+                    });
+                    ui.end_row();
+                    let label = ui.label(i.tr("Bending radius"));
+                    ui.add_enabled_ui(from_macro.is_none(), |ui| {
+                        ui.horizontal(|ui| {
+                            let field = egui::DragValue::new(&mut d.radius).range(0.0..=1000.0);
+                            ui.add(field.suffix(" mm")).labelled_by(label.id);
+                            egui::ComboBox::from_id_salt("copper_radius")
+                                .selected_text("")
+                                .width(20.0)
+                                .show_ui(ui, |ui| {
+                                    for r in &radii {
+                                        ui.selectable_value(&mut d.radius, *r, format!("{r} mm"));
+                                    }
+                                });
+                        });
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.add_enabled_ui(from_macro.is_none(), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut d.style, Style::Flat, i.tr("Flat bending"));
+                            let edgewise = i.tr("Edgewise bending");
+                            ui.radio_value(&mut d.style, Style::Edgewise, edgewise);
+                        });
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-            });
-            if ui.button(i.tr("Place")).clicked() {
-                go = true;
+            if from_macro.is_some() {
+                ui.label(i.tr("The part's 3D macro gives the form and the bending radius"));
             }
+            if let Some(e) = &d.error {
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
+            }
+            answer = crate::app::ok_cancel(ui, &i, "OK");
         });
-    if go {
-        match state.place_copper_busbar(&d) {
-            Ok(id) => {
-                state.selection3d = vec![id];
-                state.status = i.tr("Busbar placed").to_string();
+    if choose {
+        match state.part_chooser() {
+            Ok(mut chooser) => {
+                // Only busbar rails are offered, where the database has any.
+                let rails: Vec<ObjectId> = state
+                    .parts
+                    .iter()
+                    .flat_map(|db| seized_core::parts::parts(&db.session.doc))
+                    .filter(|o| is_rail_part(o))
+                    .map(|o| o.id)
+                    .collect();
+                if !rails.is_empty() {
+                    chooser.view = crate::parts_editor::View::List;
+                    chooser.list_only = Some(rails);
+                }
+                d.chooser = Some(chooser);
             }
-            Err(e) => state.status = e,
+            Err(e) => d.error = Some(e),
         }
     }
-    if open {
-        state.copper_place = Some(d);
+    let part = crate::parts_editor::choose_part(state, ctx, &i, "copper_part", &mut d.chooser);
+    if let Some((number, _)) = part {
+        d.part = number;
+        d.error = None;
     }
+    match answer {
+        Some(true) => match state.start_copper_busbar(&d) {
+            Ok(()) => (d.open, d.error) = (false, None),
+            Err(e) => d.error = Some(e),
+        },
+        Some(false) => (d.open, d.error, d.chooser) = (false, None, None),
+        None => {}
+    }
+    state.copper_place = d;
 }
 
-/// A command the copper rail window asks for, run after the window is drawn.
-type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
+/// The names of the forms in folder `dir`.
+fn form_files(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.path().file_stem()?.to_str()?.to_string();
+            let form = seized_store::outline_file::path_of(dir, &name, Kind::Form);
+            (form == e.path()).then_some(name)
+        })
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
 
-/// The copper rail window (MFG-023, MFG-025, MFG-026) for the selected rail.
+/// What the copper rail window asks for, run after it is drawn.
+enum Ask {
+    Properties,
+    BundleProperties(ObjectId),
+    /// Into this bundle, or into a new one.
+    Bundle(Option<ObjectId>),
+    Flag(&'static str, bool),
+    Radius(usize, f64),
+    Unite,
+}
+
+/// The copper rail window (MFG-023, MFG-025, MFG-027, MFG-029) for rail `state.copper_edit`.
 pub fn edit_window(state: &mut AppState, ctx: &egui::Context) {
-    let Some(mut e) = state.copper_edit.take() else {
-        return;
-    };
+    let Some(id) = state.copper_edit else { return };
     let i = state.i18n.clone();
     let tables = state.bending_tables();
-    let Some((rail, prefab, bundle, stored)) = state.session().and_then(|s| {
-        let o = s.doc.get(e.rail)?;
-        let bundle = cu::bundle_of(o)
-            .and_then(|b| s.doc.get(b))
-            .map(|b| b.text(cu::BUNDLE_NAME_KEY).to_string())
-            .unwrap_or_default();
-        Some((
-            Rail::of(o)?,
-            cu::prefabricated(o),
-            bundle,
-            seized_core::bending::length(o),
-        ))
-    }) else {
+    let edit = state.can_edit();
+    let Some(s) = state.session() else {
+        state.copper_edit = None;
         return;
     };
-    let positions = seized_core::bending::bends(&rail, &tables);
+    let Some((o, rail)) = s.doc.get(id).and_then(|o| Some((o, cu::rail(o)?))) else {
+        state.copper_edit = None;
+        return;
+    };
+    let doc = &s.doc;
+    let space = seized_core::placement3d::layout_space_of(doc, o);
+    let bundles = space.map_or_else(Vec::new, |sp| cu::bundles(doc, sp));
+    let bundle = cu::bundle_of(o);
+    let name = |b: &Object| b.text(cu::BUNDLE_NAME_KEY).to_string();
+    let prefabricated = cu::prefabricated(o);
     let mut open = true;
-    let mut ask: Option<Ask> = None;
-    let id = e.rail;
+    let mut ask = None;
     egui::Window::new(i.tr("Copper rail"))
         .open(&mut open)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(state.item_name_3d(id));
+                if ui.button(i.tr("Properties")).clicked() {
+                    ask = Some(Ask::Properties);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(i.tr("Copper bundle"));
+                let shown = bundles.iter().find(|b| Some(b.id) == bundle);
+                ui.add_enabled_ui(edit, |ui| {
+                    egui::ComboBox::from_id_salt("copper_bundle")
+                        .selected_text(shown.map(|b| name(b)).unwrap_or_default())
+                        .show_ui(ui, |ui| {
+                            for b in &bundles {
+                                let chosen = Some(b.id) == bundle;
+                                if ui.selectable_label(chosen, name(b)).clicked() && !chosen {
+                                    ask = Some(Ask::Bundle(Some(b.id)));
+                                }
+                            }
+                        });
+                    if ui.button(i.tr("New")).clicked() {
+                        ask = Some(Ask::Bundle(None));
+                    }
+                    if let Some(b) = bundle
+                        && ui.button(i.tr("Copper bundle…")).clicked()
+                    {
+                        ask = Some(Ask::BundleProperties(b));
+                    }
+                });
+            });
+            ui.add_enabled_ui(edit, |ui| {
+                for (key, label, on) in [
+                    (cu::PREFABRICATED_KEY, "Prefabricated", prefabricated),
+                    (
+                        cu::MULTIPLE_KEY,
+                        "Multiple cut-out possible",
+                        matches!(o.get(cu::MULTIPLE_KEY), Some(Value::Bool(true))),
+                    ),
+                ] {
+                    let mut now = on;
+                    if ui.checkbox(&mut now, i.tr(label)).changed() {
+                        ask = Some(Ask::Flag(key, now));
+                    }
+                }
+            });
+            let length = seized_core::bending::length(o);
             ui.label(format!(
-                "{}: {}, {} {}, {}",
+                "{}: {}",
                 i.tr("Unfolded length"),
-                stored.map_or_else(
+                length.map_or_else(
                     || i.tr("not computed").to_string(),
                     |l| format!("{l:.1} mm")
                 ),
-                rail.bends().len(),
-                i.tr("bends"),
-                bundle
             ));
-            // MFG-029: the Bending positions tab.
-            egui::Grid::new("copper_bends").show(ui, |ui| {
-                for (k, b) in positions.iter().enumerate() {
-                    ui.label(format!("{} {}", i.tr("Bend"), k + 1));
-                    ui.label(format!("{:.1}°", b.angle));
-                    let mut r = b.radius;
-                    let changed = ui
-                        .add_enabled(!prefab, egui::DragValue::new(&mut r).range(0.1..=1000.0))
-                        .changed();
-                    if changed {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |rail| {
-                                let mut out = rail.clone();
-                                out.radii.resize(rail.bends().len(), 0.0);
-                                out.radii[k] = r;
-                                Ok(out)
-                            })
-                        }));
+            // MFG-029: the Bending positions.
+            ui.strong(i.tr("Bending positions"));
+            egui::Grid::new("copper_bends")
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Bend", "Bending angle", "", "Bending radius", "Status"] {
+                        ui.label(i.tr(h));
                     }
-                    ui.label(i.tr(&b.status));
                     ui.end_row();
-                }
-            });
-            let mut p = prefab;
-            if ui.checkbox(&mut p, i.tr("Prefabricated")).changed() {
-                ask = Some(Box::new(move |s| s.set_prefabricated(id, p)));
+                    for (k, b) in seized_core::bending::bends(&rail, &tables)
+                        .iter()
+                        .enumerate()
+                    {
+                        ui.label(format!("{}", k + 1));
+                        ui.label(format!("{:.1}°", b.angle));
+                        ui.label(i.tr(match b.style {
+                            Style::Flat => "Flat bending",
+                            Style::Edgewise => "Edgewise bending",
+                        }));
+                        let mut r = b.radius;
+                        let field = egui::DragValue::new(&mut r).range(0.1..=1000.0);
+                        let field = field.suffix(" mm").update_while_editing(false);
+                        if ui.add_enabled(edit && !prefabricated, field).changed() {
+                            ask = Some(Ask::Radius(k, r));
+                        }
+                        ui.label(i.tr(&b.status));
+                        ui.end_row();
+                    }
+                });
+            if ui
+                .add_enabled(edit, egui::Button::new(i.tr("Unite")))
+                .on_hover_text(i.tr("An ordinary part placement, in no copper bundle"))
+                .clicked()
+            {
+                ask = Some(Ask::Unite);
             }
-            ui.add_enabled_ui(!prefab, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Change length"));
-                    ui.add(egui::DragValue::new(&mut e.length).suffix(" mm"));
-                    let d = e.length;
-                    if ui.button(i.tr("Start")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| Ok(r.change_length(End::Start, d)))
-                        }));
-                    }
-                    if ui.button(i.tr("End")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| Ok(r.change_length(End::End, d)))
-                        }));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Bend"));
-                    ui.add(egui::DragValue::new(&mut e.bend).range(1..=99));
-                    ui.label(i.tr("Angle"));
-                    ui.add(egui::DragValue::new(&mut e.angle).range(-180.0..=180.0));
-                    let (k, a) = (e.bend.saturating_sub(1), e.angle);
-                    if ui.button(i.tr("Change angle")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| r.change_angle(k, a))
-                        }));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Distance"));
-                    ui.add(egui::DragValue::new(&mut e.distance).suffix(" mm"));
-                    let (k, d, a) = (e.bend.saturating_sub(1), e.distance, e.angle);
-                    if ui.button(i.tr("New bending position")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| r.insert_bend(d, a))
-                        }));
-                    }
-                    if ui.button(i.tr("Move bend forward")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| r.move_bend(k, true, d))
-                        }));
-                    }
-                    if ui.button(i.tr("Move bend back")).clicked() {
-                        ask = Some(Box::new(move |s| {
-                            s.reshape_copper(id, |r| r.move_bend(k, false, d))
-                        }));
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Copy bundle")).clicked() {
-                    ask = Some(Box::new(move |s| {
-                        let doc = &s.session().ok_or("no project is open")?.doc;
-                        let ids: Vec<ObjectId> = doc
-                            .get(id)
-                            .and_then(cu::bundle_of)
-                            .map(|b| cu::rails_of(doc, b).iter().map(|o| o.id).collect())
-                            .unwrap_or_else(|| vec![id]);
-                        s.copy_copper(&ids, (0.0, 0.0, 100.0))
-                    }));
-                }
-                if ui.button(i.tr("Delete copper bundle")).clicked() {
-                    ask = Some(Box::new(move |s| s.delete_copper_bundle(id)));
-                }
-                if ui.button(i.tr("Unite")).clicked() {
-                    ask = Some(Box::new(move |s| s.commit_copper("Unite", cu::unite(id))));
-                }
-            });
         });
-    if let Some(f) = ask
-        && let Err(err) = f(state)
-    {
-        state.status = err;
+    let done = match ask {
+        Some(Ask::Properties) => {
+            state.open_properties(id, false);
+            Ok(())
+        }
+        Some(Ask::BundleProperties(b)) => {
+            state.block_properties(b);
+            Ok(())
+        }
+        Some(Ask::Bundle(to)) => {
+            let changes = state.session().map(|s| cu::rebind(&s.doc, id, to));
+            state.commit_3d("Copper bundle", changes.unwrap_or_default())
+        }
+        Some(Ask::Flag(key, on)) => {
+            state.commit_3d("Copper rail…", vec![Change::set(id, key, Value::Bool(on))])
+        }
+        Some(Ask::Radius(k, r)) => state.reshape_copper(id, |rail| rail.with_radius(k, r)),
+        Some(Ask::Unite) => state.commit_3d("Unite", cu::unite(id)),
+        None => Ok(()),
+    };
+    if let Err(e) = done {
+        state.status = state.i18n.tr(&e).to_string();
     }
-    if open {
-        state.copper_edit = Some(e);
+    if !open {
+        state.copper_edit = None;
     }
 }
 
@@ -407,6 +459,35 @@ pub struct TablesEdit {
     pub thickness: usize,
     pub new_value: f64,
     pub error: Option<String>,
+}
+
+/// A line of a bending table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Radius,
+    Angle,
+}
+
+/// The menu of a table line (its place and value): its value typed anew, or none to delete it.
+fn line_menu(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    (line, k, value): (Line, usize, f64),
+    change: &mut Option<(Line, usize, Option<f64>)>,
+) {
+    let mut v = value;
+    let field = egui::DragValue::new(&mut v).range(0.01..=1000.0);
+    if ui.add(field.update_while_editing(false)).changed() {
+        *change = Some((line, k, Some(v)));
+    }
+    let delete = match line {
+        Line::Radius => "Delete bending radius",
+        Line::Angle => "Delete bending angle",
+    };
+    if ui.button(i.tr(delete)).clicked() {
+        *change = Some((line, k, None));
+        ui.close();
+    }
 }
 
 /// The bending tables window.
@@ -434,7 +515,9 @@ pub fn tables_window(state: &mut AppState, ctx: &egui::Context) {
                             ui.selectable_value(&mut d.thickness, k, format!("{} mm", t.thickness));
                         }
                     });
-                ui.add(egui::DragValue::new(&mut d.new_value).range(0.0..=1000.0));
+                let l = ui.label(i.tr("Value"));
+                ui.add(egui::DragValue::new(&mut d.new_value).range(0.0..=1000.0))
+                    .labelled_by(l.id);
                 let v = d.new_value;
                 let mut result = Ok(());
                 if ui.button(i.tr("New thickness")).clicked() {
@@ -462,26 +545,44 @@ pub fn tables_window(state: &mut AppState, ctx: &egui::Context) {
                     d.tables.tables.remove(k);
                     d.thickness = 0;
                 }
-                d.error = result.err();
+                if let Err(e) = result {
+                    d.error = Some(e);
+                }
             });
             if let Some(t) = d.tables.tables.get_mut(d.thickness) {
                 egui::Grid::new("bending_cells").show(ui, |ui| {
                     ui.label(i.tr("Angle / radius"));
-                    for r in &t.radii {
-                        ui.strong(format!("R{r}"));
+                    // A click on a heading changes or deletes its column or row.
+                    let mut change = None;
+                    for (k, r) in t.radii.iter().enumerate() {
+                        ui.menu_button(format!("R{r}"), |ui| {
+                            line_menu(ui, &i, (Line::Radius, k, *r), &mut change);
+                        });
                     }
                     ui.end_row();
-                    for (a, row) in t.angles.iter().zip(t.cells.iter_mut()) {
-                        ui.strong(format!("{a}°"));
+                    for (k, (a, row)) in t.angles.iter().zip(t.cells.iter_mut()).enumerate() {
+                        ui.menu_button(format!("{a}°"), |ui| {
+                            line_menu(ui, &i, (Line::Angle, k, *a), &mut change);
+                        });
                         for cell in row.iter_mut() {
                             ui.add(egui::DragValue::new(cell).speed(0.05).suffix(" mm"));
                         }
                         ui.end_row();
                     }
+                    let changed = match change {
+                        Some((Line::Radius, k, v)) => t.change_radius(k, v),
+                        Some((Line::Angle, k, v)) => t.change_angle(k, v),
+                        None => Ok(()),
+                    };
+                    if let Err(e) = changed {
+                        d.error = Some(e);
+                    } else if change.is_some() {
+                        d.error = None;
+                    }
                 });
             }
             if let Some(e) = &d.error {
-                ui.colored_label(egui::Color32::RED, e);
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
             }
             if ui.button(i.tr("Save")).clicked() {
                 save = true;
@@ -544,9 +645,13 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             "insert.copper_busbar",
             "Busbar (bending)",
             "Place a bent copper busbar from a busbar part and a form on a mounting surface",
-        ),
+        )
+        .ui_only(),
         |s: &mut AppState, _| {
-            s.copper_place = Some(CopperPlace::default());
+            s.copper_place.open = true;
+            if s.copper_place.radius <= 0.0 {
+                s.copper_place.radius = 10.0;
+            }
             Ok(())
         },
     );
@@ -555,30 +660,17 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         ActionDef::new(
             "edit.copper_rail",
             "Copper rail…",
-            "Change the selected bent busbar's length, angles and bends, or its copper bundle",
-        ),
+            "The selected bent busbar's copper bundle, flags and bending radii",
+        )
+        .ui_only(),
         |s: &mut AppState, _| {
             let doc = &s
                 .session()
-                .ok_or(seized_core::action::ActionError::Failed(
-                    "no project is open".into(),
-                ))?
+                .ok_or(ActionError::Failed("no project is open".into()))?
                 .doc;
-            let rail = s
-                .selection3d
-                .iter()
-                .copied()
-                .find(|id| doc.get(*id).is_some_and(cu::is))
-                .ok_or_else(|| {
-                    seized_core::action::ActionError::Failed("Select a bent busbar".into())
-                })?;
-            s.copper_edit = Some(CopperEdit {
-                rail,
-                length: 50.0,
-                bend: 1,
-                angle: 90.0,
-                distance: 100.0,
-            });
+            let mut rails = s.selection3d.iter().copied();
+            let rail = rails.find(|id| doc.get(*id).is_some_and(cu::is));
+            s.copper_edit = Some(rail.ok_or(ActionError::Failed("Select a bent busbar".into()))?);
             Ok(())
         },
     );
@@ -588,6 +680,8 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pick3d_ui::Pick;
+    use seized_core::copper_rail::{End, Side};
     use seized_core::outline::{Element, Outline};
     use seized_geom::pt;
 
@@ -628,28 +722,41 @@ mod tests {
         let surface = crate::devices3d_ui::surfaces(doc, space)[0].0;
         // Opening the parts database set the macros folder from the settings again.
         s.macros_dir = tmp.path().join("macros");
-        let id = s
-            .place_copper_busbar(&CopperPlace {
-                part: "CU-30x5".into(),
-                form: "L".into(),
-                surface: Some(surface),
-                at: (100.0, 100.0),
-                ..CopperPlace::default()
-            })
-            .unwrap();
-        let rail = |s: &AppState| Rail::of(s.session().unwrap().doc.get(id).unwrap()).unwrap();
+        s.open_layout_space(space).unwrap();
+        let mut d = CopperPlace {
+            part: "CU-30x5".into(),
+            radius: 10.0,
+            ..CopperPlace::default()
+        };
+        assert!(s.start_copper_busbar(&d).unwrap_err().contains("form"));
+        d.form = "L".into();
+        s.start_copper_busbar(&d).unwrap();
+        s.tool3d_pick(Pick {
+            surface: Some((surface, (100.0, 100.0))),
+            ..Pick::at(seized_geom::view3d::Vec3::default())
+        });
+        let id = s.selection3d[0];
+        let rail = |s: &AppState| cu::rail(s.session().unwrap().doc.get(id).unwrap()).unwrap();
         assert_eq!(rail(&s).bends().len(), 1);
         let before = rail(&s).unfolded_length();
-        s.reshape_copper(id, |r| r.insert_bend(100.0, 90.0))
-            .unwrap();
+        s.reshape_copper(id, |r| {
+            r.insert_bend(100.0, 90.0, Side::Front, 10.0, End::Start)
+        })
+        .unwrap();
         assert_eq!(rail(&s).bends().len(), 2);
         assert!((rail(&s).unfolded_length() - before).abs() > 1e-6);
-        s.set_prefabricated(id, true).unwrap();
+        let flag = |s: &mut AppState, on| {
+            let c = vec![Change::set(id, cu::PREFABRICATED_KEY, Value::Bool(on))];
+            s.commit_3d("Prefabricated", c).unwrap();
+        };
+        flag(&mut s, true);
         assert!(
-            s.reshape_copper(id, |r| Ok(r.change_length(End::End, 10.0)))
+            s.reshape_copper(id, |r| r.change_length(End::End, 10.0))
                 .is_err()
         );
-        s.copy_copper(&[id], (0.0, 0.0, 100.0)).unwrap();
+        flag(&mut s, false);
+        s.reshape_copper(id, |r| r.change_length(End::End, 10.0))
+            .unwrap();
         // MFG-029: the shipped tables (10 mm only) give a 5 mm rail no length; a table for
         // it and Update part placements give one.
         let len =
@@ -664,6 +771,6 @@ mod tests {
         assert_eq!(s.update_copper_lengths().unwrap(), 0);
         assert!(len(&s).is_some());
         let doc = &s.session().unwrap().doc;
-        assert_eq!(cu::bundles(doc, space).len(), 2);
+        assert_eq!(cu::bundles(doc, space).len(), 1);
     }
 }
