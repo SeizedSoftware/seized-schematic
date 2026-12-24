@@ -135,13 +135,13 @@ jobs:
         if: matrix.part != 'clippy'
         shell: bash
       # SYS-013: the PLC exchange files against the published AutomationML schema (ADR-0268).
-      # Ignored elsewhere, as not every machine has xmllint. The same packages as above, so that
-      # nothing is compiled again.
+      # Ignored elsewhere, as not every machine has xmllint. The same selection as above:
+      # another one, `--lib` too, compiles the libraries again.
       - name: PLC files are valid AutomationML
         if: runner.os == 'Linux' && matrix.part == 'others'
         run: |
           sudo apt-get install -y libxml2-utils
-          cargo test $PACKAGES --lib plc_aml -- --ignored
+          cargo test $PACKAGES plc_aml -- --ignored
       # Ignored elsewhere, as not every machine allows loopback sockets (ADR-0194).
       - name: Servers over loopback sockets
         if: matrix.part != 'clippy'
