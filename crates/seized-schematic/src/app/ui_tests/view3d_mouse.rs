@@ -333,6 +333,16 @@ fn one_surface_is_activated_and_another_defined_on_a_face() {
         "{by:?} {}",
         h.state().state.status
     );
+    // Seen at an angle, the target is under the mouse at the height it was picked up at.
+    look(&mut h, Viewpoint::SouthWest);
+    command(&mut h, "Edit", "Move");
+    click(&mut h, v3(700.0, 0.0, 400.0));
+    let from = h.state().state.tools3d.running.as_ref().unwrap().picks[0].at;
+    let to = from + v3(150.0, -250.0, 0.0);
+    click(&mut h, to);
+    let by = p3::world(doc(&h), doc(&h).get(door).unwrap()).translation - after;
+    let off = by - v3(150.0, -250.0, 0.0);
+    assert!(off.length() < 12.0 && by.z.abs() < 1e-9, "{by:?}");
 }
 
 #[test]
@@ -1749,8 +1759,12 @@ fn numbers_typed_over_the_view_go_into_an_input_box_beside_the_mouse() {
             h.run_steps(2);
         }
     };
+    // The 1 is a view key too, not while a command waits for a value.
+    let view = h.state().state.view3d.camera.view;
+    h.key_press(egui::Key::Num1);
     typed(&mut h, "100 2");
     assert_eq!(input(&h).unwrap().text, "100 2");
+    assert_eq!(h.state().state.view3d.camera.view, view);
     let hint = h.get_all_by_value("100 2").next().unwrap().rect();
     assert!(
         hint.min.distance(at) < 120.0,

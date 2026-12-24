@@ -1267,9 +1267,8 @@ impl AppState {
         }
         if want == Want::Drop && !hangs && has_structure(doc, &r.items) {
             // A panel or enclosure is hung on another one only when asked to.
-            let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
             p = Pick {
-                at: v3(at.x, at.y, r.picks.first()?.at.z),
+                at: self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at,
                 surface: None,
                 ..p
             };
@@ -2940,6 +2939,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     bar(state, ui, &i);
+    let running = state.tools3d.running.as_ref();
+    state.view3d.digits_taken = running.is_some_and(|r| r.held == Held::Not);
     let resp = state.view3d.ui(ui, &state.settings, &i);
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
