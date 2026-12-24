@@ -18,6 +18,7 @@ use crate::harness_doc as hd;
 use crate::harness_drawing_layout::{self as hl, Graph, Layout, Unit};
 use crate::harness_nailboard::{self as nb, Source};
 use crate::harness_spot::Spot;
+use crate::harness_tasks::Said;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -60,12 +61,19 @@ pub fn members(doc: &Document, s: &Source) -> Vec<ObjectId> {
     let Some(u) = doc.get(s.harness) else {
         return Vec::new();
     };
-    let mut out: Vec<ObjectId> = crate::harness_cable_units::content(u)
-        .into_iter()
-        .map(|i| i.object)
-        .collect();
+    let content = crate::harness_cable_units::content(u);
+    let ids = content.into_iter().map(|i| i.object).collect();
+    with_wires(doc, s.document, ids)
+}
+
+/// `out` with the wires of its cables.
+pub(crate) fn with_wires(
+    doc: &Document,
+    document: ObjectId,
+    mut out: Vec<ObjectId>,
+) -> Vec<ObjectId> {
     for c in out.clone() {
-        for w in crate::harness_cable_place::content(doc, s.document, c) {
+        for w in crate::harness_cable_place::content(doc, document, c) {
             if !out.contains(&w.id) {
                 out.push(w.id);
             }
@@ -75,7 +83,7 @@ pub fn members(doc: &Document, s: &Source) -> Vec<ObjectId> {
 }
 
 /// Why cable unit `s` is not valid (HDOC-003), empty when it is or `s` is none.
-pub fn problems(doc: &Document, s: &Source) -> Vec<String> {
+pub fn problems(doc: &Document, s: &Source) -> Vec<Said> {
     doc.get(s.harness)
         .filter(|u| u.class == crate::harness_cable_units::CLASS)
         .map(|u| crate::harness_cable_units::problems(doc, s.document, u))

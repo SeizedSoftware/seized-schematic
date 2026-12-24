@@ -26,8 +26,28 @@ fn put(o: &Object, to: [f64; 3], out: &mut Vec<Change>) {
     }
 }
 
-/// `changes` with what has to follow them.
-pub fn settled(doc: &Document, mut changes: Vec<Change>) -> Vec<Change> {
+/// `changes` with what has to follow them, and the tasks about cable units they make or leave
+/// not valid (HWS-040).
+pub fn settled(doc: &Document, changes: Vec<Change>) -> Vec<Change> {
+    let mut changes = followed(doc, changes);
+    let units = |o: &Object| o.class == crate::harness_cable_units::CLASS;
+    let new = changes
+        .iter()
+        .any(|c| matches!(c, Change::Insert(o) if units(o)));
+    if new
+        || doc
+            .of_class(crate::harness_cable_units::CLASS)
+            .next()
+            .is_some()
+    {
+        let mut after = doc.clone();
+        apply_raw(&mut after, changes.clone());
+        changes.extend(crate::harness_tasks::unit_tasks(&after));
+    }
+    changes
+}
+
+fn followed(doc: &Document, mut changes: Vec<Change>) -> Vec<Change> {
     let follows = |o: &Object| {
         o.class == hd::PLACEMENT_CLASS && !o.text(ti::ON_PATH_KEY).is_empty()
             || o.class == at::CLASS && !o.text(at::SHOWN_KEY).is_empty()

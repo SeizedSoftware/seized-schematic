@@ -3896,6 +3896,18 @@ Channels: menus, command line, scripts, ribbon customization.
 | `Type` | The report type | yes | wire_list |  |
 | `Template` | A report template file to start from | yes |  |  |
 
+## `harness.resolve_all_tasks`
+
+Resolve all tasks: Resolve every listed task that needs no decision
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.resolve_selected_tasks`
+
+Resolve selected tasks: Resolve the ticked tasks
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.rotate`
 
 Rotate: Turn the selection with handles
@@ -3935,6 +3947,18 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: V (in th
 ## `harness.split`
 
 Split: Split a bundle or a cable tray where it is clicked
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.task_processing`
+
+Perform task processing: Check the open harness document and list the tasks
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.tasks`
+
+Tasks: Open the tasks list, which says what is wrong or missing in the open harness document
 
 Channels: menus, command line, scripts, ribbon customization.
 

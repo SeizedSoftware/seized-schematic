@@ -287,26 +287,61 @@ pub fn import_bundles(
     Ok((out, log))
 }
 
-/// The names imported for connectable objects, `name<TAB>part number` per line, on the
-/// document (HPRJ-044): the tasks list reports those not placed yet.
+/// The names of objects an import knows of, one per line, on the document (HPRJ-044,
+/// HWS-039): the tasks list reports those that are not there yet.
 pub const NAMES_KEY: &str = "harness_document.imported_names";
 
-/// The imported names of `document`: name and part number.
-pub fn imported_names(doc: &Document, document: ObjectId) -> Vec<(String, String)> {
+/// The third field of a line of [`NAMES_KEY`] for a wire or cable.
+const PATH_MARK: &str = "path";
+
+/// An object an import knows of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+    pub name: String,
+    pub part: String,
+    /// A wire or cable, else a connectable object. Both may carry one name.
+    pub path: bool,
+}
+
+/// The imported names of `document`.
+pub fn imported_names(doc: &Document, document: ObjectId) -> Vec<Named> {
     doc.get(document)
         .map(|d| d.text(NAMES_KEY))
         .unwrap_or("")
         .lines()
         .filter_map(|l| {
-            let (n, p) = l.split_once('\t').unwrap_or((l, ""));
-            (!n.trim().is_empty()).then(|| (n.trim().to_string(), p.trim().to_string()))
+            let mut f = l.split('\t').map(|x| x.trim().to_string());
+            let name = f.next().filter(|n| !n.is_empty())?;
+            Some(Named {
+                name,
+                part: f.next().unwrap_or_default(),
+                path: f.next().as_deref() == Some(PATH_MARK),
+            })
         })
         .collect()
 }
 
-fn set_names(document: ObjectId, names: &[(String, String)]) -> Change {
-    let t: Vec<String> = names.iter().map(|(n, p)| format!("{n}\t{p}")).collect();
+fn set_names(document: ObjectId, names: &[Named]) -> Change {
+    let t: Vec<String> = names
+        .iter()
+        .map(|n| {
+            let mark = if n.path { PATH_MARK } else { "" };
+            format!("{}\t{}\t{mark}", n.name, n.part)
+        })
+        .collect();
     Change::set(document, NAMES_KEY, Value::Text(t.join("\n")))
+}
+
+/// Notes the objects a file names that could not be made.
+fn note_missing(doc: &Document, document: ObjectId, missing: Vec<Named>) -> Option<Change> {
+    let mut names = imported_names(doc, document);
+    let before = names.len();
+    for m in missing {
+        if !names.iter().any(|n| n.name == m.name && n.path == m.path) {
+            names.push(m);
+        }
+    }
+    (names.len() > before).then(|| set_names(document, &names))
 }
 
 /// Import connectable object names (HPRJ-044): rows of ID and Part number noted on the
@@ -327,23 +362,32 @@ pub fn import_names(
         let p = cell(&row, &s.mapping, "Part number").to_string();
         match names
             .iter_mut()
-            .find(|(x, _)| same(x, &n, s.case_sensitive))
+            .find(|x| !x.path && same(&x.name, &n, s.case_sensitive))
         {
-            Some(e) => e.1 = p,
-            None => names.push((n.clone(), p)),
+            Some(e) => e.part = p,
+            None => names.push(Named {
+                name: n.clone(),
+                part: p,
+                path: false,
+            }),
         }
         log.push(format!("{n}: imported"));
     }
     Ok((vec![set_names(document, &names)], log))
 }
 
-/// The imported names of `document` no placed object carries yet.
-pub fn unplaced_names(doc: &Document, document: ObjectId) -> Vec<(String, String)> {
+/// The imported names of `document` no object carries yet.
+pub fn unplaced_names(doc: &Document, document: ObjectId) -> Vec<Named> {
     imported_names(doc, document)
         .into_iter()
-        .filter(|(n, _)| {
+        .filter(|n| {
+            let class = if n.path {
+                hd::PATH_CLASS
+            } else {
+                hd::PLACEMENT_CLASS
+            };
             !doc.children(document)
-                .any(|o| o.class == hd::PLACEMENT_CLASS && o.text(hd::NAME_KEY) == n)
+                .any(|o| o.class == class && o.text(hd::NAME_KEY) == n.name)
         })
         .collect()
 }
@@ -405,7 +449,7 @@ pub fn import_positions(
         log.push(format!("{} connectable objects deleted", all.len()));
     }
     let mut listed: Vec<String> = Vec::new();
-    let mut missing: Vec<(String, String)> = Vec::new();
+    let mut missing: Vec<Named> = Vec::new();
     for row in s.table.rows(text) {
         let name = cell(&row, &s.mapping, "ID").to_string();
         if name.is_empty() {
@@ -443,7 +487,11 @@ pub fn import_positions(
             _ => {
                 let Some(p) = crate::part_reference::stored(&work, &part, "") else {
                     log.push(format!("{name}: part {part} not found, a task is added"));
-                    missing.push((name, part));
+                    missing.push(Named {
+                        name,
+                        part,
+                        path: false,
+                    });
                     continue;
                 };
                 let p = p.clone();
@@ -491,15 +539,7 @@ pub fn import_positions(
         }
         out.extend(crate::harness_delete::delete(&work, document, &gone));
     }
-    if !missing.is_empty() {
-        let mut names = imported_names(&work, document);
-        for m in missing {
-            if !names.iter().any(|(n, _)| *n == m.0) {
-                names.push(m);
-            }
-        }
-        out.push(set_names(document, &names));
-    }
+    out.extend(note_missing(&work, document, missing));
     Ok((out, log))
 }
 
@@ -575,6 +615,7 @@ pub fn import_wires(
         log.push(format!("{} wires deleted", all.len()));
     }
     let mut listed: Vec<String> = Vec::new();
+    let mut missing: Vec<Named> = Vec::new();
     for row in s.table.rows(text) {
         let name = cell(&row, &s.mapping, "ID").to_string();
         let cable_name = cell(&row, &s.mapping, "Cable name").to_string();
@@ -592,6 +633,28 @@ pub fn import_wires(
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) => {
                 log.push(e);
+                // HWS-039: what the row names and the document lacks is a task.
+                for owner in ["From", "To"].map(|f| cell(&row, &s.mapping, f)) {
+                    let placed = work.children(document).any(|o| {
+                        o.class == hd::PLACEMENT_CLASS
+                            && same(o.text(hd::NAME_KEY), owner, s.case_sensitive)
+                    });
+                    if !owner.is_empty() && !placed {
+                        missing.push(Named {
+                            name: owner.to_string(),
+                            part: String::new(),
+                            path: false,
+                        });
+                    }
+                }
+                if cable_name.is_empty() {
+                    listed.push(name.clone());
+                    missing.push(Named {
+                        name,
+                        part,
+                        path: true,
+                    });
+                }
                 continue;
             }
         };
@@ -608,6 +671,11 @@ pub fn import_wires(
                 .map(|o| o.id)
             else {
                 log.push(format!("{name}: there is no cable {cable_name}"));
+                missing.push(Named {
+                    name: cable_name,
+                    part: String::new(),
+                    path: true,
+                });
                 continue;
             };
             let wire_id = cell(&row, &s.mapping, "Cable wire ID").to_string();
@@ -667,7 +735,12 @@ pub fn import_wires(
                 }
                 _ => {
                     if crate::part_reference::stored(&work, &part, "").is_none() {
-                        log.push(format!("{name}: part {part} not found"));
+                        log.push(format!("{name}: part {part} not found, a task is added"));
+                        missing.push(Named {
+                            name,
+                            part,
+                            path: true,
+                        });
                         continue;
                     }
                     let mut d = Draft::new(PathKind::Wire, Default::default());
@@ -751,6 +824,7 @@ pub fn import_wires(
         }
         out.extend(crate::harness_delete::delete(&work, document, &gone));
     }
+    out.extend(note_missing(&work, document, missing));
     Ok((out, log))
 }
 
@@ -901,7 +975,11 @@ mod tests {
         // The missing one became a task's name.
         assert_eq!(
             unplaced_names(&doc, document),
-            vec![("X9".to_string(), "MISSING".to_string())]
+            vec![Named {
+                name: "X9".into(),
+                part: "MISSING".into(),
+                path: false,
+            }]
         );
         // A wire from X1's pin 1 to an auxiliary pin.
         let pin = crate::harness_pins::pins(
@@ -931,7 +1009,7 @@ mod tests {
         apply_raw(&mut doc, cs);
         let unplaced: Vec<String> = unplaced_names(&doc, document)
             .into_iter()
-            .map(|(n, _)| n)
+            .map(|n| n.name)
             .collect();
         assert_eq!(unplaced, ["X9", "X2"]);
     }
@@ -1062,6 +1140,17 @@ mod tests {
             );
             assert!(matches!(hpa::end(w, hpa::EndSide::A), End::Pin { .. }));
         }
+        // HWS-039: what a file names and the document lacks is noted, each once.
+        let absent = "ID;P;F;PF;T;PT;C\nW7;NONE;X1;1;X2;1;\nW8;W;X1;1;X8;1;\n;;X1;1;X2;1;K7\nW8;W;X1;1;X8;1;\n";
+        let mut other = doc.clone();
+        let (cs, _) = import_wires(&other, document, absent, &s).unwrap();
+        apply_raw(&mut other, cs);
+        let noted: Vec<(String, bool)> = unplaced_names(&other, document)
+            .into_iter()
+            .map(|n| (n.name, n.path))
+            .collect();
+        let want = [("W7", true), ("X8", false), ("W8", true), ("K7", true)];
+        assert_eq!(noted, want.map(|(n, p)| (n.to_string(), p)));
         // An unknown option is refused.
         let bad = "ID;P;F;PF;T;PT;C;CW;O\nW9;W;X1;1;X2;1;;;NOPE\n";
         assert!(import_wires(&doc, document, bad, &s).is_err());

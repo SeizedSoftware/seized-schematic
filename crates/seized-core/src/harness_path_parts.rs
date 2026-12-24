@@ -354,6 +354,8 @@ mod tests {
                 doc,
                 document,
                 load: &|_| None,
+                library: None,
+                file_hash: &|_| None,
             });
             apply_raw(doc, cs);
             crate::harness_tasks::tasks(doc, document)

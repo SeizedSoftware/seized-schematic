@@ -159,6 +159,20 @@ Ein Objekt gehört höchstens einer Einheit an. **Kabeleinheit ändern** im Men�
 
 Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bündel und Kabelkanäle, und klicken Sie auf **Alle automatisch verlegen**. **Manuell verlegen** nimmt die Abschnitte, die Sie anklicken, auch für einen Oberflächenschutz. **Pfadsegment routen** führt einen Pfad durch ein weiteres Segment; klicken Sie zuerst den Pfad selbst an, um den Abschnitt zu wählen. Der Durchmesser jedes Bündels ergibt sich aus den Drähten darin.
 
+<a id="harness-tasks"></a>
+### Den Kabelbaum mit der Aufgabenliste prüfen
+
+1. {cmd:harness.tasks} dockt die Aufgabenliste rechts an.
+2. **Aufgabenverarbeitung durchführen** prüft das geöffnete Dokument: Biegeradien, Kollisionen, Abisolierlängen, fehlende Dichtungen, neuere Teile und vieles mehr. Nach Änderungen führen Sie sie erneut durch.
+3. Ein Klick auf eine Aufgabe wählt aus, worum es geht, ein Doppelklick zoomt darauf.
+4. **Aufgabe lösen** bringt es in Ordnung. In Blau geschieht das von selbst, sonst öffnet sich, was Sie dafür brauchen, zum Beispiel der Teilenavigator. Aufgaben ohne die Schaltfläche lösen Sie von Hand.
+
+**Alle Aufgaben lösen** nimmt jede blaue. **Ausgewählte Aufgaben lösen** nimmt die angehakten, wenn sie alle blau sind. Beides steht auch im Menü einer Aufgabe.
+
+Sie können eigene Aufgaben hinzufügen. Gelöst bleiben sie durchgestrichen in der Liste. Im **Aufgabenmanager** haken Sie an, welche Arten von Aufgaben ein Filter zeigt, und speichern, exportieren oder importieren Filter.
+
+Kabeleinheiten werden bei jeder Änderung geprüft. Eine ungültige wird für Kabelzeichnungen nicht angeboten.
+
 <a id="nailboard"></a>
 ### Ein Nagelbrett anlegen
 

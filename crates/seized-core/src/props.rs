@@ -1478,6 +1478,9 @@ impl PropertyRegistry {
                     .read_only(),
                 PropertyDef::new(hx::ORIGINAL_KEY, "Original file's content", ValueType::Text)
                     .internal(),
+                PropertyDef::new(hx::SOURCE_PATH_KEY, "Read from", ValueType::Text).read_only(),
+                PropertyDef::new(hx::SOURCE_HASH_KEY, "Hash of the file", ValueType::Text)
+                    .internal(),
             ] {
                 self.define(hd::PLACEMENT_CLASS, d);
             }
@@ -2049,6 +2052,11 @@ impl PropertyRegistry {
             (
                 crate::harness_window_exchange::ORIGINAL_KEY,
                 "Original file's content",
+            ),
+            (crate::harness_window_exchange::SOURCE_PATH_KEY, "Read from"),
+            (
+                crate::harness_window_exchange::SOURCE_HASH_KEY,
+                "Hash of the file",
             ),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
@@ -2711,6 +2719,7 @@ impl PropertyRegistry {
             for (k, n) in [
                 (tk::TYPE_KEY, "Task type"),
                 (tk::OBJECT_KEY, "Object"),
+                (tk::OTHER_KEY, "Second object"),
                 (tk::ARGS_KEY, "Arguments"),
                 (tk::TEXT_KEY, "Text"),
             ] {

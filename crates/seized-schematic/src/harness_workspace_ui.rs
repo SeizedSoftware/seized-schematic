@@ -324,7 +324,6 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_terminal_strips_ui::section(state, ui, &i, &mut asks);
             crate::harness_panel_layout_ui::section(state, ui, &i, &mut asks);
             crate::harness_prototypes_ui::section(state, ui, &i, &mut asks);
-            crate::harness_tasks_ui::section(state, ui, &i, &mut asks);
             crate::harness_doc_import_ui::section(state, ui, &i, &mut asks);
             // HWS-011: the document's bill of materials.
             egui::CollapsingHeader::new(i.tr("Bill of materials"))

@@ -735,6 +735,8 @@ pub struct AppState {
     pub harness_mismatch: Option<crate::harness_replace_ui::DataMismatch>,
     /// Update parts from library, while its window is open (HPRJ-064).
     pub harness_updating: Option<crate::harness_replace_ui::Updating>,
+    /// What the panel of the tasks list holds (HWS-037).
+    pub harness_tasks: crate::harness_tasks_ui::Panel,
     /// The rapid prototype in hand (HWS-052).
     pub harness_prototype: Option<crate::harness_prototypes_ui::Prototype>,
     /// The surface protection that clicks stretch onto bundles and shrink off them (HPRJ-084).
@@ -1499,6 +1501,7 @@ impl AppState {
             harness_prototype: None,
             harness_mismatch: None,
             harness_updating: None,
+            harness_tasks: Default::default(),
             harness_cable_unit: None,
             harness_reshape: None,
             harness_attaching: None,

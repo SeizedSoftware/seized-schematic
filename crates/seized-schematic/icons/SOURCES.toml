@@ -67,6 +67,8 @@
 "harness.reconnect" = { kind = "own", from = "a wire end moving from one pin to the next" }
 "harness.remove_special" = { kind = "own", from = "a component lifted off a line" }
 "harness.replace" = { kind = "own", from = "two boxes changing places" }
+"harness.resolve_all_tasks" = { kind = "own", from = "two ticks" }
+"harness.resolve_selected_tasks" = { kind = "own", from = "a ticked box" }
 "harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
@@ -93,6 +95,8 @@
 "harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
 "harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }
 "harness.project_from_schematic" = { kind = "own", from = "a schematic sheet, a wire and a plus" }
+"harness.task_processing" = { kind = "own", from = "a list and a run arrow" }
+"harness.tasks" = { kind = "own", from = "rows with ticks" }
 "harness.update_parts" = { kind = "own", from = "library books with a refresh arc" }
 "harness.wire_harness_create" = { kind = "own", from = "a branching harness with a plus" }
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }

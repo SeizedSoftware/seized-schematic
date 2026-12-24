@@ -700,7 +700,11 @@ pub struct Logged {
 }
 
 /// The library parts assigned to `part` (in `library`) of `kind`, with their required flag.
-fn assigned<'a>(library: &'a Document, part: &Object, kind: Kind) -> Vec<(&'a Object, bool)> {
+pub(crate) fn assigned<'a>(
+    library: &'a Document,
+    part: &Object,
+    kind: Kind,
+) -> Vec<(&'a Object, bool)> {
     let Some(lp) = parts::find(library, Part(part).number(), Part(part).variant()) else {
         return Vec::new();
     };
@@ -725,7 +729,7 @@ fn assigned<'a>(library: &'a Document, part: &Object, kind: Kind) -> Vec<(&'a Ob
 /// Whether library part `c` suits `kind` here (HPRJ-059): a terminal by the wires' total
 /// cross-section (and diameter with insulation crimp), a seal by total diameter and cavity
 /// size, a plug by cavity size.
-fn suits(c: &Object, kind: Kind, t: Totals, cavity: Option<f64>) -> bool {
+pub(crate) fn suits(c: &Object, kind: Kind, t: Totals, cavity: Option<f64>) -> bool {
     let same_cavity = || match (dec(c, hs::CAVITY_SIZE_KEY), cavity) {
         (Some(a), Some(b)) => (a - b).abs() < 1e-6,
         (None, _) => true,
@@ -983,7 +987,7 @@ pub fn auto_place(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_paths::{Draft, PathKind};
@@ -1015,15 +1019,15 @@ mod tests {
         obj(doc, root, parts::CLASS, &all)
     }
 
-    struct Fx {
-        doc: Document,
-        lib: Document,
-        document: ObjectId,
-        x1: ObjectId,
-        x2: ObjectId,
+    pub(crate) struct Fx {
+        pub doc: Document,
+        pub lib: Document,
+        pub document: ObjectId,
+        pub x1: ObjectId,
+        pub x2: ObjectId,
         /// X1's grouped pin and its pins 1 to 3.
-        group: ObjectId,
-        pins: Vec<ObjectId>,
+        pub group: ObjectId,
+        pub pins: Vec<ObjectId>,
     }
 
     /// A library with connector C (a grouped pin of pins 1 to 3, cavity 2.5) assigned
@@ -1031,7 +1035,7 @@ mod tests {
     /// seal S (1 to 3 mm, cavity 2.5) and plug P (cavity 2.5); terminal TP and multiple
     /// seal MS; wire parts W1 (1 mm²) and W05 (0.5 mm²). The project holds them all, X1 and
     /// X2 placed.
-    fn fixture() -> Fx {
+    pub(crate) fn fixture() -> Fx {
         let mut lib = Document::new();
         let db = parts::new_database("Lib");
         let root = db.id;
@@ -1153,7 +1157,7 @@ mod tests {
         }
     }
 
-    fn wire(f: &mut Fx, number: &str, pin: usize) -> ObjectId {
+    pub(crate) fn wire(f: &mut Fx, number: &str, pin: usize) -> ObjectId {
         let mut d = Draft::new(PathKind::Wire, Interpolation::Spline);
         d.start = Some(End::Pin {
             placement: f.x1,

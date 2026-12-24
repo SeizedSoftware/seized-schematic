@@ -1,6 +1,7 @@
 //! The tasks list (T10.54, ADR-0162; spec HWS-037, HWS-038): task types in one registry,
 //! each with its check and, when it resolves without the user, its resolver; tasks stored
-//! per 3D document; processing as one step that keeps user tasks; Resolve, Resolve all and
+//! per 3D document; processing as one step that keeps user tasks; the cable units checked
+//! again with every change; what plugins find; Resolve, Resolve all and
 //! Resolve selected (offered only for automatic types); user tasks; filter configurations
 //! kept with the document and exchanged as `.sstf` files.
 
@@ -19,6 +20,8 @@ pub const OBJECT_KEY: &str = "harness_task.object";
 /// The text arguments, one per line.
 pub const ARGS_KEY: &str = "harness_task.arguments";
 pub const USER_KEY: &str = "harness_task.user";
+/// What the object collides with, shown with it.
+pub const OTHER_KEY: &str = "harness_task.other";
 /// A user task's text.
 pub const TEXT_KEY: &str = "harness_task.text";
 pub const RESOLVED_KEY: &str = "harness_task.resolved";
@@ -29,6 +32,10 @@ pub const ACTIVE_FILTER_KEY: &str = "harness_document.task_filter";
 pub const FILTER_EXTENSION: &str = "sstf";
 /// A user task's type key.
 pub const USER_TYPE: &str = "user";
+/// The type key of what a plugin found.
+pub const PLUGIN_TYPE: &str = "plugin";
+/// The type of cable units that are not valid, checked with every change (HWS-040).
+const UNIT_TYPE: &str = "invalid_unit";
 
 /// How a task type is resolved (ADR-0162).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,13 +53,78 @@ pub struct Context<'a> {
     pub doc: &'a Document,
     pub document: ObjectId,
     pub load: &'a Loader<'a>,
+    /// The open harness library, for the checks of newer versions.
+    pub library: Option<&'a Document>,
+    /// The hash of what the file at a path holds now; none when there is no such file.
+    pub file_hash: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// One thing a check found: the object concerned and the text's arguments.
+/// One thing a check found: the object concerned, another one it is about, and the text's
+/// arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub object: ObjectId,
+    pub other: Option<ObjectId>,
     pub args: Vec<String>,
+}
+
+/// Words of the program among a task's arguments, which are otherwise names and numbers:
+/// English with `{1}`, `{2}` … for its own arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub text: &'static str,
+    pub args: Vec<String>,
+}
+
+/// What begins a [`Said`] in a stored argument, and what divides its parts.
+const SAID: char = '\u{2}';
+const PART: char = '\u{1f}';
+
+impl Said {
+    pub fn new(text: &'static str, args: impl IntoIterator<Item = String>) -> Said {
+        let args = args.into_iter().collect();
+        Said { text, args }
+    }
+
+    /// As it is stored in a task's argument.
+    pub fn stored(&self) -> String {
+        let mut s = format!("{SAID}{}", self.text);
+        for a in &self.args {
+            s.push(PART);
+            s.push_str(a);
+        }
+        s
+    }
+
+    /// It read in the language `tr` puts texts in.
+    pub fn read(&self, tr: &dyn Fn(&str) -> String) -> String {
+        filled(tr(self.text), self.args.iter().map(String::as_str))
+    }
+}
+
+/// `text` with `args` in the places of `{1}`, `{2}` ….
+fn filled<'a>(mut text: String, args: impl Iterator<Item = &'a str>) -> String {
+    for (k, a) in args.enumerate() {
+        text = text.replace(&format!("{{{}}}", k + 1), a);
+    }
+    text
+}
+
+/// Several [`Said`] as one argument.
+pub(crate) fn all_said(said: &[Said]) -> String {
+    said.iter().map(Said::stored).collect()
+}
+
+/// A stored argument read in the language `tr` puts texts in.
+fn argument(a: &str, tr: &dyn Fn(&str) -> String) -> String {
+    let Some(said) = a.strip_prefix(SAID) else {
+        return a.to_string();
+    };
+    let one = |s: &str| {
+        let mut parts = s.split(PART);
+        filled(tr(parts.next().unwrap_or_default()), parts)
+    };
+    said.split(SAID).map(one).collect::<Vec<_>>().join("; ")
 }
 
 type Resolver = fn(&Document, ObjectId, ObjectId) -> Result<Vec<Change>, String>;
@@ -60,6 +132,8 @@ type Resolver = fn(&Document, ObjectId, ObjectId) -> Result<Vec<Change>, String>
 /// A task type (ADR-0162).
 pub struct TaskType {
     pub key: &'static str,
+    /// What the filters call it.
+    pub name: &'static str,
     /// The English text with `{1}`, `{2}` … for the arguments.
     pub label: &'static str,
     pub resolution: Resolution,
@@ -78,6 +152,12 @@ pub fn task_type(key: &str) -> Option<&'static TaskType> {
     types().iter().find(|t| t.key == key)
 }
 
+/// The key and name of everything a filter can choose: the task types and what plugins find.
+pub fn choices() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let checked = types().iter().map(|t| (t.key, t.name));
+    checked.chain([(PLUGIN_TYPE, "Found by plugins")])
+}
+
 /// The tasks of `document`, checked and user ones.
 pub fn tasks(doc: &Document, document: ObjectId) -> Vec<&Object> {
     doc.children(document)
@@ -90,6 +170,11 @@ pub fn is_user(t: &Object) -> bool {
     t.get(USER_KEY).and_then(Value::as_bool) == Some(true)
 }
 
+/// Whether task `t` is something a plugin found.
+pub fn is_plugin(t: &Object) -> bool {
+    t.text(TYPE_KEY) == PLUGIN_TYPE
+}
+
 /// Whether task `t` is resolved (user tasks; checked tasks go when resolved).
 pub fn is_resolved(t: &Object) -> bool {
     t.get(RESOLVED_KEY).and_then(Value::as_bool) == Some(true)
@@ -100,6 +185,12 @@ pub fn object(t: &Object) -> Option<ObjectId> {
     ObjectId::parse(t.text(OBJECT_KEY))
 }
 
+/// What task `t` is about: its object and the one that collides with.
+pub fn objects(t: &Object) -> Vec<ObjectId> {
+    let other = ObjectId::parse(t.text(OTHER_KEY));
+    object(t).into_iter().chain(other).collect()
+}
+
 /// Task `t`'s text: its type's label with the arguments, or a user task's own text.
 pub fn text(t: &Object) -> String {
     text_with(t, &str::to_string)
@@ -108,17 +199,14 @@ pub fn text(t: &Object) -> String {
 /// Task `t`'s text with its type's label put through `tr` (the dialog language) before the
 /// arguments go in.
 pub fn text_with(t: &Object, tr: &dyn Fn(&str) -> String) -> String {
-    if is_user(t) {
+    if is_user(t) || is_plugin(t) {
         return t.text(TEXT_KEY).to_string();
     }
     let Some(ty) = task_type(t.text(TYPE_KEY)) else {
         return t.text(TYPE_KEY).to_string();
     };
-    let mut s = tr(ty.label);
-    for (k, a) in t.text(ARGS_KEY).lines().enumerate() {
-        s = s.replace(&format!("{{{}}}", k + 1), a);
-    }
-    s
+    let args: Vec<String> = t.text(ARGS_KEY).lines().map(|a| argument(a, tr)).collect();
+    filled(tr(ty.label), args.iter().map(String::as_str))
 }
 
 fn new_task(document: ObjectId, key: &str, object: Option<ObjectId>) -> Object {
@@ -141,12 +229,64 @@ pub fn process(ctx: &Context) -> Vec<Change> {
         .map(|t| Change::Remove(t.id))
         .collect();
     for ty in types() {
-        for f in (ty.check)(ctx) {
-            let mut t = new_task(ctx.document, ty.key, Some(f.object));
-            t.props
-                .insert_raw(ARGS_KEY, 0, Value::Text(f.args.join("\n")));
-            out.push(Change::Insert(t));
+        let found = (ty.check)(ctx).into_iter();
+        out.extend(found.map(|f| Change::Insert(checked(ctx.document, ty.key, f))));
+    }
+    out
+}
+
+fn checked(document: ObjectId, key: &str, f: Found) -> Object {
+    let mut t = new_task(document, key, Some(f.object));
+    if let Some(o) = f.other {
+        let id = Value::Text(o.0.to_string());
+        t.props.insert_raw(OTHER_KEY, 0, id);
+    }
+    let args = Value::Text(f.args.join("\n"));
+    t.props.insert_raw(ARGS_KEY, 0, args);
+    t
+}
+
+/// What a plugin found, as tasks: about an object, or without one about `document`.
+pub fn plugin_tasks(document: ObjectId, found: Vec<(Option<ObjectId>, String)>) -> Vec<Change> {
+    found
+        .into_iter()
+        .map(|(o, text)| {
+            let mut t = new_task(document, PLUGIN_TYPE, o.or(Some(document)));
+            t.props.insert_raw(TEXT_KEY, 0, Value::Text(text));
+            Change::Insert(t)
+        })
+        .collect()
+}
+
+/// The tasks about cable units that are not valid brought up to date with `doc` (HWS-040:
+/// they are checked whenever something is saved, not only by processing).
+pub(crate) fn unit_tasks(doc: &Document) -> Vec<Change> {
+    use crate::harness_cable_units as cu;
+    let mut out = Vec::new();
+    let of = |o: &Object| (object(o), o.text(ARGS_KEY).to_string());
+    let mut documents: Vec<ObjectId> = Vec::new();
+    let units = doc.of_class(cu::CLASS);
+    let old = doc
+        .of_class(CLASS)
+        .filter(|t| t.text(TYPE_KEY) == UNIT_TYPE);
+    for d in units.chain(old).filter_map(|o| o.parent) {
+        if !documents.contains(&d) {
+            documents.push(d);
         }
+    }
+    for document in documents {
+        let now: Vec<Object> = crate::harness_task_more_checks::units_not_valid(doc, document)
+            .into_iter()
+            .map(|f| checked(document, UNIT_TYPE, f))
+            .collect();
+        let had = tasks(doc, document)
+            .into_iter()
+            .filter(|t| t.text(TYPE_KEY) == UNIT_TYPE)
+            .collect::<Vec<_>>();
+        let gone = had.iter().filter(|t| !now.iter().any(|n| of(n) == of(t)));
+        out.extend(gone.map(|t| Change::Remove(t.id)));
+        let new = now.iter().filter(|n| !had.iter().any(|t| of(n) == of(t)));
+        out.extend(new.map(|n| Change::Insert(n.clone())));
     }
     out
 }
@@ -353,6 +493,8 @@ mod tests {
             doc,
             document,
             load: &no_models,
+            library: None,
+            file_hash: &|_| None,
         });
         apply_raw(doc, cs);
         tasks(doc, document)
@@ -576,5 +718,82 @@ mod tests {
         );
         assert!(set_filters(document, &[f[0].clone(), f[0].clone()]).is_err());
         assert!(import_filters("nope").is_err());
+    }
+
+    #[test]
+    fn a_cable_is_bent_along_a_spline_and_runs_into_the_shape_of_a_part() {
+        let (mut doc, document) = fixture();
+        let c = path(
+            &mut doc,
+            document,
+            PathKind::Cable,
+            &[
+                [0.0; 3],
+                [100.0, 0.0, 0.0],
+                [110.0, 10.0, 0.0],
+                [110.0, 110.0, 0.0],
+            ],
+            Some("CAB"),
+        );
+        let spline = hpa::interpolation_key(Interpolation::Spline);
+        let as_spline = Change::set(c, hpa::INTERPOLATION_KEY, Value::Text(spline.into()));
+        apply_raw(&mut doc, vec![as_spline]);
+        assert!(run(&mut doc, document).contains(&("bending_radius".to_string(), c)));
+        // A box 5 mm beside the bundle's middle is only touched by a bundle thick enough.
+        let b = path(
+            &mut doc,
+            document,
+            PathKind::Bundle,
+            &[[0.0, -50.0, 0.0], [100.0, -50.0, 0.0]],
+            None,
+        );
+        let half = crate::harness_doc_exchange::DEFAULT_SIZE / 2.0;
+        let at = [50.0, half - 45.0, 0.0];
+        let t = ItemType::Connector;
+        let (x, cs) = hd::new_placement(document, "X", "", t, "X1", at);
+        apply_raw(&mut doc, vec![cs]);
+        for (d, hits) in [(9.0, false), (11.0, true)] {
+            apply_raw(
+                &mut doc,
+                vec![Change::set(b, hpa::DIAMETER_KEY, Value::Dec(d))],
+            );
+            let found = run(&mut doc, document);
+            assert_eq!(found.contains(&("collision".to_string(), b)), hits, "{d}");
+        }
+        let t = tasks(&doc, document)
+            .into_iter()
+            .find(|t| t.text(TYPE_KEY) == "collision")
+            .unwrap();
+        assert_eq!(objects(t), [b, x]);
+    }
+
+    #[test]
+    fn the_programs_words_among_the_arguments_are_translated() {
+        let one = Said::new("start", []);
+        let two = Said::new("filled to {1} %", ["120".to_string()]);
+        let f = Found {
+            object: ObjectId::new(),
+            other: None,
+            args: vec!["start".into(), one.stored(), all_said(&[one, two])],
+        };
+        let mut t = checked(ObjectId::new(), "part_versions", f);
+        t.props
+            .insert_raw(TYPE_KEY, 0, Value::Text(types()[0].key.to_string()));
+        let tr = |s: &str| match s {
+            "start" => "Anfang".to_string(),
+            "filled to {1} %" => "zu {1} % gefüllt".into(),
+            _ => "{1}|{2}|{3}".into(),
+        };
+        assert_eq!(text_with(&t, &tr), "start|Anfang|Anfang; zu 120 % gefüllt");
+    }
+
+    #[test]
+    fn plugin_findings_are_no_matter_of_resolving() {
+        let (mut doc, document) = fixture();
+        let found = vec![(None, "Look here".to_string())];
+        apply_raw(&mut doc, plugin_tasks(document, found));
+        let t = tasks(&doc, document)[0];
+        assert_eq!((text(t), object(t)), ("Look here".into(), Some(document)));
+        assert!(!can_resolve_selected(&doc, &[t.id]));
     }
 }

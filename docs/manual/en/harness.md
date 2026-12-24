@@ -170,6 +170,21 @@ An object is in one unit at most. **Modify cable unit** in the menu of a unit sh
 
 In the routing window choose what wires may use, for example bundles and cable ducts, and click **Auto route all**. **Manual route** takes the segments you click, also for a surface protection. **Route path segment** pulls a path through one more segment; click the path itself first to choose which stretch goes there. The diameter of each bundle follows from the wires in it.
 
+<a id="harness-tasks"></a>
+<!-- help: panel:Tasks -->
+### Check the harness with the tasks list
+
+1. {cmd:harness.tasks} docks the tasks list on the right.
+2. **Perform task processing** checks the open document: bending radii, collisions, stripping lengths, missing seals, newer parts and much more. Run it again after changes.
+3. Click a task to select what it is about, or double-click to zoom to it.
+4. **Resolve task** puts it right. In blue it does so by itself, otherwise it opens what you need, for example the part navigator. Tasks without the button are resolved by hand.
+
+**Resolve all tasks** takes every blue one. **Resolve selected tasks** takes the ticked ones, if all of them are blue. Both are in the menu of a task too.
+
+You can add tasks of your own. Resolved, they stay in the list, struck through. In the **Task manager** you tick the kinds of task a filter shows, and save, export or import filters.
+
+Cable units are checked with every change. One that is not valid is not offered for cable drawings.
+
 <a id="nailboard"></a>
 <!-- help: #harness_nailboard_wizard; #harness_nailboard_sources; #harness_board_window -->
 ### Create a nailboard

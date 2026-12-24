@@ -170,6 +170,28 @@ impl AppState {
         Ok((number, variant))
     }
 
+    /// Opens the part navigator, with the project's active library when none is open.
+    pub(crate) fn open_harness_navigator(&mut self) -> Result<(), String> {
+        if !self.is_harness_project() {
+            return Err("Open a harness project first".into());
+        }
+        if self.harness_library.is_none() {
+            let active = self.session().and_then(|x| hpj::active_library(&x.doc));
+            if let Some(c) = active {
+                self.open_harness_library(std::path::Path::new(&c), "", false, false)?;
+            }
+        }
+        // HPRJ-030: the bookmarks are listed in the navigator.
+        self.harness_bookmarks_db()?;
+        self.harness_navigator.get_or_insert_with(|| PartNavigator {
+            offset: "0".into(),
+            typed: ["0".into(), "0".into(), "0".into()],
+            angle: 90.0,
+            ..PartNavigator::default()
+        });
+        Ok(())
+    }
+
     /// The path clicked, and where on it, when the part to place is a special component.
     fn harness_path_to_part(
         &mut self,
@@ -635,28 +657,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         )
         .shortcut(Some("P"))
         .scope(seized_core::action::KeyScope::View3d),
-        |s: &mut AppState, _| {
-            if !s.is_harness_project() {
-                return Err(ActionError::Failed("Open a harness project first".into()));
-            }
-            // The project's active library opens with it when none is open.
-            if s.harness_library.is_none() {
-                let active = s.session().and_then(|x| hpj::active_library(&x.doc));
-                if let Some(c) = active {
-                    s.open_harness_library(std::path::Path::new(&c), "", false, false)
-                        .map_err(ActionError::Failed)?;
-                }
-            }
-            // HPRJ-030: the bookmarks are listed in the navigator.
-            s.harness_bookmarks_db().map_err(ActionError::Failed)?;
-            s.harness_navigator.get_or_insert_with(|| PartNavigator {
-                offset: "0".into(),
-                typed: ["0".into(), "0".into(), "0".into()],
-                angle: 90.0,
-                ..PartNavigator::default()
-            });
-            Ok(())
-        },
+        |s: &mut AppState, _| s.open_harness_navigator().map_err(ActionError::Failed),
     );
 }
 
