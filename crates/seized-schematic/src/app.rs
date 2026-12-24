@@ -1415,18 +1415,7 @@ impl SeizedSchematicApp {
                         }
                     }
                 }
-                Dialog::ConfirmExit => {
-                    ui.label(i.tr("Close Seized Schematic?"));
-                    match ok_cancel(ui, &i, "Exit") {
-                        Some(true) => {
-                            self.state.exit_confirmed = true;
-                            self.state.exit_requested = true;
-                            keep = false;
-                        }
-                        Some(false) => keep = false,
-                        None => {}
-                    }
-                }
+                Dialog::ConfirmExit => keep = self.state.exit_ui(ui),
                 Dialog::ModelVariables(d) => {
                     keep = !crate::model_vars_ui::editor_ui(&mut self.state, ui, &i, d);
                 }

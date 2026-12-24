@@ -20,6 +20,108 @@ pub const COMMENT_KEY: &str = "config.comment";
 pub const KIND_KEY: &str = "config_assembly.kind";
 pub const IMPORTS_KEY: &str = "config_assembly.imports";
 
+/// A library's reuse tier ([`Tier::key`]).
+pub const TIER_KEY: &str = "config_assembly.tier";
+
+/// How far a library is meant to be reused (ECC-009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tier {
+    /// For the whole company.
+    Standard,
+    /// Complete sample configurations, for the whole company.
+    Prototype,
+    /// For one type of machine.
+    MachineType,
+    /// For one project.
+    Project,
+}
+
+impl Tier {
+    pub const ALL: [Tier; 4] = [
+        Tier::Standard,
+        Tier::Prototype,
+        Tier::MachineType,
+        Tier::Project,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Tier::Standard => "standard",
+            Tier::Prototype => "prototype",
+            Tier::MachineType => "machine_type",
+            Tier::Project => "project",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Standard => "Standard library",
+            Tier::Prototype => "Prototype library",
+            Tier::MachineType => "Machine-type library",
+            Tier::Project => "Project-special library",
+        }
+    }
+
+    pub fn of(key: &str) -> Option<Tier> {
+        Tier::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// The tier library `o` is given; none until one is.
+pub fn tier(o: &Object) -> Option<Tier> {
+    Tier::of(o.text(TIER_KEY))
+}
+
+/// Where the reuse tiers are not kept (ECC-009, a soft rule): a project-special library that
+/// several projects use, and a library that builds on one of a narrower tier.
+pub fn tier_problems(doc: &Document) -> Vec<(ObjectId, String)> {
+    let mut out = Vec::new();
+    let libraries = assemblies(doc, AssemblyKind::Library);
+    let projects = assemblies(doc, AssemblyKind::Project);
+    for l in &libraries {
+        let Some(t) = tier(l) else { continue };
+        if t == Tier::Project {
+            let users: Vec<&str> = projects
+                .iter()
+                .filter(|p| reachable(doc, p.id).iter().any(|n| n == name(l)))
+                .map(|p| name(p))
+                .collect();
+            if users.len() > 1 {
+                out.push((
+                    l.id,
+                    format!(
+                        "{} is a library for one project, but {} use it",
+                        name(l),
+                        users.join(", ")
+                    ),
+                ));
+            }
+        }
+        for i in imports(l) {
+            let Some(other) = library_named(doc, &i) else {
+                continue;
+            };
+            // A prototype shows complete configurations, so standard and prototype
+            // libraries may build on each other.
+            let reach = |t: Tier| t.max(Tier::Prototype);
+            if let Some(o) = tier(other)
+                && reach(o) > reach(t)
+            {
+                out.push((
+                    l.id,
+                    format!(
+                        "{} ({}) builds on {i} ({}), which is for less",
+                        name(l),
+                        t.label(),
+                        o.label()
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// The model file's extension.
 pub const EXTENSION: &str = "sscm";
 
@@ -216,7 +318,8 @@ pub fn imports(o: &Object) -> Vec<String> {
         .collect()
 }
 
-fn library_named<'d>(doc: &'d Document, n: &str) -> Option<&'d Object> {
+/// The model's library named `n`.
+pub fn library_named<'d>(doc: &'d Document, n: &str) -> Option<&'d Object> {
     assemblies(doc, AssemblyKind::Library)
         .into_iter()
         .find(|o| name(o) == n)
@@ -250,6 +353,81 @@ fn mechatronic_root(parent: ObjectId) -> Object {
     m
 }
 
+/// `imports` with the system libraries the others need, which a project imports by itself
+/// (ECM-004).
+fn with_system_libraries(doc: &Document, imports: &[String]) -> Vec<String> {
+    let mut out = imports.to_vec();
+    for n in closure(doc, imports.to_vec()) {
+        if system_library(&n).is_some() && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The changes deleting library or project `id` with everything in it (ECM-005); refused for
+/// a library others import.
+pub fn delete_assembly(doc: &Document, id: ObjectId) -> Result<Vec<Change>, String> {
+    let a = doc
+        .get(id)
+        .filter(|o| o.class == ASSEMBLY_CLASS)
+        .ok_or("No such library or project")?;
+    let users: Vec<&str> = [AssemblyKind::Library, AssemblyKind::Project]
+        .into_iter()
+        .flat_map(|k| assemblies(doc, k))
+        .filter(|o| {
+            kind(a) == Some(AssemblyKind::Library) && imports(o).iter().any(|i| i == name(a))
+        })
+        .map(name)
+        .collect();
+    if !users.is_empty() {
+        return Err(format!(
+            "{} is imported by {}; remove those imports first",
+            name(a),
+            users.join(", ")
+        ));
+    }
+    fn below(doc: &Document, id: ObjectId, out: &mut Vec<Change>) {
+        for k in doc.children(id) {
+            below(doc, k.id, out);
+        }
+        out.push(Change::Remove(id));
+    }
+    let mut out = Vec::new();
+    below(doc, id, &mut out);
+    Ok(out)
+}
+
+/// The libraries of `edges` in columns (ECM-004: the drawn graph): each to the right of all
+/// that import it.
+pub fn graph_columns(edges: &[(String, String)]) -> Vec<Vec<String>> {
+    let mut column: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for (a, b) in edges {
+        column.entry(a).or_default();
+        column.entry(b).or_default();
+    }
+    // Imports form no cycle, so this settles after as many rounds as the longest chain; the
+    // bound only guards against a damaged model.
+    for _ in 0..column.len() {
+        let mut moved = false;
+        for (a, b) in edges {
+            let least = column[a.as_str()] + 1;
+            if column[b.as_str()] < least {
+                column.insert(b, least);
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    let mut out = vec![Vec::new(); column.values().max().map_or(0, |m| m + 1)];
+    for (n, c) in column {
+        out[c].push(n.to_string());
+    }
+    out
+}
+
 /// A new library or project `name` importing `imports` (ECM-001): the name follows the rule
 /// and no assembly has it; a project gets its mechatronic root (ECM-003).
 pub fn add_assembly(
@@ -270,6 +448,10 @@ pub fn add_assembly(
         ));
     }
     check_imports(doc, name, imports)?;
+    let imports = match kind {
+        AssemblyKind::Library => imports.to_vec(),
+        AssemblyKind::Project => with_system_libraries(doc, imports),
+    };
     let mut a = Object::new(ASSEMBLY_CLASS);
     a.parent = Some(r.id);
     a.props.insert_raw(NAME_KEY, 0, Value::Text(name.into()));
@@ -292,6 +474,10 @@ pub fn set_imports(doc: &Document, id: ObjectId, imports: &[String]) -> Result<C
         .filter(|o| o.class == ASSEMBLY_CLASS)
         .ok_or("No such library")?;
     check_imports(doc, name(o), imports)?;
+    let imports = match kind(o) {
+        Some(AssemblyKind::Project) => with_system_libraries(doc, imports),
+        _ => imports.to_vec(),
+    };
     Ok(Change::set(
         id,
         IMPORTS_KEY,
@@ -477,7 +663,17 @@ pub enum Connection {
     Any,
     /// A model file, read-only unless `;mode=read-write` follows.
     File { path: String, read_write: bool },
+    /// `server://<host>/<name>`: a model on the server the program is connected to, read-only
+    /// unless `;mode=read-write` follows (ADR-0289).
+    Server {
+        host: String,
+        name: String,
+        read_write: bool,
+    },
 }
+
+/// What the address of a model on a server begins with.
+pub const SERVER_SCHEME: &str = "server://";
 
 /// Parses the connection option's text (environment and path variables already expanded).
 pub fn parse_connection(text: &str) -> Result<Connection, String> {
@@ -494,9 +690,7 @@ pub fn parse_connection(text: &str) -> Result<Connection, String> {
         // A scheme, not a drive letter (`C:\…`).
         Some((scheme, rest)) if scheme.len() > 1 => match scheme {
             "file" => rest.trim_start_matches("//"),
-            "server" => {
-                return Err("Model servers are not available yet; use a model file".into());
-            }
+            "server" => rest.trim_start_matches("//"),
             other => return Err(format!("Unknown model connection scheme {other}")),
         },
         _ => first,
@@ -514,6 +708,17 @@ pub fn parse_connection(text: &str) -> Result<Connection, String> {
     }
     if path.is_empty() {
         return Err("The model connection names no file".into());
+    }
+    if first.starts_with("server:") {
+        let (host, name) = path
+            .split_once('/')
+            .filter(|(h, n)| !h.is_empty() && !n.is_empty())
+            .ok_or("A model on a server is written server://host/name")?;
+        return Ok(Connection::Server {
+            host: host.to_string(),
+            name: name.to_string(),
+            read_write,
+        });
     }
     Ok(Connection::File {
         path: path.to_string(),
@@ -627,6 +832,47 @@ mod tests {
     }
 
     #[test]
+    fn projects_import_what_they_need_and_assemblies_go_unless_used() {
+        // ECM-004, ECM-005, ECC-009.
+        let mut doc = model();
+        let add = |doc: &mut Document, k, n: &str, im: &[&str]| {
+            let im: Vec<String> = im.iter().map(|s| (*s).to_string()).collect();
+            let (id, cs) = add_assembly(doc, k, n, &im).unwrap();
+            apply_raw(doc, cs);
+            id
+        };
+        let l = AssemblyKind::Library;
+        let a = add(&mut doc, l, "A", &["Base", "Plc"]);
+        let b = add(&mut doc, l, "B", &["A"]);
+        let p = add(&mut doc, AssemblyKind::Project, "P", &["B"]);
+        assert_eq!(imports(doc.get(p).unwrap()), ["B", "Base", "Plc"]);
+        assert_eq!(
+            graph_columns(&import_graph(&doc, p, false)),
+            [vec!["P"], vec!["B"], vec!["A"], vec!["Base", "Plc"]]
+        );
+        let e = delete_assembly(&doc, a).unwrap_err();
+        assert!(e.contains("imported by B"), "{e}");
+        // Project-special for two projects; a standard library on a machine type's.
+        let q = add(&mut doc, AssemblyKind::Project, "Q", &["B"]);
+        let set = |doc: &mut Document, id, t: Tier| {
+            apply_raw(
+                doc,
+                vec![Change::set(id, TIER_KEY, Value::Text(t.key().into()))],
+            )
+        };
+        set(&mut doc, b, Tier::Project);
+        assert!(tier_problems(&doc)[0].1.contains("P, Q use it"));
+        set(&mut doc, b, Tier::Standard);
+        set(&mut doc, a, Tier::Prototype);
+        assert!(tier_problems(&doc).is_empty());
+        set(&mut doc, a, Tier::MachineType);
+        assert_eq!(tier_problems(&doc).len(), 1);
+        let cs = delete_assembly(&doc, q).unwrap();
+        apply_raw(&mut doc, cs);
+        assert!(doc.get(q).is_none() && assemblies(&doc, AssemblyKind::Project).len() == 1);
+    }
+
+    #[test]
     fn connection_options_and_history() {
         // ECA-058, ECM-002.
         assert_eq!(parse_connection("").unwrap(), Connection::Remembered);
@@ -646,7 +892,15 @@ mod tests {
                 read_write: false
             }
         );
-        assert!(parse_connection("server://host/m").is_err());
+        assert_eq!(
+            parse_connection("server://host:8443/Plant 1;mode=read-write").unwrap(),
+            Connection::Server {
+                host: "host:8443".into(),
+                name: "Plant 1".into(),
+                read_write: true
+            }
+        );
+        assert!(parse_connection("server://host").is_err());
         assert!(parse_connection("a.sscm;speed=fast").is_err());
         let h = remember("", "/a", 5);
         let h = remember(&h, "/b", 5);
