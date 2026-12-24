@@ -128,6 +128,8 @@ pub struct Options {
     /// FLU-029: what each fluid trade's and process engineering's connections default to, in
     /// place of `defaults`: their function definition among them.
     pub trade_defaults: Vec<(crate::trade::Trade, crate::connection_data::Defaults)>,
+    /// PRE-042: the connections of a piping run in its flow direction.
+    pub piping_logic: bool,
 }
 
 impl Default for Options {
@@ -152,6 +154,7 @@ impl Default for Options {
             cable_points: Default::default(),
             macro_project: false,
             trade_defaults: Vec::new(),
+            piping_logic: true,
         }
     }
 }
@@ -177,6 +180,7 @@ impl Options {
             cable_points: crate::cable::PointSymbols::from_settings(s),
             macro_project: crate::macro_box::is_macro_project(s),
             trade_defaults: crate::fluid_line::defaults(s),
+            piping_logic: s.bool(crate::piping::LOGIC_SETTING),
         }
     }
 }
@@ -299,7 +303,9 @@ pub fn object_points(doc: &Document, o: &Object) -> Vec<PagePoint> {
             point: k + 1,
             at: q.at,
             direction: q.direction,
-            target: false,
+            // PRE-050: at the branch of a piping junction a connection starts.
+            target: p.kind == crate::connection_symbol::Kind::PipingJunction
+                && k + 1 == crate::connection_symbol::PIPING_BRANCH_POINT,
         })
         .collect()
 }
@@ -2205,6 +2211,9 @@ fn derived_props(
         .and_then(|t| options.trade_defaults.iter().find(|(x, _)| *x == t))
         .map_or(&options.defaults, |(_, d)| d);
     let mut resolved = cd::resolve_layers(defaults, &layers, &points, options.line_by_potential);
+    if let Some(o) = existing {
+        crate::piping::add_size(doc, o, &points, &mut resolved);
+    }
     // CAB-002: with no cable DT of its own, the connection takes the one its definition
     // point inherits along its row.
     let dt_keys = crate::identifier::DEVICE_BLOCKS.map(|b| b.key());
@@ -2280,11 +2289,18 @@ fn derived_props(
     for (k, v) in resolved {
         out.insert(k, Some(v));
     }
-    let (s, t) = if exchanged {
-        (w.target, w.source)
-    } else {
-        (w.source, w.target)
-    };
+    // PRE-042: a connection keeps the direction its piping gave it until the pipings are
+    // walked again.
+    let along_piping = existing
+        .filter(|o| options.piping_logic && crate::piping::has_flow(o))
+        .map(ConnectionRef)
+        .and_then(|c| {
+            let (s, t) = (c.source()?, c.target()?);
+            let ends = if c.exchanged() { (t, s) } else { (s, t) };
+            (c.key() == Some(pair(w.source, w.target))).then_some(ends)
+        });
+    let (from, to) = along_piping.unwrap_or((w.source, w.target));
+    let (s, t) = if exchanged { (to, from) } else { (from, to) };
     for (k, v) in [
         (SOURCE_FUNCTION_KEY, Value::Text(s.function.to_string())),
         (SOURCE_POINT_KEY, Value::Int(s.point as i64)),

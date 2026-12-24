@@ -152,6 +152,18 @@ enum Ask {
     ToggleClearances,
 }
 
+/// The name of a mounting aid, locked area or cut-out, quieter than the items. A double click
+/// on it opens its properties, so it marks no word of it.
+fn entry_label(ui: &mut eframe::egui::Ui, text: String) -> eframe::egui::Response {
+    let quiet = ui.visuals().widgets.noninteractive.text_color();
+    let text = eframe::egui::RichText::new(text).color(quiet);
+    ui.add(
+        eframe::egui::Label::new(text)
+            .selectable(false)
+            .sense(eframe::egui::Sense::click()),
+    )
+}
+
 /// The icon of an entry `e` of the tree, faint when the item is hidden (P3D-003).
 fn entry_icon(ui: &mut eframe::egui::Ui, i: &crate::i18n::I18n, e: Entry, hidden: bool) {
     let colour = if hidden {
@@ -646,9 +658,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             } else {
                                 entry_icon(ui, &i, Entry::Logic(kind), false);
                             }
-                            ui.label(text)
+                            entry_label(ui, text)
                         })
                         .inner;
+                    if r.double_clicked() {
+                        ask = Some(Ask::ElementProperties(el.id));
+                    }
                     crate::widgets::form_context_menu(&r, |ui| {
                         if kind == seized_core::logic3d::Kind::PlacementArea {
                             ui.horizontal(|ui| {
@@ -704,9 +719,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             .horizontal(|ui| {
                                 ui.add_space(16.0 * (depth + 3) as f32);
                                 entry_icon(ui, &i, entry, false);
-                                ui.label(format!("{} {place}", i.tr(entry.label())))
+                                entry_label(ui, format!("{} {place}", i.tr(entry.label())))
                             })
                             .inner;
+                        if r.double_clicked() {
+                            ask = Some(Ask::ElementProperties(o.id));
+                        }
                         crate::widgets::form_context_menu(&r, |ui| {
                             if ui.button(i.tr("Properties")).clicked() {
                                 ask = Some(Ask::ElementProperties(o.id));

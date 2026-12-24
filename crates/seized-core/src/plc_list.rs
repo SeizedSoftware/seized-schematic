@@ -5,7 +5,8 @@
 //! * A *used* row stands for an active I/O point and its counterparts (ADR-0040): one
 //!   address, its data and the points carrying it.
 //! * A *free* row is an object of class [`FREE_CLASS`] under the project: an address with the
-//!   data that waits for a point (a returned address, a row added in the list, a card state).
+//!   data that waits for a point (a returned address, a row added in the list, a card state),
+//!   or a *planned* one: a PLC row of a segment (PRE-013) no point has taken yet.
 
 use std::collections::BTreeMap;
 
@@ -61,6 +62,8 @@ pub struct Row {
     /// The points carrying the address (used), or the free entry.
     pub points: Vec<ObjectId>,
     pub free: Option<ObjectId>,
+    /// The free entry is a segment's PLC row (PRE-013).
+    pub planned: bool,
 }
 
 impl Row {
@@ -158,6 +161,7 @@ pub fn rows(
             marked: matches!(o.get(DELETE_KEY), Some(Value::Bool(true))),
             points: vec![o.id],
             free: None,
+            planned: false,
         };
         if let Some(id) = plc::identity(doc, o, c) {
             by_identity.insert(id, out.len());
@@ -180,8 +184,10 @@ pub fn rows(
             marked: matches!(o.get(DELETE_KEY), Some(Value::Bool(true))),
             points: Vec::new(),
             free: Some(o.id),
+            planned: false,
         });
     }
+    out.extend(planned(doc, lang, &out));
     out.sort_by(|a, b| {
         a.cpu
             .cmp(&b.cpu)
@@ -190,6 +196,104 @@ pub fn rows(
             .then_with(|| natural(&a.symbolic, &b.symbolic))
     });
     out
+}
+
+/// The planned inputs and outputs of the segments (PRE-013) that no row of `have` stands for:
+/// a CPU's symbolic address, or its address, is known already once a point has taken it.
+fn planned(doc: &Document, lang: &Lang, have: &[Row]) -> Vec<Row> {
+    use crate::planning as pre;
+    doc.of_class(pre::PLC_CLASS)
+        .filter_map(|o| {
+            let address = o.text(pre::ADDRESS_KEY).to_string();
+            let symbolic = match o.text(pre::SYMBOLIC_KEY) {
+                "" => pre::symbolic_address(doc, o),
+                s => s.to_string(),
+            };
+            if address.is_empty() && symbolic.is_empty() {
+                return None;
+            }
+            let cpu = [
+                pre::CONFIGURATION_PROJECT_KEY,
+                pre::STATION_KEY,
+                pre::CPU_KEY,
+            ]
+            .map(|k| o.text(k))
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(".");
+            let taken = have.iter().any(|r| {
+                (cpu.is_empty() || r.cpu == cpu)
+                    && if symbolic.is_empty() {
+                        r.address == address
+                    } else {
+                        r.symbolic == symbolic
+                    }
+            });
+            let direction = match o.get(pre::DIRECTION_KEY).and_then(Value::as_int) {
+                Some(pre::DIRECTION_INPUT) => Direction::Input,
+                Some(pre::DIRECTION_OUTPUT) => Direction::Output,
+                _ => Direction::Undefined,
+            };
+            (!taken).then(|| Row {
+                cpu,
+                address,
+                data_type: o.text(pre::DATA_TYPE_KEY).to_string(),
+                symbolic,
+                group: String::new(),
+                function_text: text_in(o.get(pre::FUNCTION_TEXT_KEY), lang),
+                dt: o
+                    .parent
+                    .and_then(|s| doc.get(s))
+                    .map(|s| crate::segments::full_designation(doc, s))
+                    .unwrap_or_default(),
+                point: String::new(),
+                direction,
+                marked: false,
+                points: Vec::new(),
+                free: Some(o.id),
+                planned: true,
+            })
+        })
+        .collect()
+}
+
+/// The keys of what the list edits at `o`: a segment's PLC row has its own, and neither
+/// group nor mark.
+struct Keys {
+    address: &'static str,
+    data_type: &'static str,
+    symbolic: &'static str,
+    function_text: &'static str,
+    more: bool,
+}
+
+impl Keys {
+    fn of(o: &Object) -> Keys {
+        use crate::planning as pre;
+        if o.class == pre::PLC_CLASS {
+            Keys {
+                address: pre::ADDRESS_KEY,
+                data_type: pre::DATA_TYPE_KEY,
+                symbolic: pre::SYMBOLIC_KEY,
+                function_text: pre::FUNCTION_TEXT_KEY,
+                more: false,
+            }
+        } else {
+            Keys {
+                address: plc::ADDRESS_KEY,
+                data_type: plc::DATA_TYPE_KEY,
+                symbolic: plc::SYMBOLIC_ADDRESS_KEY,
+                function_text: function::FUNCTION_TEXT_KEY,
+                more: true,
+            }
+        }
+    }
+}
+
+/// The property that holds the PLC address at `o`.
+pub fn address_key(o: &Object) -> &'static str {
+    Keys::of(o).address
 }
 
 /// What the lower area of the list edits (PLC-029).
@@ -256,28 +360,23 @@ pub fn apply_edit(doc: &Document, r: &Row, edit: &Edit, lang: &Lang) -> Vec<Chan
         .filter_map(|id| doc.get(*id))
         .collect();
     for o in targets {
+        let keys = Keys::of(o);
         if edit.address != r.address {
-            set_text(&mut out, o, plc::ADDRESS_KEY, &edit.address);
+            set_text(&mut out, o, keys.address, &edit.address);
         }
         if edit.data_type != r.data_type {
-            set_text(&mut out, o, plc::DATA_TYPE_KEY, &edit.data_type);
+            set_text(&mut out, o, keys.data_type, &edit.data_type);
         }
         if edit.symbolic != r.symbolic {
-            set_text(&mut out, o, plc::SYMBOLIC_ADDRESS_KEY, &edit.symbolic);
+            set_text(&mut out, o, keys.symbolic, &edit.symbolic);
         }
-        if edit.group != r.group {
+        if keys.more && edit.group != r.group {
             set_text(&mut out, o, GROUP_KEY, &edit.group);
         }
         if edit.function_text != r.function_text {
-            set_ml(
-                &mut out,
-                o,
-                function::FUNCTION_TEXT_KEY,
-                lang,
-                &edit.function_text,
-            );
+            set_ml(&mut out, o, keys.function_text, lang, &edit.function_text);
         }
-        if edit.marked != r.marked {
+        if keys.more && edit.marked != r.marked {
             out.push(Change::SetProp {
                 id: o.id,
                 key: DELETE_KEY.into(),
@@ -325,6 +424,9 @@ pub fn new_free_error(e: &Edit) -> Option<String> {
 pub fn delete(rows: &[&Row]) -> Result<Vec<Change>, String> {
     if rows.iter().any(|r| !r.is_free()) {
         return Err("Addresses used in the project cannot be deleted".into());
+    }
+    if rows.iter().any(|r| r.planned) {
+        return Err("Planned addresses are deleted at their segment".into());
     }
     Ok(rows
         .iter()
@@ -414,7 +516,8 @@ pub fn return_address(
 
 /// The changes using address row `r` for point `o` (PLC-027): the address, symbolic address,
 /// function text, data type and signal range go to it and its counterparts (at a supply point
-/// the texts only where it has them); a free entry is used up.
+/// the texts only where it has them); a free entry is used up, a planned one stays at its
+/// segment.
 pub fn use_address(
     doc: &Document,
     r: &Row,
@@ -452,7 +555,7 @@ pub fn use_address(
             }
         }
     }
-    if let Some(f) = r.free {
+    if let Some(f) = r.free.filter(|_| !r.planned) {
         out.push(Change::Remove(f));
     }
     out

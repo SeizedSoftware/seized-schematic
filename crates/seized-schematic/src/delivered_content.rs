@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use seized_core::PageType;
 use seized_core::action::{ActionDef, ActionError, ActionRegistry};
+use seized_core::building_automation as ba;
 use seized_core::delivered_circuits::{self as dc, Circuit, Drawing, MacroKind, Sample};
 use seized_core::identifier::Block;
 use seized_core::macros::{Kind, Variant};
@@ -212,7 +213,7 @@ fn create_parts(file: &Path) -> Result<(), String> {
 
 /// An application state that keeps to folder `work`, with the delivered settings: the
 /// content does not depend on the user's, and names the program as its creator.
-fn state_in(work: &Path) -> AppState {
+pub(crate) fn state_in(work: &Path) -> AppState {
     let env = FixedEnv {
         user: seized_core::APP_NAME.into(),
         host: String::new(),
@@ -224,7 +225,7 @@ fn state_in(work: &Path) -> AppState {
 }
 
 /// Adds library `name` to the project unless it is there.
-fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
+pub(crate) fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
     use seized_core::project_symbols as ps;
     let p = s.project.as_mut().ok_or("no project is open")?;
     if ps::libraries(&p.session.doc).iter().any(|l| l.name == name) {
@@ -238,7 +239,7 @@ fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn draw(s: &mut AppState, page: ObjectId, d: &Drawing<'_>) -> Result<(), String> {
+pub(crate) fn draw(s: &mut AppState, page: ObjectId, d: &Drawing<'_>) -> Result<(), String> {
     let completion = s.completion();
     let p = s.project.as_mut().ok_or("no project is open")?;
     d.draw(&mut p.session, page, &completion)
@@ -293,7 +294,7 @@ fn write_macros(
     Ok(())
 }
 
-fn representation(page: PageType) -> seized_core::function::Representation {
+pub(crate) fn representation(page: PageType) -> seized_core::function::Representation {
     use seized_core::function::Representation as R;
     match page {
         PageType::FluidSchematic => R::FluidPower,
@@ -313,6 +314,15 @@ fn write_sample(
     s.save_basic_project(&target.sample_file(sample))?;
     s.close_project();
     Ok(())
+}
+
+fn commit(
+    s: &mut AppState,
+    label: &str,
+    changes: Vec<seized_core::command::Change>,
+) -> Result<(), String> {
+    let p = s.project.as_mut().ok_or("no project is open")?;
+    p.session.commit(label, changes).map_err(|e| e.to_string())
 }
 
 /// Draws `sample` as a new project in `dir`, the active project afterwards.
@@ -347,7 +357,14 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
         let doc = &p.session.doc;
         let frame = seized_core::plot_frame::named(doc, &sample.frame);
         let mut changes = seized_core::plot_frame::store_copy(doc, &frame)?;
-        for name in dc::sample_forms().iter().chain(&sample.forms) {
+        let own = [ba::FUNCTION_LIST, ba::FUNCTION_LIST_SUMS, ba::BACNET_LIST];
+        let own = own.iter().filter(|_| sample.building_automation).copied();
+        for name in dc::sample_forms()
+            .iter()
+            .chain(&sample.forms)
+            .map(String::as_str)
+            .chain(own)
+        {
             let form =
                 seized_core::form_starter::named(name).ok_or_else(|| format!("no form {name}"))?;
             changes.extend(seized_core::form::store_copy(doc, form)?);
@@ -360,6 +377,21 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
         p.session
             .commit("Master data", changes)
             .map_err(|e| e.to_string())?;
+    }
+    if sample.building_automation {
+        // PRE-036: its properties exist before the objects carrying them.
+        let p = s.project.as_ref().ok_or("no project is open")?;
+        let changes = ba::missing(&p.session.doc, p.root)?;
+        commit(s, "Function lists", changes)?;
+        let page = s.create_page_in(
+            "1",
+            PageType::ProcessInstrumentation,
+            "Automation scheme",
+            &[],
+        )?;
+        let p = s.project.as_ref().ok_or("no project is open")?;
+        let changes = ba::sample(&p.session.doc, p.root, page)?;
+        commit(s, "Automation scheme", changes)?;
     }
     let central = sample_parts()?;
     let hoses = seized_core::hose::Scheme::din_20066();
@@ -483,7 +515,7 @@ mod tests {
             let doc = &s.session().unwrap().doc;
             assert_eq!(
                 seized_core::page::pages(doc, &s.page_structure).len(),
-                sample.pages.len()
+                sample.pages.len() + usize::from(sample.building_automation)
             );
             s.update_connections(true).unwrap();
             s.run_check("Default", true).unwrap();

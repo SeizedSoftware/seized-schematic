@@ -13,7 +13,7 @@ insert center reads them all, so one library with everything would make each new
 
 * **Two tiers.** The starter library (numbers 1 to 53, the same in IEC, NFPA, GOST and GB) stays the only one of its
   standard a new project gets. The rest are catalogue libraries the user adds: per standard `_terminals`,
-  `_switching`, `_devices` and `_PLC`, and Fluid_Symbol, PID_Symbol and PID_Symbol_50 (half size).
+  `_switching`, `_devices`, `_PLC` and `_single_line`, and Fluid_Symbol, PID_Symbol and PID_Symbol_50 (half size).
 * **Symbols are drawn by code from the definition** (`symbol_starter/`): shared glyphs (contacts, drives, boxes,
   marks) in the hand of each standard, composed by what the definition's key and connection points say. Everything is
   our own drawing.

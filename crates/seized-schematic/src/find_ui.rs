@@ -187,7 +187,7 @@ impl AppState {
         }
         // EDT-032: pre-planning and layout spaces are searched too.
         if o.class == seized_core::segments::CLASS {
-            self.preplanning_nav.selected = Some(id);
+            self.preplanning_nav.selected = vec![id];
             if !crate::dock::contains(&self.dock, crate::dock::Tab::Preplanning) {
                 crate::dock::toggle_panel(
                     &mut self.dock,
@@ -244,6 +244,14 @@ impl AppState {
         self.results.list = List::GoTo;
         self.results.open = true;
         Ok(self.results.go_to.len())
+    }
+
+    /// Shows the Go to list with `list`, standing on its first entry.
+    pub fn show_go_to_list(&mut self, list: Vec<ObjectId>) {
+        self.results.go_to_cursor = (!list.is_empty()).then_some(0);
+        self.results.go_to = list;
+        self.results.list = List::GoTo;
+        self.results.open = true;
     }
 
     /// Goes forward (`step` 1) or back (-1) through the Go to list.
@@ -921,12 +929,13 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
-/// Whether Go to and the counterpiece start from `o`: a function, an interruption point or
-/// a structure box.
+/// Whether Go to and the counterpiece start from `o`: a function, an interruption point, a
+/// structure box or a segment's placement (PRE-023).
 fn go_to_subject(o: &seized_core::object::Object) -> bool {
     o.class == seized_core::function::CLASS
         || seized_core::interruption::is(o)
         || o.class == seized_core::boxes::STRUCTURE_BOX_CLASS
+        || seized_core::segment_graphics::is(o)
         // EDT-038: a report entry stands for the object it was read from.
         || !o.text(seized_core::report::SOURCE_KEY).is_empty()
 }

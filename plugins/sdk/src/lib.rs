@@ -25,7 +25,7 @@
 pub use serde_json::{self, Value, json};
 
 /// The plugin API version this SDK builds against (SYS-005).
-pub const API_VERSION: i32 = 2;
+pub const API_VERSION: i32 = 3;
 
 /// What a plugin implements. Every callback but [`Plugin::action`] has a default that
 /// succeeds; 0 is success for the lifecycle callbacks.

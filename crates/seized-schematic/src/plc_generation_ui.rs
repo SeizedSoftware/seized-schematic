@@ -279,7 +279,7 @@ impl AppState {
     }
 
     /// The project's pages in their order, for [`Self::plc_generation_row`].
-    fn page_ids(&self) -> Vec<ObjectId> {
+    pub(crate) fn page_ids(&self) -> Vec<ObjectId> {
         self.session().map_or_else(Vec::new, |s| {
             seized_core::page::pages(&s.doc, &self.page_structure)
                 .iter()

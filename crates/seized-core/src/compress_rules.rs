@@ -66,7 +66,7 @@ pub(crate) fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> Outcome {
             let gone = sg::definitions(doc)
                 .into_iter()
                 .filter(|d| matches!(d.get(sg::DO_NOT_USE_KEY), Some(Value::Bool(true))))
-                .filter(|d| sg::delete_definition(doc, d.id).is_ok())
+                .filter(|d| sg::delete_definitions(doc, &[d.id]).is_ok())
                 .map(|d| d.id)
                 .collect();
             removed(doc, ctx, gone)
@@ -394,7 +394,6 @@ fn unused_copies(doc: &Document, ctx: &Context<'_>, class: &str) -> Vec<ObjectId
 /// properties configures nothing in particular: its segments keep all theirs.
 fn segment_values(doc: &Document, ctx: &Context<'_>) -> Outcome {
     use crate::segments as sg;
-    let lang = crate::value::Lang::new("en");
     let user: BTreeSet<String> = crate::user_properties::all(doc)
         .into_iter()
         .map(|p| p.name)
@@ -405,7 +404,7 @@ fn segment_values(doc: &Document, ctx: &Context<'_>) -> Outcome {
         let Some(def) = sg::definition_of(doc, s) else {
             continue;
         };
-        let configured = sg::Definition::of(def, &lang).properties;
+        let configured = sg::Definition::of(def).config.properties;
         if configured.is_empty() {
             continue;
         }
@@ -414,7 +413,7 @@ fn segment_values(doc: &Document, ctx: &Context<'_>) -> Outcome {
             .iter()
             .map(|(k, _, _)| k)
             .filter(|k| user.contains(*k))
-            .filter(|k| !configured.iter().any(|c| c == k))
+            .filter(|k| !configured.iter().any(|c| c.key == *k))
             .collect();
         let (c, _) = cleared(std::iter::once(s), &gone);
         n += usize::from(!c.is_empty());

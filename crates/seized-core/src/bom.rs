@@ -97,6 +97,32 @@ impl Category {
         }
     }
 
+    /// The category of part reference `r` by what holds it (PDAT-029, PRE-034): the project,
+    /// a planning object or a function. `None` for a part that counts nowhere: a segment
+    /// template's, and a planning object's that a function linked to it holds as well.
+    pub fn of_reference(doc: &Document, r: &Object, holder: &Object) -> Option<Category> {
+        if holder.class == crate::props::class::PROJECT {
+            return Some(Category::Other);
+        }
+        if holder.class == crate::segment_template::CLASS {
+            return None;
+        }
+        if holder.class != crate::segments::CLASS {
+            return Some(Category::of(holder));
+        }
+        let part = |x: &Object| {
+            (
+                x.text(pr::NUMBER_KEY).to_string(),
+                x.text(pr::VARIANT_KEY).to_string(),
+            )
+        };
+        let own = part(r);
+        let taken = crate::planning::linked_functions(doc, holder.id)
+            .into_iter()
+            .any(|f| pr::references(doc, f).into_iter().any(|x| part(x) == own));
+        (!taken).then_some(Category::PrePlanning)
+    }
+
     /// The category of the parts of function `f` (PDAT-029), by its kind.
     pub fn of(f: &Object) -> Category {
         match Function(f).definition().map(|d| d.report) {
@@ -177,8 +203,8 @@ pub struct Entry {
     /// The part references it stands for: one, several when combined, none for a device
     /// without parts or a connection's part.
     pub references: Vec<ObjectId>,
-    /// The device's function (its main one), the connection of a connection part; none for
-    /// a project part.
+    /// The device's function (its main one), the connection of a connection part, the
+    /// planning object of a pre-planning part; none for a project part.
     pub device: Option<ObjectId>,
     /// The device's DT as shown; empty for a project part.
     pub dt: String,
@@ -253,6 +279,20 @@ pub fn entries(doc: &Document, c: &Completion, include: &Include) -> Vec<Entry> 
                     format!("\u{10ffff}{}", r.text(pr::NUMBER_KEY)),
                     position,
                     reference_entry(r, None, String::new(), Category::Other),
+                ));
+            }
+            continue;
+        }
+        // PRE-034: parts entered at a planning object only.
+        if parent.class == crate::segments::CLASS {
+            if include.wants(Category::PrePlanning)
+                && Category::of_reference(doc, r, parent).is_some()
+            {
+                let name = crate::segments::full_designation(doc, parent);
+                out.push((
+                    name.clone(),
+                    position,
+                    reference_entry(r, Some(parent.id), name, Category::PrePlanning),
                 ));
             }
             continue;

@@ -91,7 +91,8 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
-* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle.
+* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
+* If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, a list opens. Choose one with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
 
@@ -127,11 +128,15 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.align_horizontal} | Puts the middles on one line |
 | {cmd:view3d.space_horizontal} | Makes the gaps equal |
 | {cmd:view3d.line_up_left} | Closes the gaps |
+| {cmd:view3d.line_up_end} | Closes the gaps and moves the row to the end of the rail you click. Red squares mark the ends |
 | {cmd:view3d.measure} | Measures between two points or edges. A window shows the shortest distance and the coordinates. **Parallel to mounting surface** counts them on the surface both share, without the height |
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
 | {cmd:view3d.parallel_line} | Draws a line parallel to an edge or another line, through the point you pick. A click selects a line. Drag it or use {cmd:view3d.move} and {cmd:view3d.duplicate} as for items, and {cmd:view3d.delete} to remove it |
+| {cmd:view3d.mounting_point} | Defines a point that catches items when they are placed. The red line shows its X axis: {cmd:view3d.rotate_90} turns it by a right angle, **Angle** by any other. **Offset X**, **Offset Y** and **Offset Z** move it away from the spot you click. Handles and base points work in the same way. While {cmd:view.mounting_aids} shows them, click one to select it, then drag, turn or delete it as an item |
 | {cmd:view3d.surface_size} | Sets the usable area of a mounting surface. Click the surface, then drag its sides or type by how much a side moves out. What stands on it stays where it is. The space bar ends the command |
 | {cmd:view3d.field_size} | Sets in the same way the area of a mounting surface that is machined. Without it the whole surface counts |
+
+A double click on a handle in the layout space navigator opens its properties, as on every mounting aid. They have the tab **Handle logic**. Untick **All mounting points permitted** and assign the mounting points the handle may go to. The list on the left holds the points of the project. **New** adds the name of a point that the project does not have yet. Do this before you save the 3D macro.
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 

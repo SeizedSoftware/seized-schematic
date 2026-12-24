@@ -7,7 +7,7 @@ Every chapter starts from a file of this folder. They can be done in any order.
 
 | Folder | Holds |
 |---|---|
-| `models` | The models the chapters start from, and the text blocks of the component list in `models/text` |
+| `models` | The models the chapters start from, and what their components are made of: the text blocks of the component list in `models/text`, the macros of the schematic in `models/ecad`, the files of the PLC program in `models/plc` |
 | `reference` | The finished libraries, to compare your own with |
 | `import` | Files that create projects |
 | `jobs` | Job definitions; `input`, `output` and `error` are their folders |
@@ -76,3 +76,55 @@ differs.
    `reference/T_Actions.sscmx` into it, and save it. Its command `SetFeederMap` writes a map into the feeder. Open
    `http://127.0.0.1:8686/jobs/request/5-map.jmx?EAN=4006381333931&Weight=12.5&MaxSpeed=0.8&MaxFunctiongroups=5&Option=Inspection`:
    in the downloaded result, the feeder's parameter `Order` holds the five values.
+
+## Chapter 6: A schematic without gaps
+
+**Start:** `models/generation.sscm`. **Result:** one or two pages of PLC inputs, each sensor on the next free input.
+
+1. Create the project `Plant` with the libraries `T_Architecture` and `T_Mechatronic` and drag `Feeder` onto its
+   mechatronic root.
+2. The library `T_Schematic` holds a component for each macro in `models/ecad`. Open the page macro `Page`: the texts
+   `#<Socket:Input1>` to `#<Socket:Input8>` mark where a sensor goes, and its placeholder object fills the variables
+   in angle brackets. Each sensor macro has the text `#<Plug:IP>`, which goes onto a socket of the same value.
+3. Look at the formulas of the abstract component `Sensor`. `Sensors` collects all sensors of the feeder, `Index` is
+   the sensor's place among them, and its plug `IP`, its tag `DT` and its text follow from that. The page's sockets
+   count the same addresses.
+4. Click **Generate electrical project** on the project. There is one page with 7 sensors, because the second page's
+   disabler asks for more than 8.
+5. Set the feeder's `InspectAvailable` to true and generate again: 10 sensors on two pages, 8 and 2, and every input,
+   tag and text has moved up without a gap.
+
+## Chapter 7: The control panel in 3D
+
+**Start:** the project of chapter 6. **Result:** an enclosure with its mounting panel, wire ducts, rails and devices.
+
+1. The library `T_Panel` is a chain: the layout space has the socket `Enclosure`, the enclosure the plug `Enclosure`,
+   and so on to the mounting rails `MR1` and `MR2`, which the devices plug into. Drag the components of the chain
+   onto a project by hand: only the next one is accepted.
+2. In the feeder's class, look at the coordinates of the ducts and rails. They count from the lower left corner of the
+   mounting panel; the ducts at the sides are turned by 90 degrees.
+3. On a rail, `Position` orders the devices and `Mate` says how far one stands from the one before. The end bracket
+   after the supply terminals leaves as much room as the PLC is wide: its formula finds the PLC by its part number.
+4. The class `Axis` installs two input cards. The second one is disabled unless the axis has more than two sensors.
+5. **Generate electrical project** also makes the layout space. Open it from the *Layout spaces* navigator and hide the
+   door.
+
+| `InspectAvailable` | Input cards | Terminals of the sensors |
+|---|---|---|
+| true | 7 | 29 (three for each of 9 position sensors, two for the pressure switch) |
+| false | 5 | 20 |
+
+Both have a power supply, a PLC, four end brackets and three supply terminals.
+
+## Chapter 8: The PLC program
+
+**Start:** the project of chapter 6. **Result:** a program that calls a block for each function unit, and its symbols.
+
+1. The library `T_Program` holds the discipline `FeederProgram` and a function block for each kind of function unit.
+   The files in `models/plc` declare their inputs.
+2. `Move` installs a control for each axis and one for the gripper. The formula of an input finds the sensor and takes
+   the tag that the schematic shows.
+3. Run *Generate code* of the discipline `FeederProgram`. `Program.scl` declares and calls the blocks, `Symbols.csv`
+   lists every sensor with its address.
+4. Set `InspectAvailable` to the other value and generate again. The call for the orientation inspector comes or goes,
+   and the symbols keep matching the schematic.

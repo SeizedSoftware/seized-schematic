@@ -748,7 +748,7 @@ fn a_motor_starter_from_first_page_to_reports() {
 
 /// The pilot's 3D layout with the mouse in the 3D view: an enclosure, on its mounting panel
 /// two rails between wire ducts.
-fn build_layout(h: &mut Checked) {
+pub(super) fn build_layout(h: &mut Checked) {
     use super::view3d_mouse as mouse;
     h.state_mut()
         .run("layout_space.new", &mut ActionContext::new());
@@ -846,7 +846,7 @@ fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) 
 
 /// The switching devices on the upper rail and the terminal strips on the lower one, then
 /// every connection between them routed from the wiring manager.
-fn mount_and_wire(h: &mut Checked) {
+pub(super) fn mount_and_wire(h: &mut Checked) {
     h.state_mut().run(
         "data.mounting_layout_3d_navigator",
         &mut ActionContext::new(),

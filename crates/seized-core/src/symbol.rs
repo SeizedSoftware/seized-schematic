@@ -358,6 +358,10 @@ pub struct Symbol {
     /// A connection symbol's kind and target tracking (CON-002, ADR-0042).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<crate::connection_symbol::Spec>,
+    /// The cell of the PCT type matrix (PRE-044) this symbol draws, by
+    /// [`crate::pct::symbol_number`]: PCT loops are placed with it, no component.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pct_type: Option<u32>,
     /// A topology symbol (CAB-043, ADR-0265), sized for pages of the scale 1 to this: its
     /// insertion point is a topology connection point, where routing paths end. It has no
     /// ordinary connection points beside it.
@@ -404,6 +408,8 @@ pub enum SymbolError {
     Angle(String),
     /// A connection symbol's tracking does not fit its points, or it names a function.
     Connection(String),
+    /// A PCT loop's symbol has a connection point or a function.
+    PctType,
     /// A topology symbol with ordinary connection points, or as a connection symbol, or
     /// for no page scale (CAB-043).
     Topology(&'static str),
@@ -443,6 +449,9 @@ impl std::fmt::Display for SymbolError {
             SymbolError::NoVariant(v) => write!(f, "variant {} does not exist", v.label()),
             SymbolError::Angle(a) => write!(f, "variants turn by multiples of 90°, not {a}"),
             SymbolError::Connection(e) => write!(f, "connection symbol: {e}"),
+            SymbolError::PctType => f.write_str(
+                "the symbol of a PCT loop has no connection points and no function definition",
+            ),
             SymbolError::Topology(e) => f.write_str(e),
             SymbolError::Parse(e) => f.write_str(e),
             SymbolError::ReadOnly(name) => write!(
@@ -539,6 +548,12 @@ impl Symbol {
             }
             spec.validate(self.point_count())
                 .map_err(SymbolError::Connection)?;
+        }
+        if let Some(n) = self.pct_type {
+            let plain = self.function.is_none() && self.connection.is_none();
+            if !plain || self.point_count() > 0 || crate::pct::type_of_number(n).is_none() {
+                return Err(SymbolError::PctType);
+            }
         }
         if let Some(key) = &self.function {
             let def = crate::function_definitions::library()
@@ -996,6 +1011,7 @@ mod tests {
             default_arrangements: BTreeMap::new(),
             block_formats: Vec::new(),
             connection: None,
+            pct_type: None,
             topology: None,
             variants: [(VariantName::A, a)].into_iter().collect(),
         }

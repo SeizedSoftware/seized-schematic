@@ -62,6 +62,10 @@ pub struct Insertion {
     pub targets: Vec<ObjectId>,
     /// The functions placing began with, in their order (Space returns to it).
     pub selected: Vec<ObjectId>,
+    /// The planning object the macro is placed for (PRE-025).
+    pub segment: Option<ObjectId>,
+    /// The segment the macro's topmost one stands for (PRE-029).
+    pub structure: Option<ObjectId>,
 }
 
 /// A macro variant functions can be placed through (FUN-028).
@@ -96,6 +100,8 @@ impl Insertion {
             source_project: String::new(),
             targets: Vec::new(),
             selected: Vec::new(),
+            segment: None,
+            structure: None,
         }
     }
 }
@@ -223,9 +229,22 @@ impl AppState {
         let representation = elements
             .iter()
             .find(|o| o.class == seized_core::function::CLASS)
-            .map_or(0, |o| {
-                seized_core::function::Function(o).representation().code()
-            });
+            .map(|o| seized_core::function::Function(o).representation())
+            // PRE-029: segments drawn alone.
+            .or_else(|| {
+                use seized_core::function::Representation as R;
+                elements
+                    .iter()
+                    .any(seized_core::segment_graphics::is)
+                    .then(|| {
+                        if self.is_pid_page(page) {
+                            R::PAndI
+                        } else {
+                            R::PrePlanning
+                        }
+                    })
+            })
+            .map_or(0, |r| r.code());
         let last = self.last_macro.clone();
         self.dialog = Some(Dialog::SaveMacro(Box::new(SaveMacroDialog {
             dir: last
@@ -476,6 +495,7 @@ impl AppState {
     pub(crate) fn unattended<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let dialog = self.dialog.take();
         let mode = self.paste_mode;
+        let sorting = self.sorting.replace(crate::element_edit::Sorting::Proposed);
         if self.completion().online.copy_mode == seized_core::numbering::CopyMode::Prompt {
             self.paste_mode = Some(seized_core::numbering::CopyMode::Number);
         }
@@ -483,6 +503,7 @@ impl AppState {
         self.inserting = None;
         self.tools.cancel();
         self.paste_mode = mode;
+        self.sorting = sorting;
         self.dialog = dialog;
         result
     }
@@ -582,6 +603,11 @@ impl AppState {
                 _ => None,
             })
             .collect();
+        // PRE-022, PRE-056: with the segments they show.
+        let stored = match copied.structures.first() {
+            Some(s) => seized_core::segment_carry::detached(stored, &s.objects),
+            None => stored,
+        };
         let only: std::collections::HashSet<ObjectId> = elements.iter().map(|o| o.id).collect();
         // A preview is a convenience: a macro is saved without one when rendering fails.
         let preview = self.preview_png(page, Some(&only)).ok();
@@ -759,6 +785,8 @@ impl AppState {
             source_project: loaded.variant.source_project,
             targets: Vec::new(),
             selected: Vec::new(),
+            segment: None,
+            structure: None,
         })
     }
 
@@ -1493,6 +1521,25 @@ impl AppState {
         letter: Option<char>,
         options: seized_core::macros::UpdateOptions,
     ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = doc.get(element).ok_or("the element is gone")?;
+        let placed = seized_core::macros::placed_of(doc, o)
+            .ok_or("The element was not inserted from a macro")?;
+        let file = PathBuf::from(&placed.file);
+        // What was chosen for a paste before says nothing about this macro's segments.
+        self.sorting = None;
+        self.exchange_placed_macro(element, &file, letter.unwrap_or(placed.letter), options)
+    }
+
+    /// Replaces the placed macro `element` belongs to by variant `letter` of macro `path`,
+    /// which may be another one (PRE-024), as [`Self::replace_placed_macro`] does.
+    pub(crate) fn exchange_placed_macro(
+        &mut self,
+        element: ObjectId,
+        path: &Path,
+        letter: char,
+        options: seized_core::macros::UpdateOptions,
+    ) -> Result<(), String> {
         use seized_core::command::Change;
         if !self.can_edit() {
             return Err("the project is open read-only".into());
@@ -1547,13 +1594,33 @@ impl AppState {
                     .into(),
             );
         }
-        let path = PathBuf::from(&placed.file);
-        let letter = letter.unwrap_or(placed.letter);
-        let (name, _) = seized_core::macros::header(&macro_file::read(&path)?)
+        let (name, _) = seized_core::macros::header(&macro_file::read(path)?)
             .ok_or_else(|| format!("{} is no macro file", path.display()))?;
-        let mut loaded = macro_file::load(&path, letter)?;
+        let mut loaded = macro_file::load(path, letter)?;
         self.complete_symbol_libraries(&loaded.objects)?;
         let missing = self.remap_macro_libraries(&mut loaded);
+        // PRE-054: segments keep their identity; where new ones go is asked on P&I pages.
+        let sorting = match &self.sorting {
+            Some(s @ crate::element_edit::Sorting::Chosen { .. }) => s.clone(),
+            _ => {
+                let to = self.exchanged_structure(page, &loaded.objects, &placed)?;
+                if self.asks_structure(page, &loaded.objects, &to) {
+                    let resume = crate::structure_sort_ui::Resume::Exchange {
+                        element,
+                        path: path.to_path_buf(),
+                        letter,
+                        options,
+                    };
+                    self.structure_sort = Some(crate::structure_sort_ui::StructureSort::new(
+                        resume,
+                        loaded.objects,
+                        to,
+                    ));
+                    return Ok(());
+                }
+                crate::element_edit::Sorting::Chosen { to, number: true }
+            }
+        };
         let t = Transform::translate(placed.handle);
         let (_, mut changes, copied) = self.copies(&loaded.objects, &loaded.dts, page, |o| {
             Some((graphics::shape_of(o)?.transform(&t), Vec::new()))
@@ -1569,6 +1636,14 @@ impl AppState {
                 .bool(seized_core::macro_box::NESTED_BOXES_SETTING),
         );
         seized_core::macros::mark_objects(&mut changes, &copied.map);
+        // PRE-024: it stays the macro of the planning object it was placed for.
+        let segment = self
+            .session()
+            .and_then(|s| s.doc.get(element))
+            .and_then(seized_core::planning_place::macro_of);
+        if let Some(seg) = segment {
+            seized_core::planning_place::mark(&mut changes, seg);
+        }
         // MAC-002…004: the boxes as an insertion has them (an updated macro stays
         // referencing).
         seized_core::macro_box::apply_on_insertion(
@@ -1645,8 +1720,10 @@ impl AppState {
             .session()
             .map(|s| seized_core::segment_graphics::placed_segments(&s.doc, &placed.objects))
             .unwrap_or_default();
+        let sorting = self.sorting.replace(sorting);
         let result = self.commit_copies_on_page(page, label, all, Vec::new(), copied);
         self.paste_mode = mode;
+        self.sorting = sorting;
         result?;
         if let Some(s) = self.session() {
             let rows = seized_core::segment_graphics::superfluous(&s.doc, &placed_before);
@@ -1665,6 +1742,36 @@ impl AppState {
             ));
         }
         Ok(())
+    }
+
+    /// Where the segments of a variant's `objects` go that replaces the one `placed` on
+    /// `page` (PRE-054): matching ones stay, new ones go beside them.
+    fn exchanged_structure(
+        &self,
+        page: ObjectId,
+        objects: &[Object],
+        placed: &seized_core::macros::Placed,
+    ) -> Result<std::collections::BTreeMap<ObjectId, seized_core::segment_tree::Destination>, String>
+    {
+        use seized_core::segment_carry as carry;
+        use seized_core::segment_tree::Destination;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut to = carry::exchanged(doc, objects, &placed.objects, placed.handle);
+        let beside = to
+            .values()
+            .filter_map(|d| match d {
+                Destination::Same(id) => doc.get(*id)?.parent,
+                Destination::Below(_) => None,
+            })
+            .find(|p| {
+                doc.get(*p)
+                    .is_some_and(|p| p.class == seized_core::segments::CLASS)
+            })
+            .or_else(|| seized_core::segment_graphics::page_segment(doc, page));
+        for (id, d) in carry::propose(doc, objects, beside) {
+            to.entry(id).or_insert(d);
+        }
+        Ok(to)
     }
 
     /// MAC-010 "Assign value sets again": each new placeholder whose same-named

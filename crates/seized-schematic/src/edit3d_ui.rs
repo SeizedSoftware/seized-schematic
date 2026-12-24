@@ -13,7 +13,7 @@ use seized_core::mechanics3d as m3;
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 use seized_geom::model3d::{Model, Rigid};
-use seized_geom::view3d::Vec3;
+use seized_geom::view3d::{Vec3, v3};
 
 use crate::pick3d_ui::Pick;
 use crate::state::AppState;
@@ -124,43 +124,45 @@ impl AppState {
         Ok(out)
     }
 
-    /// Move (P3D-022): items `ids` and auxiliary lines `lines` picked up at `base` and put
+    /// Move (P3D-022): items `ids` and aids `aids` picked up at `base` and put
     /// down at `target`.
     pub fn move_3d(
         &mut self,
         ids: &[ObjectId],
-        lines: &[ObjectId],
+        aids: &[ObjectId],
         base: Vec3,
         target: ar::Target,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut c = ar::move_items(doc, ids, base, target)?;
-        c.extend(e3::move_lines(doc, lines, target.from(doc, base)?));
+        let by = e3::shift(target.from(doc, base)?);
+        c.extend(e3::carry_aids(doc, aids, &by)?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Move", c)
     }
 
-    /// Duplicate (P3D-022): `total` of items `ids` and lines `lines` in all, the first copy as a move from
+    /// Duplicate (P3D-022): `total` of items `ids` and aids `aids` in all, the first copy as a move from
     /// `base` to `target` puts it, each next one as much farther.
     pub fn duplicate_3d(
         &mut self,
         ids: &[ObjectId],
-        lines: &[ObjectId],
+        aids: &[ObjectId],
         base: Vec3,
         target: ar::Target,
         total: u32,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut c = ar::copy_items(doc, ids, base, target, total)?;
-        c.extend(e3::copy_lines(doc, lines, target.from(doc, base)?, total));
+        c.extend(e3::copy_aids(doc, aids, target.from(doc, base)?, total)?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
     }
 
-    /// Rotate around axis (P3D-025): items `ids` about the axis from `a` to `b`.
+    /// Rotate around axis (P3D-025): items `ids` and aids `aids` about the axis from `a` to `b`.
     pub fn rotate_3d(
         &mut self,
         ids: &[ObjectId],
+        aids: &[ObjectId],
         a: Vec3,
         b: Vec3,
         degrees: f64,
@@ -170,6 +172,11 @@ impl AppState {
         for id in ar::roots(doc, ids) {
             c.extend(e3::rotate(doc, id, a, b, degrees)?);
         }
+        c.extend(e3::carry_aids(
+            doc,
+            aids,
+            &e3::axis_rotation(a, b, degrees)?,
+        )?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Rotate around axis", c)
     }
@@ -239,7 +246,35 @@ impl AppState {
         ids: &[ObjectId],
         direction: ar::PlacingMode,
     ) -> Result<(), String> {
-        self.arrange_3d("Line up", |doc, b| ar::line_up(doc, ids, b, direction))
+        self.arrange_3d("Line up", |doc, b| {
+            ar::line_up(doc, ids, b, direction, false)
+        })
+    }
+
+    /// The rail, or the pole of a busbar system, that items `ids` stand on, and its left and
+    /// its right end (P3D-036).
+    pub(crate) fn rail_ends(&self, ids: &[ObjectId]) -> Option<[Vec3; 2]> {
+        let doc = &self.session()?.doc;
+        let rail = ar::carrier(doc, doc.get(*ids.first()?)?)?;
+        let y = ar::centre_line(doc, rail)?;
+        let w = lg::world(doc, rail);
+        Some([0.0, ar::size_of(rail).0].map(|x| w.apply(v3(x, y, 0.0))))
+    }
+
+    /// Line up against a rail end (P3D-036): the selected items closed up at the end of their
+    /// rail nearer to `at`.
+    pub(crate) fn line_up_at_end(&mut self, ids: &[ObjectId], at: Vec3) -> Result<(), String> {
+        let [left, right] = self
+            .rail_ends(ids)
+            .ok_or("Select items on a mounting rail or busbar")?;
+        let direction = if (at - left).length() < (at - right).length() {
+            ar::PlacingMode::RightToLeft
+        } else {
+            ar::PlacingMode::LeftToRight
+        };
+        self.arrange_3d("Line up", |doc, b| {
+            ar::line_up(doc, ids, b, direction, true)
+        })
     }
 
     /// Align (P3D-036): the selected items' centres on one line.
@@ -317,7 +352,6 @@ pub fn with_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_geom::view3d::v3;
 
     #[test]
     fn a_rail_is_duplicated_shortened_and_measured_through_the_app() {

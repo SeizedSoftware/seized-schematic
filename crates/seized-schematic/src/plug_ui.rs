@@ -712,7 +712,7 @@ pub fn editor_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Plug
                                 egui::Stroke::new(3.0, egui::Color32::RED),
                             );
                         }
-                        if let Some(p) = r.dnd_release_payload::<DraggedPin>() {
+                        if let Some(p) = crate::widgets::dropped::<DraggedPin>(&r) {
                             ask = Some(Command::MoveTo(p.0, row));
                         }
                         let v = d

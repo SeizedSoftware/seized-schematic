@@ -1097,33 +1097,15 @@ pub fn write(
         links: Vec::new(),
     };
     let project = w.project();
-    let (y, m, d, h, min, s) = seized_core::datetime::utc(now);
-    let program = env!("CARGO_PKG_VERSION");
-    let title = esc(&model.project);
-    let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <CAEXFile xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
-         xsi:noNamespaceSchemaLocation=\"CAEX_ClassModel_V2.15.xsd\" \
-         FileName=\"{title}.aml\" SchemaVersion=\"2.15\">\n  \
-         <AdditionalInformation>\n    <WriterHeader>\n      \
-         <WriterName>Seized Schematic</WriterName>\n      \
-         <WriterID>SeizedSchematic</WriterID>\n      \
-         <WriterVendor>Seized Software</WriterVendor>\n      \
-         <WriterVendorURL>https://seizedsoftware.com</WriterVendorURL>\n      \
-         <WriterVersion>{program}</WriterVersion>\n      \
-         <WriterRelease>{program}</WriterRelease>\n      \
-         <LastWritingDateTime>{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z</LastWritingDateTime>\n      \
-         <WriterProjectTitle>{title}</WriterProjectTitle>\n      \
-         <WriterProjectID>{}</WriterProjectID>\n    \
-         </WriterHeader>\n  </AdditionalInformation>\n  \
-         <AdditionalInformation AutomationMLVersion=\"2.0\"/>\n  \
-         <AdditionalInformation DocumentVersions=\"Recommendation\">\n    \
+    let mut out = crate::aml::opening(&model.project, Some(&project.id.to_string()), now);
+    out.push_str(&format!(
+        "  <AdditionalInformation DocumentVersions=\"Recommendation\">\n    \
          <Document DocumentIdentifier=\"AR APC\" Version=\"{}.0\"/>\n  \
          </AdditionalInformation>\n  \
-         <InstanceHierarchy Name=\"{title}\">\n",
-        project.id,
-        version.name()
-    );
+         <InstanceHierarchy Name=\"{}\">\n",
+        version.name(),
+        esc(&model.project)
+    ));
     project.write(&mut out, 4, &w.links);
     out.push_str("  </InstanceHierarchy>\n");
     out.push_str(LIBRARY);

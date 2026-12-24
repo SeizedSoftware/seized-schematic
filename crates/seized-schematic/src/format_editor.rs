@@ -29,6 +29,17 @@ pub enum Target {
     },
     /// The device navigator's format for functions (UI-034).
     DeviceTree,
+    /// The display format of the definition `name` in the open Configure segment definitions
+    /// dialog (PRE-006), `format` as it is there.
+    SegmentDefinition { name: String, format: String },
+    /// The property reference planned for `variable` of placeholder object `placeholder` in
+    /// the open properties of `segment` (PRE-015), `format` as it is there.
+    PlannedValue {
+        segment: ObjectId,
+        placeholder: String,
+        variable: String,
+        format: String,
+    },
 }
 
 /// An entry of the available elements.
@@ -354,6 +365,23 @@ impl AppState {
                     true,
                 )
             }
+            Target::SegmentDefinition { name, format } => {
+                use seized_core::segments as sg;
+                let marked = s
+                    .doc
+                    .of_class(sg::CLASS)
+                    .find(|o| o.text(sg::DEFINITION_KEY) == name)
+                    .map(|o| o.id);
+                (sg::CLASS.to_string(), format.clone(), marked, true)
+            }
+            Target::PlannedValue {
+                segment, format, ..
+            } => (
+                seized_core::segments::CLASS.to_string(),
+                format.clone(),
+                Some(*segment),
+                true,
+            ),
         };
         let format = if text.trim().is_empty() {
             BlockFormat::default()
@@ -377,6 +405,36 @@ impl AppState {
                 seized_core::device_tree::FORMAT_SETTING,
                 value.unwrap_or(Value::Text(String::new())),
             ),
+            Target::SegmentDefinition { name, .. } => {
+                if let Some(crate::state::Dialog::SegmentDefinitions(d)) = self.dialog.as_mut()
+                    && let Some(d) = d.definition_mut(name)
+                {
+                    d.format = if empty {
+                        String::new()
+                    } else {
+                        format.to_text()
+                    };
+                }
+                Ok(())
+            }
+            Target::PlannedValue {
+                placeholder,
+                variable,
+                ..
+            } => {
+                use seized_core::planning_macro::Planned;
+                if let Some(crate::state::Dialog::Segment(d)) = self.dialog.as_mut() {
+                    let value = if empty {
+                        Planned::Text(String::new())
+                    } else {
+                        Planned::Property {
+                            format: format.to_text(),
+                        }
+                    };
+                    crate::segment_tabs_ui::plan_value(d, placeholder, variable, value);
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -566,13 +624,7 @@ fn available_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEd
     // marked object would bury the other levels).
     let mut levels: Vec<(Level, Option<String>)> = Vec::new();
     for l in Level::from_class(ed.current_class()) {
-        let previous = match l {
-            Level::SubordinateDevice(n) if n > 1 => Some(Level::SubordinateDevice(n - 1)),
-            Level::SubordinatePlacement3d(n) if n > 1 => Some(Level::SubordinatePlacement3d(n - 1)),
-            Level::DeviceGroup(n) if n > 0 => Some(Level::DeviceGroup(n - 1)),
-            _ => None,
-        };
-        if let Some(prev) = previous
+        if let Some(prev) = l.previous()
             && !levels
                 .last()
                 .is_some_and(|(p, r)| *p == prev && r.is_some())
@@ -650,6 +702,7 @@ fn class_label(class: &str, i: &I18n) -> String {
         class::PAGE => i.tr("Page").into(),
         class::PROJECT => i.tr("Project").into(),
         c if c == seized_core::function::CLASS => i.tr("Function").into(),
+        seized_core::segments::CLASS => i.tr("Segment").into(),
         other => other.into(),
     }
 }
