@@ -94,6 +94,24 @@ Andere öffnen das Projekt im Browser, suchen und sehen sich die 3D-Aufbauten an
 
 Die Red-Linings bleiben im Viewer. Um Kommentare ins Projekt zu bringen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
 
+<a id="machine-documentation"></a>
+### Die Dokumentation einer Maschine führen
+
+Öffnen Sie **Maschinendokumentation** auf der Startseite des Servers. Sie enthält Schaltpläne, Handbücher und Tabellen jeder Maschine, damit der Service sie über den Code am Schaltschrank findet. Administratoren sehen alle Dokumentationen, Konstrukteure ihre eigenen und die mit ihnen geteilten, alle anderen das, was mit ihnen geteilt ist.
+
+1. Klicken Sie auf Dokumentation hinzufügen. Geben Sie die Daten des Typenschilds ein, oder scannen Sie seinen Code. Stattdessen können Sie auch das Archiv einer anderen Dokumentation importieren.
+2. Geben Sie ihr einen Namen und einen Standort. Ihre Ordner kommen aus einer Vorlage oder aus einem Ordner auf Ihrem Rechner.
+3. Drucken Sie den Aufkleber und bringen Sie ihn an der Maschine an. Wer ihn scannt, öffnet die Dokumentation.
+4. Fügen Sie Dateien hinzu. Ein Projektarchiv kommt auch in die Datenverwaltung und öffnet sich im Web-Viewer. Dateien behalten ihre älteren Versionen.
+
+Um ein gespeichertes Projekt aus dem Programm in eine Dokumentation aufzunehmen, öffnen Sie {cmd:data.cloud}, klicken neben ihm auf **Maschinendokumentation…** und wählen, wohin es kommt.
+
+* Teilen gibt Mitgliedern Ihrer Organisation Zugriff auf eine ganze Dokumentation.
+* Senden gibt jemandem außerhalb eine Kopie. Sie wartet 30 Tage in dessen Eingang, und Sie können sie zurückrufen, bis sie importiert ist. Geben Sie den Aufkleber weiter, führt er von da an zu dessen Dokumentation, und Ihre erhält einen neuen Code.
+* Wer hier ein Projekt löscht, löscht es auch in der Datenverwaltung und im Web-Viewer.
+
+Die Kamera geht nur, wenn der Server über HTTPS erreicht wird. Andernfalls machen Sie ein Bild und laden es hoch.
+
 <a id="account"></a>
 ### Ihr Konto im Browser
 

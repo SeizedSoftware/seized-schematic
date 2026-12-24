@@ -175,8 +175,56 @@ fn item_row(c: &Connection, id: &str) -> Result<Option<Row>, ApiError> {
     .map_err(internal)
 }
 
-/// What reaches account `account` on item `item` owned by `owner` (CLD-029): ownership and the
-/// grants to the account and to its teams.
+/// Item `id`, whoever asks.
+pub(crate) fn stored_item(c: &Connection, id: &str) -> Result<Option<Item>, ApiError> {
+    Ok(item_row(c, id)?.map(|r| r.item))
+}
+
+/// The folder `name` in `parent`, or at the top, made when it is missing.
+pub(crate) fn folder(
+    c: &Connection,
+    who: &Caller,
+    parent: Option<&str>,
+    name: &str,
+) -> Result<String, ApiError> {
+    let there: Option<String> = c
+        .query_row(
+            "SELECT id FROM folders WHERE organization = ?1 AND parent IS ?2 AND name = ?3",
+            params![who.organization, parent, name],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    if let Some(id) = there {
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    c.execute(
+        "INSERT INTO folders (id, organization, parent, name, owner) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, who.organization, parent, name, who.account.id],
+    )
+    .map_err(internal)?;
+    Ok(id)
+}
+
+/// Whether `folder` has something of `kind` called `name`.
+pub(crate) fn holds(
+    c: &Connection,
+    folder: &str,
+    kind: ItemKind,
+    name: &str,
+) -> Result<bool, ApiError> {
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM items WHERE folder = ?1 AND kind = ?2 AND name = ?3)",
+        params![folder, kind_text(kind), name],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+/// What reaches account `account` on item `item` owned by `owner` (CLD-029): ownership, the
+/// grants to the account and to its teams, and for a project in a machine documentation what
+/// they see of that (CLD-059), which opens it in the web viewer.
 pub(crate) fn reach(
     c: &Connection,
     item: &str,
@@ -186,11 +234,19 @@ pub(crate) fn reach(
     let mut q = c
         .prepare(
             "SELECT permission, until FROM grants WHERE item = ?1 AND (account = ?2
-             OR team IN (SELECT team FROM team_members WHERE account = ?2))",
+             OR team IN (SELECT team FROM team_members WHERE account = ?2))
+             UNION ALL SELECT 'Limited', NULL WHERE EXISTS (
+                 SELECT 1 FROM doc_contents k JOIN doc_files f ON f.content = k.id
+                 JOIN documentations d ON d.id = f.documentation
+                 JOIN account_roles r ON r.account = ?2 AND r.product = ?3
+                 WHERE k.item = ?1 AND (r.role = 'Admin'
+                     OR (r.role = 'Designer' AND d.owner = ?2)
+                     OR (r.role <> 'Guest' AND EXISTS (SELECT 1 FROM doc_shares s
+                         WHERE s.documentation = d.id AND s.account = ?2))))",
         )
         .map_err(internal)?;
     let grants = q
-        .query_map(params![item, account], |r| {
+        .query_map(params![item, account, Product::Documentation.key()], |r| {
             Ok(Reaching {
                 permission: permission_of(&r.get::<_, String>(0)?),
                 until: r.get(1)?,
@@ -271,6 +327,8 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM viewer_attachments WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM doc_versions WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM doc_sent_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM order_models WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM library_elements
                      WHERE instr(coalesce(draft, ''), ?1) > 0
@@ -371,13 +429,13 @@ pub(crate) fn hash_file(path: &Path) -> Result<(String, u64), ApiError> {
     Ok((hex(&h.finalize()), size))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The largest upload the caller may make now: a free organization has what is left of its
 /// storage, since anybody can make one on an open server.
-async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
+pub(crate) async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
     let state = s.clone();
     with(s.clone(), headers.clone(), move |c, who| {
         Ok(state.max_upload.min(room(c, &state, &who.organization, 1)?))
@@ -401,7 +459,14 @@ pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Resu
 }
 
 /// The files an organization keeps here, by the product they belong to.
-const KEPT: [(Product, &str); 5] = [
+const KEPT: [(Product, &str); 6] = [
+    (
+        Product::Documentation,
+        "SELECT v.sha256 FROM doc_versions v JOIN doc_contents k ON k.id = v.content
+             WHERE k.organization = ?1
+         UNION SELECT f.sha256 FROM doc_sent_files f JOIN doc_sendings s ON s.id = f.sending
+             WHERE s.organization = ?1",
+    ),
     (
         Product::DataManagement,
         "SELECT sha256 FROM items WHERE organization = ?1
@@ -916,10 +981,16 @@ pub(crate) async fn delete_item(
 
 /// Removes `item`; its grants, its links and what the web viewer shows of it go with it.
 fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> {
+    let files = forget_item(c, item)?;
+    files.iter().try_for_each(|sha| collect(c, dir, sha))
+}
+
+/// [`remove_item`] in a transaction: the hashes of the files that may have gone.
+pub(crate) fn forget_item(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
     let files = files_of(c, item)?;
     c.execute("DELETE FROM items WHERE id = ?1", params![item.id])
         .map_err(internal)?;
-    files.iter().try_for_each(|sha| collect(c, dir, sha))
+    Ok(files)
 }
 
 /// The hashes of the files that belong to `item`: its content, its published versions and what
@@ -939,7 +1010,7 @@ fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
 }
 
 /// The work of publishing item `id`, among what the program does.
-fn publishing(id: &str) -> String {
+pub(crate) fn publishing(id: &str) -> String {
     format!("publish:{id}")
 }
 
@@ -965,9 +1036,24 @@ pub(crate) async fn publish(
     h: HeaderMap,
     UrlPath(id): UrlPath<String>,
 ) -> Result<(StatusCode, axum::Json<Progress>), ApiError> {
+    begin_publishing(&s, &h, &id, crate::viewer::may_publish).await?;
+    Ok((StatusCode::ACCEPTED, axum::Json(Progress::Running)))
+}
+
+/// Finds the stored project, when the caller may have it published.
+pub(crate) type MayPublish = fn(&Connection, &Caller, &str) -> Result<Item, ApiError>;
+
+/// Begins drawing the stored project `id` for the web viewer, for whoever `may`.
+pub(crate) async fn begin_publishing(
+    s: &AppState,
+    h: &HeaderMap,
+    id: &str,
+    may: MayPublish,
+) -> Result<(), ApiError> {
+    let (s, h, id) = (s.clone(), h.clone(), id.to_string());
     let (dir, i) = (s.dir.clone(), id.clone());
     let archive = with(s.clone(), h.clone(), move |c, who| {
-        let item = crate::viewer::may_publish(c, &who, &i)?;
+        let item = may(c, &who, &i)?;
         if item.format.is_some() {
             return Err(bad("A copy for an older version is not published"));
         }
@@ -977,12 +1063,12 @@ pub(crate) async fn publish(
     .await?;
     let begun = crate::program::begin(&s, publishing(&id))?;
     tokio::spawn(async move {
-        match draw(&s, &h, &id, archive).await {
+        match draw(&s, &h, &id, archive, may).await {
             Ok(()) => begun.done(),
             Err(e) => begun.failed(e.1),
         }
     });
-    Ok((StatusCode::ACCEPTED, axum::Json(Progress::Running)))
+    Ok(())
 }
 
 /// Draws the project in `archive` and adds it as the next version of `item`'s project.
@@ -991,6 +1077,7 @@ async fn draw(
     h: &HeaderMap,
     item: &str,
     mut archive: std::fs::File,
+    may: MayPublish,
 ) -> Result<(), ApiError> {
     let work = crate::program::Folder::new(&s.dir)?;
     let copy = work.path().join("project.sschbak");
@@ -1013,7 +1100,7 @@ async fn draw(
     let (sha, _) = tokio::task::spawn_blocking(move || hash_file(&path))
         .await
         .map_err(internal)??;
-    crate::viewer::add_version(s.clone(), h.clone(), item.to_string(), form, sha)
+    crate::viewer::add_version(s.clone(), h.clone(), item.to_string(), form, sha, may)
         .await
         .map(drop)
 }

@@ -8,6 +8,7 @@ mod accounts;
 mod assistant;
 mod callbacks;
 mod catalog;
+mod documentation;
 mod downloads;
 mod jobs;
 mod library;
@@ -56,7 +57,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::{
     API, Account, ErrorBody, Folder, LINK, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
@@ -148,6 +149,8 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     catalog::load::upgrade(&c)?;
     c.execute_batch(viewer::SCHEMA).map_err(|e| e.to_string())?;
+    c.execute_batch(documentation::SCHEMA)
+        .map_err(|e| e.to_string())?;
     c.execute_batch(markups::SCHEMA)
         .map_err(|e| e.to_string())?;
     markups::upgrade(&c)?;
@@ -550,6 +553,27 @@ pub(crate) struct Caller {
     expires: Option<i64>,
     /// The only product the token is for (CLD-012).
     scope: Option<Product>,
+}
+
+impl Caller {
+    /// What `f` gives with the caller's role in `product`: for a request to one product that
+    /// takes something from another. A token for one product alone opens no other.
+    pub(crate) fn within<T>(
+        &mut self,
+        c: &Connection,
+        product: Product,
+        f: impl FnOnce(&Caller) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        if self.scope.is_some_and(|s| s != product) {
+            return Err(accounts::other_product(product));
+        }
+        let there = accounts::role_in(c, &self.account.id, product)?
+            .ok_or_else(|| accounts::no_role(product))?;
+        let here = std::mem::replace(&mut self.role, there.access());
+        let done = f(self);
+        self.role = here;
+        done
+    }
 }
 
 /// A token for `account` asked for by `who`. It ends no later than the caller's own: else a
@@ -1174,7 +1198,7 @@ fn routes(shared: AppState) -> Router {
         )
         .route(
             &format!("{API}/accounts/{{id}}/tokens/{{token}}"),
-            axum::routing::delete(delete_token_of),
+            delete(delete_token_of),
         )
         .route(&format!("{API}/teams"), get(list_teams).post(add_team))
         .route(
@@ -1183,7 +1207,7 @@ fn routes(shared: AppState) -> Router {
         )
         .route(
             &format!("{API}/folders/{{id}}"),
-            axum::routing::delete(storage::delete_folder),
+            delete(storage::delete_folder),
         )
         .route(
             &format!("{API}/folders/{{id}}/rename"),
@@ -1200,7 +1224,7 @@ fn routes(shared: AppState) -> Router {
         .route(&format!("{API}/items"), get(storage::list_items))
         .route(
             &format!("{API}/items/{{id}}"),
-            axum::routing::delete(storage::delete_item),
+            delete(storage::delete_item),
         )
         .route(
             &format!("{API}/items/{{id}}/content"),
@@ -1357,16 +1381,112 @@ fn routes(shared: AppState) -> Router {
         )
         .route(&format!("{API}/viewer/projects"), get(viewer::list))
         .route(
+            &format!("{API}/documentations"),
+            get(documentation::list).post(documentation::create),
+        )
+        .route(&format!("{API}/documentations/import"), put(documentation::copies::import))
+        .route(&format!("{API}/documentations/scan"), post(documentation::codes::scan))
+        .route(&format!("{API}/documentations/read-code"), put(documentation::codes::read_code))
+        .route(&format!("{API}/documentations/shares"), post(documentation::share))
+        .route(&format!("{API}/documentations/locations"), post(documentation::add_location))
+        .route(
+            &format!("{API}/documentations/locations/{{id}}"),
+            put(documentation::rename_location).delete(documentation::delete_location),
+        )
+        .route(
+            &format!("{API}/documentations/templates"),
+            get(documentation::templates).put(documentation::put_template),
+        )
+        .route(
+            &format!("{API}/documentations/templates/{{id}}"),
+            delete(documentation::delete_template),
+        )
+        .route(&format!("{API}/documentations/inbox"), get(documentation::sending::inbox))
+        .route(
+            &format!("{API}/documentations/inbox/{{id}}"),
+            post(documentation::sending::import).delete(documentation::sending::reject),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}"),
+            get(documentation::details)
+                .put(documentation::update)
+                .delete(documentation::delete),
+        )
+        .route(&format!("{API}/documentations/{{id}}/information"), put(documentation::inform))
+        .route(&format!("{API}/documentations/{{id}}/sticker"), put(documentation::sticker))
+        .route(&format!("{API}/documentations/{{id}}/archive"), get(documentation::copies::export))
+        .route(&format!("{API}/documentations/{{id}}/shares"), get(documentation::shares))
+        .route(
+            &format!("{API}/documentations/{{id}}/recipients"),
+            get(documentation::sending::recipients).post(documentation::sending::send),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/recipients/{{sending}}"),
+            delete(documentation::sending::recall),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/enclosures"),
+            post(documentation::link_enclosure),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/enclosures/{{enclosure}}"),
+            delete(documentation::unlink_enclosure),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/enclosures/{{enclosure}}/components"),
+            post(documentation::list_component),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/enclosures/{{enclosure}}/components/{{part}}"),
+            delete(documentation::unlist_component),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/folders"),
+            post(documentation::files::create_folder),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/folders/{{folder}}"),
+            put(documentation::files::change_folder)
+                .delete(documentation::files::delete_folder),
+        )
+        .route(&format!("{API}/documentations/{{id}}/files"), put(documentation::files::upload))
+        .route(
+            &format!("{API}/documentations/{{id}}/projects"),
+            post(documentation::projects::add_stored),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/files/{{file}}"),
+            get(documentation::files::history)
+                .put(documentation::files::move_file)
+                .delete(documentation::files::delete_file),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/files/{{file}}/comments"),
+            post(documentation::files::comment),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/files/{{file}}/open"),
+            post(documentation::projects::open),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/files/{{file}}/versions"),
+            put(documentation::files::upload_version),
+        )
+        .route(
+            &format!("{API}/documentations/{{id}}/files/{{file}}/versions/{{number}}"),
+            get(documentation::files::content).delete(documentation::files::delete_version),
+        )
+        .route(
             &format!("{API}/viewer/items/{{item}}/versions"),
             put(viewer::publish),
         )
         .route(
             &format!("{API}/viewer/projects/{{id}}"),
-            axum::routing::delete(viewer::delete_project),
+            delete(viewer::delete_project),
         )
         .route(
             &format!("{API}/viewer/projects/{{id}}/versions/{{number}}"),
-            axum::routing::delete(viewer::delete_version),
+            delete(viewer::delete_version),
         )
         .route(
             &format!("{API}/viewer/projects/{{id}}/versions/{{number}}/form"),
@@ -1560,10 +1680,7 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/identity/sign-out"), post(identity::sign_out))
         .route(&at("/identity/external"), post(openid::ask))
         .route(&at("/identity/external/callback"), get(openid::callback))
-        .route(
-            &at("/identity/external/{id}"),
-            axum::routing::delete(credentials::unlink),
-        )
+        .route(&at("/identity/external/{id}"), delete(credentials::unlink))
         .route(&at("/identity/devices"), post(devices::start))
         .route(&at("/identity/devices/poll"), post(devices::poll))
         .route(
@@ -1610,17 +1727,11 @@ fn account_routes() -> Router<AppState> {
             &at("/identity/tokens"),
             get(tokens::list).post(tokens::create),
         )
-        .route(
-            &at("/identity/tokens/{id}"),
-            axum::routing::delete(tokens::delete),
-        )
+        .route(&at("/identity/tokens/{id}"), delete(tokens::delete))
         .route(&at("/identity/invitations/accept"), post(members::accept))
         .route(&at("/organizations"), post(organizations::create))
         .route(&at("/organizations/join"), post(organizations::join))
-        .route(
-            &at("/organizations/{id}"),
-            axum::routing::delete(organizations::delete),
-        )
+        .route(&at("/organizations/{id}"), delete(organizations::delete))
         .route(
             &at("/organizations/{id}/rename"),
             post(organizations::rename),
@@ -1696,7 +1807,7 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/members"), get(members::list))
         .route(&at("/members/invite"), post(members::invite))
         .route(&at("/members/roles"), post(members::assign))
-        .route(&at("/members/{id}"), axum::routing::delete(members::delete))
+        .route(&at("/members/{id}"), delete(members::delete))
         .route(&at("/members/{id}/invite"), post(members::invite_again))
         .route(&at("/members/{id}/teams"), put(members::put_teams))
         .route(&at("/members/{id}/hand-over"), post(members::hand_over))

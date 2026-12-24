@@ -52,6 +52,13 @@ pub(crate) enum Text<'a> {
         number: i64,
         link: &'a str,
     },
+    /// Somebody outside sends a copy of a machine documentation (CLD-056).
+    Documentation {
+        person: &'a str,
+        name: &'a str,
+        message: &'a str,
+        link: &'a str,
+    },
     /// A red-lining came to `status` (CLD-079, CLD-080).
     Redlining {
         person: &'a str,
@@ -209,6 +216,18 @@ impl Text<'_> {
                 ];
                 text.extend(until.map(|day| format!("Sie haben Zugriff bis {day}.")));
                 (format!("{person} teilt {item} mit Ihnen"), text)
+            }
+            (Text::Documentation { person, name, message, link }, german) => {
+                let mut text = vec![if german {
+                    format!("{} sendet Ihnen eine Kopie der Maschinendokumentation {}. Sie wartet 30 Tage in Ihrem Eingang. Zum Übernehmen brauchen Sie ein Konto und die Rolle Designer oder Admin in einer Organisation.", e(person), e(name))
+                } else {
+                    format!("{} sends you a copy of the machine documentation {}. It waits in your inbox for 30 days. To import it you need an account and the role Designer or Admin in an organization.", e(person), e(name))
+                }];
+                if !message.is_empty() {
+                    text.push(e(message));
+                }
+                text.push(anchor(link));
+                (if german { format!("{person} sendet Ihnen {name}") } else { format!("{person} sends you {name}") }, text)
             }
             (Text::NewVersion { person, project, number, link }, false) => (
                 format!("Version {number} of {project}"),

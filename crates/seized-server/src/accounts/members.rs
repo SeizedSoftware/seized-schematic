@@ -191,6 +191,7 @@ pub(crate) fn remove(c: &Connection, account: &str) -> Result<(), ApiError> {
         "DELETE FROM account_roles WHERE account = ?1",
         "DELETE FROM team_members WHERE account = ?1",
         "DELETE FROM grants WHERE account = ?1",
+        "DELETE FROM doc_shares WHERE account = ?1",
         "DELETE FROM viewer_notifiers WHERE account = ?1",
         "DELETE FROM viewer_blocked WHERE account = ?1",
         "DELETE FROM notices WHERE account = ?1",

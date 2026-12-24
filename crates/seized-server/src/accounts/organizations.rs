@@ -525,6 +525,7 @@ fn purge_one(c: &Connection, dir: &Path, org: &str) -> Result<(), ApiError> {
              UNION SELECT sha256 FROM config_models UNION SELECT sha256 FROM order_models
              UNION SELECT sha256 FROM scheme_files UNION SELECT sha256 FROM viewer_versions
              UNION SELECT sha256 FROM viewer_attachments
+             UNION SELECT sha256 FROM doc_versions UNION SELECT sha256 FROM doc_sent_files
              UNION SELECT json_extract(draft, '$.document') FROM library_elements
                  WHERE json_extract(draft, '$.document') IS NOT NULL
              UNION SELECT json_extract(released, '$.document') FROM library_elements

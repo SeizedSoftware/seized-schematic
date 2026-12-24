@@ -100,6 +100,25 @@ Others open the project in the browser, search, and look at the 3D layouts. A cl
 
 The red-linings stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
 
+<a id="machine-documentation"></a>
+<!-- help: Machine documentation -->
+### Keep the documentation of a machine
+
+Open **Machine documentation** on the start page of the server. It holds the schematics, manuals and tables of each machine, so that whoever services it finds them by the code on the enclosure. Admins see all documentations, designers see their own and those shared with them, everybody else sees what is shared with them.
+
+1. Click Add documentation. Enter the data of the enclosure's type plate, or scan its code. An archive of another documentation can be imported instead.
+2. Give it a name and a location. Its folders come from a template or from a folder on your computer.
+3. Print the sticker and attach it to the machine. Whoever scans it opens the documentation.
+4. Add files. A project archive goes to data management as well and opens in the web viewer. Files keep their older versions.
+
+To put a stored project into a documentation from the program, open {cmd:data.cloud}, click **Machine documentation…** beside it and choose where it goes.
+
+* Share gives members of your organization access to a whole documentation.
+* Send gives a copy to somebody outside. It waits in their inbox for 30 days, and you can recall it until they import it. If you pass the sticker on, it leads to their documentation from then on, and yours gets a new code.
+* Deleting a project here also deletes it in data management and in the web viewer.
+
+The camera works only if the server is reached over HTTPS. Otherwise, take a picture and upload it.
+
 <a id="account"></a>
 ### Your account in the browser
 

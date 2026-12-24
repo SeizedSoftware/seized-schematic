@@ -11,7 +11,7 @@ use seized_core::cloud_access::Op;
 use seized_core::cloud_accounts::Product;
 use serde::{Deserialize, Serialize};
 
-use crate::cloud_storage::{Confirm, Opened, Request, ShareDialog};
+use crate::cloud_storage::{Confirm, DocumentDialog, Opened, Request, ShareDialog};
 use crate::state::AppState;
 
 /// The connection kept between sessions, in the user's configuration directory, readable by
@@ -96,6 +96,7 @@ pub struct CloudDialog {
     pub folder_name: String,
     pub confirm: Option<Confirm>,
     pub share: Option<ShareDialog>,
+    pub document: Option<DocumentDialog>,
     pub notice: Option<String>,
     /// The name of a parts database to create online (CLD-038).
     pub new_parts_database: String,
@@ -326,6 +327,21 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         requests.extend(asked);
         if !keep {
             d.share = None;
+        }
+    }
+    if let Some(doc) = d.document.as_mut() {
+        let mut keep = true;
+        let mut asked = false;
+        egui::Window::new(i.tr("Machine documentation"))
+            .open(&mut keep)
+            .show(ctx, |ui| {
+                asked = crate::cloud_storage::document_ui(ui, &i, doc);
+            });
+        if asked {
+            requests.push(Request::AddToDocumentation);
+        }
+        if !keep {
+            d.document = None;
         }
     }
     if sign_in {
@@ -603,7 +619,7 @@ fn open_stored(
 }
 
 /// Runs request `r` of the window; whether the overview must be fetched again.
-fn run_request(
+pub(crate) fn run_request(
     state: &mut AppState,
     conn: &Connection,
     d: &mut CloudDialog,
@@ -655,6 +671,38 @@ fn run_request(
         Request::ShowInViewer(item) => {
             state.show_in_viewer(&item.id)?;
             Ok(false)
+        }
+        Request::Document(item) => {
+            let all = client()?.documentations()?;
+            if !all.may_change {
+                return Err(state
+                    .i18n
+                    .tr("Your role in the machine documentation adds nothing to it")
+                    .to_string());
+            }
+            d.document = Some(DocumentDialog {
+                item,
+                documentations: all.documentations,
+                chosen: None,
+            });
+            Ok(false)
+        }
+        Request::AddToDocumentation => {
+            let Some((doc, id)) = d
+                .document
+                .as_ref()
+                .and_then(|doc| Some((doc, doc.chosen.clone()?)))
+            else {
+                return Ok(false);
+            };
+            client()?.add_to_documentation(&id, &doc.item.id)?;
+            d.notice = Some(format!(
+                "{} {}",
+                doc.item.name,
+                state.i18n.tr("is in the machine documentation")
+            ));
+            d.document = None;
+            Ok(true)
         }
         Request::Older(item, format) => {
             d.confirm = Some(Confirm::Older(item, format));

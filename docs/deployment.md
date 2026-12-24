@@ -192,6 +192,9 @@ sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 
 | `--program` | the command line program `seized-schematic-cli`, which draws projects that are published from the browser and generates projects there; without the option the one beside the server, with `none` no such program: projects are then published from the desktop only |
 | `--contact` | whom members write to, to rename or delete a company organization |
 
+Phones let a page use the camera over HTTPS only: without it, the codes of the machine documentation are read from
+pictures.
+
 The reverse proxy must offer HTTPS, pass requests on unchanged and add the client's address to `X-Forwarded-For`. The
 server limits wrong passwords, codes and mails for each client, and believes this header only from a proxy on the same
 computer or one named with `--proxy`. Behind a proxy on another computer that is not named, everybody counts as one
