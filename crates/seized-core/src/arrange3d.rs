@@ -281,9 +281,13 @@ pub fn surface_at(doc: &Document, item: ObjectId, p: Vec3, normal: Vec3) -> Opti
 /// The mounting surface item `o` stands on: the one of its superior item in whose plane its
 /// origin lies; none for an item standing free in the layout space.
 pub fn carrier<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    let t = p3::placement(o);
-    let local = |s: &Object| p3::placement(s).inverse().apply(t.translation);
-    surfaces(doc, o.parent?)
+    carrier_at(doc, o.parent?, p3::placement(o).translation)
+}
+
+/// The mounting surface of item `item` on which point `at` of the item's coordinates lies.
+pub fn carrier_at(doc: &Document, item: ObjectId, at: Vec3) -> Option<&Object> {
+    let local = |s: &Object| p3::placement(s).inverse().apply(at);
+    surfaces(doc, item)
         .into_iter()
         .filter(|s| local(s).z.abs() < 0.5)
         .min_by_key(|s| {

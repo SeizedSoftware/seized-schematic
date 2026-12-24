@@ -267,10 +267,142 @@ pub fn place_devices_at(
                 }
             }
         }
+        // Where its corner is, seen from each item of its drawing, parents coming first.
+        let corner = p3::placement(surface).then_inner(at);
+        let mut above: std::collections::HashMap<ObjectId, Rigid> = Default::default();
+        for c in &mut placed {
+            let Change::Insert(o) = c else { continue };
+            if !p3::is_item(o) {
+                continue;
+            }
+            let from = o.parent.and_then(|p| above.get(&p)).copied();
+            let t = from
+                .unwrap_or(Rigid::IDENTITY)
+                .then_inner(&p3::placement(o));
+            above.insert(o.id, t);
+            p3::put_corner(o, &t.inverse().then_inner(&corner));
+        }
         changes.append(&mut placed);
         ids.push(id);
     }
     Ok((ids, changes))
+}
+
+/// The items below device `o` that draw it, with their transforms relative to it: those
+/// that share its corner, not what was mounted on them later.
+fn drawing_of(doc: &Document, o: &Object) -> Vec<(ObjectId, Rigid)> {
+    let mut out = vec![(o.id, Rigid::IDENTITY)];
+    let Some(corner) = p3::corner(o) else {
+        return out;
+    };
+    let near = |a: &Rigid, b: &Rigid| {
+        [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)]
+            .iter()
+            .all(|p| (a.apply(*p) - b.apply(*p)).length() < 1e-6)
+    };
+    let mut k = 0;
+    while let Some((id, t)) = out.get(k).copied() {
+        k += 1;
+        for c in doc.children(id).filter(|c| p3::is_item(c)) {
+            let at = t.then_inner(&p3::placement(c));
+            if p3::corner(c).is_some_and(|own| near(&at.then_inner(&own), &corner)) {
+                out.push((c.id, at));
+            }
+        }
+    }
+    out
+}
+
+/// Update part placement (P3D-041): device `id` drawn anew as `to` says, on the corner it
+/// stands on. What is mounted on it keeps its place, and it keeps its own properties.
+/// Read-only sizes: commit as a system change.
+pub fn update_placement(
+    doc: &Document,
+    id: ObjectId,
+    to: &ToPlace,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let o = doc
+        .get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or("Select a 3D placement")?;
+    let from_macro = !o.text(crate::macros::INSTANCE_KEY).is_empty();
+    let corner = match p3::corner(o) {
+        Some(c) => c,
+        // A cuboid starts at its corner.
+        None if !from_macro => Rigid::IDENTITY,
+        None => return Err("The device was placed without its corner: place it again".into()),
+    };
+    let was = p3::placement(o);
+    let corner = was.then_inner(&corner);
+    let surface = o
+        .parent
+        .and_then(|p| crate::arrange3d::carrier_at(doc, p, corner.translation))
+        .ok_or("The device does not stand on a mounting surface")?;
+    let at = p3::placement(surface).inverse().then_inner(&corner);
+    let (ids, placed) = place_devices_at(doc, surface, std::slice::from_ref(to), &[at], store)?;
+    let new = ids[0];
+    let device = placed
+        .iter()
+        .find_map(|c| match c {
+            Change::Insert(n) if n.id == new => Some(n),
+            _ => None,
+        })
+        .ok_or("the device is not placed")?;
+    let now = p3::placement(device);
+
+    let mut out = Vec::new();
+    let drawing = drawing_of(doc, o);
+    let old: Vec<ObjectId> = drawing.iter().map(|(id, _)| *id).collect();
+    for (item, t) in &drawing {
+        for c in doc.children(*item) {
+            if old.contains(&c.id) {
+                continue;
+            }
+            // The logic of a macro is the macro's; on a cuboid all but its two is the user's.
+            let drawn = match lg::kind(c) {
+                Some(Kind::PlacementArea | Kind::MountingSurface) => true,
+                Some(_) => from_macro,
+                None => false,
+            };
+            if drawn {
+                out.extend(crate::command::remove_subtree(doc, c.id));
+            } else if p3::is_item(c) || lg::kind(c).is_some() {
+                out.push(Change::SetParent {
+                    id: c.id,
+                    parent: Some(id),
+                });
+                let kept = was.then_inner(t).then_inner(&p3::placement(c));
+                out.extend(p3::set_placement(c.id, &now.inverse().then_inner(&kept)));
+            }
+        }
+    }
+    out.extend(old.iter().skip(1).rev().map(|id| Change::Remove(*id)));
+    out.extend(p3::set_placement(id, &now));
+    for key in [
+        p3::MODEL_KEY,
+        p3::CORNER_KEY,
+        crate::macros::INSTANCE_KEY,
+        crate::macros::SOURCE_FILE_KEY,
+    ] {
+        out.push(Change::SetProp {
+            id,
+            key: key.into(),
+            slot: 0,
+            value: device.get(key).cloned(),
+        });
+    }
+    out.extend(placed.into_iter().filter_map(|c| match c {
+        Change::Insert(n) if n.id == new => None,
+        Change::Insert(mut n) => {
+            if n.parent == Some(new) {
+                n.parent = Some(id);
+            }
+            Some(Change::Insert(n))
+        }
+        c => Some(c),
+    }));
+    Ok(out)
 }
 
 /// Update main elements (P3D-041): the parts given to the 3D placements of layout spaces

@@ -395,6 +395,10 @@ impl PropertyRegistry {
             crate::function::CLASS,
             PropertyDef::new(p3::MODEL_KEY, "3D model", ValueType::Text).internal(),
         );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(p3::CORNER_KEY, "Corner of the device", ValueType::Text).internal(),
+        );
         for key in p3::PLACEMENT_KEYS {
             self.define(
                 crate::function::CLASS,

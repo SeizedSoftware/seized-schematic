@@ -41,6 +41,37 @@ pub const IMPORT_DETAIL_SETTING: &str = "project.import3d.detail";
 pub const IMPORT_SEPARATE_SETTING: &str = "project.import3d.separate_items";
 pub const IMPORT_CORRECT_NORMALS_SETTING: &str = "project.import3d.correct_normals";
 
+/// On every item that draws a placed device: the lower left corner of the device on the
+/// surface it was put on, as a transform relative to the item. Whatever replaces the drawing
+/// (P3D-041) goes to the same corner, however the item was moved and turned since.
+pub const CORNER_KEY: &str = "device3d_corner";
+
+/// The corner stored on item `o`, see [`CORNER_KEY`].
+pub fn corner(o: &Object) -> Option<Rigid> {
+    let text = o.text(CORNER_KEY);
+    let n: Vec<f64> = text.split(' ').filter_map(|x| x.parse().ok()).collect();
+    let [x, y, z, qw, qx, qy, qz] = n[..] else {
+        return None;
+    };
+    Some(Rigid {
+        translation: v3(x, y, z),
+        rotation: Quat {
+            w: qw,
+            x: qx,
+            y: qy,
+            z: qz,
+        },
+    })
+}
+
+/// Stores `t` as the corner of item `o`, see [`CORNER_KEY`].
+pub fn put_corner(o: &mut Object, t: &Rigid) {
+    let (v, q) = (t.translation, t.rotation);
+    let text = [v.x, v.y, v.z, q.w, q.x, q.y, q.z].map(|x| x.to_string());
+    o.props
+        .insert_raw(CORNER_KEY, 0, Value::Text(text.join(" ")));
+}
+
 /// Whether an item is immovably attached to its superior item (P3D-045): moved, it takes that
 /// one along.
 pub const ATTACHED_KEY: &str = "immovably_attached3d";

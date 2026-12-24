@@ -2,9 +2,12 @@
 //! P3D-042): placing and editing commands refused where items would overlap, the colliding
 //! pair coloured; updating part placements and exchanging mounting surfaces.
 
+use eframe::egui;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
+use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::object::{Document, Object, ObjectId};
+use seized_core::placement3d as p3;
 use seized_geom::view3d::Vec3;
 
 use crate::state::AppState;
@@ -60,10 +63,90 @@ impl AppState {
         Ok(id)
     }
 
-    /// Update part placement (P3D-041).
-    pub fn update_part_placement(&mut self, id: ObjectId) -> Result<(), String> {
-        let changes = self.with_store(|doc, store| c3::update_placement(doc, id, store))?;
-        self.commit_sizes_3d("Update part placement", changes)
+    /// Update part placement (P3D-041) of the devices with parts among `ids` and all below
+    /// them, once the user has agreed to the list of them.
+    pub fn ask_update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut devices: Vec<ObjectId> = Vec::new();
+        for id in ids.iter().flat_map(|id| doc.subtree(*id)) {
+            let device = doc.get(id).is_some_and(|o| {
+                p3::is_item(o)
+                    && !o.text(Block::Device.key()).is_empty()
+                    && seized_core::mechanics3d::length_kind(o).is_none()
+                    && p3::part_of(doc, o).is_some()
+            });
+            if device && !devices.contains(&id) {
+                devices.push(id);
+            }
+        }
+        if devices.is_empty() {
+            return Err("No device with a part is selected".into());
+        }
+        if self.tools3d.update_unasked {
+            return self.update_placements(&devices);
+        }
+        self.tools3d.updating = Some(devices);
+        Ok(())
+    }
+
+    /// Update part placement (P3D-041): devices `ids` drawn anew from what their parts say
+    /// now. Those that cannot be are named, the others updated.
+    pub fn update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let bodies = self.device_bodies(ids);
+        for b in ids.iter().filter_map(|id| bodies.get(id)) {
+            self.store_body(b)?;
+        }
+        let (changes, failed) = self.with_store(|doc, store| {
+            // One after the other, since a device can stand on another one.
+            let mut copy = doc.clone();
+            let mut changes = Vec::new();
+            let mut failed = Vec::new();
+            for id in ids {
+                let none = Default::default();
+                let mut to =
+                    crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, (0.0, 0.0, 0.0));
+                // It keeps the drilling pattern chosen for it.
+                to.pattern = None;
+                match seized_core::devices3d::update_placement(&copy, *id, &to, store) {
+                    Ok(c) => {
+                        c3::apply(&mut copy, &c);
+                        changes.extend(c);
+                    }
+                    Err(_) => failed.push(*id),
+                }
+            }
+            Ok((changes, failed))
+        })?;
+        if !changes.is_empty() {
+            self.commit_sizes_3d("Update part placement", changes)?;
+        }
+        if failed.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = failed
+            .iter()
+            .map(|id| self.placement_name_3d(*id))
+            .collect();
+        Err(format!(
+            "{}: {}",
+            self.i18n.tr("Updating of part placement not possible"),
+            names.join(", ")
+        ))
+    }
+
+    /// The full device tag and part number of placement `id`.
+    fn placement_name_3d(&self, id: ObjectId) -> String {
+        let doc = self.session().map(|s| &s.doc);
+        let Some((doc, o)) = doc.and_then(|d| Some((d, d.get(id)?))) else {
+            return String::new();
+        };
+        let tag: Vec<&str> = DEVICE_BLOCKS
+            .iter()
+            .map(|b| o.text(b.key()))
+            .filter(|t| !t.is_empty())
+            .collect();
+        let part = p3::part_of(doc, o).map_or("", |p| p.text(seized_core::parts::NUMBER_KEY));
+        format!("{} ({part})", tag.join(" "))
     }
 
     /// Exchange mounting surface (P3D-042).
@@ -71,6 +154,37 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = c3::exchange_surfaces(doc, a, b)?;
         self.commit_3d("Exchange mounting surface", changes)
+    }
+}
+
+/// The question before Update part placement (P3D-041).
+pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(ids) = state.tools3d.updating.clone() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Update part placement"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(i.tr("These placements are drawn anew from their parts. Continue?"));
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for id in &ids {
+                        ui.label(state.placement_name_3d(*id));
+                    }
+                });
+            ui.checkbox(&mut state.tools3d.update_unasked, i.tr("Do not show again"));
+            answer = crate::panel_layout_nav::yes_no(ui, &i);
+        });
+    if let Some(yes) = answer {
+        state.tools3d.updating = None;
+        state.tools3d.update_unasked &= yes;
+        if yes && let Err(e) = state.update_placements(&ids) {
+            state.status = e;
+        }
     }
 }
 

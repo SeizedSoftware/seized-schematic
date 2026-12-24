@@ -134,7 +134,7 @@ enum Ask {
     GeneratePattern(ObjectId),
     Track(Option<ObjectId>),
     /// T8.12.
-    UpdatePlacement(ObjectId),
+    UpdatePlacement(Vec<ObjectId>),
     EditLegend,
     /// T8.13.
     Copy(ObjectId),
@@ -521,7 +521,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         .add_enabled(edit, egui::Button::new(i.tr("Update part placement")))
                         .clicked()
                     {
-                        ask = Some(Ask::UpdatePlacement(item.id));
+                        ask = Some(Ask::UpdatePlacement(these.clone()));
                         ui.close();
                     }
                     // P3D-046: a mounting list of its own.
@@ -839,7 +839,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             state.ask_update_main_elements(PartsFrom::LayoutSpaces(spaces));
             Ok(())
         }
-        Some(Ask::UpdatePlacement(id)) => state.update_part_placement(id),
+        Some(Ask::UpdatePlacement(ids)) => state.ask_update_placements(&ids),
         Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
         Some(Ask::Activate(surface)) => {
             state.activate_surface(surface);

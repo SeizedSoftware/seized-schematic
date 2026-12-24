@@ -133,6 +133,8 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 
 Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
 
+Hat ein Artikel neue Maße oder ein anderes 3D-Makro, klicken Sie seine Platzierungen im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikelplatzierung aktualisieren**. Das aktualisiert auch, was unter dem Eintrag liegt. Das Programm listet die Betriebsmittel zuerst auf. Jedes wird an derselben Ecke neu gezeichnet, und was darauf montiert ist, bleibt. Haben Sie die Artikel zuerst im 3D-Aufbau gewählt, gibt **Hauptelemente aktualisieren** im Menü des Bauraums sie an die Betriebsmittel mit demselben vollständigen Kennzeichen auf den Schaltplanseiten weiter.
+
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 
 Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.

@@ -297,6 +297,10 @@ pub struct Tools3d {
     /// The mounting surface with grids that was clicked, and the grid to whose crossings
     /// devices on it are kept; none to place them freely (P3D-030).
     pub snap_on: Option<(ObjectId, Option<ObjectId>)>,
+    /// The placements to update that wait for the user's answer, and whether to go on without
+    /// asking (P3D-041).
+    pub updating: Option<Vec<ObjectId>>,
+    pub update_unasked: bool,
     /// Panels and enclosures are hung below the item they are put on, else they stand free in
     /// the layout space (P3D-013).
     pub in_hierarchy: bool,
