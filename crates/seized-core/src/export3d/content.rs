@@ -29,6 +29,11 @@ fn is_panel(o: &Object) -> bool {
     o.text(crate::function::DEFINITION_KEY) == m3::MOUNTING_PANEL_DEFINITION
 }
 
+/// Whether `o` holds a cabinet together: an enclosure or a mounting panel.
+pub(crate) fn is_housing(o: &Object) -> bool {
+    is_enclosure(o) || is_panel(o)
+}
+
 /// `o` and the items it is mounted on, nearest first.
 pub(super) fn mounted_on<'a>(doc: &'a Document, o: &'a Object) -> Vec<&'a Object> {
     let mut out = vec![o];
@@ -290,7 +295,6 @@ pub(crate) fn blocks(
     options: &StepOptions,
 ) -> Vec<Block> {
     let kept: HashSet<ObjectId> = items.iter().map(|o| o.id).collect();
-    let mut replaced: HashSet<ObjectId> = HashSet::new();
     let mut out = crate::simplified3d::blocks(
         c.doc,
         space,
@@ -298,20 +302,7 @@ pub(crate) fn blocks(
         options.macros_as_cuboids,
         c.completion,
     );
-    out.retain(|b| {
-        let first = b.members[0];
-        // An enclosure placed from a macro is no block: the export would be one cuboid.
-        let holds_a_housing = b
-            .members
-            .iter()
-            .filter_map(|id| c.doc.get(*id))
-            .any(|o| is_enclosure(o) || is_panel(o));
-        if holds_a_housing || !kept.contains(&first) || replaced.contains(&first) {
-            return false;
-        }
-        replaced.extend(&b.members);
-        true
-    });
+    out.retain(|b| kept.contains(&b.members[0]));
     out
 }
 

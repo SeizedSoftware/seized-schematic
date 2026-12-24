@@ -557,6 +557,16 @@ impl PropertyRegistry {
                 PropertyDef::new(cu::ACTIVE_KEY, "Active copper bundle", ValueType::Text)
                     .internal(),
             );
+            // GED-050: the simplified view of a layout space.
+            self.define(
+                crate::layout_space::CLASS,
+                PropertyDef::new(
+                    crate::simplified3d::SPACE_KEY,
+                    "Simplified representation",
+                    ValueType::Bool,
+                )
+                .category("3D"),
+            );
             // MFG-031: a bundle's mounting list.
             self.define(
                 cu::BUNDLE_CLASS,
