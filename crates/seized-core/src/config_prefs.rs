@@ -8,6 +8,8 @@ pub const PREFERRED_WIDTH_SETTING: &str = "user.configurator.preferred_column_wi
 pub const ERROR_COLOUR_SETTING: &str = "user.configurator.error_colour";
 pub const WARNING_COLOUR_SETTING: &str = "user.configurator.warning_colour";
 pub const NOTES_FOLDER_SETTING: &str = "user.configurator.notes_folder";
+/// The file types notes are edited in as text (ECC-028).
+pub const TEXT_TYPES_SETTING: &str = "user.configurator.text_types";
 pub const INSPECTOR_DEPTH_SETTING: &str = "user.configurator.inspector_depth";
 pub const FAVOURITE_LIBRARIES_SETTING: &str = "user.configurator.favourite_libraries";
 pub const UNITS_ALPHABETICAL_SETTING: &str = "user.configurator.units_alphabetical";

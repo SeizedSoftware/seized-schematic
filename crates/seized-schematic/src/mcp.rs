@@ -3852,8 +3852,14 @@ mod tests {
         let mut s = test_state(tmp.path());
         let (line, _) = crate::config_generate_ui::tests::machine_line(&mut s, tmp.path());
         s.add_feeder_sample().unwrap();
-        s.set_config_imports(line, &["L".into(), ce::MECHATRONIC.into()])
-            .unwrap();
+        s.open_config_editor(line).unwrap();
+        s.workbench()
+            .unwrap()
+            .assemblies
+            .get_mut(&line)
+            .unwrap()
+            .imports = vec!["L".into(), ce::MECHATRONIC.into()];
+        s.save_config_assembly(line).unwrap();
         s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
         s.settings
             .set(TOKENS_SETTING, Value::Text("writer W external\n".into()))

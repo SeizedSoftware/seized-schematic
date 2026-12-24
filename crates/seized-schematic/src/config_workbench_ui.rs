@@ -42,6 +42,9 @@ const HISTORY: usize = 10;
 /// The predefined perspectives (ECC-030): workspaces of these names redefine them.
 pub const ENGINEERING: &str = "Configurator Engineering";
 pub const PROJECT: &str = "Configurator Project";
+pub const SYNCHRONIZATION: &str = "Configurator Synchronization";
+/// The predefined perspectives (ECC-030).
+pub const PERSPECTIVES: [&str; 3] = [ENGINEERING, PROJECT, SYNCHRONIZATION];
 
 /// A component editor's pending edits (ECC-027): nothing reaches the model until Save.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,7 +70,6 @@ pub struct ClassDraft {
     pub placeholders: Vec<PlaceholderDraft>,
     /// The class's form UI document (ECC-024).
     pub form_ui: String,
-    pub page: usize,
 }
 
 /// The finder's state (ECC-034).
@@ -81,6 +83,33 @@ pub struct Finder {
     pub marked: Vec<bool>,
     pub export_path: String,
     pub headings: bool,
+    /// Open the export with the system's application once written.
+    pub open_export: bool,
+    /// The texts searched for, the latest first.
+    pub history: Vec<String>,
+    /// The column the results are sorted by, and whether downwards.
+    pub sort: (usize, bool),
+}
+
+impl Finder {
+    /// Sorts the results by column `k`, the other way round when they are already.
+    pub fn sort_by(&mut self, k: usize) {
+        let down = self.sort == (k, false);
+        self.sort = (k, down);
+        self.marked.resize(self.results.len(), false);
+        let mut rows: Vec<_> = std::mem::take(&mut self.results)
+            .into_iter()
+            .zip(std::mem::take(&mut self.marked))
+            .collect();
+        let key = |r: &seized_core::config_finder::Row| {
+            [&r.name, &r.unit, &r.comment, &r.ty, &r.meta][k].to_lowercase()
+        };
+        rows.sort_by(|(a, _), (b, _)| {
+            let o = key(a).cmp(&key(b));
+            if down { o.reverse() } else { o }
+        });
+        (self.results, self.marked) = rows.into_iter().unzip();
+    }
 }
 
 /// A placeholder in a component editor (ECC-007, ECM-024).
@@ -130,8 +159,11 @@ pub struct InstalledDraft {
     pub disabler: String,
     /// A value per parameter of the installed class; empty text sets none.
     pub values: Vec<(String, String)>,
-    /// From a superclass: shown, edited in the class that installs it.
+    /// From a superclass: shown, edited in the class that installs it, or set anew here.
     pub inherited: bool,
+    /// The values the superclass's one of this name sets, which hold where none is set here
+    /// (ECM-008).
+    pub base: Vec<(String, String)>,
 }
 
 /// The parameter names of class `of`.
@@ -190,7 +222,13 @@ impl ClassDraft {
             installed: cc::installed(doc, c)
                 .into_iter()
                 .map(|i| {
-                    let set = cc::installed_values(doc, i.id);
+                    let (own, base): (Vec<_>, Vec<_>) = cc::effective_values(doc, c, i)
+                        .into_iter()
+                        .partition(|(_, own, _)| *own);
+                    let plain = |v: Vec<(String, bool, String)>| -> Vec<(String, String)> {
+                        v.into_iter().map(|(n, _, t)| (n, t)).collect()
+                    };
+                    let (set, base) = (plain(own), plain(base));
                     InstalledDraft {
                         id: Some(i.id),
                         name: cm::name(i).to_string(),
@@ -208,6 +246,7 @@ impl ClassDraft {
                             })
                             .collect(),
                         inherited: i.parent != Some(id),
+                        base,
                     }
                 })
                 .collect(),
@@ -225,7 +264,6 @@ impl ClassDraft {
                 })
                 .collect(),
             form_ui: seized_core::config_form::form_ui(doc, id).to_string(),
-            page: 0,
         })
     }
 }
@@ -239,12 +277,38 @@ pub struct ProjectWizard {
     pub components: Vec<String>,
 }
 
+/// A new component being derived from another through the context menu (ECM-008): what it does
+/// not inherit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deriving {
+    pub parent: ObjectId,
+    pub superclass: String,
+    pub name: String,
+    pub is_abstract: bool,
+    pub comment: String,
+}
+
 /// The open workbench: its model (none until one is chosen) and what its views hold.
 pub struct Workbench {
     pub model: Option<ModelDb>,
+    /// Where on the server the model lies, when it is a copy of one there (ADR-0289).
+    pub server: Option<crate::config_server_ui::ServerModel>,
+    pub server_view: crate::config_server_ui::ServerView,
     pub perspective: String,
     pub selected: Option<ObjectId>,
     pub editors: BTreeMap<ObjectId, ClassDraft>,
+    /// The drafts of the action editors (ECC-023) and of the library and project editors.
+    pub actions: BTreeMap<ObjectId, seized_core::config_action::Sequence>,
+    pub assemblies: BTreeMap<ObjectId, crate::config_assembly_ui::AssemblyDraft>,
+    /// The pages of the editors, and the order they were visited in (ECC-027).
+    pub pages: BTreeMap<ObjectId, crate::config_editor_ui::Pages>,
+    pub history: crate::config_editor_ui::History,
+    /// Objects marked beside the selected one with Ctrl+click (ECC-023, ECM-017).
+    pub marked: Vec<ObjectId>,
+    /// The project catalog's filter (ECM-005).
+    pub project_filter: String,
+    /// The class being derived from the context menu (ECM-008).
+    pub deriving: Option<Deriving>,
     pub wizard: Option<ProjectWizard>,
     pub name: String,
     pub comment: String,
@@ -293,10 +357,10 @@ pub struct Workbench {
     pub synced: Option<ObjectId>,
     /// The finder (ECC-034).
     pub finder: Finder,
-    /// A note being named or a document path being typed (ECC-028).
-    pub note_name: String,
-    /// A component or class asked to be deleted, waiting for confirmation (ECM-017).
-    pub confirm_delete: Option<ObjectId>,
+    /// The notes section (ECC-028).
+    pub notes: crate::config_notes_ui::NoteState,
+    /// The objects asked to be deleted, waiting for confirmation (ECM-017).
+    pub confirm_delete: Vec<ObjectId>,
     /// The component selector's base class and column filters (ECM-017).
     pub selector_base: String,
     pub selector_filters: Vec<String>,
@@ -324,9 +388,18 @@ impl Workbench {
     fn with_model(model: Option<ModelDb>, perspective: &str) -> Self {
         Self {
             model,
+            server: None,
+            server_view: Default::default(),
             perspective: perspective.to_string(),
             selected: None,
             editors: BTreeMap::new(),
+            actions: BTreeMap::new(),
+            assemblies: BTreeMap::new(),
+            pages: BTreeMap::new(),
+            history: crate::config_editor_ui::History::default(),
+            marked: Vec::new(),
+            project_filter: String::new(),
+            deriving: None,
             wizard: None,
             name: String::new(),
             comment: String::new(),
@@ -355,8 +428,8 @@ impl Workbench {
             sync: false,
             synced: None,
             finder: Finder::default(),
-            note_name: String::new(),
-            confirm_delete: None,
+            notes: crate::config_notes_ui::NoteState::default(),
+            confirm_delete: Vec::new(),
             selector_base: String::new(),
             selector_filters: Vec::new(),
             message: None,
@@ -374,15 +447,12 @@ impl Workbench {
 }
 
 impl AppState {
-    fn remember_model(&mut self, path: &Path) -> Result<(), String> {
-        let p = path.display().to_string();
-        let h = cm::remember(&self.settings.text(HISTORY_SETTING), &p, HISTORY);
-        self.settings
-            .set(HISTORY_SETTING, Value::Text(h))
-            .map_err(|e| e.to_string())?;
-        self.settings
-            .set(MODEL_FILE_SETTING, Value::Text(p))
-            .map_err(|e| e.to_string())
+    /// Puts `model`, a path or a server address, first in the history and has it opened at the
+    /// next start.
+    pub(crate) fn remember_model(&mut self, model: &str) -> Result<(), String> {
+        let h = cm::remember(&self.settings.text(HISTORY_SETTING), model, HISTORY);
+        self.set_setting(HISTORY_SETTING, Value::Text(h))?;
+        self.set_setting(MODEL_FILE_SETTING, Value::Text(model.into()))
     }
 
     /// Opens the workbench (ECC-025): the model the connection option names, else the one
@@ -393,14 +463,44 @@ impl AppState {
             .project_path_vars()
             .expand(&self.settings.text(CONNECTION_SETTING))
             .map_err(|e| e.to_string())?;
+        let mut from_server = None;
         let model = match cm::parse_connection(&text)? {
             Connection::Empty => Some(ModelDb::empty()),
             Connection::Any => None,
             Connection::File { path, read_write } => {
                 Some(ModelDb::open(Path::new(&path), !read_write).map_err(|e| e.to_string())?)
             }
+            Connection::Server {
+                host,
+                name,
+                read_write,
+            } => {
+                let (m, at) = self.fetch_server_model(&host, &name, !read_write)?;
+                from_server = Some(at);
+                Some(m)
+            }
             Connection::Remembered => match self.settings.text(MODEL_FILE_SETTING) {
                 p if p.trim().is_empty() => None,
+                p if p.starts_with(cm::SERVER_SCHEME) => {
+                    // The server may be out of reach; the workbench opens all the same and
+                    // says so.
+                    let opened = match cm::parse_connection(&p)? {
+                        Connection::Server { host, name, .. } => {
+                            self.fetch_server_model(&host, &name, false)
+                        }
+                        _ => Err(format!("{p} is no model on a server")),
+                    };
+                    match opened {
+                        Ok((m, at)) => {
+                            from_server = Some(at);
+                            Some(m)
+                        }
+                        Err(e) => {
+                            self.report_action_error(e);
+                            None
+                        }
+                    }
+                }
                 p => Some(ModelDb::open(Path::new(p.trim()), false).map_err(|e| e.to_string())?),
             },
         };
@@ -408,7 +508,9 @@ impl AppState {
             p if p.trim().is_empty() => ENGINEERING.to_string(),
             p => p,
         };
-        self.config_workbench = Some(Workbench::with_model(model, &perspective));
+        let mut w = Workbench::with_model(model, &perspective);
+        w.server = from_server;
+        self.config_workbench = Some(w);
         self.config_pools_from_settings();
         self.set_config_perspective(&perspective)
     }
@@ -557,17 +659,40 @@ impl AppState {
     /// Switch back-end (ECM-002): model file `path`, made when missing, becomes the model at
     /// once and joins the history. Refused while the model or an editor has unsaved changes.
     pub fn switch_model(&mut self, path: &Path, read_only: bool) -> Result<(), String> {
-        if let Ok(m) = self.model_mut()
-            && m.is_dirty()
-        {
-            return Err("Save or discard the model's changes first".into());
-        }
+        self.may_switch_model()?;
         let m = if path.exists() {
             ModelDb::open(path, read_only)
         } else {
             ModelDb::create(path)
         }
         .map_err(|e| e.to_string())?;
+        self.take_model(m, None)?;
+        self.remember_model(&path.display().to_string())
+    }
+
+    /// Switch back-end to an entry of the history: a file or a model on a server.
+    pub fn switch_back_end(&mut self, entry: &str) -> Result<(), String> {
+        if entry.starts_with(cm::SERVER_SCHEME)
+            && let Connection::Server { host, name, .. } = cm::parse_connection(entry)?
+        {
+            return self.open_server_model(&host, &name, false);
+        }
+        self.switch_model(Path::new(entry), false)
+    }
+
+    pub(crate) fn may_switch_model(&mut self) -> Result<(), String> {
+        if self.config_model_dirty() {
+            return Err("Save or discard the model's changes first".into());
+        }
+        Ok(())
+    }
+
+    /// Makes `m` the open model: what the views held of the one before goes.
+    pub(crate) fn take_model(
+        &mut self,
+        m: ModelDb,
+        server: Option<crate::config_server_ui::ServerModel>,
+    ) -> Result<(), String> {
         for id in dock::config_editor_tabs(&self.dock) {
             self.close_config_editor(id);
         }
@@ -578,10 +703,13 @@ impl AppState {
         }
         let w = self.workbench()?;
         w.model = Some(m);
+        w.server = server;
         w.selected = None;
+        w.marked.clear();
+        w.project = None;
         // ECT-005: the plugins' native methods are checked against the model they now serve.
         self.check_native_registrations();
-        self.remember_model(path)
+        Ok(())
     }
 
     /// Opens perspective `name` (ECC-030): the workspace of that name, else the predefined
@@ -589,16 +717,14 @@ impl AppState {
     pub fn set_config_perspective(&mut self, name: &str) -> Result<(), String> {
         if self.workspaces.get(name).is_some() {
             self.apply_workspace(name)?;
-        } else if name == ENGINEERING || name == PROJECT {
-            self.dock = dock::configurator_layout(name == PROJECT);
+        } else if PERSPECTIVES.contains(&name) {
+            self.dock = dock::configurator_layout(name);
             self.flyouts.clear();
         } else {
             return Err(format!("There is no perspective {name}"));
         }
         self.workbench()?.perspective = name.to_string();
-        self.settings
-            .set(PERSPECTIVE_SETTING, Value::Text(name.into()))
-            .map_err(|e| e.to_string())
+        self.set_setting(PERSPECTIVE_SETTING, Value::Text(name.into()))
     }
 
     /// Save Perspective As (ECC-030): the current arrangement as workspace `name`; a
@@ -610,9 +736,7 @@ impl AppState {
         }
         self.save_workspace(name)?;
         self.workbench()?.perspective = name.to_string();
-        self.settings
-            .set(PERSPECTIVE_SETTING, Value::Text(name.into()))
-            .map_err(|e| e.to_string())
+        self.set_setting(PERSPECTIVE_SETTING, Value::Text(name.into()))
     }
 
     /// New library or project (ECM-001, ECM-005).
@@ -642,20 +766,49 @@ impl AppState {
         Ok(p)
     }
 
-    /// Deletes project component or class `id` (ECM-017): a component with everything below
-    /// it, a class with its project components in every project.
-    pub fn delete_config_object(&mut self, id: ObjectId) -> Result<(), String> {
-        let doc = self.config_doc().ok_or("Choose a model file")?;
-        let o = doc.get(id).ok_or("It is gone already")?;
-        let cs = match o.class.as_str() {
-            cc::INSTANCE_CLASS => cc::remove_instance(doc, id),
-            cc::CLASS_CLASS => seized_core::config_project::delete_class(doc, id)?,
-            _ => return Err("Only components and classes are deleted here".into()),
-        };
+    /// Deletes `ids` in one step (ECM-005, ECM-017): a component with everything below it, a
+    /// class with its project components in every project, an action with its calls, a project
+    /// or a library nothing imports with all that is in it.
+    pub fn delete_config_objects(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let mut planned = self.config_doc().ok_or("Choose a model file")?.clone();
+        let mut cs = Vec::new();
+        for id in ids {
+            // One below another that went already is gone with it.
+            let Some(o) = planned.get(*id) else { continue };
+            let c = match o.class.as_str() {
+                cc::INSTANCE_CLASS => cc::remove_instance(&planned, *id),
+                cc::CLASS_CLASS => seized_core::config_project::delete_class(&planned, *id)?,
+                seized_core::config_action::ACTION_CLASS => {
+                    seized_core::config_action::remove_action(&planned, *id)
+                }
+                cm::ASSEMBLY_CLASS => cm::delete_assembly(&planned, *id)?,
+                _ => {
+                    return Err(format!(
+                        "{} is not deleted here",
+                        cm::absolute_name(&planned, *id)
+                    ));
+                }
+            };
+            seized_core::command::apply_raw(&mut planned, c.clone());
+            cs.extend(c);
+        }
+        if cs.is_empty() {
+            return Err("It is gone already".into());
+        }
         self.config_commit("Delete", cs)?;
         let w = self.workbench()?;
-        if w.selected == Some(id) {
+        let gone = |id: &ObjectId| planned.get(*id).is_none();
+        if w.selected.as_ref().is_some_and(gone) {
             w.selected = None;
+        }
+        if w.project.as_ref().is_some_and(gone) {
+            w.project = None;
+        }
+        w.marked.retain(|id| !gone(id));
+        for e in dock::config_editor_tabs(&self.dock) {
+            if gone(&e) {
+                self.close_config_editor(e);
+            }
         }
         Ok(())
     }
@@ -911,6 +1064,80 @@ impl AppState {
         Ok(())
     }
 
+    /// Ctrl+click on `id` in a catalog: marks it beside the selection, or takes it out again.
+    pub(crate) fn mark_config(&mut self, id: ObjectId) -> Result<(), String> {
+        let w = self.workbench()?;
+        if w.marked.is_empty() {
+            w.marked.extend(w.selected);
+        }
+        if w.marked.contains(&id) {
+            w.marked.retain(|x| *x != id);
+        } else {
+            w.marked.push(id);
+        }
+        Ok(())
+    }
+
+    /// The objects the menus and the toolbar act on: those marked, else the selected one.
+    fn config_marked(&self) -> Vec<ObjectId> {
+        self.config_workbench
+            .as_ref()
+            .map(marked)
+            .unwrap_or_default()
+    }
+
+    /// Runs action `action` on `on`; its failed calls together are the error.
+    pub(crate) fn run_config_action_reported(
+        &mut self,
+        action: ObjectId,
+        on: &[ObjectId],
+    ) -> Result<(), String> {
+        let failures = self.run_config_action(action, on)?;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n"))
+        }
+    }
+
+    /// Finish of the context menu's New > Mechatronic > class (ECM-008).
+    fn finish_deriving(&mut self) -> Result<(), String> {
+        let Some(d) = self.workbench()?.deriving.clone() else {
+            return Ok(());
+        };
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let (id, c) = cc::add_class(doc, d.parent, &d.name, &d.superclass, &[])?;
+        let mut cs = vec![c];
+        if d.is_abstract {
+            cs.push(cc::set_abstract(id, true));
+        }
+        if !d.comment.trim().is_empty() {
+            cs.push(Change::set(
+                id,
+                cm::COMMENT_KEY,
+                Value::Text(d.comment.trim().into()),
+            ));
+        }
+        self.config_commit("New class", cs)?;
+        self.workbench()?.deriving = None;
+        self.open_config_editor(id)
+    }
+
+    /// Opens project `id` in the project perspective (ECM-005, ECC-030): in this window, or
+    /// beside what is open in a window of its own.
+    pub fn open_config_project(&mut self, id: ObjectId, own_window: bool) -> Result<(), String> {
+        if own_window {
+            dock::open_window(&mut self.dock, Tab::ConfigProject(id));
+            return Ok(());
+        }
+        self.set_config_perspective(PROJECT)?;
+        let w = self.workbench()?;
+        w.project = Some(id);
+        w.selected = Some(id);
+        w.marked.clear();
+        Ok(())
+    }
+
     /// Selects object `id` in the workbench. As the preferences ask (ECA-029), the editors of
     /// the project left are closed, except those with changes, and an object the view filter
     /// hides is reported.
@@ -945,6 +1172,7 @@ impl AppState {
         }
         let w = self.workbench()?;
         w.selected = Some(id);
+        w.marked.clear();
         w.project = to.or(w.project);
         self.report_filter_conflict(&[id]);
         Ok(())
@@ -991,9 +1219,21 @@ impl AppState {
             dock::open_editor_tab(&mut self.dock, Tab::ConfigEditor(id));
             return Ok(());
         }
-        let draft = ClassDraft::of(doc, id)
-            .ok_or("Only classes and commands open in the component editor")?;
-        self.workbench()?.editors.entry(id).or_insert(draft);
+        let action = seized_core::config_action::sequence(doc, id);
+        let assembly = crate::config_assembly_ui::AssemblyDraft::of(doc, id);
+        let class = ClassDraft::of(doc, id);
+        let w = self.workbench()?;
+        match (action, assembly, class) {
+            (Some(d), ..) => drop(w.actions.entry(id).or_insert(d)),
+            (_, Some(d), _) => drop(w.assemblies.entry(id).or_insert(d)),
+            (.., Some(d)) => drop(w.editors.entry(id).or_insert(d)),
+            _ => {
+                return Err(
+                    "Only components, commands, actions, libraries and projects have an editor"
+                        .into(),
+                );
+            }
+        }
         dock::open_editor_tab(&mut self.dock, Tab::ConfigEditor(id));
         let most = self
             .settings
@@ -1017,6 +1257,11 @@ impl AppState {
     pub fn close_config_editor(&mut self, id: ObjectId) {
         if let Some(w) = self.config_workbench.as_mut() {
             w.editors.remove(&id);
+            w.actions.remove(&id);
+            w.assemblies.remove(&id);
+            if let Some(p) = w.pages.get_mut(&id) {
+                p.close();
+            }
         }
         if let Some(p) = self.dock.find_tab(&Tab::ConfigEditor(id)) {
             self.dock.remove_tab(p);
@@ -1025,6 +1270,9 @@ impl AppState {
 
     /// Whether editor `id` has edits not saved.
     pub fn config_editor_dirty(&self, id: ObjectId) -> bool {
+        if self.config_action_dirty(id) || self.config_assembly_dirty(id) {
+            return true;
+        }
         let (Some(doc), Some(d)) = (
             self.config_doc(),
             self.config_workbench
@@ -1033,11 +1281,7 @@ impl AppState {
         ) else {
             return false;
         };
-        ClassDraft::of(doc, id).is_some_and(|saved| {
-            let mut now = d.clone();
-            now.page = saved.page;
-            now != saved
-        })
+        ClassDraft::of(doc, id).is_some_and(|saved| *d != saved)
     }
 
     /// The editor's draft, to change it (the editor itself borrows it beside the model).
@@ -1167,6 +1411,11 @@ impl AppState {
                         let c = cc::rename(&planned, x, &d.name)?;
                         step(&mut planned, c, &mut cs);
                     }
+                    // ECM-008: another class in its place.
+                    if d.of != old.of {
+                        let c = cc::replace_installed(&planned, x, &d.of)?;
+                        step(&mut planned, c, &mut cs);
+                    }
                     x
                 }
                 (Some(_), None) => continue,
@@ -1267,11 +1516,13 @@ impl AppState {
         let fresh = ClassDraft::of(self.config_doc().ok_or("Choose a model file")?, id)
             .ok_or("The class is gone")?;
         if let Some(d) = self.workbench()?.editors.get_mut(&id) {
-            *d = ClassDraft {
-                page: d.page,
-                ..fresh
-            };
+            *d = fresh;
         }
+        self.write_config_model()
+    }
+
+    /// Writes the model after an editor's Save, unless it has no file or is read-only.
+    pub(crate) fn write_config_model(&mut self) -> Result<(), String> {
         let m = self.model_mut()?;
         if m.path.is_some() && !m.session.read_only {
             self.save_model()
@@ -1280,8 +1531,10 @@ impl AppState {
         }
     }
 
+    /// Save: the model's file written, and the model on the server it is a copy of.
     pub fn save_model(&mut self) -> Result<(), String> {
-        self.model_mut()?.save().map_err(|e| e.to_string())
+        self.model_mut()?.save().map_err(|e| e.to_string())?;
+        self.send_server_model()
     }
 
     /// Whether the open model has changes not saved.
@@ -1296,13 +1549,6 @@ impl AppState {
         self.config_commit("Add the feeder sample", cs)
     }
 
-    /// Sets the imports of library or project `id` (ECM-004).
-    pub fn set_config_imports(&mut self, id: ObjectId, imports: &[String]) -> Result<(), String> {
-        let doc = self.config_doc().ok_or("Choose a model file")?;
-        let c = cm::set_imports(doc, id, imports)?;
-        self.config_commit("Imported libraries", vec![c])
-    }
-
     /// Runs the finder over `scope` (an assembly) or the whole model (ECC-034).
     pub fn run_config_find(&mut self, scope: Option<ObjectId>) -> Result<(), String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
@@ -1314,6 +1560,13 @@ impl AppState {
         let f = &mut self.workbench()?.finder;
         f.marked = vec![false; rows.len()];
         f.results = rows;
+        f.sort = (0, false);
+        let text = f.query.text.clone();
+        if !text.trim().is_empty() {
+            f.history.retain(|t| *t != text);
+            f.history.insert(0, text);
+            f.history.truncate(HISTORY);
+        }
         Ok(())
     }
 
@@ -1324,8 +1577,13 @@ impl AppState {
         if path.is_empty() {
             return Err("Name the file to export to".into());
         }
+        let open = f.open_export;
         let text = seized_core::config_finder::to_csv(&f.results, f.headings);
-        std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+        std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
+        if open {
+            crate::session::open_with_system(Path::new(&path))?;
+        }
+        Ok(())
     }
 
     /// Inserts the marked classes into the focused component editor as installed
@@ -1354,6 +1612,7 @@ impl AppState {
                 disabler: String::new(),
                 values: Vec::new(),
                 inherited: false,
+                base: Vec::new(),
             });
         }
         Ok(())
@@ -1459,7 +1718,7 @@ pub(crate) type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
 #[derive(Debug, Clone)]
 struct DraggedClass(String);
 
-fn report(state: &mut AppState, asks: Vec<Ask>) {
+pub(crate) fn report(state: &mut AppState, asks: Vec<Ask>) {
     for a in asks {
         let r = a(state);
         if let Some(w) = state.config_workbench.as_mut() {
@@ -1517,14 +1776,15 @@ pub(crate) fn no_model(state: &mut AppState, ui: &mut egui::Ui) -> bool {
 /// The global toolbar (ECC-026): perspectives, Save, Discard, Switch back-end.
 fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
     let i = state.i18n.clone();
-    let names: Vec<String> = [ENGINEERING.to_string(), PROJECT.to_string()]
+    let names: Vec<String> = PERSPECTIVES
         .into_iter()
+        .map(String::from)
         .chain(
             state
                 .workspaces
                 .names()
                 .map(str::to_string)
-                .filter(|n| n != ENGINEERING && n != PROJECT),
+                .filter(|n| !PERSPECTIVES.contains(&n.as_str())),
         )
         .collect();
     let history: Vec<String> = state
@@ -1533,6 +1793,10 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
         .lines()
         .map(String::from)
         .collect();
+    ui.horizontal_wrapped(|ui| {
+        crate::config_editor_ui::history_buttons(state, ui, asks);
+        show_view(state, ui, asks);
+    });
     let Some(w) = state.config_workbench.as_mut() else {
         return;
     };
@@ -1552,6 +1816,9 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
             })
             .response
             .labelled_by(pl.id);
+    });
+    // A row of its own: wrapped, the name would come apart from its field.
+    ui.horizontal(|ui| {
         let nl = ui.label(i.tr("Name"));
         ui.add(egui::TextEdit::singleline(&mut w.perspective_name).desired_width(100.0))
             .labelled_by(nl.id);
@@ -1561,6 +1828,8 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
                 s.save_config_perspective(&n)
             }));
         }
+    });
+    ui.horizontal_wrapped(|ui| {
         let dirty = w.model.as_mut().is_some_and(ModelDb::is_dirty);
         if ui
             .add_enabled(dirty, egui::Button::new(i.tr("Save")))
@@ -1611,22 +1880,6 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
                     .collect();
             }
         });
-    // ECM-019 to ECM-022: the message log, the searches with maintenance, the analysis.
-    ui.horizontal_wrapped(|ui| {
-        for tab in [
-            Tab::ConfigLog,
-            Tab::ConfigSearch,
-            Tab::ConfigAnalysis,
-            Tab::ConfigExchange,
-        ] {
-            if ui.button(i.tr(tab.title())).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, tab);
-                    Ok(())
-                }));
-            }
-        }
-    });
     egui::CollapsingHeader::new(i.tr("Switch back-end"))
         .id_salt("config_backend")
         .default_open(w.model.is_none())
@@ -1634,14 +1887,15 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
             for h in &history {
                 if ui.selectable_label(false, h).clicked() {
                     let p = h.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.switch_model(Path::new(&p), false)
-                    }));
+                    asks.push(Box::new(move |s: &mut AppState| s.switch_back_end(&p)));
                 }
             }
+            crate::config_server_ui::section(ui, &i, &mut w.server_view, asks);
+            // The panel is narrow: the path has a row of its own.
+            let fl = ui.label(i.tr("Model file"));
+            ui.add(egui::TextEdit::singleline(&mut w.file).desired_width(f32::INFINITY))
+                .labelled_by(fl.id);
             ui.horizontal(|ui| {
-                let fl = ui.label(i.tr("Model file"));
-                ui.text_edit_singleline(&mut w.file).labelled_by(fl.id);
                 ui.checkbox(&mut w.read_only, i.tr("Read-only"));
                 if ui.button(i.tr("Select")).clicked() {
                     let (p, ro) = (w.file.trim().to_string(), w.read_only);
@@ -1654,6 +1908,32 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
     if let Some(m) = &w.message {
         ui.colored_label(ui.visuals().warn_fg_color, m);
     }
+}
+
+/// Show view (ECC-026): the configurator's views, those open ticked; choosing one shows or
+/// hides it.
+fn show_view(state: &AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+    let i = &state.i18n;
+    ui.menu_button(i.tr("Show view"), |ui| {
+        for tab in [
+            Tab::ConfigLibraries,
+            Tab::ConfigProjects,
+            Tab::ConfigProperties,
+            Tab::ConfigLog,
+            Tab::ConfigSearch,
+            Tab::ConfigAnalysis,
+            Tab::ConfigExchange,
+        ] {
+            let open = dock::contains(&state.dock, tab);
+            if ui.selectable_label(open, i.tr(tab.title())).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, tab);
+                    Ok(())
+                }));
+                ui.close();
+            }
+        }
+    });
 }
 
 /// How the catalogues show objects, from the preferences.
@@ -1700,7 +1980,7 @@ fn node(
     filter: &seized_core::config_finder::Filter,
     doc: &Document,
     id: ObjectId,
-    selected: Option<ObjectId>,
+    marked: &[ObjectId],
     asks: &mut Vec<Ask>,
 ) {
     let Some(o) = doc.get(id) else { return };
@@ -1713,6 +1993,9 @@ fn node(
         cc::INSTANCE_CLASS => format!("{} : {}", cm::name(o), o.text(cc::OF_KEY)),
         seized_core::config_param_def::DEF_CLASS => {
             format!("{} : {}", cm::name(o), o.text(cc::TYPE_KEY))
+        }
+        seized_core::config_action::ACTION_CLASS => {
+            format!("{} {}", i.tr("Action"), cm::name(o))
         }
         _ => cm::name(o).to_string(),
     };
@@ -1738,6 +2021,7 @@ fn node(
                         | cm::MECHATRONIC_CLASS
                         | cc::INSTANCE_CLASS
                         | seized_core::config_param_def::DEF_CLASS
+                        | seized_core::config_action::ACTION_CLASS
                 )
             })
             .collect();
@@ -1747,30 +2031,36 @@ fn node(
     let is_class = o.class == cc::CLASS_CLASS;
     let drop_target = o.class == cm::MECHATRONIC_CLASS || o.class == cc::INSTANCE_CLASS;
     let row = |ui: &mut egui::Ui, asks: &mut Vec<Ask>| {
-        let r = if is_class {
-            // ECT-015: a class is dragged from the library catalog.
-            let name = cm::absolute_name(doc, id);
-            ui.dnd_drag_source(
-                egui::Id::unique(("config_drag", id)),
-                DraggedClass(name),
-                |ui| ui.selectable_label(selected == Some(id), shown.clone()),
-            )
-            .inner
+        // One widget for click and drag: egui's `dnd_drag_source` lies over what it holds and
+        // takes the clicks from it.
+        let sense = if is_class {
+            egui::Sense::click_and_drag()
         } else {
-            ui.selectable_label(selected == Some(id), shown.clone())
+            egui::Sense::click()
         };
+        let r = ui.add(egui::Button::selectable(marked.contains(&id), shown.clone()).sense(sense));
+        if is_class {
+            // ECT-015: a class is dragged from the library catalog.
+            r.dnd_set_drag_payload(DraggedClass(cm::absolute_name(doc, id)));
+        }
         let r = match sign {
             Some((_, meaning)) => r.on_hover_text(i.tr(meaning)),
             None => r,
         };
         if r.clicked() {
-            asks.push(Box::new(move |s: &mut AppState| s.select_config(id)));
+            let mark = ui.input(|x| x.modifiers.command);
+            asks.push(Box::new(move |s: &mut AppState| {
+                if mark {
+                    s.mark_config(id)
+                } else {
+                    s.select_config(id)
+                }
+            }));
         }
-        let is_command = o.class == seized_core::config_method::COMMAND_CLASS;
-        if (is_class || is_command) && r.double_clicked() {
+        if has_editor(o) && r.double_clicked() {
             asks.push(Box::new(move |s: &mut AppState| s.open_config_editor(id)));
         }
-        context_menu(&r, i, look, doc, id, asks);
+        context_menu(&r, i, look, doc, id, marked, asks);
         if drop_target && let Some(p) = crate::widgets::dropped::<DraggedClass>(&r) {
             let class = p.0.clone();
             asks.push(Box::new(move |s: &mut AppState| {
@@ -1782,15 +2072,78 @@ fn node(
         row(ui, asks);
         return;
     }
-    egui::CollapsingHeader::new(label.clone())
-        .id_salt(("config_node", id))
-        .default_open(true)
-        .show(ui, |ui| {
-            row(ui, asks);
-            for k in kids {
-                node(ui, i, look, filter, doc, k, selected, asks);
-            }
-        });
+    // The object's own row is the header: it is selected, opened and dropped on there.
+    egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.make_persistent_id(("config_node", id)),
+        true,
+    )
+    .show_header(ui, |ui| row(ui, asks))
+    .body(|ui| {
+        for k in kids {
+            node(ui, i, look, filter, doc, k, marked, asks);
+        }
+    });
+}
+
+/// Whether `o` opens in an editor of its own.
+fn has_editor(o: &seized_core::object::Object) -> bool {
+    [
+        cc::CLASS_CLASS,
+        cm::ASSEMBLY_CLASS,
+        seized_core::config_method::COMMAND_CLASS,
+        seized_core::config_action::ACTION_CLASS,
+    ]
+    .contains(&o.class.as_str())
+}
+
+/// The objects marked in `w`, else the selected one.
+fn marked(w: &Workbench) -> Vec<ObjectId> {
+    if w.marked.is_empty() {
+        w.selected.into_iter().collect()
+    } else {
+        w.marked.clone()
+    }
+}
+
+/// The texture of the image `name` names, from the folders of the preferences.
+pub(crate) fn library_folder_image(
+    ui: &egui::Ui,
+    images: &crate::prefs_ui::ImageFolders,
+    name: &str,
+) -> Option<egui::TextureId> {
+    (!name.trim().is_empty())
+        .then(|| crate::config_form_ui::page_image(ui, &images.file(name.trim())))
+        .flatten()
+}
+
+/// A name's field, red with what is wrong as its tooltip while it cannot stand (ECM-008).
+pub(crate) fn name_field(
+    ui: &mut egui::Ui,
+    name: &mut String,
+    problem: Option<String>,
+) -> egui::Response {
+    let mut edit = egui::TextEdit::singleline(name);
+    if problem.is_some() {
+        edit = edit.text_color(ui.visuals().error_fg_color);
+    }
+    let r = ui.add(edit);
+    match problem {
+        Some(p) => r.on_hover_text(p),
+        None => r,
+    }
+}
+
+/// The classes a new mechatronic component in `parent` can derive from (ECM-008): the model's
+/// visible ones, but not those of a discipline.
+fn derivable(doc: &Document, parent: ObjectId) -> Vec<String> {
+    let mut v: Vec<String> = doc
+        .of_class(cc::CLASS_CLASS)
+        .filter(|c| cc::is_a(doc, c, cc::MECHATRONIC) && cm::visible(doc, parent, c.id))
+        .map(|c| cm::absolute_name(doc, c.id))
+        .collect();
+    v.sort();
+    v
 }
 
 /// The context menu of `id`: a project component's form pages (ECU-002) and the sequence
@@ -1802,11 +2155,18 @@ fn context_menu(
     look: &Look,
     doc: &Document,
     id: ObjectId,
+    marked: &[ObjectId],
     asks: &mut Vec<Ask>,
 ) {
+    // On one of several marked objects the menu acts on them all.
+    let on: Vec<ObjectId> = if marked.contains(&id) {
+        marked.to_vec()
+    } else {
+        vec![id]
+    };
     let instance = doc.get(id).is_some_and(|o| o.class == cc::INSTANCE_CLASS);
     let actions: Vec<(String, String, ObjectId)> =
-        seized_core::config_action::actions_for(doc, &[id])
+        seized_core::config_action::actions_for(doc, &on)
             .into_iter()
             .map(|a| {
                 let label = match a.text(seized_core::config_action::LABEL_KEY) {
@@ -1824,10 +2184,62 @@ fn context_menu(
     let root = doc
         .get(id)
         .is_some_and(|o| o.class == cm::MECHATRONIC_CLASS);
-    if actions.is_empty() && !instance && !class && !root {
+    let kind = doc.get(id).and_then(cm::kind);
+    let library = cm::assembly_of(doc, id).and_then(cm::kind) == Some(AssemblyKind::Library);
+    let folder = library
+        && doc
+            .get(id)
+            .is_some_and(|o| [cm::ASSEMBLY_CLASS, cm::UNIT_CLASS].contains(&o.class.as_str()));
+    let action = doc
+        .get(id)
+        .is_some_and(|o| o.class == seized_core::config_action::ACTION_CLASS);
+    let editor = doc.get(id).is_some_and(has_editor);
+    if actions.is_empty() && !instance && !root && !editor && !folder {
         return;
     }
     r.context_menu(|ui| {
+        if editor && ui.button(i.tr("Open")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| s.open_config_editor(id)));
+            ui.close();
+        }
+        // ECM-008: a component derived from one there is, which it inherits all from.
+        if folder {
+            ui.menu_button(i.tr("New mechatronic component"), |ui| {
+                let own = std::iter::once(cc::MECHATRONIC.to_string());
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| {
+                        for superclass in own.chain(derivable(doc, id)) {
+                            if ui.button(&superclass).clicked() {
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.workbench()?.deriving = Some(Deriving {
+                                        parent: id,
+                                        superclass,
+                                        name: String::new(),
+                                        is_abstract: false,
+                                        comment: String::new(),
+                                    });
+                                    Ok(())
+                                }));
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+        }
+        // ECC-030, ECM-005: the project in the perspective that shows it alone.
+        if kind == Some(AssemblyKind::Project) {
+            ui.menu_button(i.tr("Open project perspective"), |ui| {
+                for (label, own_window) in [("In this window", false), ("In a new window", true)] {
+                    if ui.button(i.tr(label)).clicked() {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.open_config_project(id, own_window)
+                        }));
+                        ui.close();
+                    }
+                }
+            });
+        }
         // ECM-017: Add on the mechatronic root offers the permissible top levels.
         if root {
             let tops: Vec<String> = doc
@@ -1853,15 +2265,18 @@ fn context_menu(
                 }
             });
         }
-        if instance || class {
+        if instance || class || action || kind.is_some() {
             if ui.button(i.tr("Delete…")).clicked() {
+                let on = on.clone();
                 asks.push(Box::new(move |s: &mut AppState| {
-                    s.workbench()?.confirm_delete = Some(id);
+                    s.workbench()?.confirm_delete = on;
                     Ok(())
                 }));
                 ui.close();
             }
-            ui.separator();
+            if instance || !actions.is_empty() {
+                ui.separator();
+            }
         }
         if instance {
             // Read only while the menu is open: the form UI is parsed on demand.
@@ -1909,6 +2324,7 @@ fn context_menu(
                 ui.separator();
             }
         }
+        let hint = i.tr("Ctrl+click: open the action's definition");
         let mut chosen = None;
         let mut i = 0;
         while i < actions.len() {
@@ -1917,8 +2333,9 @@ fn context_menu(
             let group = &actions[i..i + n];
             let mut items = |ui: &mut egui::Ui| {
                 for (_, label, a) in group {
-                    if ui.button(label).clicked() {
-                        chosen = Some(*a);
+                    let r = ui.button(label).on_hover_text(hint);
+                    if r.clicked() {
+                        chosen = Some((*a, ui.input(|x| x.modifiers.command)));
                         ui.close();
                     }
                 }
@@ -1930,13 +2347,13 @@ fn context_menu(
             }
             i += n;
         }
-        if let Some(a) = chosen {
+        if let Some((a, definition)) = chosen {
+            let on = on.clone();
             asks.push(Box::new(move |s: &mut AppState| {
-                let failures = s.run_config_action(a, &[id])?;
-                if failures.is_empty() {
-                    Ok(())
+                if definition {
+                    s.open_config_editor(a)
                 } else {
-                    Err(failures.join("\n"))
+                    s.run_config_action_reported(a, &on)
                 }
             }));
         }
@@ -1949,29 +2366,51 @@ fn confirm_delete(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) 
     let Some(w) = state.config_workbench.as_mut() else {
         return;
     };
-    let Some(id) = w.confirm_delete else { return };
     let doc = &w.model.as_ref().expect("checked").session.doc;
-    let Some(o) = doc.get(id) else {
-        w.confirm_delete = None;
+    w.confirm_delete.retain(|id| doc.get(*id).is_some());
+    if w.confirm_delete.is_empty() {
         return;
-    };
-    let what = cm::absolute_name(doc, id);
-    let note = if o.class == cc::CLASS_CLASS {
-        let n = doc
-            .of_class(cc::INSTANCE_CLASS)
-            .filter(|x| x.text(cc::OF_KEY) == what)
-            .count();
-        format!("{n} {}", i.tr("project component(s) of it go too"))
-    } else {
-        i.tr("Everything below it goes too").to_string()
-    };
+    }
     let mut close = false;
     ui.group(|ui| {
-        ui.strong(format!("{} {what}?", i.tr("Delete")));
-        ui.label(note);
+        for id in &w.confirm_delete {
+            let Some(o) = doc.get(*id) else { continue };
+            let what = cm::absolute_name(doc, *id);
+            // How many project components lie below `root`.
+            let below = |root: ObjectId| {
+                doc.of_class(cc::INSTANCE_CLASS)
+                    .filter(|x| cm::assembly_of(doc, x.id).is_some_and(|a| a.id == root))
+                    .count()
+            };
+            let note = match o.class.as_str() {
+                cc::CLASS_CLASS => {
+                    let n = doc
+                        .of_class(cc::INSTANCE_CLASS)
+                        .filter(|x| x.text(cc::OF_KEY) == what)
+                        .count();
+                    format!("{n} {}", i.tr("project component(s) of it go too"))
+                }
+                cm::ASSEMBLY_CLASS if cm::kind(o) == Some(AssemblyKind::Project) => {
+                    format!(
+                        "{} {}",
+                        below(*id),
+                        i.tr("project component(s) in it go too")
+                    )
+                }
+                seized_core::config_action::ACTION_CLASS => {
+                    i.tr("It is offered nowhere any more").to_string()
+                }
+                _ => i.tr("Everything below it goes too").to_string(),
+            };
+            ui.strong(format!("{} {what}?", i.tr("Delete")));
+            ui.label(note);
+        }
         ui.horizontal(|ui| {
             if ui.button(i.tr("Delete")).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| s.delete_config_object(id)));
+                let ids = w.confirm_delete.clone();
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.delete_config_objects(&ids)
+                }));
                 close = true;
             }
             if ui.button(i.tr("Cancel")).clicked() {
@@ -1980,11 +2419,48 @@ fn confirm_delete(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) 
         });
     });
     if close {
-        w.confirm_delete = None;
+        w.confirm_delete.clear();
     }
 }
 
-/// The library catalog view (ECM-001, ECC-026).
+/// The new component of the context menu (ECM-008): what it does not inherit.
+fn deriving(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+    let i = state.i18n.clone();
+    let Some(w) = state.config_workbench.as_mut() else {
+        return;
+    };
+    let doc = &w.model.as_ref().expect("checked").session.doc;
+    let Some(d) = w.deriving.as_mut() else { return };
+    let mut close = false;
+    ui.group(|ui| {
+        ui.strong(format!("{} {}", i.tr("New component from"), d.superclass));
+        egui::Grid::new("config_deriving").show(ui, |ui| {
+            let l = ui.label(i.tr("Name"));
+            let problem = cc::name_problem(doc, d.parent, cc::CLASS_CLASS, &d.name, None);
+            name_field(ui, &mut d.name, problem).labelled_by(l.id);
+            ui.end_row();
+            let l = ui.label(i.tr("Comment"));
+            ui.text_edit_singleline(&mut d.comment).labelled_by(l.id);
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut d.is_abstract, i.tr("Abstract"));
+            ui.end_row();
+        });
+        ui.horizontal(|ui| {
+            if ui.button(i.tr("Create")).clicked() {
+                asks.push(Box::new(|s: &mut AppState| s.finish_deriving()));
+            }
+            if ui.button(i.tr("Cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        w.deriving = None;
+    }
+}
+
+/// The library catalog view (ECM-001, ECC-026)./// The library catalog view (ECM-001, ECC-026).
 pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
     let mut asks: Vec<Ask> = Vec::new();
     toolbar(state, ui, &mut asks);
@@ -1993,7 +2469,9 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     confirm_delete(state, ui, &mut asks);
+    deriving(state, ui, &mut asks);
     state.follow_editor();
+    let on = state.config_marked();
     let i = state.i18n.clone();
     let look = Look::of(state);
     let text_generation = state.feature_on(seized_core::features::TEXT_GENERATION);
@@ -2003,13 +2481,19 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical()
         .id_salt("config_libraries")
         .max_height(300.0)
+        // The scroll bar at the panel's edge, not behind the longest name.
+        .auto_shrink([false, true])
         .show(ui, |ui| {
             for a in cm::assemblies(doc, AssemblyKind::Library) {
-                node(ui, &i, &look, &w.filter, doc, a.id, w.selected, &mut asks);
+                // ECC-030: the project perspective shows what the project can use.
+                let hidden = w.perspective == PROJECT
+                    && w.project.is_some_and(|p| !cm::visible(doc, p, a.id));
+                if !hidden {
+                    node(ui, &i, &look, &w.filter, doc, a.id, &on, &mut asks);
+                }
             }
         });
     if let Some(a) = w.selected.and_then(|s| cm::assembly_of(doc, s)) {
-        imports_page(ui, &i, doc, a.id, &mut w.imports_direct_only, &mut asks);
         let types: Vec<String> = cm::derivable_types(doc, a.id)
             .into_iter()
             .map(|(l, t)| format!("System.{l}.{t}"))
@@ -2021,54 +2505,19 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         let l = ui.label(i.tr("Name"));
         ui.text_edit_singleline(&mut w.name).labelled_by(l.id);
     });
+    // An object of the same name elsewhere may be the one looked for.
+    same_named(ui, &i, doc, &w.name);
     ui.horizontal_wrapped(|ui| {
         ui.label(i.tr("Imports"));
         // ECA-029: the favourite system libraries of the preferences in one click.
         if ui.button(i.tr("Favourites")).clicked() {
             asks.push(Box::new(|s: &mut AppState| s.tick_favourite_libraries()));
         }
-        let mut offered: Vec<String> = cm::SYSTEM_LIBRARIES
-            .iter()
-            .map(|l| l.name.to_string())
-            .collect();
-        offered.extend(
-            cm::assemblies(doc, AssemblyKind::Library)
-                .iter()
-                .map(|l| cm::name(l).to_string()),
-        );
-        for l in offered {
-            let mut on = w.imports.contains(&l);
-            // ECA-020: a sign tells the system libraries from the model's own.
-            let system = look.signs && cm::system_library(&l).is_some();
-            let r = ui.checkbox(
-                &mut on,
-                if system {
-                    format!("⚙ {l}")
-                } else {
-                    l.clone()
-                },
-            );
-            let r = if system {
-                r.on_hover_text(i.tr("System library"))
-            } else {
-                r
-            };
-            if r.changed() {
-                w.imports.retain(|x| *x != l);
-                if on {
-                    // ECM-004: a library comes with the libraries it depends on.
-                    for d in cm::with_dependencies(doc, &[l]) {
-                        if !w.imports.contains(&d) {
-                            w.imports.push(d);
-                        }
-                    }
-                }
-            }
-        }
     });
+    crate::config_assembly_ui::library_ticks(ui, &i, doc, "", look.signs, &mut w.imports);
     ui.horizontal_wrapped(|ui| {
         if ui.button(i.tr("New library")).clicked() {
-            let (n, im) = (w.name.clone(), w.imports.clone());
+            let (n, im) = (w.name.clone(), cm::with_dependencies(doc, &w.imports));
             asks.push(Box::new(move |s: &mut AppState| {
                 s.new_config_assembly(AssemblyKind::Library, &n, &im)
                     .map(drop)
@@ -2100,7 +2549,10 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                 Ok(())
             }));
         }
-        if let Some(parent) = w.selected {
+    });
+    if let Some(parent) = w.selected {
+        // Each field in a row with its label: wrapped together they would come apart.
+        ui.horizontal(|ui| {
             let cl = ui.label(i.tr("Comment"));
             ui.add(egui::TextEdit::singleline(&mut w.comment).desired_width(80.0))
                 .labelled_by(cl.id);
@@ -2110,6 +2562,8 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     s.new_config_unit(parent, &n, &c).map(drop)
                 }));
             }
+        });
+        ui.horizontal(|ui| {
             let sl = ui.label(i.tr("Superclass"));
             ui.add(egui::TextEdit::singleline(&mut w.superclass).desired_width(160.0))
                 .labelled_by(sl.id);
@@ -2119,6 +2573,14 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     s.new_config_class(parent, &n, &sup).map(drop)
                 }));
             }
+            if ui.button(i.tr("New action")).clicked() {
+                let n = w.name.clone();
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.new_config_action(parent, &n).map(drop)
+                }));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             // ECT-007: a command, run from sequence actions, forms and formulas.
             if ui.button(i.tr("New command")).clicked() {
                 let n = w.name.clone();
@@ -2143,6 +2605,8 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     }));
                 }
             }
+        });
+        ui.horizontal(|ui| {
             let tl = ui.label(i.tr("Type"));
             ui.add(egui::TextEdit::singleline(&mut w.param_type).desired_width(80.0))
                 .labelled_by(tl.id);
@@ -2152,8 +2616,8 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     s.new_config_parameter(parent, &n, &ty).map(drop)
                 }));
             }
-        }
-    });
+        });
+    }
     ui.separator();
     let scope = w
         .selected
@@ -2161,6 +2625,37 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         .map(|a| a.id);
     finder_section(ui, &i, &mut w.finder, scope, &mut asks);
     report(state, asks);
+}
+
+/// The library objects named like the one being made (ECM-004).
+fn same_named(ui: &mut egui::Ui, i: &crate::i18n::I18n, doc: &Document, name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    let mut like: Vec<String> = [
+        cm::ASSEMBLY_CLASS,
+        cm::UNIT_CLASS,
+        cc::CLASS_CLASS,
+        seized_core::config_param_def::DEF_CLASS,
+        seized_core::config_action::ACTION_CLASS,
+        seized_core::config_method::COMMAND_CLASS,
+    ]
+    .into_iter()
+    .flat_map(|c| doc.of_class(c))
+    .filter(|o| cm::name(o).eq_ignore_ascii_case(name))
+    .map(|o| cm::absolute_name(doc, o.id))
+    .collect();
+    like.sort();
+    let more = like.len().saturating_sub(5);
+    like.truncate(5);
+    if !like.is_empty() {
+        let mut text = format!("{}: {}", i.tr("Of this name already"), like.join(", "));
+        if more > 0 {
+            text.push_str(&format!(" +{more}"));
+        }
+        ui.weak(text);
+    }
 }
 
 /// The finder (ECC-034): name (or unit and comment) as text or a regular expression, the
@@ -2174,13 +2669,28 @@ fn finder_section(
     asks: &mut Vec<Ask>,
 ) {
     use seized_core::config_finder::Kind;
-    egui::CollapsingHeader::new(i.tr("Find"))
+    // Its title says what is looked for.
+    let title = match f.kind {
+        Some(k) => format!("{}: {}", i.tr("Find"), i.tr(k.label())),
+        None => i.tr("Find").to_string(),
+    };
+    egui::CollapsingHeader::new(title)
         .id_salt("config_finder")
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let nl = ui.label(i.tr("Name"));
                 ui.text_edit_singleline(&mut f.query.text)
                     .labelled_by(nl.id);
+                ui.add_enabled_ui(!f.history.is_empty(), |ui| {
+                    ui.menu_button(i.tr("Searched before"), |ui| {
+                        for t in &f.history {
+                            if ui.button(t).clicked() {
+                                f.query.text.clone_from(t);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
                 ui.checkbox(&mut f.query.case_sensitive, i.tr("Case sensitive"));
                 ui.checkbox(&mut f.query.regex, i.tr("Regular expression"));
                 ui.checkbox(&mut f.query.in_unit, i.tr("Unit"));
@@ -2205,10 +2715,25 @@ fn finder_section(
             egui::Grid::new("config_finder_rows")
                 .striped(true)
                 .show(ui, |ui| {
-                    let heads: Vec<egui::Id> = ["Name", "Unit", "Comment", "Type", "Meta type"]
-                        .iter()
-                        .map(|h| ui.strong(i.tr(h)).id)
-                        .collect();
+                    let mut heads = Vec::new();
+                    for (k, h) in ["Name", "Unit", "Comment", "Type", "Meta type"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let mark = match f.sort {
+                            (c, false) if c == k => " ⏶",
+                            (c, true) if c == k => " ⏷",
+                            _ => "",
+                        };
+                        let text = egui::RichText::new(format!("{}{mark}", i.tr(h))).strong();
+                        let r = ui
+                            .add(egui::Label::new(text).sense(egui::Sense::click()))
+                            .on_hover_text(i.tr("Click to sort by this column"));
+                        if r.clicked() {
+                            f.sort_by(k);
+                        }
+                        heads.push(r.id);
+                    }
                     ui.end_row();
                     f.marked.resize(f.results.len(), false);
                     for (r, m) in f.results.iter().zip(f.marked.iter_mut()) {
@@ -2227,6 +2752,7 @@ fn finder_section(
                 ui.text_edit_singleline(&mut f.export_path)
                     .labelled_by(pl.id);
                 ui.checkbox(&mut f.headings, i.tr("Column headings"));
+                ui.checkbox(&mut f.open_export, i.tr("Open afterwards"));
                 if ui.button(i.tr("Export CSV")).clicked() {
                     asks.push(Box::new(|s: &mut AppState| s.export_config_found()));
                 }
@@ -2234,65 +2760,20 @@ fn finder_section(
         });
 }
 
-/// Notes on object `id` (ECC-028): text notes edited in place, documents opened with the
-/// system's application.
-fn notes_section(
+/// The notes of object `id` (ECC-028), folded away.
+pub(crate) fn notes_section(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
     doc: &Document,
     id: ObjectId,
-    note_name: &mut String,
+    look: &crate::config_notes_ui::NoteLook,
+    notes: &mut crate::config_notes_ui::NoteState,
     asks: &mut Vec<Ask>,
 ) {
-    use seized_core::config_finder as cf;
     egui::CollapsingHeader::new(i.tr("Notes"))
         .id_salt(("config_notes", id))
         .show(ui, |ui| {
-            for n in cf::notes(doc, id) {
-                let nid = n.id;
-                let file = n.text(cf::NOTE_FILE_KEY);
-                if file.is_empty() {
-                    let l = ui.label(cm::name(n));
-                    let mut text = n.text(cf::NOTE_TEXT_KEY).to_string();
-                    if crate::widgets::kept(ui, nid, &mut text, |ui, t| {
-                        ui.add(crate::widgets::multiline(t).desired_rows(3))
-                            .labelled_by(l.id)
-                    }) {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.config_commit("Note", vec![cf::set_note_text(nid, &text)])
-                        }));
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{}: {file}", cm::name(n)));
-                        if ui.button(i.tr("Open")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| s.open_config_note(nid)));
-                        }
-                    });
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                let nl = ui.label(i.tr("Name or document"));
-                ui.text_edit_singleline(note_name).labelled_by(nl.id);
-                if ui.button(i.tr("Add text note")).clicked() {
-                    let n = note_name.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.add_config_note(id, &n, None)
-                    }));
-                }
-                if ui.button(i.tr("Add document")).clicked() {
-                    let path = note_name.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.add_config_document(id, &path)
-                    }));
-                }
-                // ECA-024: the dialog starts in the notes folder of the preferences.
-                if ui.button(i.tr("Choose document…")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.choose_config_document(id)
-                    }));
-                }
-            });
+            crate::config_notes_ui::section(ui, i, doc, id, look, notes, asks);
         });
 }
 
@@ -2306,16 +2787,58 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
     }
     confirm_delete(state, ui, &mut asks);
     state.follow_editor();
+    let on = state.config_marked();
     let i = state.i18n.clone();
     let look = Look::of(state);
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
+    // The view's own toolbar (ECC-026): a new project, the filter and the model's actions.
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(i.tr("New project")).clicked() && w.wizard.is_none() {
+            w.wizard = Some(ProjectWizard::default());
+        }
+        let l = ui.label(i.tr("Filter projects"));
+        ui.add(egui::TextEdit::singleline(&mut w.project_filter).desired_width(100.0))
+            .labelled_by(l.id);
+        crate::config_action_ui::toolbar(ui, &look.images, doc, &on, &mut asks);
+    });
+    // ECC-030: the project perspective shows one project, chosen here.
+    let alone = w.perspective == PROJECT;
+    let all = cm::assemblies(doc, AssemblyKind::Project);
+    if alone {
+        if !all.iter().any(|a| Some(a.id) == w.project) {
+            w.project = all.first().map(|a| a.id);
+        }
+        let l = ui.label(i.tr("Project"));
+        egui::ComboBox::from_id_salt("config_project")
+            .selected_text(w.project.and_then(|p| doc.get(p)).map_or("", cm::name))
+            .show_ui(ui, |ui| {
+                for a in &all {
+                    let id = a.id;
+                    if ui
+                        .selectable_label(w.project == Some(id), cm::name(a))
+                        .clicked()
+                    {
+                        asks.push(Box::new(move |s: &mut AppState| s.select_config(id)));
+                    }
+                }
+            })
+            .response
+            .labelled_by(l.id);
+    }
+    let wanted = w.project_filter.trim().to_lowercase();
     egui::ScrollArea::vertical()
         .id_salt("config_projects")
         .max_height(300.0)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
-            for a in cm::assemblies(doc, AssemblyKind::Project) {
-                node(ui, &i, &look, &w.filter, doc, a.id, w.selected, &mut asks);
+            for a in all {
+                if (alone && w.project != Some(a.id))
+                    || !cm::name(a).to_lowercase().contains(&wanted)
+                {
+                    continue;
+                }
+                node(ui, &i, &look, &w.filter, doc, a.id, &on, &mut asks);
             }
         });
     // ADR-0175: the selected project's schematic as a new project.
@@ -2325,8 +2848,6 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
         .filter(|a| cm::kind(a) == Some(AssemblyKind::Project))
         .map(|a| a.id);
     if let Some(project) = project {
-        ui.separator();
-        imports_page(ui, &i, doc, project, &mut w.imports_direct_only, &mut asks);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             let fl = ui.label(i.tr("Folder"));
@@ -2413,33 +2934,18 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
     ui.separator();
     let mut cancel = false;
     match &mut w.wizard {
-        None => {
-            if ui.button(i.tr("New project")).clicked() {
-                w.wizard = Some(ProjectWizard::default());
-            }
-        }
+        None => {}
         Some(wz) => {
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Name"));
-                ui.text_edit_singleline(&mut wz.name).labelled_by(l.id);
+                let problem = doc
+                    .of_class(cm::MODEL_CLASS)
+                    .next()
+                    .and_then(|m| cc::name_problem(doc, m.id, cm::ASSEMBLY_CLASS, &wz.name, None));
+                name_field(ui, &mut wz.name, problem).labelled_by(l.id);
             });
             ui.label(i.tr("Libraries to import"));
-            ui.horizontal_wrapped(|ui| {
-                for l in cm::assemblies(doc, AssemblyKind::Library) {
-                    let n = cm::name(l).to_string();
-                    let mut on = wz.imports.contains(&n);
-                    if ui.checkbox(&mut on, &n).changed() {
-                        wz.imports.retain(|x| *x != n);
-                        if on {
-                            for d in cm::with_dependencies(doc, &[n]) {
-                                if !wz.imports.contains(&d) {
-                                    wz.imports.push(d);
-                                }
-                            }
-                        }
-                    }
-                }
-            });
+            crate::config_assembly_ui::library_ticks(ui, &i, doc, "", look.signs, &mut wz.imports);
             ui.label(i.tr("Top-level components"));
             // ECC-009: only components of the libraries the project will import.
             let scope = cm::with_dependencies(doc, &wz.imports);
@@ -2454,7 +2960,21 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
                     }
                     let n = cm::absolute_name(doc, c.id);
                     let mut on = wz.components.contains(&n);
-                    if ui.checkbox(&mut on, &n).changed() {
+                    let mut r = ui.checkbox(&mut on, &n);
+                    // One of the same name from another library is easily taken for it.
+                    if let Some(other) = doc.of_class(cc::CLASS_CLASS).find(|x| {
+                        x.id != c.id
+                            && cm::name(x) == cm::name(c)
+                            && cm::assembly_of(doc, x.id)
+                                .is_some_and(|a| scope.iter().any(|n| n == cm::name(a)))
+                    }) {
+                        r = r.on_hover_text(format!(
+                            "{} {}",
+                            i.tr("Another of this name:"),
+                            cm::absolute_name(doc, other.id)
+                        ));
+                    }
+                    if r.changed() {
                         wz.components.retain(|x| *x != n);
                         if on {
                             wz.components.push(n);
@@ -2464,7 +2984,8 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
             });
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Finish")).clicked() {
-                    let wz = wz.clone();
+                    let mut wz = wz.clone();
+                    wz.imports = cm::with_dependencies(doc, &wz.imports);
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.finish_project_wizard(&wz)?;
                         s.workbench()?.wizard = None;
@@ -2482,6 +3003,38 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
     }
     ui.separator();
     component_selector(ui, &i, doc, &mut w.selector_base, &mut w.selector_filters);
+    report(state, asks);
+}
+
+/// Project `id` in a window of its own (ECM-005): its structure, the libraries it can use and
+/// its form pages, whatever the other views show.
+pub fn project_window(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
+    let mut asks: Vec<Ask> = Vec::new();
+    if no_model(state, ui) {
+        report(state, asks);
+        return;
+    }
+    let on = state.config_marked();
+    let i = state.i18n.clone();
+    let look = Look::of(state);
+    let w = state.config_workbench.as_mut().expect("checked");
+    let doc = &w.model.as_ref().expect("checked").session.doc;
+    if doc.get(id).is_none() {
+        ui.label(i.tr("The project is gone"));
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt(("config_project_window", id))
+        .show(ui, |ui| {
+            node(ui, &i, &look, &w.filter, doc, id, &on, &mut asks);
+            ui.separator();
+            ui.strong(i.tr("Library catalog"));
+            for l in cm::assemblies(doc, AssemblyKind::Library) {
+                if cm::visible(doc, id, l.id) {
+                    node(ui, &i, &look, &w.filter, doc, l.id, &on, &mut asks);
+                }
+            }
+        });
     report(state, asks);
 }
 
@@ -2540,11 +3093,13 @@ fn component_selector(
             }
             ui.end_row();
             for (name, vals) in rows {
-                ui.dnd_drag_source(
-                    egui::Id::unique(("config_selector_row", &name)),
-                    DraggedClass(name.clone()),
-                    |ui| ui.label(&name),
-                );
+                ui.add(
+                    egui::Label::new(&name)
+                        .selectable(false)
+                        .sense(egui::Sense::drag()),
+                )
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .dnd_set_drag_payload(DraggedClass(name));
                 for v in vals {
                     ui.label(v);
                 }
@@ -2567,6 +3122,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     // ECA-022: the validation colours of the preferences.
     let (error_bg, warning_bg) = (state.config_error_colour(), state.config_warning_colour());
     let observe = state.observes_conditions();
+    let notes = state.config_note_look();
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
     let Some(id) = w.selected else {
@@ -2578,7 +3134,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     if o.class == seized_core::config_param_def::DEF_CLASS {
         definition_page(ui, &i, doc, o, &mut w.definition, &mut asks);
     }
-    notes_section(ui, &i, doc, id, &mut w.note_name, &mut asks);
+    notes_section(ui, &i, doc, id, &notes, &mut w.notes, &mut asks);
     // ECM-009, ECM-010: resources of a library, a unit or a class.
     if [cm::ASSEMBLY_CLASS, cm::UNIT_CLASS, cc::CLASS_CLASS].contains(&o.class.as_str())
         && cm::assembly_of(doc, id).and_then(cm::kind) == Some(AssemblyKind::Library)
@@ -2874,64 +3430,6 @@ fn definition_page(
     }
 }
 
-/// The imported-libraries page of assembly `id` (ECM-004): its imports with Remove, the
-/// library finder adding one, and the graph of relations, transitive ones hidden with
-/// "Directly imported only".
-fn imports_page(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    doc: &Document,
-    id: ObjectId,
-    direct_only: &mut bool,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(a) = doc.get(id) else { return };
-    let own = cm::imports(a);
-    ui.strong(i.tr("Imported libraries"));
-    for n in &own {
-        ui.horizontal(|ui| {
-            ui.label(n);
-            if ui.small_button(i.tr("Remove")).clicked() {
-                let rest: Vec<String> = own.iter().filter(|x| *x != n).cloned().collect();
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.set_config_imports(id, &rest)
-                }));
-            }
-        });
-    }
-    let offered: Vec<String> = cm::SYSTEM_LIBRARIES
-        .iter()
-        .map(|l| l.name.to_string())
-        .chain(
-            cm::assemblies(doc, AssemblyKind::Library)
-                .iter()
-                .map(|l| cm::name(l).to_string()),
-        )
-        .filter(|n| n != cm::name(a) && !own.contains(n))
-        .collect();
-    let al = ui.label(i.tr("Add library"));
-    egui::ComboBox::from_id_salt(("config_add_import", id))
-        .selected_text("…")
-        .show_ui(ui, |ui| {
-            for n in offered {
-                if ui.selectable_label(false, &n).clicked() {
-                    let mut next = own.clone();
-                    next.push(n);
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.set_config_imports(id, &next)
-                    }));
-                }
-            }
-        })
-        .response
-        .labelled_by(al.id);
-    ui.checkbox(direct_only, i.tr("Directly imported only"));
-    for (from, to) in cm::import_graph(doc, id, *direct_only) {
-        ui.weak(format!("{from} -> {to}"));
-    }
-}
-
-/// A datum as a value field shows it.
 /// A value as the views show it (ECF-006); null as an empty field.
 fn shown(doc: &Document, d: &Datum) -> String {
     match d {
@@ -2969,6 +3467,17 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         report(state, asks);
         return;
     }
+    let class = state
+        .config_doc()
+        .and_then(|doc| doc.get(id))
+        .map(|o| o.class.clone());
+    match class.as_deref() {
+        Some(seized_core::config_action::ACTION_CLASS) => {
+            return crate::config_action_ui::editor(state, ui, id);
+        }
+        Some(cm::ASSEMBLY_CLASS) => return crate::config_assembly_ui::editor(state, ui, id),
+        _ => {}
+    }
     let dirty = state.config_editor_dirty(id);
     let default_comment = state.model_var("config_model.default_comment").to_string();
     // ECM-046: the preferences may keep macro editing to the external program.
@@ -3005,35 +3514,22 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         .unwrap_or_default();
     // The model and the draft are separate fields: formula fields read the one, edit the
     // other.
-    let Some((doc, d)) = state.config_workbench.as_mut().and_then(|w| {
+    let Some((doc, d, pages)) = state.config_workbench.as_mut().and_then(|w| {
         let doc = &w.model.as_ref()?.session.doc;
-        Some((doc, w.editors.get_mut(&id)?))
+        Some((doc, w.editors.get_mut(&id)?, w.pages.entry(id).or_default()))
     }) else {
         ui.label(i.tr("The editor's component is not open"));
         return;
     };
-    let offered = |k: usize| match k {
-        3 => form_editor,
-        4 => scripting,
-        _ => true,
-    };
-    if !offered(d.page) {
-        d.page = 0;
-    }
+    let names = [
+        Some("General"),
+        Some("Parameters"),
+        Some("Installed components"),
+        form_editor.then_some("Form UI"),
+        scripting.then_some("Methods"),
+    ];
     ui.horizontal(|ui| {
-        for (k, page) in [
-            "General",
-            "Parameters",
-            "Installed components",
-            "Form UI",
-            "Methods",
-        ]
-        .iter()
-        .enumerate()
-        .filter(|(k, _)| offered(*k))
-        {
-            ui.selectable_value(&mut d.page, k, i.tr(page));
-        }
+        pages.bar(ui, &i, &names);
         ui.separator();
         if ui
             .add_enabled(dirty, egui::Button::new(i.tr("Save")))
@@ -3050,175 +3546,196 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     });
     ui.separator();
     let mut methods = false;
-    match d.page {
-        0 => {
-            egui::Grid::new(("config_general", id)).show(ui, |ui| {
-                for (label, value) in [
-                    ("Name", &mut d.name),
-                    ("Comment", &mut d.comment),
-                    ("Superclass", &mut d.superclass),
-                ] {
-                    let l = ui.label(i.tr(label));
-                    let mut edit = egui::TextEdit::singleline(value);
-                    // ECA-037: an empty comment shows the default, which is never stored.
-                    if label == "Comment" {
-                        edit = edit.hint_text(default_comment.as_str());
-                    }
-                    ui.add(edit).labelled_by(l.id);
-                    ui.end_row();
-                }
-                let l = ui.label(i.tr("Image"));
-                ui.text_edit_singleline(&mut d.image).labelled_by(l.id);
-                ui.end_row();
-                if let Some(folder) = &image_folder
-                    && !d.image.trim().is_empty()
-                    && Path::new(d.image.trim()).is_relative()
-                {
-                    ui.label("");
-                    ui.weak(folder.join(d.image.trim()).display().to_string());
-                    ui.end_row();
-                }
-                if d.image.is_empty()
-                    && let Some(inherited) = inherited_image
-                {
-                    ui.label("");
-                    ui.weak(format!("{} {inherited}", i.tr("Inherited:")));
-                    ui.end_row();
-                }
-                ui.label("");
-                ui.checkbox(&mut d.is_abstract, i.tr("Abstract"));
-                ui.end_row();
-                let l = ui.label(i.tr("Resource"));
-                ui.text_edit_singleline(&mut d.resource).labelled_by(l.id);
-                ui.end_row();
-                let is_macro = Path::new(d.resource.trim()).extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case("sschpm") || e.eq_ignore_ascii_case("sschwm")
-                });
-                if is_macro {
-                    ui.label("");
-                    // Greyed out, not hidden, when macros are edited only externally.
-                    if ui
-                        .add_enabled(!edit_externally, egui::Button::new(i.tr("Edit macro")))
-                        .clicked()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.edit_config_macro(id).map(drop)
-                        }));
-                    }
-                    ui.end_row();
-                }
-                // ECM-035: a text component's output type.
-                let text_class = doc
-                    .get(id)
-                    .is_some_and(|c| seized_core::config_text_discipline::is_text_class(doc, c));
-                if text_class {
-                    use seized_core::config_text_discipline::Output;
-                    let shown = |k: &str| match Output::of(k) {
-                        Some(Output::Folder) => i.tr("Folder"),
-                        Some(Output::File) => i.tr("File"),
-                        Some(Output::Template) => i.tr("Template file"),
-                        Some(Output::Fragment) => i.tr("Fragment"),
-                        None => i.tr("Inherited"),
-                    };
-                    let l = ui.label(i.tr("Output"));
-                    egui::ComboBox::from_id_salt(("config_output", id))
-                        .selected_text(shown(&d.output))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut d.output, String::new(), shown(""));
-                            for o in Output::ALL {
-                                ui.selectable_value(
-                                    &mut d.output,
-                                    o.key().to_string(),
-                                    shown(o.key()),
-                                );
-                            }
-                        })
-                        .response
-                        .labelled_by(l.id);
-                    ui.end_row();
-                }
-            });
+    let several = pages.several();
+    let shown_pages = pages.shown(ui, &i);
+    for page in shown_pages {
+        if several {
+            ui.strong(i.tr(names[page].unwrap_or_default()));
         }
-        1 => {
-            egui::Grid::new(("config_params", id))
-                .striped(true)
-                .show(ui, |ui| {
-                    let heads: Vec<egui::Id> = ["Name", "Type", "Comment", "Formula"]
-                        .iter()
-                        .map(|h| ui.strong(i.tr(h)).id)
-                        .collect();
-                    ui.end_row();
-                    let width = ui.spacing().text_edit_width;
-                    for (k, (_, n, ty, c, f)) in d.parameters.iter_mut().enumerate() {
-                        ui.text_edit_singleline(n).labelled_by(heads[0]);
-                        ui.label(ty.as_str());
-                        ui.text_edit_singleline(c).labelled_by(heads[2]);
-                        formula_field(
-                            ui,
-                            ("config_formula", id, k),
-                            f,
-                            width,
-                            true,
-                            doc,
-                            &Place::of(id),
-                        )
-                        .labelled_by(heads[3]);
+        match page {
+            0 => {
+                egui::Grid::new(("config_general", id))
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        for (label, value) in [
+                            ("Name", &mut d.name),
+                            ("Comment", &mut d.comment),
+                            ("Superclass", &mut d.superclass),
+                        ] {
+                            let l = ui.label(i.tr(label));
+                            let invalid = label == "Name"
+                                && doc.get(id).and_then(|c| c.parent).is_some_and(|p| {
+                                    cc::name_problem(doc, p, cc::CLASS_CLASS, value, Some(id))
+                                        .is_some()
+                                });
+                            let mut edit = egui::TextEdit::singleline(value);
+                            // ECM-008: red until the name can be saved.
+                            if invalid {
+                                edit = edit.text_color(ui.visuals().error_fg_color);
+                            }
+                            // ECA-037: an empty comment shows the default, which is never stored.
+                            if label == "Comment" {
+                                edit = edit.hint_text(default_comment.as_str());
+                            }
+                            ui.add(edit).labelled_by(l.id);
+                            ui.end_row();
+                        }
+                        let l = ui.label(i.tr("Image"));
+                        ui.text_edit_singleline(&mut d.image).labelled_by(l.id);
                         ui.end_row();
-                    }
-                });
-            ui.horizontal(|ui| {
-                for ty in cc::BASIC_TYPES {
-                    if ui.small_button(format!("+ {}", i.tr(ty))).clicked() {
-                        d.parameters.push((
-                            None,
-                            format!("P{}", d.parameters.len() + 1),
-                            ty.to_string(),
-                            String::new(),
-                            String::new(),
-                        ));
-                    }
-                }
-            });
-            // ECM-012: a parameter defined once in a library, attached by reference.
-            let al = ui.label(i.tr("Attach parameter"));
-            egui::ComboBox::from_id_salt(("config_attach", id))
-                .selected_text("…")
-                .show_ui(ui, |ui| {
-                    for n in &defs {
-                        if ui.selectable_label(false, n).clicked() {
-                            let n = n.clone();
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                s.attach_config_parameter(id, &n)
-                            }));
+                        if let Some(folder) = &image_folder
+                            && !d.image.trim().is_empty()
+                            && Path::new(d.image.trim()).is_relative()
+                        {
+                            ui.label("");
+                            ui.weak(folder.join(d.image.trim()).display().to_string());
+                            ui.end_row();
+                        }
+                        if d.image.is_empty()
+                            && let Some(inherited) = &inherited_image
+                        {
+                            ui.label("");
+                            ui.weak(format!("{} {inherited}", i.tr("Inherited:")));
+                            ui.end_row();
+                        }
+                        ui.label("");
+                        ui.checkbox(&mut d.is_abstract, i.tr("Abstract"));
+                        ui.end_row();
+                        let l = ui.label(i.tr("Resource"));
+                        ui.text_edit_singleline(&mut d.resource).labelled_by(l.id);
+                        ui.end_row();
+                        let is_macro = Path::new(d.resource.trim()).extension().is_some_and(|e| {
+                            e.eq_ignore_ascii_case("sschpm") || e.eq_ignore_ascii_case("sschwm")
+                        });
+                        if is_macro {
+                            ui.label("");
+                            // Greyed out, not hidden, when macros are edited only externally.
+                            if ui
+                                .add_enabled(
+                                    !edit_externally,
+                                    egui::Button::new(i.tr("Edit macro")),
+                                )
+                                .clicked()
+                            {
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.edit_config_macro(id).map(drop)
+                                }));
+                            }
+                            ui.end_row();
+                        }
+                        // ECM-035: a text component's output type.
+                        let text_class = doc.get(id).is_some_and(|c| {
+                            seized_core::config_text_discipline::is_text_class(doc, c)
+                        });
+                        if text_class {
+                            use seized_core::config_text_discipline::Output;
+                            let shown = |k: &str| match Output::of(k) {
+                                Some(Output::Folder) => i.tr("Folder"),
+                                Some(Output::File) => i.tr("File"),
+                                Some(Output::Template) => i.tr("Template file"),
+                                Some(Output::Fragment) => i.tr("Fragment"),
+                                None => i.tr("Inherited"),
+                            };
+                            let l = ui.label(i.tr("Output"));
+                            egui::ComboBox::from_id_salt(("config_output", id))
+                                .selected_text(shown(&d.output))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut d.output, String::new(), shown(""));
+                                    for o in Output::ALL {
+                                        ui.selectable_value(
+                                            &mut d.output,
+                                            o.key().to_string(),
+                                            shown(o.key()),
+                                        );
+                                    }
+                                })
+                                .response
+                                .labelled_by(l.id);
+                            ui.end_row();
+                        }
+                    });
+            }
+            1 => {
+                egui::Grid::new(("config_params", id))
+                    .striped(true)
+                    .show(ui, |ui| {
+                        let heads: Vec<egui::Id> = ["Name", "Type", "Comment", "Formula"]
+                            .iter()
+                            .map(|h| ui.strong(i.tr(h)).id)
+                            .collect();
+                        ui.end_row();
+                        let width = ui.spacing().text_edit_width;
+                        for (k, (_, n, ty, c, f)) in d.parameters.iter_mut().enumerate() {
+                            ui.text_edit_singleline(n).labelled_by(heads[0]);
+                            ui.label(ty.as_str());
+                            ui.text_edit_singleline(c).labelled_by(heads[2]);
+                            formula_field(
+                                ui,
+                                ("config_formula", id, k),
+                                f,
+                                width,
+                                true,
+                                doc,
+                                &Place::of(id),
+                            )
+                            .labelled_by(heads[3]);
+                            ui.end_row();
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    for ty in cc::BASIC_TYPES {
+                        if ui.small_button(format!("+ {}", i.tr(ty))).clicked() {
+                            d.parameters.push((
+                                None,
+                                format!("P{}", d.parameters.len() + 1),
+                                ty.to_string(),
+                                String::new(),
+                                String::new(),
+                            ));
                         }
                     }
-                })
-                .response
-                .labelled_by(al.id);
-        }
-        3 => {
-            // ECC-029: the XML editor, with colouring, content assist and the design view.
-            if ui.button(i.tr("Open in the XML editor")).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.open_form_source(id, None)
-                }));
+                });
+                // ECM-012: a parameter defined once in a library, attached by reference.
+                let al = ui.label(i.tr("Attach parameter"));
+                egui::ComboBox::from_id_salt(("config_attach", id))
+                    .selected_text("…")
+                    .show_ui(ui, |ui| {
+                        for n in &defs {
+                            if ui.selectable_label(false, n).clicked() {
+                                let n = n.clone();
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.attach_config_parameter(id, &n)
+                                }));
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(al.id);
             }
-            let l = ui.label(i.tr("Form UI document (XML)"));
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add(
-                    crate::widgets::multiline(&mut d.form_ui)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(20),
-                )
-                .labelled_by(l.id);
-            });
-        }
-        4 => methods = true,
-        _ => {
-            installed_page(ui, &i, doc, id, d, &offer, &mut asks);
-            ui.separator();
-            placeholders_page(ui, &i, doc, id, d);
+            3 => {
+                // ECC-029: the XML editor, with colouring, content assist and the design view.
+                if ui.button(i.tr("Open in the XML editor")).clicked() {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.open_form_source(id, None)
+                    }));
+                }
+                let l = ui.label(i.tr("Form UI document (XML)"));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add(
+                        crate::widgets::multiline(&mut d.form_ui)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(20),
+                    )
+                    .labelled_by(l.id);
+                });
+            }
+            4 => methods = true,
+            _ => {
+                installed_page(ui, &i, doc, id, d, &offer, &mut asks);
+                ui.separator();
+                placeholders_page(ui, &i, doc, id, d);
+            }
         }
     }
     // ECT-002: the methods are objects of their own, edited apart from the class's draft.
@@ -3256,12 +3773,15 @@ fn installed_page(
             disabler: String::new(),
             values,
             inherited: false,
+            base: Vec::new(),
         });
     };
     let (_, dropped) = ui.dnd_drop_zone::<DraggedClass, ()>(egui::Frame::default(), |ui| {
         let mut remove = None;
         let mut duplicate = None;
         let mut swap = None;
+        let mut anew = None;
+        let names: Vec<String> = d.installed.iter().map(|x| x.name.clone()).collect();
         let own: Vec<usize> = (0..d.installed.len())
             .filter(|k| !d.installed[*k].inherited)
             .collect();
@@ -3269,15 +3789,59 @@ fn installed_page(
             let at = inside(doc, class, &inst.of);
             ui.horizontal(|ui| {
                 let nl = ui.label(i.tr("Name"));
-                ui.add_enabled(!inst.inherited, egui::TextEdit::singleline(&mut inst.name))
-                    .labelled_by(nl.id);
-                ui.weak(&inst.of);
+                let twice = names
+                    .iter()
+                    .enumerate()
+                    .any(|(o, n)| o != k && *n == inst.name.trim());
+                let problem = cm::check_name(inst.name.trim()).err().or_else(|| {
+                    twice.then(|| i.tr("The class has a component of this name already").into())
+                });
+                ui.add_enabled_ui(!inst.inherited, |ui| {
+                    name_field(ui, &mut inst.name, problem)
+                })
+                .inner
+                .labelled_by(nl.id);
+                if inst.inherited {
+                    ui.weak(&inst.of);
+                } else {
+                    // ECM-008: another class in its place; what both have stays set.
+                    let r = egui::ComboBox::from_id_salt(("config_installed_of", k))
+                        .selected_text(&inst.of)
+                        .show_ui(ui, |ui| {
+                            for (n, ps) in offer {
+                                if ui.selectable_label(inst.of == *n, n).clicked() {
+                                    inst.of.clone_from(n);
+                                    let was = std::mem::take(&mut inst.values);
+                                    inst.values = ps
+                                        .iter()
+                                        .map(|p| {
+                                            let t = was
+                                                .iter()
+                                                .find(|(x, _)| x == p)
+                                                .map(|(_, t)| t.clone());
+                                            (p.clone(), t.unwrap_or_default())
+                                        })
+                                        .collect();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(i.tr("Replace it with a component of another class"));
+                    r.labelled_by(nl.id);
+                }
                 let dl = ui.label(i.tr("Disabled"));
                 let on = !inst.inherited;
                 let salt = ("config_disabler", k);
                 formula_field(ui, salt, &mut inst.disabler, 120.0, on, doc, &at).labelled_by(dl.id);
                 if inst.inherited {
                     ui.weak(i.tr("Inherited"));
+                    if ui
+                        .small_button(i.tr("Set values here"))
+                        .on_hover_text(i.tr("Values for this class and those derived from it; the others stay the superclass's"))
+                        .clicked()
+                    {
+                        anew = Some(k);
+                    }
                 } else {
                     // Past inherited ones: those stand where their own class puts them.
                     let at = own.iter().position(|o| *o == k).unwrap_or_default();
@@ -3312,15 +3876,32 @@ fn installed_page(
                     .id_salt(("config_installed_values", k))
                     .show(ui, |ui| {
                         for (p, t) in &mut inst.values {
+                            let base = inst.base.iter().find(|(n, _)| n == p);
                             ui.horizontal(|ui| {
                                 let pl = ui.label(p.as_str());
                                 let w = ui.spacing().text_edit_width;
                                 let salt = ("config_installed_value", k, p.as_str());
                                 formula_field(ui, salt, t, w, !inst.inherited, doc, &at)
                                     .labelled_by(pl.id);
+                                // ECM-008: what holds where nothing is set here.
+                                if let Some((_, b)) = base.filter(|_| t.is_empty()) {
+                                    ui.weak(format!("{} {b}", i.tr("Inherited:")));
+                                }
                             });
                         }
                     });
+            }
+        }
+        if let Some(k) = anew {
+            let x = &mut d.installed[k];
+            x.id = None;
+            x.inherited = false;
+            // What the superclass's one sets shows as inherited from now on.
+            for (p, t) in &mut x.values {
+                if !t.is_empty() && !x.base.iter().any(|(n, _)| n == p) {
+                    x.base.push((p.clone(), std::mem::take(t)));
+                }
+                t.clear();
             }
         }
         if let Some((a, b)) = swap {
@@ -3444,10 +4025,14 @@ pub fn editor_title(state: &AppState, id: ObjectId) -> Option<String> {
             if unsaved { " *" } else { "" }
         ));
     }
-    let d = w.editors.get(&id)?;
+    let name = w
+        .editors
+        .get(&id)
+        .map(|d| &d.name)
+        .or_else(|| w.actions.get(&id).map(|d| &d.name))
+        .or_else(|| w.assemblies.get(&id).map(|d| &d.name))?;
     Some(format!(
-        "{}{}",
-        d.name,
+        "{name}{}",
         if state.config_editor_dirty(id) {
             " *"
         } else {
@@ -3461,6 +4046,13 @@ pub fn prune_editors(state: &mut AppState) {
     let open = dock::config_editor_tabs(&state.dock);
     if let Some(w) = state.config_workbench.as_mut() {
         w.editors.retain(|id, _| open.contains(id));
+        w.actions.retain(|id, _| open.contains(id));
+        w.assemblies.retain(|id, _| open.contains(id));
+        for (id, p) in &mut w.pages {
+            if !open.contains(id) {
+                p.close();
+            }
+        }
     }
 }
 
@@ -3486,7 +4078,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
 
@@ -3546,7 +4138,7 @@ mod tests {
         // ECC-025 AC: closed in the Project perspective, the next start reopens it, with the
         // model chosen before.
         s.set_config_perspective(PROJECT).unwrap();
-        assert!(!dock::contains(&s.dock, Tab::ConfigLibraries));
+        assert!(dock::contains(&s.dock, Tab::ConfigLibraries));
         s.config_workbench = None;
         s.open_configurator().unwrap();
         let w = s.config_workbench.as_ref().unwrap();
@@ -3577,7 +4169,7 @@ mod tests {
 
     /// A model with library L: Machine (top level, holds FunctionGroup), FunctionGroup and
     /// Feeder (a Machine with parameter Speed).
-    fn feeder_model(s: &mut AppState, dir: &Path) {
+    pub(crate) fn feeder_model(s: &mut AppState, dir: &Path) {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();
@@ -3643,6 +4235,7 @@ mod tests {
                     disabler: String::new(),
                     values: Vec::new(),
                     inherited: false,
+                    base: Vec::new(),
                 });
             }
             d.installed[1].disabler = "=true".into();
@@ -3658,7 +4251,12 @@ mod tests {
         assert_eq!(names, ["Pump", "Pump_1"]);
         // ECT-014: moved up, it stands and is instantiated first.
         use egui_kittest::kittest::Queryable as _;
-        s.config_draft(feeder).unwrap().page = 2;
+        s.workbench()
+            .unwrap()
+            .pages
+            .entry(feeder)
+            .or_default()
+            .current = 2;
         let mut h = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 500.0))
             .build_ui_state(
@@ -3695,7 +4293,12 @@ mod tests {
         assert_eq!(names, ["MainPump"]);
         assert!(!s.config_editor_dirty(feeder));
         // The page renders with every field labelled.
-        s.config_draft(feeder).unwrap().page = 2;
+        s.workbench()
+            .unwrap()
+            .pages
+            .entry(feeder)
+            .or_default()
+            .current = 2;
         let mut h = egui_kittest::Harness::<crate::actions::tests::Checked>::builder()
             .with_size(egui::vec2(900.0, 500.0))
             .build_ui_state(
@@ -3935,7 +4538,12 @@ mod tests {
             Some(1)
         );
         // The editor's page and the properties view render with every field labelled.
-        s.config_draft(feeder).unwrap().page = 2;
+        s.workbench()
+            .unwrap()
+            .pages
+            .entry(feeder)
+            .or_default()
+            .current = 2;
         s.config_workbench.as_mut().unwrap().selected = Some(f1);
         let mut h = egui_kittest::Harness::<crate::actions::tests::Checked>::builder()
             .with_size(egui::vec2(1000.0, 700.0))
@@ -4009,13 +4617,13 @@ mod tests {
         let class = cc::class_named(s.config_doc().unwrap(), "L.Feeder")
             .unwrap()
             .id;
-        s.delete_config_object(class).unwrap();
+        s.delete_config_objects(&[class]).unwrap();
         let doc = s.config_doc().unwrap();
         assert_eq!(doc.of_class(cc::INSTANCE_CLASS).count(), 0);
         // The views render: the confirmation, the selector, the project buttons.
         let machine = cc::class_named(doc, "L.Machine").unwrap().id;
         let w = s.config_workbench.as_mut().unwrap();
-        w.confirm_delete = Some(machine);
+        w.confirm_delete = vec![machine];
         w.selector_base = "L.Machine".into();
         w.selected = Some(root);
         let mut h = egui_kittest::Harness::<crate::actions::tests::Checked>::builder()
@@ -4152,8 +4760,15 @@ mod tests {
         let m = s
             .new_config_assembly(AssemblyKind::Library, "M", &["Base".into()])
             .unwrap();
-        s.set_config_imports(m, &["Base".into(), "L".into()])
-            .unwrap();
+        let set = |s: &mut AppState, id, imports: &[&str]| {
+            s.open_config_editor(id).unwrap();
+            let d = s.workbench().unwrap().assemblies.get_mut(&id).unwrap();
+            d.imports = imports.iter().map(|x| (*x).to_string()).collect();
+            let r = s.save_config_assembly(id);
+            s.close_config_editor(id);
+            r
+        };
+        set(&mut s, m, &["Base", "L"]).unwrap();
         let doc = s.config_doc().unwrap();
         assert_eq!(cm::imports(doc.get(m).unwrap()), ["Base", "L"]);
         let l = cm::assemblies(doc, AssemblyKind::Library)
@@ -4161,11 +4776,9 @@ mod tests {
             .find(|a| cm::name(a) == "L")
             .unwrap()
             .id;
-        let e = s
-            .set_config_imports(l, &["Base".into(), "M".into()])
-            .unwrap_err();
+        let e = set(&mut s, l, &["Base", "M"]).unwrap_err();
         assert!(e.contains("cycle"), "{e}");
-        s.set_config_imports(m, &["Base".into()]).unwrap();
+        set(&mut s, m, &["Base"]).unwrap();
         assert_eq!(
             cm::imports(s.config_doc().unwrap().get(m).unwrap()),
             ["Base"]

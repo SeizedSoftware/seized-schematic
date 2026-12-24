@@ -341,6 +341,12 @@ pub fn validate(doc: &Document) -> Vec<Problem> {
             }
         }
     }
+    // ECC-009: the reuse tiers are a rule of the method, not of the model.
+    out.extend(
+        cm::tier_problems(doc)
+            .into_iter()
+            .map(|(id, text)| problem(id, Severity::Warning, text)),
+    );
     out.sort_by(|a, b| a.text.cmp(&b.text));
     out
 }

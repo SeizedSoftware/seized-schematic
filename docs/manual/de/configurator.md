@@ -52,6 +52,10 @@ Formulare können Schaltflächen enthalten, die einzelne Seiten oder 3D-Bauräum
 
 In einem Formelfeld listet Strg+Leertaste auf, was dort stehen kann.
 
+Das Kontextmenü eines Objekts enthält, was sich mit ihm tun lässt: öffnen, löschen, eine Komponente aus einer Klasse bilden oder ein Projekt in der Projektperspektive öffnen, in diesem Fenster oder in einem eigenen. Strg+Klick markiert mehrere Objekte. **Ansicht zeigen** im Bibliothekskatalog öffnet die anderen Ansichten. **Anheften** in einem Editor hält eine Seite neben der nächsten gewählten sichtbar.
+
+Eine Aktion stellt Befehle in ein Kontextmenü. Geben Sie im Bibliothekskatalog einen Namen ein und klicken Sie auf **Neue Aktion**. Wählen Sie dann die Klasse, für die sie gilt, wo sie angeboten wird und die Befehle, die sie der Reihe nach ausführt.
+
 <a id="config-forms"></a>
 ### Formulare bauen
 
@@ -73,7 +77,9 @@ Das Fenster für die Teamarbeit verbindet Ihr Modell mit einem gemeinsamen Model
 * **Änderungen abrufen und anwenden** übernimmt, was andere veröffentlicht haben. Haben beide Seiten dasselbe geändert, wählen Sie bei jedem Konflikt, was gilt.
 * **Lokale Änderungen verwerfen** kehrt zum gemeinsamen Stand zurück.
 
-Dasselbe Fenster exportiert Bibliotheken und Projekte in eine Datei und importiert sie. **Modellvariablen…** öffnet Werte außerhalb der Klassen, zum Beispiel eine Preisliste für einen Kunden.
+Ein Modell kann auch auf dem Server liegen, mit dem das Programm verbunden ist. **Datenbasis wechseln** im Bibliothekskatalog listet die Modelle des Servers auf und legt neue an. **Speichern** sendet Ihre Änderungen dorthin und übernimmt, was andere inzwischen gespeichert haben. Ohne Verbindung bleiben Ihre Änderungen auf Ihrem Computer, bis Sie erneut speichern.
+
+Das Fenster für die Teamarbeit exportiert außerdem Bibliotheken und Projekte in eine Datei und importiert sie. **Modellvariablen…** öffnet Werte außerhalb der Klassen, zum Beispiel eine Preisliste für einen Kunden.
 
 <a id="config-import"></a>
 ### Werte aus anderen Programmen lesen

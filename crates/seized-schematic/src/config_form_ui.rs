@@ -1885,7 +1885,7 @@ fn include(
                                 .clicked()
                             {
                                 p.asks.push(Box::new(move |s: &mut AppState| {
-                                    s.delete_config_object(target)
+                                    s.delete_config_objects(&[target])
                                 }));
                             }
                         }

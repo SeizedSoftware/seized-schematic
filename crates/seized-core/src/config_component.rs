@@ -237,7 +237,8 @@ pub fn class_named<'d>(doc: &'d Document, name: &str) -> Option<&'d Object> {
         .find(|c| cm::absolute_name(doc, c.id) == name)
 }
 
-pub(crate) fn is_system_type(name: &str) -> bool {
+/// Whether `name` is a type of a system library.
+pub fn is_system_type(name: &str) -> bool {
     name.strip_prefix("System.")
         .and_then(|r| r.split_once('.'))
         .and_then(|(lib, ty)| cm::system_library(lib).map(|l| l.types.contains(&ty)))

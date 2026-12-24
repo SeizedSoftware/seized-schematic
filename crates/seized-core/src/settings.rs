@@ -2720,6 +2720,15 @@ impl SettingsRegistry {
                 "Where choosing a note's document starts: absolute, or relative to the global resource path, else the installation folder (ECA-024, ECA-026)",
             ),
             def(
+                crate::config_prefs::TEXT_TYPES_SETTING,
+                Layer::User,
+                "Configurator/Disciplines",
+                Text,
+                t("txt text md csv tsv log ini cfg conf json xml yaml yml toml"),
+                "Text file types",
+                "Extensions of the documents that notes show and edit as text, separated by spaces (ECC-028)",
+            ),
+            def(
                 crate::config_prefs::MEDIA_FOLDER_SETTING,
                 Layer::User,
                 "Configurator/Disciplines",

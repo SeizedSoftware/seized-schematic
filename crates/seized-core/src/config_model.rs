@@ -318,7 +318,8 @@ pub fn imports(o: &Object) -> Vec<String> {
         .collect()
 }
 
-fn library_named<'d>(doc: &'d Document, n: &str) -> Option<&'d Object> {
+/// The model's library named `n`.
+pub fn library_named<'d>(doc: &'d Document, n: &str) -> Option<&'d Object> {
     assemblies(doc, AssemblyKind::Library)
         .into_iter()
         .find(|o| name(o) == n)
@@ -662,7 +663,17 @@ pub enum Connection {
     Any,
     /// A model file, read-only unless `;mode=read-write` follows.
     File { path: String, read_write: bool },
+    /// `server://<host>/<name>`: a model on the server the program is connected to, read-only
+    /// unless `;mode=read-write` follows (ADR-0289).
+    Server {
+        host: String,
+        name: String,
+        read_write: bool,
+    },
 }
+
+/// What the address of a model on a server begins with.
+pub const SERVER_SCHEME: &str = "server://";
 
 /// Parses the connection option's text (environment and path variables already expanded).
 pub fn parse_connection(text: &str) -> Result<Connection, String> {
@@ -679,9 +690,7 @@ pub fn parse_connection(text: &str) -> Result<Connection, String> {
         // A scheme, not a drive letter (`C:\…`).
         Some((scheme, rest)) if scheme.len() > 1 => match scheme {
             "file" => rest.trim_start_matches("//"),
-            "server" => {
-                return Err("Model servers are not available yet; use a model file".into());
-            }
+            "server" => rest.trim_start_matches("//"),
             other => return Err(format!("Unknown model connection scheme {other}")),
         },
         _ => first,
@@ -699,6 +708,17 @@ pub fn parse_connection(text: &str) -> Result<Connection, String> {
     }
     if path.is_empty() {
         return Err("The model connection names no file".into());
+    }
+    if first.starts_with("server:") {
+        let (host, name) = path
+            .split_once('/')
+            .filter(|(h, n)| !h.is_empty() && !n.is_empty())
+            .ok_or("A model on a server is written server://host/name")?;
+        return Ok(Connection::Server {
+            host: host.to_string(),
+            name: name.to_string(),
+            read_write,
+        });
     }
     Ok(Connection::File {
         path: path.to_string(),
@@ -872,7 +892,15 @@ mod tests {
                 read_write: false
             }
         );
-        assert!(parse_connection("server://host/m").is_err());
+        assert_eq!(
+            parse_connection("server://host:8443/Plant 1;mode=read-write").unwrap(),
+            Connection::Server {
+                host: "host:8443".into(),
+                name: "Plant 1".into(),
+                read_write: true
+            }
+        );
+        assert!(parse_connection("server://host").is_err());
         assert!(parse_connection("a.sscm;speed=fast").is_err());
         let h = remember("", "/a", 5);
         let h = remember(&h, "/b", 5);

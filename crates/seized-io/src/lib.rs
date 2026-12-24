@@ -23,6 +23,7 @@ pub mod list_file;
 pub mod mesh_formats;
 pub mod nc_import;
 pub mod nc_machines;
+pub mod note_docx;
 pub mod output;
 pub mod paint;
 pub mod pdf;
