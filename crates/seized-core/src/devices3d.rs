@@ -989,6 +989,8 @@ pub fn on_surface(doc: &Document, surface: ObjectId) -> Vec<(&Object, Entry, Str
                 let size = sizes.join(" × ");
                 (size, c.at.0, c.at.1)
             };
+            // Placed with the mouse, a coordinate has more digits than anyone reads.
+            let [x, y] = [x, y].map(|c| (c * 100.0).round() / 100.0);
             Some((o, Entry::of(o), format!("{size} mm (X {x}, Y {y})")))
         })
         .collect();

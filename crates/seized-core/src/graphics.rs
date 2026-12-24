@@ -17,7 +17,7 @@ pub const LINE_THICKNESS_KEY: &str = "line_thickness";
 
 /// Classes of page content. Functions are page content when placed (components): their
 /// parent is then a page and their geometry their insertion point (ADR-0018).
-pub const ELEMENT_CLASSES: [&str; 31] = [
+pub const ELEMENT_CLASSES: [&str; 36] = [
     class::GRAPHICAL_ELEMENT,
     class::TEXT,
     class::DIMENSION,
@@ -56,6 +56,12 @@ pub const ELEMENT_CLASSES: [&str; 31] = [
     // ADR-0076: the plot frame editor's property fields.
     crate::frame_page::FIELD_CLASS,
     crate::frame_page::PATH_TEXT_CLASS,
+    // ADR-0250: the outline editor's own elements.
+    crate::outline_page::ORIGIN_CLASS,
+    crate::outline_page::POINT_CLASS,
+    crate::outline_page::RECORD_CLASS,
+    crate::outline_page::DRILL_CLASS,
+    crate::outline_page::FIN_CLASS,
     // ADR-0106: locked areas of panel layouts.
     crate::panel_layout::LOCKED_AREA_CLASS,
     // ADR-0113: segment placements on pre-planning and P&I pages.
@@ -99,6 +105,11 @@ pub fn kind_name(o: &Object) -> &'static str {
         crate::form_page::ORIGIN_CLASS => "Form origin",
         crate::frame_page::FIELD_CLASS => "Title block field",
         crate::frame_page::PATH_TEXT_CLASS => "Column or row text",
+        crate::outline_page::ORIGIN_CLASS => "Outline origin",
+        crate::outline_page::POINT_CLASS => "Outline definition point",
+        crate::outline_page::RECORD_CLASS => "NC record",
+        crate::outline_page::DRILL_CLASS => "Drill hole",
+        crate::outline_page::FIN_CLASS => "Fin",
         crate::macro_box::CLASS => "Macro box",
         crate::placeholder::CLASS => "Placeholder object",
         crate::panel_layout::LOCKED_AREA_CLASS => "Locked area",

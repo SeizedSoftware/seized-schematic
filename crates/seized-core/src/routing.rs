@@ -794,7 +794,7 @@ pub fn reference_length(doc: &Document, r: &Object, project: cd::LengthUnit) -> 
         );
         return Some(unit.convert(v, cd::LengthUnit::Mm, project));
     }
-    crate::copper::Rail::of(owner)
+    crate::copper::rail(owner)
         .map(|rail| rail.unfolded_length())
         .or_else(|| crate::cable_parts::counted_length(doc, r))
 }

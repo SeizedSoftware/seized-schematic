@@ -210,6 +210,7 @@ mod tests {
                     mirrored: false,
                 })
                 .collect(),
+            ..Field::default()
         };
         let text = machining(
             "P",

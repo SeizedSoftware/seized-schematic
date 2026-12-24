@@ -113,6 +113,12 @@ pub fn arrangements(doc: &Document, o: &Object) -> Option<Arrangements> {
     if crate::placeholder::is(o) {
         return Some(crate::placeholder::arrangements(doc, o));
     }
+    if o.class == crate::outline_page::POINT_CLASS {
+        return Some(crate::outline_page::arrangements(doc, o));
+    }
+    if crate::drilling_frame::is(o) {
+        return Some(crate::drilling_frame::arrangements(doc, o));
+    }
     if crate::segment_graphics::is(o) {
         return Some(crate::segment_graphics::arrangements(doc, o));
     }

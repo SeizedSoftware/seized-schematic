@@ -41,8 +41,8 @@ draw.dim_angular draw.dim_baseline draw.dim_continued draw.dim_incremental draw.
 draw.dim_radius draw.dxf draw.ellipse draw.ellipse3 draw.hyperlink draw.image draw.line
 draw.path_function_text draw.point draw.polygon draw.polyline draw.qr draw.rectangle
 draw.rectangle_center draw.sector draw.special_text draw.spline draw.text edit.block_properties
-edit.cable edit.chamfer edit.change_length edit.copper_rail edit.cut_off edit.direct_editing
-edit.dock_text edit.duplicate edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find
+edit.cable edit.chamfer edit.change_length edit.cut_off edit.direct_editing edit.dock_text
+edit.duplicate edit.edit_in_table edit.exchange_macro_variant edit.fillet edit.find
 edit.global_editing edit.go_to_all_representations edit.go_to_cross_referenced
 edit.go_to_part_assemblies edit.grid edit.grouping edit.history edit.legend_items
 edit.linked_segment edit.mirror edit.move edit.multi_level_terminals edit.number_pins
@@ -55,11 +55,11 @@ harness.display_configurations harness.draw_bundle harness.draw_twist harness.dr
 harness.hub harness.library_window harness.merge_bundles harness.merge_points
 harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
 harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
-harness.project_wizard harness.report_create harness.split harness.translation_editor
-help.about help.last_action insert.angle insert.break_point insert.bundle_connection_point
-insert.cable insert.cable_planning_object insert.comment_polygon insert.comment_rectangle
-insert.comment_text insert.connection_definition_point insert.container insert.container_box
-insert.container_connection_point insert.copper_busbar insert.device_box insert.device_box_polygon
+harness.project_wizard harness.report_create harness.split harness.translation_editor help.about
+help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
+insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
+insert.connection_definition_point insert.container insert.container_box
+insert.container_connection_point insert.device_box insert.device_box_polygon
 insert.diagonal_connection insert.direction_arrow insert.distributed_terminal
 insert.double_junction insert.drilling_pattern_frame insert.drilling_pattern_frame_polygon
 insert.form_area_conditional insert.form_area_data insert.form_area_data_footer
@@ -87,7 +87,7 @@ master.backup_master_data master.close_form_editor master.close_plot_frame_edito
 master.close_symbol_editor master.copy_form master.copy_plot_frame master.copy_symbols
 master.export_symbols master.form_properties master.forms master.function_definitions
 master.import_symbol master.import_symbol_library master.new_form master.new_plot_frame
-master.new_symbol master.new_symbol_library master.new_variant master.outlines master.parts
+master.new_symbol master.new_symbol_library master.new_variant master.parts
 master.plot_frame_properties master.plot_frames master.print_forms master.print_plot_frames
 master.print_symbol_library master.restore_master_data master.scale_symbol_library
 master.symbol_arrangements master.symbol_contact_image master.symbol_libraries
@@ -113,21 +113,22 @@ view.customize_ribbon view.drilling_view_3d view.edit_background view.empty_text
 view.external_targets view.form_paths view.forward view.further_navigators view.grid
 view.hide_placeholders view.increment view.insertion_points view.invisible view.layers
 view.minimize_ribbon view.mounting_aids view.navigator view.net_tracking view.next_panel
-view.potential_tracking view.power_density_3d view.preview view.properties
+view.potential_tracking view.power_density_3d
+view.preview view.properties
 view.properties_as_numbers view.relative_input view.reset_layout view.rotated_placements
 view.routing_network_3d view.signal_tracking view.synchronize_selection view.system_messages
 view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_window
 view3d.activate_surface view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
 view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars view3d.c_rail
 view3d.change_length view3d.connection_point view3d.connection_point_direction view3d.cutout
-view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
+view3d.area_size view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
 view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.left
 view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
-view3d.next_handle view3d.nw view3d.only_doors view3d.only_mounting_panels view3d.panel
-view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear view3d.restricted_area
-view3d.right view3d.rotate view3d.routing_path view3d.routing_path_properties view3d.saved_view_1
-view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
+view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors view3d.only_mounting_panels
+view3d.panel view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear
+view3d.restricted_area view3d.right view3d.rotate view3d.routing_path view3d.routing_path_properties
+view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
 view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
 view3d.top view3d.user_rail view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
@@ -179,7 +180,7 @@ master.update_project page.count_per_property page.update_paths preparemacros re
 routing3d.delete_automatic routing3d.delete_routes routing3d.direction_automatic
 routing3d.direction_down routing3d.direction_left routing3d.direction_right routing3d.direction_up
 routing3d.generate routing3d.route synchronize tools.cables_to_manual
-tools.delete_automatic_cables tools.enclosure_weight tools.power_dissipation
+tools.delete_automatic_cables tools.enclosure_weight
 tools.power_distribution_check tools.project_reports topology.route view3d.align_horizontal
 view3d.align_on_grid view3d.align_vertical view3d.delete view3d.group view3d.line_up_bottom
 view3d.line_up_left view3d.line_up_right view3d.line_up_top view3d.rotate_90
