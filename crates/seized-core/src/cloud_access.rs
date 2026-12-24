@@ -147,11 +147,8 @@ pub fn permission_allows(p: Permission, op: Op) -> bool {
 /// Whether external grant `e` allows `op` (CLD-029).
 pub fn external_allows(e: External, op: Op) -> bool {
     match e {
-        External::Download => matches!(
-            op,
-            Op::ViewDetails | Op::ViewContent | Op::OpenInViewer | Op::Download
-        ),
-        External::View => matches!(op, Op::ViewDetails | Op::ViewContent | Op::OpenInViewer),
+        External::Download => matches!(op, Op::ViewDetails | Op::ViewContent | Op::Download),
+        External::View => matches!(op, Op::ViewDetails | Op::ViewContent),
     }
 }
 

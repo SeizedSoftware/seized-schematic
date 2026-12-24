@@ -13,7 +13,7 @@ use seized_core::cloud_access::{Op, role_allows};
 use serde::Deserialize;
 
 use crate::storage::{
-    Incoming, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
+    Incoming, Received, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
 };
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
@@ -92,13 +92,6 @@ fn conflict(kind: &Kind, current: i64) -> ApiError {
         StatusCode::CONFLICT,
         format!("The {} {MOVED_ON} {current}", kind.label),
     )
-}
-
-/// A file received or made, hashed and waiting to be stored.
-pub(crate) struct Received {
-    pub(crate) incoming: Incoming,
-    pub(crate) sha: String,
-    pub(crate) size: u64,
 }
 
 /// Records `file` as the next revision of `db`, which must still be at `base`.

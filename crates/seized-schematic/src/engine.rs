@@ -161,6 +161,22 @@ impl Engine {
         self.opened()
     }
 
+    /// Draws the project in backup `backup` for the web viewer into `out` (ADR-0304).
+    pub fn viewer_form(&mut self, backup: &Path, out: &Path) -> Result<(), String> {
+        use seized_store::backup;
+        let work = crate::cloud_ui::WorkDir::new()?;
+        let info = backup::read_info(backup).map_err(|e| e.to_string())?;
+        let env = self.state.env.as_ref();
+        let project = backup::restore(backup, work.path(), &info.project, false, env)
+            .map_err(|e| e.to_string())?;
+        let path = project.path.clone();
+        drop(project);
+        self.open_project(&path)?;
+        let written = self.state.write_viewer_form(out);
+        self.state.close_path(&path);
+        written
+    }
+
     /// Runs action `id` as the command line runs it (AUTO-008, ADR-0101): `project` and
     /// `mode` in `context` open a project first; no dialog is shown, and an action that
     /// needs one fails. Results come back in `context`.

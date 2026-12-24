@@ -67,7 +67,7 @@ table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 13px; color: var(--muted); font-weight: 500; }
 td select { margin: 0; }
-td:last-child { text-align: right; }
+td:last-child:not([colspan]) { text-align: right; }
 /* The lines of a log are text, not actions. */
 tr[class^="sev-"] td { text-align: left; }
 .scroll { overflow-x: auto; }
@@ -113,3 +113,16 @@ pre { overflow: auto; max-height: 300px; margin: 4px 0; font-size: 12px; text-al
 .writer textarea { min-height: 76px; }
 .prompts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; margin-top: 24px; }
 .prompts button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0 0 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+dialog.wide { width: 1000px; }
+.shown img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; background: #fff; }
+.shown iframe { display: block; width: 100%; height: 70vh; border: 1px solid var(--line); background: #fff; }
+.shown pre { max-height: 70vh; font-size: 13px; }
+.path { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 12px; }
+.path button { border-color: transparent; padding: 4px 8px; }
+.wide-left { grid-template-columns: minmax(0, 1fr) minmax(260px, 360px); }
+.drop { background: var(--on) !important; outline: 2px dashed var(--accent); outline-offset: -2px; }
+.list .icon { flex: none; margin-left: 12px; }
+.gap { margin-top: 22px; }

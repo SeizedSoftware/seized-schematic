@@ -10,13 +10,15 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, params};
-use seized_core::cloud::ItemKind;
+use seized_core::cloud::{Item, ItemKind};
 use seized_core::cloud_access::Op;
 use seized_core::cloud_accounts::NoticeKind;
 use seized_core::viewer::{Form, Hit, Tier, Version, ViewerProject};
 use serde::Deserialize;
 
-use crate::storage::{bad, blob, checked, collect, not_found, receive, send_blob};
+use crate::storage::{
+    Incoming, bad, blob, checked, collect, not_found, receive, send_blob, sharing,
+};
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
@@ -127,9 +129,21 @@ pub(crate) async fn list(
     .await
 }
 
+/// Data-management project `item`, after checking that the caller may publish it: Publish on
+/// the item, and no demo tier (CLD-070).
+pub(crate) fn may_publish(c: &Connection, who: &Caller, item: &str) -> Result<Item, ApiError> {
+    if !tier(c, &who.organization)?.may_add() {
+        return Err(forbidden("add projects in the demo tier"));
+    }
+    let (it, _) = checked(c, who, item, Op::Publish)?;
+    if it.kind != ItemKind::Project {
+        return Err(bad("Only projects are published"));
+    }
+    Ok(it)
+}
+
 /// `PUT /viewer/items/{item}/versions`: a new version of the viewer project of data-management
-/// project `item`, the project made by its first version (CLD-074). Needs Publish on the item;
-/// refused in the demo tier (CLD-070).
+/// project `item`, the project made by its first version (CLD-074), drawn by the desktop.
 pub(crate) async fn publish(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -138,17 +152,24 @@ pub(crate) async fn publish(
 ) -> Result<(StatusCode, axum::Json<ViewerProject>), ApiError> {
     let i = item.clone();
     with(s.clone(), h.clone(), move |c, who| {
-        if !tier(c, &who.organization)?.may_add() {
-            return Err(forbidden("add projects in the demo tier"));
-        }
-        let (it, _) = checked(c, &who, &i, Op::Publish)?;
-        if it.kind != ItemKind::Project {
-            return Err(bad("Only projects are published"));
-        }
-        Ok(())
+        may_publish(c, &who, &i).map(drop)
     })
     .await?;
     let (incoming, sha, _) = receive(&s, &h, body).await?;
+    add_version(s, h, item, incoming, sha)
+        .await
+        .map(|p| (StatusCode::CREATED, axum::Json(p)))
+}
+
+/// Adds the form in `incoming` as the next version of the viewer project of `item`, and tells
+/// everybody it is shared with (CLD-074).
+pub(crate) async fn add_version(
+    s: AppState,
+    h: HeaderMap,
+    item: String,
+    incoming: Incoming,
+    sha: String,
+) -> Result<ViewerProject, ApiError> {
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
         let text = std::fs::read_to_string(&path).map_err(internal)?;
@@ -158,10 +179,12 @@ pub(crate) async fn publish(
     })
     .await
     .map_err(internal)??;
-    let dir = s.dir.clone();
+    let (dir, url) = (s.dir.clone(), s.url.clone());
     with(s, h, move |c, who| {
-        let (it, _) = checked(c, &who, &item, Op::Publish)?;
+        let it = may_publish(c, &who, &item)?;
         incoming.store(&dir, &sha)?;
+        let tx = c.unchecked_transaction().map_err(internal)?;
+        let c = &*tx;
         let t = now();
         let id: String = match c
             .query_row(
@@ -209,10 +232,12 @@ pub(crate) async fn publish(
         )
         .map_err(internal)?;
         crate::accounts::notices::tell(c, &who.account.id, NoticeKind::Published, &it.name)?;
-        Ok((
-            StatusCode::CREATED,
-            axum::Json(project(c, &who, &id, Op::OpenInViewer)?),
-        ))
+        let shown = project(c, &who, &id, Op::OpenInViewer)?;
+        if next > 1 {
+            sharing::mail_version(c, &who, &it, &shown.name, next, &url)?;
+        }
+        tx.commit().map_err(internal)?;
+        Ok(shown)
     })
     .await
 }

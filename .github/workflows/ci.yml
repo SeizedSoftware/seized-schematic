@@ -155,6 +155,16 @@ jobs:
         if: matrix.part != 'clippy'
         run: cargo test $PACKAGES loopback -- --ignored
         shell: bash
+      # The server's pages used in a browser (ADR-0306), with the Chrome of the machine.
+      - name: Pages in a browser
+        if: runner.os == 'Linux' && matrix.part == 'others'
+        working-directory: crates/seized-server/browser
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          cargo build -p seized-server -p seized-schematic-cli
+          npm ci
+          npm test
       # T11.53 (ECT-003 to ECT-006): the plugin SDK and the template built from it, for the
       # build machine (the harness tests) and for WebAssembly; the built template must pass
       # the conformance checklist and run in the program as a drop-in native method.

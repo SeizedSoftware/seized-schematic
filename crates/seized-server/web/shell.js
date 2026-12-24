@@ -339,24 +339,25 @@ const Shell = (() => {
 
   /**
    * Opens a dialog; `fill` gets its close function. Resolves with what it is closed with. One
-   * with something that shows only once has no way to cancel it.
+   * with something that shows only once (`once`) has no way to cancel it; `cancel` is another
+   * name for that button.
    */
-  function dialog(title, fill, only) {
+  function dialog(title, fill, { once, cancel, className } = {}) {
     return new Promise((resolve) => {
-      const d = h("dialog", { "aria-label": title });
+      const d = h("dialog", { "aria-label": title, className });
       const close = (value) => {
         d.close();
         d.remove();
         resolve(value);
       };
       d.append(h("h2", {}, title), ...[fill(close)].flat(Infinity).filter(Boolean));
-      if (!only) {
-        const actions = d.querySelector(".actions") || d.appendChild(h("div", { className: "actions" }));
-        actions.append(button(T("Cancel"), () => close(null)));
+      if (!once) {
+        const actions = [...d.querySelectorAll(".actions")].at(-1) || d.appendChild(h("div", { className: "actions" }));
+        actions.append(button(cancel || T("Cancel"), () => close(null)));
       }
       d.addEventListener("cancel", (e) => {
         e.preventDefault();
-        if (!only) close(null);
+        if (!once) close(null);
       });
       document.body.append(d);
       d.showModal();
@@ -369,6 +370,67 @@ const Shell = (() => {
       h("div", { className: "actions" }, button(yes, () => close(true), "main danger"))]);
   }
 
+  /** Rows of names and values; what is not there is left out. */
+  function facts(rows) {
+    return h("dl", { className: "facts" }, rows.filter(Boolean).map(([name, value]) =>
+      [h("dt", {}, name), h("dd", {}, value)]));
+  }
+
+  /** Saves what `path` answers with as file `name`: the sign-in is in a header, which a plain
+   * link cannot send. */
+  async function save(path, name) {
+    const blob = await task(name, ask("GET", path).then((r) => r.blob()));
+    const url = URL.createObjectURL(blob);
+    h("a", { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  /** Shows the file `path` answers with (CLD-036); the server says what kind it is. */
+  async function view(path, name) {
+    const answer = await ask("GET", path);
+    const kind = (answer.headers.get("Content-Type") || "").split(";")[0];
+    const blob = await answer.blob();
+    const url = URL.createObjectURL(blob);
+    let shown;
+    if (kind.startsWith("image/")) shown = h("img", { src: url, alt: name });
+    else if (kind === "application/pdf") shown = h("iframe", { src: url, title: name });
+    else shown = h("pre", {}, await blob.text());
+    await dialog(name, () => h("div", { className: "shown" }, shown), { cancel: T("Close"), className: "wide" });
+    URL.revokeObjectURL(url);
+  }
+
+  /** Sends `file` to `path`, showing how far it is; what the server answers. */
+  function upload(path, file, text) {
+    const line = { text, state: "busy" };
+    tasks.unshift(line);
+    const note = toast(text + " …", "busy");
+    return new Promise((resolve, reject) => {
+      const r = new XMLHttpRequest();
+      r.open("PUT", API + path);
+      if (token) r.setRequestHeader("Authorization", "Bearer " + token);
+      else r.setRequestHeader("seized-page", "1");
+      r.upload.onprogress = (e) => {
+        if (e.lengthComputable) note.textContent = text + " " + Math.floor((e.loaded / e.total) * 100) + " %";
+      };
+      r.onload = () => {
+        let answer = {};
+        try { answer = JSON.parse(r.responseText); } catch { /* no JSON: the status says enough */ }
+        if (r.status >= 200 && r.status < 300) resolve(answer);
+        else reject(new ServerError(r.status, answer.error || r.statusText));
+      };
+      r.onerror = () => reject(new Error(T("The connection to the server broke off")));
+      r.send(file);
+    }).then((answer) => {
+      line.state = "ok";
+      toast(T("{}: done", text));
+      return answer;
+    }, (e) => {
+      line.state = "error";
+      line.text = text + ": " + e.message;
+      throw e;
+    }).finally(() => note.remove());
+  }
+
   let face = null;
   /** The address of the person's picture, read once. */
   function picture(again) {
@@ -379,7 +441,7 @@ const Shell = (() => {
   }
 
   /** Where to go after signing in: one of the server's own pages only. */
-  const PAGES = ["/viewer/", "/downloads", "/jobs/admin", "/assistant/"];
+  const PAGES = ["/viewer/", "/data/", "/downloads", "/jobs/admin", "/assistant/"];
   function remember() {
     if (PAGES.includes(location.pathname)) keep("next", location.pathname);
   }
@@ -457,6 +519,9 @@ const Shell = (() => {
   return {
     T, L, h, said, ask, json, load, mount, toast, task, attempt, date, size, next, organization, picture, initials,
     keep, kept, page, lost, signOut, forget, KEPT, field, check, choice, button, form, dialog, sure,
+    facts, save, view, upload,
+    /** Asks with `secret` in the place of a sign-in from now on. */
+    use: (secret) => { token = secret; },
     session: () => session, set: (s) => { session = s; pick(s && s.identity && s.identity.settings); },
   };
 })();

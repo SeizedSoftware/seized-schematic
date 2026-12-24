@@ -50,6 +50,9 @@ pub struct Me {
     pub account: Account,
     pub organization: String,
     pub organization_name: String,
+    /// They may manage the members, and so invite somebody (CLD-017).
+    #[serde(default)]
+    pub manages: bool,
 }
 
 /// A new member (Admin only).
@@ -151,6 +154,9 @@ pub struct Item {
     pub modified: i64,
     /// Published to the web viewer since the last upload (CLD-033).
     pub published: bool,
+    /// It is in the web viewer, though perhaps not as uploaded last.
+    #[serde(default)]
+    pub viewer: bool,
     /// The older project format a copy was generated for (CLD-032).
     pub format: Option<i64>,
     /// The caller's permission on the item; none for an administrator seeing it without a
@@ -162,6 +168,39 @@ pub struct Item {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Older {
     pub format: i64,
+}
+
+/// How far work is that the server does beside the requests (ADR-0304).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Progress {
+    /// Nothing is being done, or it is finished.
+    #[default]
+    Idle,
+    Running,
+    /// Why the last attempt came to nothing.
+    Failed(String),
+}
+
+/// A new folder for a project or file (CLD-028).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveItem {
+    pub folder: String,
+}
+
+/// Somebody invited into the organization while a project or file is shared with them
+/// (CLD-029).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareInvitation {
+    pub email: String,
+    pub permission: Permission,
+    pub until: Option<i64>,
+}
+
+/// Somebody who has a grant and has not joined yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitedMember {
+    pub account: String,
+    pub email: String,
 }
 
 /// Who an internal grant is for (CLD-037).
@@ -186,7 +225,7 @@ pub struct ExternalGrant {
     pub email: String,
     pub access: External,
     pub until: Option<i64>,
-    /// The link's secret (below [`LINKS`]), returned once, when the grant is created.
+    /// The link's secret (see [`link_page`]), returned once, when the grant is created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
@@ -196,13 +235,35 @@ pub struct ExternalGrant {
 pub struct Shares {
     pub internal: Vec<Grant>,
     pub external: Vec<ExternalGrant>,
+    /// Those of `internal` who are invited and no members yet; the server fills it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invited: Vec<InvitedMember>,
 }
 
 /// The path (below [`API`]) that answers when the server works; it needs no sign-in.
 pub const HEALTH: &str = "/health";
 
-/// The path prefix (below [`API`]) of external links: `GET /links/{secret}` needs no token.
-pub const LINKS: &str = "/links";
+/// The path prefix (below [`API`]) of what an external link opens, asked with the link's secret
+/// in the place of a token: a server's log holds addresses, and no secrets.
+pub const LINK: &str = "/link";
+
+/// The page an external link opens, on the server at `url`. The secret is behind the `#`, which
+/// a browser sends to nobody.
+pub fn link_page(url: &str, secret: &str) -> String {
+    format!("{}/shared/#{secret}", url.trim_end_matches('/'))
+}
+
+/// What an external link opens (CLD-029, CLD-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedItem {
+    pub name: String,
+    pub kind: ItemKind,
+    pub size: u64,
+    pub modified: i64,
+    pub access: External,
+    pub until: Option<i64>,
+    pub organization: String,
+}
 
 /// A folder's new name (CLD-035).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
