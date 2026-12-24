@@ -1239,10 +1239,17 @@ fn viewpoints_have_shortcuts_over_the_view_and_buttons_on_the_ribbon() {
     h.run_steps(2);
     assert_eq!(view(&h), Viewpoint::NorthWest.view());
 
-    let ribbon = crate::actions::default_ribbon();
-    let tab = ribbon.tabs.iter().find(|t| t.id == "view").unwrap();
-    let group = tab.groups.iter().find(|g| g.id == "view.view3d").unwrap();
-    assert_eq!(group.items.len(), 4);
+    // UI-008: no page is open, so the View tab has the group of the 3D view only.
+    assert!(!h.state().state.editor_open());
+    h.get_by_role_and_label(Role::Button, "View").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Zoom to window").is_none());
+    h.get_all_by_role_and_label(Role::Button, "Front")
+        .next()
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    assert_eq!(view(&h), Viewpoint::Front.view());
 }
 
 #[test]

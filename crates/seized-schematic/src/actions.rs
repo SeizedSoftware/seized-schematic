@@ -5657,7 +5657,7 @@ pub fn category(id: &str) -> &'static str {
 fn split(main: &str, more: &[&str]) -> Item {
     Item::Split {
         main: Entry::new(main),
-        more: more.iter().map(|id| Entry::new(*id)).collect(),
+        more: more.iter().map(|id| Entry::new(id)).collect(),
     }
 }
 
