@@ -86,10 +86,11 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Ecken, Mitten und Lochmitten werden gefangen, wenn die Maus in ihrer Nähe ist. **Am Raster fangen** fängt die Schnittpunkte eines Rasters auf der Fläche.
 * Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
 * Eine Tür vor der Platte stört nicht: Der Klick geht auf die Platte dahinter. **Direkt aktivieren** zeigt eine Fläche allein, von vorn und mit ihrem Raster.
-* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
+* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. **Montagefreiraum berücksichtigen** hält zwischen Bezugspunkt und Teil den Platz frei, den der Artikel braucht. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
 * Lässt dieser Bezugspunkt nur bestimmte Montagepunkte zu, kommt das Betriebsmittel nur auf diese, und die Ansicht markiert sie. Schalten Sie über der Ansicht **Erweiterte Bezugspunktlogik** aus, um es frei zu platzieren.
-* Liegen mehrere Montageflächen an derselben Stelle, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick eine aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie.
+* Liegen mehrere Montageflächen an derselben Stelle oder kann ein Betriebsmittel dort auch auf einen Montagepunkt, einen Basispunkt oder ein Montageraster, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick einen Eintrag aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie. Auf einem Punkt ist das Betriebsmittel so gedreht wie der Punkt. Nach **Am Montageraster fangen** kommen die nächsten Betriebsmittel ohne Frage auf die Kreuzungen des Rasters; **Fangen an** über der Ansicht ändert das.
 * Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
+* Eine Montageplatte oder ein Schrank steht frei im Bauraum. Mit **In die Schrankhierarchie einordnen** über der Ansicht hängt das Teil unter dem, auf das Sie es setzen, und beide bewegen sich zusammen. Um das später zu ändern, starten Sie {cmd:view3d.move}, schalten die Option um und setzen das Teil wieder ab.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
 
@@ -111,7 +112,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 
 | Befehl | Was er tut |
 |---|---|
-| {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
+| {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. **Um Versatz verschieben** über der Ansicht verschiebt sie ohne Klick um **Versatz X**, **Versatz Y** und **Versatz Z**. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
@@ -150,10 +151,18 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 1. Platzieren Sie Kanäle. Wo Drähte außerhalb von Kanälen laufen, zeichnen Sie Wege mit {cmd:view3d.routing_path}: Jeder Klick setzt den letzten Weg fort, bis Sie Esc drücken, und die Enden von Kanälen und Wegen fangen den Klick.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
-4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
+4. {cmd:routing3d.wiring_manager} listet die Verbindungen dessen auf, was Sie zuletzt auswählen: eines Bauraums, eines Geräts, einer Seite oder einer Verbindung. Jede hat ihre Länge, ihren Status und die erste Meldung dazu. Klicken Sie auf einen Status, um nur dessen Verbindungen zu sehen. Das Kontextmenü führt zur Verbindung und ihren Enden im Schaltplan und in der 3D-Ansicht und routet. **Export** schreibt die Daten für Ablängautomaten.
 5. **Bündeln…** im Kontextmenü des Verbindungsnavigators fasst die Drähte der ausgewählten Verbindungen zusammen, nach den Schemas, die Sie dort wählen.
 
 Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
+
+Beim Routen bekommt jeder Draht auch die Endbehandlung, die sein Anschluss verlangt. Für eine Crimpung oder einen Kabelschuh wird der Artikel ergänzt, den das Anschlussbild nennt. Nennt es keinen, wird ein passender aus der Artikeldatenbank genommen: eine Aderendhülse nach Querschnitt und Länge, ein Kabelschuh nach seinem Bereich, ein Crimpkontakt nach Art und Durchmesser. **Zulässige Leiterarten** im Anschlussbild enthält die erlaubten Leiterklassen, je eine Ziffer: 56 erlaubt die Klassen 5 und 6. Ein Draht, der nicht passt, bekommt eine Meldung.
+
+Eine Verbindung, die im Schaltplan durch einen Stromwandler oder ein anderes Gerät mit Durchführung führt, läuft auch im Schrank durch dieses Gerät. Sein Anschlussbild braucht beide Durchführungsanschlüsse.
+
+In {cmd:settings.open} geben die Projekteinstellungen **Routingverbindungen** jedem Draht eine Zusatzlänge, in Millimetern und in Prozent, je Gewerk. Dort steht auch, wie Drähte an Geräten ohne Anschlussbild enden. Der Wert `maximum` prüft beide Richtungen und nimmt die längste Verlegestrecke, damit kein Draht zu kurz ist.
+
+Drähte zeigen die Anzeigefarbe, die {cmd:data.connection_tables} ihrem Farbkürzel gibt.
 
 {cmd:view3d.routing_path_properties} gibt einem Weg eine eigene Länge, etwa für den Spielraum an einer Tür.
 

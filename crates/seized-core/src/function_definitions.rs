@@ -476,12 +476,13 @@ struct LogicPatch {
     internal: Option<bool>,
     intrinsic_safety: Option<bool>,
     same_designations: Option<bool>,
+    transfer_to: Option<String>,
 }
 
 impl LogicPatch {
     fn apply(&self, p: &mut PointLogic) {
         macro_rules! set {
-            ($($f:ident),*) => { $( if let Some(v) = self.$f { p.$f = v; } )* };
+            ($($f:ident),*) => { $( if let Some(v) = &self.$f { p.$f = v.clone(); } )* };
         }
         set!(
             kind,
@@ -493,7 +494,8 @@ impl LogicPatch {
             saddle_jumpers,
             internal,
             intrinsic_safety,
-            same_designations
+            same_designations,
+            transfer_to
         );
     }
 }

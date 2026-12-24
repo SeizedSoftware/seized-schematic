@@ -1,6 +1,6 @@
 # ADR-0197: Agent permissions, confirmation and audit
 
-**Status:** accepted (2026-12-02) · **Spec:** MCP-010 (T13.2) · **Builds on:** ADR-0194 (the MCP server)
+**Status:** accepted (2026-12-02), amended by ADR-0298 · **Spec:** MCP-010 (T13.2) · **Builds on:** ADR-0194 (the MCP server)
 
 ## Context
 

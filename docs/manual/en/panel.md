@@ -91,10 +91,11 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
-* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
+* {cmd:view3d.next_handle} changes the handle the item hangs on. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
-* Where several mounting surfaces lie on the same spot, a list opens. Choose one with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click.
+* Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+* A mounting panel or an enclosure stands free in the layout space. Tick **Integrate into enclosure hierarchy** above the view to hang it below the item you put it on, so that both move together. To change this later, start {cmd:view3d.move}, tick or untick the option and put it down again.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
 
@@ -117,7 +118,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 
 | Command | What it does |
 |---|---|
-| {cmd:view3d.move} | Moves the selection from a base point to a target. An item put down on another surface belongs to it from then on |
+| {cmd:view3d.move} | Moves the selection from a base point to a target. **Move by offset** above the view moves it by **Offset X**, **Offset Y** and **Offset Z** without a click. An item put down on another surface belongs to it from then on |
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
@@ -158,10 +159,18 @@ The colours of the 3D view are in the settings, on the page **3D**.
 1. Place ducts. Where wires run outside ducts, draw paths with {cmd:view3d.routing_path}: each click goes on from the last one until Esc, and the ends of ducts and paths catch the click.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
-4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
+4. {cmd:routing3d.wiring_manager} lists the connections of whatever you select last: a layout space, a device, a page or a connection. Each has its length, its status and the first message about it. Click a status to see only its connections. The context menu leads to the connection and its ends in the schematic and in the 3D view, and routes. **Export** writes the data for cutting machines.
 5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 
 Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge. A tilde (~) in the status bar says that a duct or path was changed since the network was generated.
+
+Routing also ends each wire as its connection point asks. For a crimp or a cable lug it adds the part the connection point pattern names. If the pattern names none, it takes a part from the parts database that fits: a sleeve by cross-section and length, a cable lug by its range, a crimp contact by its type and diameter. **Permissible conductor types** in the pattern holds the conductor classes allowed, one digit each: 56 allows classes 5 and 6. A wire that does not fit gets a message.
+
+A connection drawn through a current transformer or another device with a feedthrough also runs through that device in the cabinet. Its connection point pattern needs both feedthrough points.
+
+In {cmd:settings.open}, the project settings **Routing connections** add an extra length to every wire, in millimetres and in percent, for each trade. They also say how wires end at devices without a connection point pattern. The value `maximum` tries both directions and takes the longest track, so no wire is too short.
+
+Wires show the display colour that {cmd:data.connection_tables} gives their colour code.
 
 {cmd:view3d.routing_path_properties} gives a path a length of its own, for the slack at a door for example.
 

@@ -467,7 +467,11 @@ const TRACKED_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 1.0];
 
 /// The meshes of `space`'s routed connections (RTE-001): along their routes, in their wire
 /// colour and at their wire part's diameter, else as thin lines.
-pub fn route_meshes(doc: &Document, space: ObjectId) -> Vec<Mesh> {
+pub fn route_meshes(
+    doc: &Document,
+    space: ObjectId,
+    colors: &[seized_core::connection_data::ColorEntry],
+) -> Vec<Mesh> {
     let space_text = space.to_string();
     let mut out = Vec::new();
     for r in doc
@@ -482,7 +486,7 @@ pub fn route_meshes(doc: &Document, space: ObjectId) -> Vec<Mesh> {
         else {
             continue;
         };
-        let color = seized_core::route3d::wire_color(doc, k).unwrap_or(DEFAULT_WIRE_COLOR);
+        let color = seized_core::route3d::wire_color(doc, k, colors).unwrap_or(DEFAULT_WIRE_COLOR);
         let d = seized_core::route3d::wire_diameter(doc, k).unwrap_or(LINE_THICKNESS);
         for w in seized_core::route3d::route_points(r).windows(2) {
             out.extend(bar(w[0], w[1], d, color));
@@ -574,35 +578,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Route (RTE-002): every routable connection whose ends are placed in a layout space, or
-    /// only connections `only`.
-    pub fn route_3d(
-        &mut self,
-        only: Option<&[ObjectId]>,
-    ) -> Result<seized_core::route3d::Summary, String> {
-        let p = self.project.as_ref().ok_or("no project is open")?;
-        let o = seized_core::route3d::Options::from_settings(&self.settings);
-        let c = self.completion();
-        let (changes, summary) = seized_core::route3d::route(&p.session.doc, p.root, only, &o, &c);
-        // Routing writes computed lengths and tracks: system changes, one undo step.
-        let label = self.i18n.tr("Route").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit_system(&label, changes)
-            .map_err(|e| e.to_string())?;
-        self.update_hose_lengths()?;
-        self.status = format!(
-            "{} {}, {} {}",
-            summary.routed,
-            self.i18n.tr("routed"),
-            summary.unrouted,
-            self.i18n.tr("without a track")
-        );
-        Ok(summary)
-    }
-
     /// Delete route (RTE-020): every 3D routing connection.
     pub fn delete_routes_3d(&mut self) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -688,6 +663,12 @@ pub(crate) mod routing_tests {
         tmp: &std::path::Path,
     ) -> (crate::actions::tests::Checked, ObjectId, ObjectId) {
         let mut s = test_state(tmp);
+        let (duct, k) = wired_in(&mut s, tmp);
+        (s, duct, k)
+    }
+
+    /// [`wired`] in application state `s`: the duct and the connection.
+    pub(crate) fn wired_in(s: &mut AppState, tmp: &std::path::Path) -> (ObjectId, ObjectId) {
         s.create_project(tmp, "P").unwrap();
         let space = s.new_layout_space().unwrap();
         s.place_free_panel(space, (1000.0, 1000.0, 3.0)).unwrap();
@@ -771,7 +752,7 @@ pub(crate) mod routing_tests {
             .next()
             .unwrap()
             .id;
-        (s, duct, k_id)
+        (duct, k_id)
     }
 
     #[test]
@@ -782,7 +763,8 @@ pub(crate) mod routing_tests {
         let summary = s.route_3d(None).unwrap();
         assert_eq!(summary.routed, 1);
         s.sync_view3d();
-        let black = [0.05, 0.05, 0.05, 1.0];
+        // BK of the colour table.
+        let black = [0.0, 0.0, 0.0, 1.0];
         assert!(s.view3d.scene.meshes.iter().any(|m| m.color == black));
         s.view3d.tracking = Some(duct);
         s.sync_view3d();

@@ -46,6 +46,14 @@ impl AppState {
         set
     }
 
+    /// The machine's scheme in use: the shipped one unless the set says otherwise.
+    pub fn wire_fabrication_scheme(&self, machine: Machine) -> Scheme {
+        self.wire_fabrication_schemes(machine)
+            .get(seized_core::scheme::DEFAULT_SCHEME)
+            .and_then(|s| Scheme::from_values(&s.values))
+            .unwrap_or_else(|| Scheme::shipped(machine))
+    }
+
     /// Wire fabrication export (RTE-033, RTE-034): the files written, the exported wires
     /// recorded so they are not repeated without re-export.
     pub fn export_wire_fabrication(&mut self, req: &WireExport) -> Result<Report, String> {

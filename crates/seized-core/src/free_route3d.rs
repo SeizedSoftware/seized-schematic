@@ -37,6 +37,16 @@ pub fn shape_of(doc: &Document, k: ObjectId) -> Option<&Object> {
         .find(|o| o.text(CONNECTION_KEY) == id)
 }
 
+/// The line of curve or piping run `o`; none for anything else.
+pub fn shape_line(o: &Object) -> Option<Vec<Vec3>> {
+    let line = match o.class.as_str() {
+        ra::CURVE_CLASS => ra::polyline(&ra::curve_points(o)),
+        RUN_CLASS => Run::of(o).points,
+        _ => return None,
+    };
+    (line.len() > 1).then_some(line)
+}
+
 /// Whether connection `k` is a pipe (MFG-046), which runs orthogonally.
 pub fn is_pipe(k: &Object) -> bool {
     k.text(connection::DEFINITION_KEY).rsplit('/').next() == Some("pipe")
@@ -286,14 +296,7 @@ impl Run {
 
 /// The minimum bending radius of connection `k`'s part (MFG-046), when given.
 pub fn min_radius(doc: &Document, k: &Object) -> Option<f64> {
-    let r = crate::part_reference::references(doc, k.id)
-        .into_iter()
-        .next()?;
-    let p = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )?;
+    let p = crate::wiring3d::wire_part(doc, k)?;
     match p.get(MIN_RADIUS_KEY)? {
         Value::Dec(x) | Value::Coord(x) => Some(*x),
         Value::Quantity(q) => Some(q.value_in(crate::units::UnitGroup::Length.base())),
@@ -312,7 +315,7 @@ struct Ends<'d> {
     ds: Vec3,
     pt: Vec3,
     dt: Vec3,
-    direction: String,
+    directions: [Option<crate::routing3d::RoutingDirection>; 2],
 }
 
 fn ends<'d>(doc: &'d Document, k: &ConnectionRef<'_>, c: &Completion) -> Option<Ends<'d>> {
@@ -334,8 +337,31 @@ fn ends<'d>(doc: &'d Document, k: &ConnectionRef<'_>, c: &Completion) -> Option<
         ds: from.direction,
         pt: to.position,
         dt: to.direction,
-        direction: from.routing_label(),
+        directions: [from.routing, to.routing],
     })
+}
+
+/// The connections `among` with both ends placed in layout space `space` and no route there,
+/// from connection point to connection point (RTE-024).
+pub fn unrouted(
+    doc: &Document,
+    space: ObjectId,
+    among: &[ObjectId],
+    c: &Completion,
+) -> Vec<(ObjectId, Vec3, Vec3)> {
+    among
+        .iter()
+        .filter_map(|id| doc.get(*id).and_then(ConnectionRef::of))
+        .filter(crate::route3d::routable)
+        .filter(|k| {
+            !crate::routing::routing_connection_of(doc, k.0.id)
+                .is_some_and(crate::route3d::is_routed)
+        })
+        .filter_map(|k| {
+            let e = ends(doc, &k, c)?;
+            (e.space == space).then_some((k.0.id, e.ps, e.pt))
+        })
+        .collect()
 }
 
 /// The route of connection `k` along its free shape `shape` (ADR-0136).
@@ -363,8 +389,10 @@ pub(crate) fn route_along(
         target: e.target.id,
         track: vec![shape.id],
         points,
-        length: o.with_extra(inside).round(),
-        direction: e.direction,
+        length: o
+            .with_extra(inside, crate::fluid_line::trade_of(k.0))
+            .round(),
+        directions: e.directions,
     })
 }
 
@@ -425,7 +453,7 @@ pub fn free_route(
             continue;
         };
         summary.routed += 1;
-        let ch = crate::route3d::write(&scratch, root, &r, "");
+        let ch = crate::route3d::write(&scratch, root, &r, None);
         crate::compress::apply_all(&mut scratch, &ch);
         out.extend(ch);
     }
@@ -442,6 +470,7 @@ mod tests {
     use super::*;
     use crate::phase_busbar::tests::unplaced;
     use crate::route3d::tests::P;
+    use crate::trade::Trade;
 
     fn axis_parallel(points: &[Vec3]) -> bool {
         points.windows(2).all(|w| Run::axis_parallel(w[0], w[1]))
@@ -517,7 +546,11 @@ mod tests {
         let (shape, run) = (shape.id, Run::of(shape));
         assert!(axis_parallel(&run.points), "{:?}", run.points);
         assert!(run.elbows() >= 2);
-        assert_eq!(p.length(k), o.with_extra(run.length(0.0)).round());
+        assert_eq!(
+            p.length(k),
+            o.with_extra(run.length(0.0), Trade::ElectricalEngineering)
+                .round()
+        );
         // Route keeps the run.
         p.route(None, &o);
         assert_eq!(crate::topology::track(p.routed(k)), [shape]);

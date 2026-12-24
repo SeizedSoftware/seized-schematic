@@ -1,6 +1,6 @@
 # ADR-0196: Agent transactions
 
-**Status:** accepted (2026-12-02) · **Spec:** MCP-002 (T13.3); dry runs, checkpoints and review (MCP-011, T13.6, T13.7)
+**Status:** accepted (2026-12-02), amended by ADR-0298 · **Spec:** MCP-002 (T13.3); dry runs, checkpoints and review (MCP-011, T13.6, T13.7)
 amend it · **Builds on:** ADR-0194 (the server), ADR-0197 (permissions), ADR-0099 (squashed steps)
 
 ## Context

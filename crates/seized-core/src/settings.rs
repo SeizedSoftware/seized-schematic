@@ -1285,7 +1285,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(crate::connection_data::COLOR_KEY.into()),
                 "Connection filter criterion",
-                "The connection property whose values the connection filters of routing paths allow",
+                "The property of a connection, or of its wire's part, whose values the connection filters of routing paths, wire ducts and 3D routing aids allow",
             ),
             // CAB-054: the values offered on the routing paths.
             def(
@@ -1295,7 +1295,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(String::new()),
                 "Connection filter values",
-                "Up to 100 values the connection filters of routing paths choose from, separated by semicolons",
+                "Up to 100 values the connection filters of routing paths, wire ducts and 3D routing aids choose from, separated by semicolons",
             ),
             // CON-043: what the routing track lists.
             def(
@@ -3296,21 +3296,6 @@ impl SettingsRegistry {
                 "Distance tolerance for adjoining wire ducts",
                 "Duct ends at most this far apart (mm) are joined in the routing path network",
             ),
-            // RTE-028: the global extra length of 3D routed connections.
-            // RTE-018, RTE-026 (ADR-0134).
-            def(
-                crate::route3d::FILTER_PROPERTY_SETTING,
-                Layer::Project,
-                "3D routing",
-                Choice(&[
-                    "connection_color_number",
-                    "connection_designation",
-                    "connection_cross_section_diameter",
-                ]),
-                t("connection_color_number"),
-                "Connection filter property",
-                "The connection property the connection filters of ducts and routing aids compare",
-            ),
             def(
                 crate::bending::TABLES_SETTING,
                 Layer::Company,
@@ -3486,23 +3471,15 @@ impl SettingsRegistry {
                 "Orthogonal routing in routing ranges",
                 "Connections cross routing ranges along their axes instead of directly",
             ),
+            // RTE-027: points without a connection point pattern.
             def(
-                crate::route3d::EXTRA_ABSOLUTE_SETTING,
+                crate::route3d::WITHOUT_PATTERN_SETTING,
                 Layer::Project,
                 "3D routing",
-                Dec,
-                Value::Dec(0.0),
-                "Global extra length (absolute)",
-                "Added to every routed connection's length (mm); negative values shorten",
-            ),
-            def(
-                crate::route3d::EXTRA_PERCENT_SETTING,
-                Layer::Project,
-                "3D routing",
-                Dec,
-                Value::Dec(0.0),
-                "Global extra length (%)",
-                "Percent of each routed connection's length added to it",
+                Choice(&[crate::route3d::BY_POSITION, crate::route3d::BY_MAXIMUM]),
+                t(crate::route3d::BY_POSITION),
+                "Length without a connection point pattern",
+                "Where a device has no connection point pattern: position derives each point's place and direction from its designation, maximum tries both directions and takes the longest routing track",
             ),
             // RTE-027 (ADR-0238).
             def(
@@ -5388,7 +5365,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(String::new()),
                 "Tokens",
-                "One client per line, agents and programs with remote access alike: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
+                "One client per line, agents and programs with remote access alike: its name, the hash of its bearer token and its profile (read, edit, files, external; edit when left out); a token typed here is replaced by its hash; delete a line to revoke it",
             ),
             def(
                 "user.mcp.stdio_profile",
@@ -5529,6 +5506,66 @@ impl SettingsRegistry {
                 c.label(),
                 "The bill of materials and the parts lists include these (PDAT-029)",
             ));
+        }
+        // RTE-028: the global extra length of 3D routed connections, for each trade.
+        for ((_, absolute, percent), (length_label, percent_label)) in
+            crate::route3d::EXTRA_LENGTHS.into_iter().zip([
+                (
+                    "Extra length, electrical engineering (absolute)",
+                    "Extra length, electrical engineering (%)",
+                ),
+                (
+                    "Extra length, hydraulics (absolute)",
+                    "Extra length, hydraulics (%)",
+                ),
+                (
+                    "Extra length, pneumatics (absolute)",
+                    "Extra length, pneumatics (%)",
+                ),
+                (
+                    "Extra length, cooling (absolute)",
+                    "Extra length, cooling (%)",
+                ),
+                (
+                    "Extra length, lubrication (absolute)",
+                    "Extra length, lubrication (%)",
+                ),
+                (
+                    "Extra length, cooling lubricant (absolute)",
+                    "Extra length, cooling lubricant (%)",
+                ),
+                (
+                    "Extra length, gas engineering (absolute)",
+                    "Extra length, gas engineering (%)",
+                ),
+                (
+                    "Extra length, process engineering (absolute)",
+                    "Extra length, process engineering (%)",
+                ),
+            ])
+        {
+            for (key, label, help) in [
+                (
+                    absolute,
+                    length_label,
+                    "Added to the length of every routed connection of the trade (mm, two decimals); negative values shorten",
+                ),
+                (
+                    percent,
+                    percent_label,
+                    "Whole percent of each routed connection's length added to it; negative ones for electrical engineering only",
+                ),
+            ] {
+                r.declare(def(
+                    key,
+                    Layer::Project,
+                    "3D routing",
+                    Dec,
+                    Value::Dec(0.0),
+                    label,
+                    help,
+                ));
+            }
         }
         for (key, name, help) in [
             (

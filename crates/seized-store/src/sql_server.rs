@@ -40,7 +40,7 @@ pub enum Login {
 }
 
 /// Where a database lies and how to log in (PART-001, AUTO-053). A connection string, when
-/// given, stands for everything else.
+/// given, stands for everything else but a user given next to it, who logs in instead of its own.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Server {
     /// `host`, `host,port`, `host\instance` or `host\instance,port`.
@@ -156,6 +156,9 @@ impl Server {
             }
             let mut c = Config::from_ado_string(self.connection_string.trim())
                 .map_err(|e| format!("The connection string: {e}"))?;
+            if !self.user.trim().is_empty() {
+                c.authentication(AuthMethod::sql_server(self.user.trim(), &self.password));
+            }
             if !catalog.is_empty() {
                 c.database(catalog);
             }
@@ -306,16 +309,15 @@ impl Server {
         let catalog = self.catalog.trim().to_string();
         run(async move {
             let mut client = self.connect(&catalog).await?;
-            let stream = client.simple_query(sql_text).await.map_err(sql)?;
+            let mut stream = client.simple_query(sql_text).await.map_err(sql)?;
+            // Asked of the result, not of its first row: an empty one has columns too.
+            let columns = stream.columns().await.map_err(sql)?.unwrap_or_default();
+            let columns = columns.iter().map(|c| c.name().to_string()).collect();
             let rows = stream.into_first_result().await.map_err(sql)?;
-            let columns: Vec<String> = rows
-                .first()
-                .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
-                .unwrap_or_default();
             let rows = rows
                 .into_iter()
                 .map(|r| r.into_iter().map(column_text).collect())
-                .collect();
+                .collect::<Result<_, _>>()?;
             Ok(seized_core::config_source::Table { columns, rows })
         })
     }
@@ -428,10 +430,16 @@ fn integrated() -> Result<AuthMethod, String> {
     Err("The operating system's login is available on Windows only: use the server login".into())
 }
 
-/// A SQL Server value as text, none for NULL.
-fn column_text(c: tiberius::ColumnData<'static>) -> Option<String> {
+/// A SQL Server value as text, none for NULL: dates and times as PostgreSQL writes them.
+fn column_text(c: tiberius::ColumnData<'static>) -> Result<Option<String>, String> {
     use tiberius::ColumnData as C;
-    match c {
+    use tiberius::time::chrono as time;
+    fn converted<T: tiberius::FromSqlOwned + ToString>(
+        c: C<'static>,
+    ) -> Result<Option<String>, String> {
+        Ok(T::from_sql_owned(c).map_err(sql)?.map(|x: T| x.to_string()))
+    }
+    Ok(match c {
         C::U8(v) => v.map(|x| x.to_string()),
         C::I16(v) => v.map(|x| x.to_string()),
         C::I32(v) => v.map(|x| x.to_string()),
@@ -441,9 +449,20 @@ fn column_text(c: tiberius::ColumnData<'static>) -> Option<String> {
         C::Bit(v) => v.map(|x| x.to_string()),
         C::String(v) => v.map(|x| x.into_owned()),
         C::Guid(v) => v.map(|x| x.to_string()),
-        C::Numeric(v) => v.map(|x| x.to_string()),
-        other => Some(format!("{other:?}")),
-    }
+        // The client writes a whole number with ".0".
+        C::Numeric(v) => v.map(|x| match x.scale() {
+            0 => x.value().to_string(),
+            _ => x.to_string(),
+        }),
+        C::Xml(v) => v.map(|x| x.to_string()),
+        C::Binary(v) => v.map(|_| "<binary>".to_string()),
+        C::Date(_) => converted::<time::NaiveDate>(c)?,
+        C::Time(_) => converted::<time::NaiveTime>(c)?,
+        C::DateTime(_) | C::SmallDateTime(_) | C::DateTime2(_) => {
+            converted::<time::NaiveDateTime>(c)?
+        }
+        C::DateTimeOffset(_) => converted::<time::DateTime<time::FixedOffset>>(c)?,
+    })
 }
 
 pub(crate) fn sql(e: tiberius::error::Error) -> String {
@@ -881,9 +900,90 @@ pub fn upgrade_parts(server: &Server, backup: &std::path::Path) -> Result<(), St
     })
 }
 
+/// Database `name` on the server `SEIZED_TEST_SQL_SERVER` names, an ADO connection string with
+/// user and password. A test makes the database and leaves it there; without a server it does
+/// nothing (ADR-0313).
+#[cfg(test)]
+pub(crate) fn test_server(name: &str) -> Option<Server> {
+    let connection_string = std::env::var("SEIZED_TEST_SQL_SERVER").ok()?;
+    Some(Server {
+        catalog: format!("{name}_{}", std::process::id()),
+        login: Login::Server,
+        connection_string,
+        ..Server::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PART-001, PART-002, PART-003 and NEWS-001 against a real server.
+    #[test]
+    fn a_parts_database_on_a_server_keeps_its_parts() {
+        let Some(server) = test_server("Parts") else {
+            return;
+        };
+        assert!(server.test().is_err(), "no database yet");
+        server.create(Kind::Parts, "Company").unwrap();
+        assert!(server.create(Kind::Parts, "Again").is_err());
+        assert!(server.test().unwrap().server.contains("Edition"));
+        assert!(server.databases().unwrap().contains(&server.catalog));
+
+        let (mut db, format) = open_parts(&server).unwrap();
+        assert_eq!((format, db.name()), (Format::Current, "Company".into()));
+        let (id, c) = parts::new_part(&db.session.doc, db.root, "SIE.3RT2015", "1").unwrap();
+        db.session.commit("part", vec![c]).unwrap();
+        let (_, c) = parts::new_part(&db.session.doc, db.root, "GONE", "").unwrap();
+        db.session.commit("part", vec![c]).unwrap();
+        let text = "Schütz 3-polig, Контактор, 接触器 '\"; {}".to_string();
+        let set = |key: &str, v: &str| Change::set(id, key, Value::Text(v.into()));
+        db.session
+            .commit("texts", vec![set("part.type_number", &text)])
+            .unwrap();
+        db.session
+            .commit("again", vec![set("part.order_number", "1")])
+            .unwrap();
+        db.session.undo().unwrap();
+        let gone = parts::find(&db.session.doc, "GONE", "").unwrap().id;
+        let remove = seized_core::command::remove_subtree(&db.session.doc, gone);
+        db.session.commit("remove", remove).unwrap();
+        let same = |doc: &Document| {
+            assert_eq!(doc.iter().count(), db.session.doc.iter().count());
+            for o in db.session.doc.iter() {
+                assert_eq!(doc.get(o.id), Some(o));
+            }
+        };
+        same(&open_parts(&server).unwrap().0.session.doc);
+        let p = db.session.doc.get(id).unwrap();
+        assert_eq!(p.text("part.type_number"), text);
+
+        // An older format is viewed as it is, or upgraded with a back-up.
+        server
+            .query("UPDATE meta SET value = '1' WHERE [key] = 'schema_version'")
+            .unwrap();
+        let (old, format) = open_parts(&server).unwrap();
+        assert_eq!(format, Format::Older);
+        assert!(old.session.read_only);
+        let tmp = tempfile::tempdir().unwrap();
+        let backup = tmp.path().join("Parts.db");
+        upgrade_parts(&server, &backup).unwrap();
+        assert_eq!(open_parts(&server).unwrap().1, Format::Current);
+        same(
+            &crate::ProjectDb::open(&backup, true)
+                .unwrap()
+                .load()
+                .unwrap(),
+        );
+        assert!(upgrade_parts(&server, &backup).is_err());
+
+        let stranger = Server {
+            user: "nobody".into(),
+            password: "wrong".into(),
+            ..server
+        };
+        assert!(stranger.test().is_err(), "the login given counts");
+    }
 
     #[test]
     fn server_names_split_into_host_and_port_or_instance() {

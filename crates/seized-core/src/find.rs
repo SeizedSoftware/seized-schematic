@@ -326,7 +326,8 @@ pub struct Hit {
 }
 
 /// Lists of objects and values stored as text, not written by the user.
-const DATA_OF_REFERENCES: [&str; 8] = [
+const DATA_OF_REFERENCES: [&str; 9] = [
+    crate::connection::FEEDTHROUGHS_KEY,
     crate::connection::DEFINITION_POINTS_KEY,
     crate::cable::DEFINED_BY_KEY,
     crate::planning::DOCUMENTS_KEY,

@@ -395,6 +395,7 @@ pub mod tags;
 pub mod terminal;
 pub mod terminal_devices;
 pub mod terminal_numbering;
+pub mod termination3d;
 pub mod text;
 pub mod thermal;
 pub mod topology;

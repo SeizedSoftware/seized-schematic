@@ -12,14 +12,17 @@ use crate::command::Change;
 use crate::connection::{self, ConnectionRepresentation};
 use crate::connection_data as cd;
 use crate::device_tag::Completion;
+use crate::format::Choice as _;
 use crate::function::Function;
 use crate::network_entry3d as entry3d;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
+use crate::route_control3d::Passage;
 use crate::routing;
 use crate::routing3d::{self as r3, Edge, Entry, Network, RoutingDirection};
 use crate::topology as tp;
-use crate::value::Value;
+use crate::trade::Trade;
+use crate::value::{DisplayFormat, Lang, Value};
 use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
@@ -28,19 +31,79 @@ pub const SPACE_KEY: &str = "routing3d_layout_space";
 /// Its route as drawn: `x,y,z;x,y,z;…` in layout space coordinates.
 pub const POINTS_KEY: &str = "routing3d_points";
 
-/// On a duct, manual path or routing aid: the values of the filter property a connection
-/// needs to use it, comma-separated (RTE-018); empty: any connection.
+/// On a duct, manual path or routing aid: the values of the project's filter criterion
+/// ([`routing::FILTER_PROPERTY_SETTING`]) a connection needs to use it, semicolon-separated
+/// (RTE-018); empty: any connection.
 pub const FILTER_KEY: &str = "routing3d_connection_filter";
-/// The connection property connection filters compare (RTE-018).
-pub const FILTER_PROPERTY_SETTING: &str = "project.routing3d.filter_property";
-/// On a connection: the duct or aid its route must enter the network at (RTE-023).
+/// On the same: its filter switched off, its values kept.
+pub const FILTER_OFF_KEY: &str = "routing3d_connection_filter_off";
+/// On a connection: the ducts or aids its route must enter the network at from its source
+/// and from its target (RTE-023).
 pub const ENTRY_KEY: &str = "routing3d_entry_point";
-/// On a routing connection: the routing direction of its source point (RTE-025).
+pub const ENTRY_TARGET_KEY: &str = "routing3d_entry_point_target";
+/// On a routing connection: the routing directions of its source and target points
+/// (RTE-025).
 pub const DIRECTION_KEY: &str = "routing3d_direction";
+pub const DIRECTION_TARGET_KEY: &str = "routing3d_direction_target";
 
-/// The global extra length (RTE-028): absolute (mm) and percent of each length.
+/// What a connection keeps for its ends besides [`cd::END_PAIRS`], by source and target;
+/// exchanged with them (CON-025): the points' routing directions and the entry points.
+pub const ROUTED_PAIRS: [(&str, &str); 2] = [
+    ("routing_direction_source", "routing_direction_target"),
+    (ENTRY_KEY, ENTRY_TARGET_KEY),
+];
+
+/// The global extra length of electrical connections (RTE-028): absolute (mm) and percent
+/// of each length; the other trades' settings are in [`EXTRA_LENGTHS`].
 pub const EXTRA_ABSOLUTE_SETTING: &str = "project.routing3d.extra_length";
 pub const EXTRA_PERCENT_SETTING: &str = "project.routing3d.extra_percent";
+/// Each trade with extra lengths of its own, and the two settings that hold them.
+pub const EXTRA_LENGTHS: [(Trade, &str, &str); 8] = [
+    (
+        Trade::ElectricalEngineering,
+        EXTRA_ABSOLUTE_SETTING,
+        EXTRA_PERCENT_SETTING,
+    ),
+    (
+        Trade::Hydraulics,
+        "project.routing3d.extra_length_hydraulics",
+        "project.routing3d.extra_percent_hydraulics",
+    ),
+    (
+        Trade::Pneumatics,
+        "project.routing3d.extra_length_pneumatics",
+        "project.routing3d.extra_percent_pneumatics",
+    ),
+    (
+        Trade::Cooling,
+        "project.routing3d.extra_length_cooling",
+        "project.routing3d.extra_percent_cooling",
+    ),
+    (
+        Trade::Lubrication,
+        "project.routing3d.extra_length_lubrication",
+        "project.routing3d.extra_percent_lubrication",
+    ),
+    (
+        Trade::CoolingLubricant,
+        "project.routing3d.extra_length_cooling_lubricant",
+        "project.routing3d.extra_percent_cooling_lubricant",
+    ),
+    (
+        Trade::GasEngineering,
+        "project.routing3d.extra_length_gas_engineering",
+        "project.routing3d.extra_percent_gas_engineering",
+    ),
+    (
+        Trade::ProcessEngineering,
+        "project.routing3d.extra_length_process_engineering",
+        "project.routing3d.extra_percent_process_engineering",
+    ),
+];
+/// How the length of a connection is found where a point has no pattern (RTE-027).
+pub const WITHOUT_PATTERN_SETTING: &str = "project.routing3d.without_pattern";
+pub const BY_POSITION: &str = "position";
+pub const BY_MAXIMUM: &str = "maximum";
 /// Perpendicular bends take the minimum bending radius of the connection's part off its
 /// length (RTE-027).
 pub const BENDING_RADIUS_SETTING: &str = "project.routing3d.bending_radius";
@@ -56,8 +119,11 @@ const SAFETY_AMOUNT: f64 = 10.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub tolerance: f64,
-    pub extra_absolute: f64,
-    pub extra_percent: f64,
+    /// Per trade the extra length, mm, and the percentage; a trade without has none.
+    pub extra: Vec<(Trade, f64, f64)>,
+    /// Points without a pattern are tried upwards and downwards, and the longest route
+    /// counts (RTE-027, "by maximum routing track").
+    pub maximum_track: bool,
     /// The extra length of a wiring cut-out without its own (RTE-017).
     pub cutout_extra: f64,
     /// Routing ranges are crossed along their axes (RTE-016).
@@ -67,23 +133,27 @@ pub struct Options {
     /// Entering diagonally from this cross-section on, mm² (RTE-027); 0: never.
     pub diagonal_from: f64,
     /// The connection property connection filters compare (RTE-018).
-    pub filter_property: &'static str,
+    pub filter_property: String,
     /// The legacy terminations of points whose pattern names none (RTE-005).
     pub legacy: crate::wirefab_machine::Legacy,
+    /// The parts terminations are chosen from by technical data (RTE-004), besides those the
+    /// patterns name.
+    pub termination_parts: Vec<crate::termination3d::TerminationPart>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
             tolerance: r3::DEFAULT_TOLERANCE,
-            extra_absolute: 0.0,
-            extra_percent: 0.0,
+            extra: Vec::new(),
+            maximum_track: false,
             cutout_extra: 2.0,
             orthogonal_ranges: false,
             bending_radius: false,
             diagonal_from: 0.0,
-            filter_property: cd::COLOR_KEY,
+            filter_property: cd::COLOR_KEY.into(),
             legacy: Default::default(),
+            termination_parts: Vec::new(),
         }
     }
 }
@@ -92,42 +162,85 @@ impl Options {
     pub fn from_settings(s: &crate::settings::Settings) -> Options {
         Options {
             tolerance: s.dec(r3::TOLERANCE_SETTING),
-            extra_absolute: s.dec(EXTRA_ABSOLUTE_SETTING),
-            extra_percent: s.dec(EXTRA_PERCENT_SETTING),
+            extra: EXTRA_LENGTHS
+                .into_iter()
+                .map(|(t, absolute, percent)| {
+                    let (mm, percent) = (s.dec(absolute), s.dec(percent));
+                    let least = if t == Trade::ElectricalEngineering {
+                        -100.0
+                    } else {
+                        0.0
+                    };
+                    // RTE-028: two decimals; whole percents, negative ones electrical only.
+                    let mm = (mm * 100.0).round() / 100.0;
+                    (t, mm, percent.round().clamp(least, 100.0))
+                })
+                .collect(),
+            maximum_track: s.text(WITHOUT_PATTERN_SETTING) == BY_MAXIMUM,
             cutout_extra: s.dec(crate::routing_aids3d::CUTOUT_EXTRA_SETTING),
             orthogonal_ranges: s.bool(crate::routing_aids3d::ORTHOGONAL_RANGES_SETTING),
             bending_radius: s.bool(BENDING_RADIUS_SETTING),
             diagonal_from: s.dec(DIAGONAL_SETTING),
-            filter_property: filter_property(&s.text(FILTER_PROPERTY_SETTING)),
+            filter_property: routing::filter_property(s),
             legacy: crate::wirefab_machine::Legacy::from_settings(s),
+            termination_parts: Vec::new(),
         }
     }
 
-    /// Length `l` with the global extra length (RTE-028): the percentage of it, then the
-    /// absolute amount.
-    pub fn with_extra(&self, l: f64) -> f64 {
-        l * (1.0 + self.extra_percent / 100.0) + self.extra_absolute
+    /// Length `l` of a connection of `trade` with the global extra length (RTE-028): the
+    /// percentage of it, then the absolute amount.
+    pub fn with_extra(&self, l: f64, trade: Trade) -> f64 {
+        // A fluid connection without a trade of its own counts as hydraulic.
+        let trade = match trade {
+            Trade::FluidPower | Trade::FluidPowerUndefined => Trade::Hydraulics,
+            t => t,
+        };
+        self.extra
+            .iter()
+            .find(|(t, _, _)| *t == trade)
+            .map_or(l, |(_, mm, percent)| l * (1.0 + percent / 100.0) + mm)
     }
 }
 
-/// The connection properties a connection filter may compare (RTE-018), by key; an unknown
-/// setting compares the colour.
-const FILTER_PROPERTIES: [&str; 3] = [cd::COLOR_KEY, cd::DESIGNATION_KEY, cd::CROSS_SECTION_KEY];
+/// What connection filters compare for connection `k` (RTE-018): property `key` of it or,
+/// when that is a part's, of its wire part, as text.
+pub fn filter_value(doc: &Document, k: &Object, key: &str) -> String {
+    let o = if key.starts_with("part.") {
+        crate::wiring3d::wire_part(doc, k)
+    } else {
+        Some(k)
+    };
+    o.and_then(|o| o.get(key))
+        .map(|v| match v {
+            Value::Text(t) => t.trim().to_string(),
+            v => v
+                .display(&DisplayFormat::new(Lang::new("en"), Lang::new("en")))
+                .trim()
+                .to_string(),
+        })
+        .unwrap_or_default()
+}
 
-fn filter_property(key: &str) -> &'static str {
-    FILTER_PROPERTIES
-        .into_iter()
-        .find(|k| *k == key)
-        .unwrap_or(cd::COLOR_KEY)
+/// Whether `o` is a path wires run along: a wire duct, routing path, curve, routing range or
+/// wiring cut-out. These have a connection filter (RTE-018).
+pub fn is_path(o: &Object) -> bool {
+    use crate::routing_aids3d as ra;
+    o.text(crate::mechanics3d::LENGTH_KIND_KEY) == crate::mechanics3d::LengthKind::WireDuct.key()
+        || [
+            crate::routing3d::PATH_CLASS,
+            ra::CURVE_CLASS,
+            ra::RANGE_CLASS,
+            ra::CUTOUT_CLASS,
+        ]
+        .contains(&o.class.as_str())
 }
 
 /// `net` without the edges of sources whose connection filter excludes `value` (RTE-018).
 fn filtered(doc: &Document, net: &Network, value: &str) -> Option<Network> {
     let refused = |src: ObjectId| {
-        doc.get(src).is_some_and(|o| {
-            let f = o.text(FILTER_KEY);
-            !f.trim().is_empty() && !f.split(',').any(|v| v.trim() == value.trim())
-        })
+        doc.get(src)
+            .map(|o| crate::topology_network::filter_values(o, FILTER_KEY, FILTER_OFF_KEY))
+            .is_some_and(|values| !values.is_empty() && !values.iter().any(|v| v == value))
     };
     if !net.edges.iter().any(|e| refused(e.source)) {
         return None;
@@ -159,7 +272,7 @@ pub(crate) struct EndPoint {
     /// The unit direction it leaves in.
     pub(crate) direction: Vec3,
     /// The point's routing direction; none without a point in the pattern.
-    routing: Option<RoutingDirection>,
+    pub(crate) routing: Option<RoutingDirection>,
     /// The unit direction it looks for the network in (RTE-025).
     search: Vec3,
     /// The wire length reserved at the point.
@@ -167,11 +280,17 @@ pub(crate) struct EndPoint {
 }
 
 impl EndPoint {
-    /// The routing direction as a routing connection stores it (RTE-025).
-    pub(crate) fn routing_label(&self) -> String {
-        self.routing
-            .map(|r| r.label().to_string())
-            .unwrap_or_default()
+    /// This point tried upwards and downwards when nothing fixes its direction (RTE-027).
+    fn alternatives(&self, frame: &Rigid) -> Vec<EndPoint> {
+        if self.routing.is_some() {
+            return vec![self.clone()];
+        }
+        [1.0, -1.0]
+            .map(|up| EndPoint {
+                search: frame.apply_direction(v3(0.0, up, 0.0)),
+                ..self.clone()
+            })
+            .into()
     }
 }
 
@@ -467,8 +586,9 @@ pub struct Route {
     pub points: Vec<Vec3>,
     /// With the global extra length, whole mm; 0 when no track was found.
     pub length: f64,
-    /// The source point's routing direction (RTE-025); empty without a point.
-    pub direction: String,
+    /// The routing directions of the source and target points (RTE-025); none without a
+    /// point.
+    pub directions: [Option<RoutingDirection>; 2],
 }
 
 /// What a Route run did.
@@ -532,7 +652,7 @@ fn route_one(
     let filtered_net;
     let net: &Network = match spec
         .is_empty()
-        .then(|| filtered(doc, net, k.0.text(o.filter_property)))
+        .then(|| filtered(doc, net, &filter_value(doc, k.0, &o.filter_property)))
         .flatten()
     {
         Some(f) => {
@@ -549,8 +669,10 @@ fn route_one(
         track: Vec::new(),
         points: Vec::new(),
         length: 0.0,
-        direction: String::new(),
+        directions: [from.routing, to.routing],
     };
+    // CON-014: the mechanical feedthroughs it is led through on its way.
+    let passages = crate::route_control3d::passages(doc, k.0, space, c);
     // RTE-016: ends lying in a routing range join the network through it.
     let ranges = crate::routing_aids3d::ranges(doc, space);
     let in_range = |p: Vec3| ranges.iter().any(|(_, c)| c.contains(p, o.tolerance));
@@ -558,25 +680,186 @@ fn route_one(
     let net: &Network = if ranges.is_empty() {
         net
     } else {
-        ranged = with_ranges(net, &ranges, &[from.position, to.position], o);
+        let ends: Vec<Vec3> = [from.position, to.position]
+            .into_iter()
+            .chain(
+                passages
+                    .iter()
+                    .flat_map(|p| p.points.each_ref().map(|e| e.position)),
+            )
+            .collect();
+        ranged = with_ranges(net, &ranges, &ends, o);
         &ranged
     };
     // RTE-023: a forced entry point is entered whatever the direction.
-    let forced = ObjectId::parse(k.0.text(ENTRY_KEY)).filter(|e| {
-        net.edges
-            .iter()
-            .any(|x| x.source == *e && x.entry != Entry::Closed)
+    let forced = [ENTRY_KEY, ENTRY_TARGET_KEY].map(|key| {
+        ObjectId::parse(k.0.text(key)).filter(|e| {
+            net.edges
+                .iter()
+                .any(|x| x.source == *e && x.entry != Entry::Closed)
+        })
     });
     let lines = if spec.is_empty() {
         Vec::new()
     } else {
         r3::all_paths(doc, space, o.tolerance)
     };
-    // What lies ahead of a point is preferred; what does not lead to the other end gives way
-    // to the nearest path (RTE-003: no connection stays unrouted for it).
-    let found = [(true, true), (true, false), (false, true), (false, false)]
+    let ways = Ways {
+        doc,
+        k,
+        net,
+        lines: &lines,
+        in_range: &in_range,
+        o,
+    };
+    let found = if o.maximum_track {
+        // RTE-027: both directions tried where no pattern gives one, the longest counts.
+        let (wf, wt) = (p3::world(doc, si), p3::world(doc, ti));
+        from.alternatives(&wf)
+            .iter()
+            .flat_map(|f| to.alternatives(&wt).into_iter().map(|t| (f.clone(), t)))
+            .filter_map(|(f, t)| ways.through(&f, &passages, &t, &spec, forced))
+            .reduce(|a, b| if b.length > a.length { b } else { a })
+    } else {
+        ways.through(&from, &passages, &to, &spec, forced)
+    };
+    let Some(way) = found else {
+        return Some(empty);
+    };
+    Some(Route {
+        track: way.track,
+        points: way.points,
+        length: o
+            .with_extra(way.length, crate::fluid_line::trade_of(k.0))
+            .round(),
+        ..empty
+    })
+}
+
+/// What finding a connection's way through a network needs.
+struct Ways<'a> {
+    doc: &'a Document,
+    k: &'a connection::ConnectionRef<'a>,
+    net: &'a Network,
+    lines: &'a [r3::Path],
+    /// Whether a point lies in a routing range.
+    in_range: &'a dyn Fn(Vec3) -> bool,
+    o: &'a Options,
+}
+
+/// A way found: the paths it runs along, its course and its length.
+#[derive(Clone)]
+struct Way {
+    track: Vec<ObjectId>,
+    points: Vec<Vec3>,
+    length: f64,
+}
+
+impl Way {
+    /// This way, then through passage `p` from its point `enter` to the other one, then
+    /// `next`.
+    fn then(mut self, p: &Passage, enter: usize, next: Way) -> Way {
+        self.track.push(p.item);
+        let [a, b] = p.points.each_ref().map(|e| e.position);
+        self.points.push(if enter == 0 { b } else { a });
+        self.length += (b - a).length();
+        self.track.extend(next.track);
+        self.points.extend(next.points);
+        self.points.dedup_by(|a, b| (*a - *b).length() < 1e-9);
+        self.length += next.length;
+        self
+    }
+}
+
+impl Ways<'_> {
+    /// The shortest way from `from` through every one of `passages` in order to `to`, each
+    /// passed in either direction (CON-014). The routing track specification `spec` is
+    /// divided where it names a passage; one that names none counts up to the first.
+    fn through(
+        &self,
+        from: &EndPoint,
+        passages: &[Passage],
+        to: &EndPoint,
+        spec: &[ObjectId],
+        forced: [Option<ObjectId>; 2],
+    ) -> Option<Way> {
+        let Some((first, more)) = passages.split_first() else {
+            return self.between(from, to, spec, forced);
+        };
+        let cut = |spec: &[ObjectId], p: &Passage| match spec.iter().position(|s| *s == p.item) {
+            Some(i) => (spec[..i].to_vec(), spec[i + 1..].to_vec()),
+            None => (spec.to_vec(), Vec::new()),
+        };
+        // The best way up to each point of the passage the way is at.
+        let (own, mut rest) = cut(spec, first);
+        let mut at = first;
+        let mut best = first
+            .points
+            .each_ref()
+            .map(|p| self.between(from, p, &own, [forced[0], None]));
+        for next in more {
+            let (own, after) = cut(&rest, next);
+            rest = after;
+            best = next
+                .points
+                .each_ref()
+                .map(|p| self.leave(&best, at, p, &own, None));
+            at = next;
+        }
+        self.leave(&best, at, to, &rest, forced[1])
+    }
+
+    /// The shortest continuation of `best`, the ways to each point of passage `p`, through
+    /// it to `to`.
+    fn leave(
+        &self,
+        best: &[Option<Way>; 2],
+        p: &Passage,
+        to: &EndPoint,
+        spec: &[ObjectId],
+        forced: Option<ObjectId>,
+    ) -> Option<Way> {
+        [0, 1]
+            .into_iter()
+            .filter_map(|enter| {
+                let next = self.between(&p.points[1 - enter], to, spec, [None, forced])?;
+                Some(best[enter].clone()?.then(p, enter, next))
+            })
+            .min_by(|a, b| a.length.total_cmp(&b.length))
+    }
+
+    /// The way from `from` to `to`; none when nothing joins them.
+    fn between(
+        &self,
+        from: &EndPoint,
+        to: &EndPoint,
+        spec: &[ObjectId],
+        forced: [Option<ObjectId>; 2],
+    ) -> Option<Way> {
+        let Ways {
+            doc,
+            k,
+            net,
+            lines,
+            in_range,
+            o,
+        } = *self;
+        // What lies ahead of a point is preferred; what does not lead to the other end gives way
+        // to the nearest path (RTE-003: no connection stays unrouted for it).
+        // A specified path that no other one joins is entered itself.
+        let specified = [
+            forced[0].or(spec.first().copied()),
+            forced[1].or(spec.last().copied()),
+        ];
+        let found = [
+            (true, true, forced),
+            (true, false, forced),
+            (false, true, forced),
+            (false, false, forced),
+        ]
         .into_iter()
-        .find_map(|(ahead_s, ahead_t)| {
+        .chain((!spec.is_empty()).then_some((false, false, specified)))
+        .find_map(|(ahead_s, ahead_t, only)| {
             let mut net = net.clone();
             let mut enter = |p: &EndPoint, ahead: bool, only: Option<ObjectId>| {
                 if only.is_none() && in_range(p.position) {
@@ -590,81 +873,82 @@ fn route_one(
                 let place = entry3d::nearest(&net, p.position, ahead, only)?;
                 Some((entry3d::enter(&mut net, &place), Some(place)))
             };
-            let (ns, ps) = enter(&from, ahead_s, forced)?;
-            let (nt, pt) = enter(&to, ahead_t, None)?;
+            let (ns, ps) = enter(from, ahead_s, only[0])?;
+            let (nt, pt) = enter(to, ahead_t, only[1])?;
             let (nodes, inside) = if spec.is_empty() {
                 shortest(&net, ns, nt)?
             } else {
-                through(&net, &lines, ns, nt, &spec)?
+                through(&net, lines, ns, nt, spec)?
             };
             Some((net, [ps, pt], nodes, inside))
         });
-    let Some((net, places, nodes, inside)) = found else {
-        return Some(empty);
-    };
-    let min_radius = crate::free_route3d::min_radius(doc, k.0);
-    let diagonal = o.diagonal_from > 0.0
-        && !crate::free_route3d::is_pipe(k.0)
-        && crate::wiring3d::cross_section(k.0).is_some_and(|cs| cs >= o.diagonal_from);
-    let diameter = wire_diameter(doc, k.0).unwrap_or(0.0);
-    // The way from a connection point to its place on the network, both included.
-    let way = |p: &EndPoint, place: Option<entry3d::Place>| -> Vec<Vec3> {
-        let Some(place) = place else {
-            return vec![p.position];
+        let (net, places, nodes, inside) = found?;
+        let min_radius = crate::free_route3d::min_radius(doc, k.0);
+        let diagonal = o.diagonal_from > 0.0
+            && !crate::free_route3d::is_pipe(k.0)
+            && crate::wiring3d::cross_section(k.0).is_some_and(|cs| cs >= o.diagonal_from);
+        let diameter = wire_diameter(doc, k.0).unwrap_or(0.0);
+        // The way from a connection point to its place on the network, both included.
+        let way = |p: &EndPoint, place: Option<entry3d::Place>| -> Vec<Vec3> {
+            let Some(place) = place else {
+                return vec![p.position];
+            };
+            let mut way = vec![p.position];
+            if !diagonal {
+                let clearance = r3::clearance(doc, place.source, p.position)
+                    .unwrap_or_else(|| (place.at - p.position).length());
+                let distance = entry3d::entry_distance(clearance, diameter, min_radius);
+                way.extend(entry3d::corners(
+                    p.position,
+                    p.direction,
+                    place.at,
+                    distance,
+                ));
+            }
+            way.push(place.at);
+            way
         };
-        let mut way = vec![p.position];
-        if !diagonal {
-            let clearance = r3::clearance(doc, place.source, p.position)
-                .unwrap_or_else(|| (place.at - p.position).length());
-            let distance = entry3d::entry_distance(clearance, diameter, min_radius);
-            way.extend(entry3d::corners(
-                p.position,
-                p.direction,
-                place.at,
-                distance,
-            ));
+        let mut points = way(from, places[0]);
+        let mut exit = way(to, places[1]);
+        let outside = entry3d::length(&points) + entry3d::length(&exit);
+        points.extend(nodes.iter().map(|n| net.nodes[*n]));
+        exit.reverse();
+        points.extend(exit);
+        points.dedup_by(|a, b| (*a - *b).length() < 1e-9);
+        let mut track = track_of(&net, &nodes);
+        // A connection crossing a duct uses it, though it runs along none of it.
+        if track.is_empty() {
+            track.extend(places.iter().flatten().map(|p| p.source));
+            track.dedup();
         }
-        way.push(place.at);
-        way
-    };
-    let mut points = way(&from, places[0]);
-    let mut exit = way(&to, places[1]);
-    let outside = entry3d::length(&points) + entry3d::length(&exit);
-    points.extend(nodes.iter().map(|n| net.nodes[*n]));
-    exit.reverse();
-    points.extend(exit);
-    points.dedup_by(|a, b| (*a - *b).length() < 1e-9);
-    let mut track = track_of(&net, &nodes);
-    // A connection crossing a duct uses it, though it runs along none of it.
-    if track.is_empty() {
-        track.extend(places.iter().flatten().map(|p| p.source));
-        track.dedup();
+        if let Some(entry) = forced[0]
+            && track.first() != Some(&entry)
+        {
+            track.insert(0, entry);
+        }
+        if let Some(entry) = forced[1]
+            && track.last() != Some(&entry)
+        {
+            track.push(entry);
+        }
+        // RTE-017: each wiring cut-out passed adds its extra length once.
+        let cutouts: f64 = track
+            .iter()
+            .filter_map(|id| doc.get(*id))
+            .filter(|a| a.class == crate::routing_aids3d::CUTOUT_CLASS)
+            .map(|a| crate::routing_aids3d::extra_length(a, o.cutout_extra))
+            .sum();
+        // RTE-027: only a part with a minimum bending radius is shortened.
+        let bends = min_radius
+            .filter(|_| o.bending_radius)
+            .map_or(0.0, |r| entry3d::bend_reduction(&points, r));
+        let length = outside + inside + cutouts + from.extra + to.extra - bends;
+        Some(Way {
+            track,
+            points,
+            length,
+        })
     }
-    if let Some(entry) = forced
-        && track.first() != Some(&entry)
-    {
-        track.insert(0, entry);
-    }
-    // RTE-017: each wiring cut-out passed adds its extra length once.
-    let cutouts: f64 = track
-        .iter()
-        .filter_map(|id| doc.get(*id))
-        .filter(|a| a.class == crate::routing_aids3d::CUTOUT_CLASS)
-        .map(|a| crate::routing_aids3d::extra_length(a, o.cutout_extra))
-        .sum();
-    // RTE-027: only a part with a minimum bending radius is shortened.
-    let bends = min_radius
-        .filter(|_| o.bending_radius)
-        .map_or(0.0, |r| entry3d::bend_reduction(&points, r));
-    let length = outside + inside + cutouts + from.extra + to.extra - bends;
-    Some(Route {
-        track,
-        points,
-        length: o.with_extra(length).round(),
-        // RTE-025: the source point's routing direction goes with the route.
-        direction: from.routing_label(),
-        ..empty
-    })
 }
 
 fn points_text(points: &[Vec3]) -> String {
@@ -694,13 +978,22 @@ pub fn is_routed(r: &Object) -> bool {
 
 /// The changes writing route `r` into the routing connection of its connection, with the
 /// first message routing raised for it (RTE-006).
-pub(crate) fn write(doc: &Document, root: ObjectId, r: &Route, message: &str) -> Vec<Change> {
+pub(crate) fn write(
+    doc: &Document,
+    root: ObjectId,
+    r: &Route,
+    message: Option<&crate::termination3d::Fault>,
+) -> Vec<Change> {
     let ids = r
         .track
         .iter()
         .map(ObjectId::to_string)
         .collect::<Vec<_>>()
         .join(" ");
+    let direction = |end: usize| {
+        let label = r.directions[end].map_or("", RoutingDirection::label);
+        Value::Text(label.into())
+    };
     let values: Vec<(&str, Value)> = vec![
         (routing::ROUTED_KEY, Value::Text(r.connection.to_string())),
         (routing::SOURCE_KEY, Value::Text(r.source.to_string())),
@@ -709,24 +1002,54 @@ pub(crate) fn write(doc: &Document, root: ObjectId, r: &Route, message: &str) ->
         (tp::TRACK_IDS_KEY, Value::Text(ids)),
         (SPACE_KEY, Value::Text(r.space.to_string())),
         (POINTS_KEY, Value::Text(points_text(&r.points))),
-        (DIRECTION_KEY, Value::Text(r.direction.clone())),
-        (crate::wiring3d::MESSAGE_KEY, Value::Text(message.into())),
+        (DIRECTION_KEY, direction(0)),
+        (DIRECTION_TARGET_KEY, direction(1)),
+        (
+            crate::wiring3d::MESSAGE_KEY,
+            Value::Text(message.map(|m| m.text()).unwrap_or_default()),
+        ),
+        (
+            crate::wiring3d::MESSAGE_NUMBER_KEY,
+            Value::Int(message.map_or(0, |m| i64::from(m.number))),
+        ),
+        (
+            crate::wiring3d::MESSAGE_ARGS_KEY,
+            Value::Text(message.map(|m| m.args.join("\t")).unwrap_or_default()),
+        ),
     ];
+    // RTE-025: the connection carries its points' directions too (PRPB-009).
+    let mut out: Vec<Change> = ROUTED_PAIRS[..1]
+        .iter()
+        .flat_map(|(source, target)| [*source, *target])
+        .zip(r.directions)
+        .filter_map(|(key, d)| {
+            let value = d.map(|d| Value::Int(d.code()));
+            let now = doc.get(r.connection)?.get(key);
+            (now != value.as_ref()).then(|| Change::SetProp {
+                id: r.connection,
+                key: key.into(),
+                slot: 0,
+                value,
+            })
+        })
+        .collect();
     match routing::routing_connection_of(doc, r.connection) {
-        Some(existing) => values
-            .into_iter()
-            .filter(|(k, v)| existing.get(k) != Some(v))
-            .map(|(k, v)| Change::set(existing.id, k, v))
-            .collect(),
+        Some(existing) => out.extend(
+            values
+                .into_iter()
+                .filter(|(k, v)| existing.get(k) != Some(v))
+                .map(|(k, v)| Change::set(existing.id, k, v)),
+        ),
         None => {
             let mut o = Object::new(routing::CLASS);
             o.parent = Some(root);
             for (k, v) in values {
                 o.props.insert_raw(k, 0, v);
             }
-            vec![Change::Insert(o)]
+            out.push(Change::Insert(o));
         }
     }
+    out
 }
 
 /// Route (RTE-002, RTE-020): connections `only` (every one when none) whose ends have 3D
@@ -742,6 +1065,12 @@ pub fn route(
     let mut out = Vec::new();
     let mut summary = Summary::default();
     let mut networks: BTreeMap<ObjectId, Network> = BTreeMap::new();
+    let wires = crate::termination3d::WiresAtPoints::of(doc);
+    let terminations = crate::wiring3d::Terminations {
+        legacy: &o.legacy,
+        parts: &o.termination_parts,
+        wires: &wires,
+    };
     for k in connection::connections(doc) {
         if only.is_some_and(|ids| !ids.contains(&k.0.id)) {
             continue;
@@ -764,21 +1093,27 @@ pub fn route(
         }) else {
             continue;
         };
-        let mut message = String::new();
-        if r.points.is_empty() {
+        let message = if r.points.is_empty() {
             summary.unrouted += 1;
-            message = "No routing track joins the connection's ends".into();
+            Some(crate::termination3d::Fault::no_track(doc, k.0, c))
         } else {
             summary.routed += 1;
             // RTE-004: the ends' terminations from their connection point patterns.
-            let (ch, messages) = crate::wiring3d::terminate_routed(doc, k.0, &o.legacy, c);
+            let (ch, faults) = crate::wiring3d::terminate_routed(doc, k.0, &terminations, c);
             out.extend(ch);
-            summary.messages += messages.len();
-            if let Some(m) = messages.into_iter().next() {
-                message = m;
+            // CON-026: the 2D connection takes the length.
+            for (key, v) in [
+                (cd::LENGTH_KEY, Value::Dec(r.length)),
+                (cd::LENGTH_UNIT_KEY, Value::Int(cd::LengthUnit::Mm.code())),
+            ] {
+                if k.0.get(key) != Some(&v) {
+                    out.push(Change::set(k.0.id, key, v));
+                }
             }
-        }
-        out.extend(write(doc, root, &r, &message));
+            summary.messages += faults.len();
+            faults.into_iter().next()
+        };
+        out.extend(write(doc, root, &r, message.as_ref()));
     }
     // RTE-002: the networks routed on are the current ones.
     for space in networks.keys() {
@@ -806,21 +1141,186 @@ pub fn delete_routes(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
         .collect()
 }
 
+/// `changes`, what routing writes, with a placed connection's data on its definition point,
+/// which it gets when it has none (CON-026): the connection keeps them when it is updated
+/// from its page. A point that takes only the designation leaves them on the connection.
+pub fn on_definition_points(
+    doc: &Document,
+    changes: Vec<Change>,
+    options: &connection::Options,
+) -> Vec<Change> {
+    let handed_on: BTreeSet<&str> = cd::definition_point_keys().collect();
+    let mut data: BTreeMap<ObjectId, Vec<(String, Option<Value>)>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for change in changes {
+        match change {
+            Change::SetProp {
+                id,
+                key,
+                slot: 0,
+                value,
+            } if handed_on.contains(key.as_str())
+                && doc.get(id).is_some_and(|o| o.class == connection::CLASS) =>
+            {
+                data.entry(id).or_default().push((key, value));
+            }
+            c => out.push(c),
+        }
+    }
+    if data.is_empty() {
+        return out;
+    }
+    // Each point placed is there for the next connection on the same line.
+    let mut scratch = doc.clone();
+    for (id, values) in data {
+        let values: Vec<(&str, Option<Value>)> = values
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone()))
+            .collect();
+        let on_point =
+            crate::unplaced::set_data(&scratch, id, &values, options).unwrap_or_default();
+        // The connection shows them before its page is next updated.
+        let own = values
+            .into_iter()
+            .filter(|(k, v)| scratch.get(id).is_some_and(|o| o.get(k) != v.as_ref()))
+            .map(|(k, value)| Change::SetProp {
+                id,
+                key: k.into(),
+                slot: 0,
+                value,
+            });
+        let own: Vec<Change> = own.filter(|c| !on_point.contains(c)).collect();
+        crate::compress::apply_all(&mut scratch, &on_point);
+        out.extend(on_point);
+        out.extend(own);
+    }
+    out
+}
+
 /// Change route (RTE-024): connections `ids` given the routing track specification
-/// `paths`; Route then takes them through those paths, whatever else.
-pub fn change_route(doc: &Document, ids: &[ObjectId], paths: &[ObjectId]) -> Vec<Change> {
+/// `paths`; Route then takes them through those paths, whatever else. One not routed yet
+/// gets its routing connection for it, under `root`.
+pub fn change_route(
+    doc: &Document,
+    root: ObjectId,
+    ids: &[ObjectId],
+    paths: &[ObjectId],
+) -> Vec<Change> {
+    ids.iter()
+        .filter_map(|id| specify(doc, root, *id, paths))
+        .collect()
+}
+
+/// Moves connections `ids` from paths `from` to paths `to` (RTE-024): of the specification
+/// each has, or for a connection without one of what it runs through now, `to` takes the
+/// place of `from`; what led to `from` only is left to routing.
+pub fn move_route(
+    doc: &Document,
+    root: ObjectId,
+    ids: &[ObjectId],
+    from: &[ObjectId],
+    to: &[ObjectId],
+) -> Vec<Change> {
+    ids.iter()
+        .filter_map(|id| {
+            let now: Vec<ObjectId> = routing::routing_connection_of(doc, *id)
+                .map(|r| tp::ids(r.text(routing::SPECIFICATION_KEY)))
+                .unwrap_or_default();
+            let mut spec = Vec::new();
+            let mut placed = false;
+            for p in now {
+                if from.contains(&p) {
+                    if !placed {
+                        spec.extend(to);
+                        placed = true;
+                    }
+                } else if !to.contains(&p) {
+                    spec.push(p);
+                }
+            }
+            if !placed {
+                spec.extend(to);
+            }
+            specify(doc, root, *id, &spec)
+        })
+        .collect()
+}
+
+fn specify(doc: &Document, root: ObjectId, id: ObjectId, paths: &[ObjectId]) -> Option<Change> {
     let spec = paths
         .iter()
         .map(ObjectId::to_string)
         .collect::<Vec<_>>()
         .join(" ");
-    ids.iter()
-        .filter_map(|id| routing::routing_connection_of(doc, *id))
-        .map(|r| Change::set(r.id, routing::SPECIFICATION_KEY, Value::Text(spec.clone())))
-        .collect()
+    if let Some(r) = routing::routing_connection_of(doc, id) {
+        return Some(Change::set(
+            r.id,
+            routing::SPECIFICATION_KEY,
+            Value::Text(spec),
+        ));
+    }
+    doc.get(id)?;
+    let mut r = Object::new(routing::CLASS);
+    r.parent = Some(root);
+    for (k, v) in [
+        (routing::ROUTED_KEY, id.to_string()),
+        (routing::SPECIFICATION_KEY, spec),
+    ] {
+        r.props.insert_raw(k, 0, Value::Text(v));
+    }
+    Some(Change::Insert(r))
 }
 
-/// Routing path network tracking (RTE-020): every duct and path connected to `from`.
+/// What exchanging source and target of connections `ids` does to what routing left
+/// (CON-025): their entry points, routing directions and routing connections turned round,
+/// the order of the passed paths reversed.
+pub fn exchange(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut set = |o: &Object, key: &str, value: Option<Value>| {
+        if o.get(key) != value.as_ref() {
+            out.push(Change::SetProp {
+                id: o.id,
+                key: key.into(),
+                slot: 0,
+                value,
+            });
+        }
+    };
+    let mut swap = |o: &Object, a: &str, b: &str| {
+        set(o, a, o.get(b).cloned());
+        set(o, b, o.get(a).cloned());
+    };
+    for k in ids.iter().filter_map(|id| doc.get(*id)) {
+        for (s, t) in ROUTED_PAIRS {
+            swap(k, s, t);
+        }
+        if let Some(r) = routing::routing_connection_of(doc, k.id) {
+            swap(r, routing::SOURCE_KEY, routing::TARGET_KEY);
+            swap(r, DIRECTION_KEY, DIRECTION_TARGET_KEY);
+        }
+    }
+    for r in ids
+        .iter()
+        .filter_map(|id| routing::routing_connection_of(doc, *id))
+    {
+        for (key, separator) in [
+            (tp::TRACK_IDS_KEY, ' '),
+            (routing::SPECIFICATION_KEY, ' '),
+            (POINTS_KEY, ';'),
+        ] {
+            let text = r.text(key);
+            let turned: Vec<&str> = text.split(separator).rev().collect();
+            let turned = turned.join(&separator.to_string());
+            if turned != text {
+                out.push(Change::set(r.id, key, Value::Text(turned)));
+            }
+        }
+    }
+    out
+}
+
+/// Routing path network tracking (RTE-020): every duct and path a connection can get to from
+/// `from`. Connection filters count: what no connection allowed on `from` may use ends it.
 pub fn tracked(
     doc: &Document,
     space: ObjectId,
@@ -828,23 +1328,50 @@ pub fn tracked(
     tolerance: f64,
 ) -> BTreeSet<ObjectId> {
     let net = r3::network(doc, space, tolerance);
-    let comp = net.components();
-    let groups: BTreeSet<usize> = net
-        .edges
-        .iter()
-        .filter(|e| e.source == from)
-        .map(|e| comp[e.a])
-        .collect();
-    net.edges
-        .iter()
-        .filter(|e| groups.contains(&comp[e.a]))
-        .map(|e| e.source)
+    let allowed = |id: ObjectId| {
+        doc.get(id)
+            .map(|o| crate::topology_network::filter_values(o, FILTER_KEY, FILTER_OFF_KEY))
+            .unwrap_or_default()
+    };
+    let mut values = allowed(from);
+    if values.is_empty() {
+        // Any connection may start there: one of each value a filter names, and one of none.
+        let sources: BTreeSet<ObjectId> = net.edges.iter().map(|e| e.source).collect();
+        values.extend(sources.into_iter().flat_map(allowed));
+        values.push(String::new());
+        values.sort_unstable();
+        values.dedup();
+    }
+    let mut out = BTreeSet::new();
+    for value in values {
+        let open = filtered(doc, &net, &value);
+        let net = open.as_ref().unwrap_or(&net);
+        let comp = net.components();
+        let of_start = net.edges.iter().filter(|e| e.source == from);
+        let groups: BTreeSet<usize> = of_start.map(|e| comp[e.a]).collect();
+        let reached = net.edges.iter().filter(|e| groups.contains(&comp[e.a]));
+        out.extend(reached.map(|e| e.source));
+    }
+    out
+}
+
+/// The connections routed through one of `paths` (RTE-024).
+pub fn connections_through(doc: &Document, paths: &[ObjectId]) -> Vec<ObjectId> {
+    doc.of_class(routing::CLASS)
+        .filter(|r| is_routed(r))
+        .filter(|r| tp::track(r).iter().any(|p| paths.contains(p)))
+        .filter_map(routing::routed_connection)
         .collect()
 }
 
 /// The colour a routed connection is drawn in (RTE-001): from its wire part, else its
-/// connection colour (IEC 60757 codes or English names); none means the default.
-pub fn wire_color(doc: &Document, connection: &Object) -> Option<[f32; 4]> {
+/// connection colour, as `table` displays it (CON-030). A colour the table does not list is
+/// known by its IEC 60757 code or English name; none means the default.
+pub fn wire_color(
+    doc: &Document,
+    connection: &Object,
+    table: &[cd::ColorEntry],
+) -> Option<[f32; 4]> {
     let part_color = crate::part_reference::references(doc, connection.id)
         .into_iter()
         .next()
@@ -857,20 +1384,19 @@ pub fn wire_color(doc: &Document, connection: &Object) -> Option<[f32; 4]> {
         })
         .and_then(cd::part_color);
     let text = part_color.unwrap_or_else(|| connection.text(cd::COLOR_KEY).to_string());
-    cd::rgba(&text)
+    match table.iter().find(|e| e.code == text) {
+        Some(e) => {
+            let [r, g, b] = crate::color::rgb(e.display, crate::color::Background::White);
+            Some([r, g, b, u8::MAX].map(|c| f32::from(c) / 255.0))
+        }
+        None => cd::rgba(&text),
+    }
 }
 
 /// The diameter a routed connection is drawn at (RTE-001): its wire part's outside
 /// diameter; none without a part, drawn as a line.
 pub fn wire_diameter(doc: &Document, connection: &Object) -> Option<f64> {
-    let r = crate::part_reference::references(doc, connection.id)
-        .into_iter()
-        .next()?;
-    let p = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )?;
+    let p = crate::wiring3d::wire_part(doc, connection)?;
     match p.get("part.outside_diameter")? {
         Value::Dec(x) | Value::Coord(x) => Some(*x),
         // The catalog's outside diameter is a length (millimetres in its base unit).
@@ -1059,6 +1585,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn tracking_ends_where_a_filter_keeps_every_connection_out() {
+        // RTE-020: from a red duct past a blue one there is no way; from an open one both.
+        let mut p = P::new();
+        let red = p.duct((0.0, 500.0), (300.0, 500.0));
+        let open = p.duct((303.0, 500.0), (600.0, 500.0));
+        let blue = p.duct((603.0, 500.0), (900.0, 500.0));
+        let changes = [(red, "Red"), (blue, "Blue")]
+            .map(|(id, v)| Change::set(id, FILTER_KEY, Value::Text(v.into())));
+        p.s.commit("filter", changes.to_vec()).unwrap();
+        let from = |id| tracked(&p.s.doc, p.space, id, r3::DEFAULT_TOLERANCE);
+        assert_eq!(from(red), BTreeSet::from([red, open]));
+        assert_eq!(from(open), BTreeSet::from([red, open, blue]));
+    }
+
+    #[test]
     fn a_conductor_routes_through_a_duct_with_a_length_and_a_track() {
         // RTE-001 AC: a length and a track, drawn black; a single-line connection is not
         // routed. RTE-002 AC: a duct edited without regenerating is routed on the new
@@ -1075,9 +1616,17 @@ pub(crate) mod tests {
         assert!(p.length(k) > 500.0, "{}", p.length(k));
         assert!(route_points(r).len() >= 3);
         assert_eq!(
-            wire_color(&p.s.doc, p.s.doc.get(k).unwrap()),
+            wire_color(&p.s.doc, p.s.doc.get(k).unwrap(), &[]),
             Some([0.05, 0.05, 0.05, 1.0])
         );
+        // CON-030: the display colour the project's table gives the code, found by its case.
+        let shown = |table: &str| {
+            let table = cd::parse_color_table(table);
+            wire_color(&p.s.doc, p.s.doc.get(k).unwrap(), &table)
+        };
+        assert_eq!(shown("BK\ten=Black\t247"), Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(shown("bk\ten=Black\t247"), shown(""));
+        assert_eq!(shown(cd::DEFAULT_COLOR_TABLE), Some([0.0, 0.0, 0.0, 1.0]));
         assert!(!r3::outdated(&p.s.doc, p.space, r3::DEFAULT_TOLERANCE));
         // The duct moved: Route rebuilds the network itself.
         let moved = p3::set_placement(
@@ -1124,7 +1673,7 @@ pub(crate) mod tests {
         assert_eq!(tp::track(p.routed(k)), [duct]);
         assert!(p.length(k) > 0.0);
         let c = Completion::default();
-        let rows = crate::wiring3d::rows(&p.s.doc, None, &c);
+        let rows = crate::wiring3d::rows(&p.s.doc, None, &Default::default(), &c);
         assert_eq!(rows[0].status, crate::wiring3d::Status::Routed);
         let wires = crate::wirefab::wires(
             &p.s.doc,
@@ -1162,7 +1711,7 @@ pub(crate) mod tests {
         for k in ks {
             assert_eq!(tp::track(p.routed(k)), [upper]);
         }
-        let ch = change_route(&p.s.doc, &ks[1..2], &[lower]);
+        let ch = change_route(&p.s.doc, p.root, &ks[1..2], &[lower]);
         p.s.commit_system("change", ch).unwrap();
         p.route(None, &Options::default());
         assert_eq!(tp::track(p.routed(ks[0])), [upper]);
@@ -1177,7 +1726,8 @@ pub(crate) mod tests {
     }
 
     /// Connection point A1 of `f`'s placement: a crimp for 0.5…4 mm² with a 2.5 mm² sleeve.
-    fn crimp_point(p: &mut P, f: ObjectId) {
+    /// Point A1 of `f`'s placement asks for a crimp, with a sleeve for 2.5 mm²; the point.
+    pub(crate) fn crimp_point(p: &mut P, f: ObjectId) -> ObjectId {
         let item = placement_of(&p.s.doc, f, &Completion::default())
             .unwrap()
             .0
@@ -1211,6 +1761,7 @@ pub(crate) mod tests {
             ],
         )
         .unwrap();
+        point
     }
 
     #[test]
@@ -1264,7 +1815,9 @@ pub(crate) mod tests {
         let b = p.device("-K2", (600.0, 600.0));
         let ks = [p.wire(a, b, "BK"), p.wire(a, b, "BU")];
         let c = Completion::default();
-        let rows = w3::rows(&p.s.doc, Some(p.space), &c);
+        let here = w3::of_selection(&p.s.doc, &[p.space], &c);
+        let list = |p: &P| w3::rows(&p.s.doc, here.as_ref(), &Default::default(), &c);
+        let rows = list(&p);
         let count = |rows: &[w3::Row], s: Status| {
             w3::counts(rows)
                 .into_iter()
@@ -1280,7 +1833,7 @@ pub(crate) mod tests {
             .map(|r| r.connection)
             .collect();
         p.route(Some(&not_routed), &Options::default());
-        let rows = w3::rows(&p.s.doc, Some(p.space), &c);
+        let rows = list(&p);
         assert_eq!(count(&rows, Status::NotRouted), 0);
         assert_eq!(count(&rows, Status::Routed), 2);
         assert!(
@@ -1479,7 +2032,7 @@ pub(crate) mod tests {
         assert!(wf::removal_list(&p.s.doc, &wires(&p), false).is_empty());
         // The second wire's device moves: only its length changes.
         let longer = Options {
-            extra_absolute: 100.0,
+            extra: vec![(Trade::ElectricalEngineering, 100.0, 0.0)],
             ..Options::default()
         };
         p.route(Some(&ks[1..]), &longer);
@@ -1500,16 +2053,19 @@ pub(crate) mod tests {
     #[test]
     fn ten_percent_extra_length_on_500_mm_gives_550() {
         // RTE-028 AC.
-        let o = Options {
-            extra_percent: 10.0,
-            ..Options::default()
-        };
-        assert!((o.with_extra(500.0) - 550.0).abs() < 1e-9);
-        let o = Options {
-            extra_absolute: 20.0,
-            ..Options::default()
-        };
-        assert!((o.with_extra(500.0) - 520.0).abs() < 1e-9);
+        let mut s = crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        s.set_override(EXTRA_PERCENT_SETTING, Value::Dec(10.0))
+            .unwrap();
+        s.set_override(EXTRA_LENGTHS[1].1, Value::Dec(20.0))
+            .unwrap();
+        s.set_override(EXTRA_LENGTHS[1].2, Value::Dec(-10.0))
+            .unwrap();
+        let o = Options::from_settings(&s);
+        assert!((o.with_extra(500.0, Trade::ElectricalEngineering) - 550.0).abs() < 1e-9);
+        // Hydraulics has its own; a negative percentage counts for electrical ones only.
+        assert!((o.with_extra(500.0, Trade::Hydraulics) - 520.0).abs() < 1e-9);
+        assert!((o.with_extra(500.0, Trade::FluidPower) - 520.0).abs() < 1e-9);
+        assert!((o.with_extra(500.0, Trade::Pneumatics) - 500.0).abs() < 1e-9);
     }
 
     use crate::routing_aids3d as ra;
@@ -1655,7 +2211,7 @@ pub(crate) mod tests {
             .unwrap();
             p.s.commit_system("ref", refs).unwrap();
         }
-        let tie = ra::binding(p.space, "tie", &[cid], (0.0, 5.0)).unwrap();
+        let tie = ra::binding(p.space, "tie", &[cid], &[], (0.0, 5.0)).unwrap();
         let tie_id = tie.id;
         p.s.commit("tie", vec![Change::Insert(tie)]).unwrap();
         let s = p.route(None, &Options::default());
@@ -1838,10 +2394,199 @@ pub(crate) mod tests {
         assert_eq!(track(&p, red_wire), [red.to_string()]);
         assert_eq!(track(&p, blue), [around.to_string()]);
         // Specified through the red duct, the blue wire may use it.
-        let c = change_route(&p.s.doc, &[blue], &[red]);
+        let c = change_route(&p.s.doc, p.root, &[blue], &[red]);
         p.s.commit("spec", c).unwrap();
         p.route(None, &Options::default());
         assert_eq!(track(&p, blue), [red.to_string()]);
+        // Moved off it again (RTE-024), the filter bars it; switched off, it bars nothing.
+        let c = change_route(&p.s.doc, p.root, &[blue], &[]);
+        p.s.commit("free", c).unwrap();
+        p.route(None, &Options::default());
+        assert_eq!(track(&p, blue), [around.to_string()]);
+        p.s.commit(
+            "off",
+            vec![Change::set(red, FILTER_OFF_KEY, Value::Bool(true))],
+        )
+        .unwrap();
+        p.route(None, &Options::default());
+        assert_eq!(track(&p, blue), [red.to_string()]);
+    }
+
+    #[test]
+    fn moving_connections_from_one_path_to_another_specifies_the_new_one() {
+        // RTE-024.
+        let mut p = P::new();
+        let near = p.duct((0.0, 708.0), (800.0, 708.0));
+        let far = path(&mut p, (120.0, 900.0, 33.0), (620.0, 900.0, 33.0));
+        let (a, b) = (
+            p.device("-K1", (100.0, 600.0)),
+            p.device("-K2", (600.0, 600.0)),
+        );
+        let k = p.wire(a, b, "BK");
+        p.route(None, &Options::default());
+        assert_eq!(track(&p, k), [near.to_string()]);
+        let c = move_route(&p.s.doc, p.root, &[k], &[near], &[far]);
+        p.s.commit("move", c).unwrap();
+        p.route(None, &Options::default());
+        assert_eq!(track(&p, k), [far.to_string()]);
+        let c = move_route(&p.s.doc, p.root, &[k], &[far], &[near]);
+        p.s.commit("back", c).unwrap();
+        assert_eq!(
+            p.routed(k).text(routing::SPECIFICATION_KEY),
+            near.to_string()
+        );
+    }
+
+    #[test]
+    fn exchanging_source_and_target_turns_the_route_round() {
+        // CON-025, RTE-023 at the target.
+        let mut p = P::new();
+        let left = p.duct((100.0, 200.0), (100.0, 800.0));
+        let right = p.duct((800.0, 200.0), (800.0, 800.0));
+        let bottom = p.duct((100.0, 200.0), (800.0, 200.0));
+        let a = p.device("-K1", (600.0, 500.0));
+        let b = p.device("-K2", (650.0, 100.0));
+        let k = p.wire(a, b, "BK");
+        p.s.commit(
+            "entry",
+            vec![crate::route_control3d::set_entry(k, true, Some(left))],
+        )
+        .unwrap();
+        p.route(None, &Options::default());
+        let ids = [right, bottom, left].map(|d| d.to_string());
+        assert_eq!(track(&p, k), ids);
+        let (source, points) = (
+            p.routed(k).text(routing::SOURCE_KEY).to_string(),
+            route_points(p.routed(k)),
+        );
+        let c = exchange(&p.s.doc, &[k]);
+        p.s.commit("exchange", c).unwrap();
+        let mut turned = ids.clone();
+        turned.reverse();
+        assert_eq!(track(&p, k), turned);
+        assert_eq!(p.routed(k).text(routing::TARGET_KEY), source);
+        assert_eq!(route_points(p.routed(k)).first(), points.last());
+        let o = p.s.doc.get(k).unwrap();
+        assert_eq!(o.text(ENTRY_KEY), left.to_string());
+        assert_eq!(o.text(ENTRY_TARGET_KEY), "");
+    }
+
+    #[test]
+    fn without_patterns_the_maximum_routing_track_can_count() {
+        // RTE-027.
+        let mut p = P::new();
+        p.duct((0.0, 708.0), (800.0, 708.0));
+        p.duct((0.0, 300.0), (800.0, 300.0));
+        p.duct((0.0, 300.0), (0.0, 708.0));
+        let (a, b) = (
+            p.device("-K1", (100.0, 500.0)),
+            p.device("-K2", (600.0, 500.0)),
+        );
+        let k = p.wire(a, b, "BK");
+        p.route(None, &Options::default());
+        let by_position = p.length(k);
+        let o = Options {
+            maximum_track: true,
+            ..Options::default()
+        };
+        p.route(None, &o);
+        assert!(
+            p.length(k) > by_position + 500.0,
+            "{} by position, {} at most",
+            by_position,
+            p.length(k)
+        );
+        // A pattern fixes the direction: the source alone is tried both ways no more.
+        p.with_pattern(a);
+        p.route(None, &o);
+        assert!(p.length(k) > by_position);
+    }
+
+    #[test]
+    fn a_wire_is_led_through_the_current_transformer_it_passes() {
+        // CON-014: two ducts with a gap only the transformer bridges.
+        let mut p = P::new();
+        let left = p.duct((0.0, 708.0), (400.0, 708.0));
+        let right = p.duct((700.0, 708.0), (900.0, 708.0));
+        let (a, b) = (
+            p.device("-K1", (100.0, 600.0)),
+            p.device("-K2", (800.0, 600.0)),
+        );
+        let t = p.device("-T1", (530.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        p.s.commit_system(
+            "through",
+            vec![
+                Change::set(
+                    k,
+                    connection::FEEDTHROUGHS_KEY,
+                    Value::Text(format!("{t}:1:2")),
+                ),
+                Change::SetProp {
+                    id: t,
+                    key: crate::symbol::POINT_DESIGNATION.into(),
+                    slot: 2,
+                    value: Some(Value::Text("P2".into())),
+                },
+            ],
+        )
+        .unwrap();
+        let c = Completion::default();
+        let settings = crate::settings::Settings::default();
+        let numbers = |p: &P| -> Vec<u32> {
+            crate::route_control3d::passage_issues(&crate::check::CheckContext {
+                doc: &p.s.doc,
+                completion: &c,
+                settings: &settings,
+                pages: None,
+                objects: None,
+            })
+            .iter()
+            .map(|i| i.number)
+            .collect()
+        };
+        // Without pattern points it is passed by, and no other way joins the ducts.
+        assert_eq!(p.route(None, &Options::default()).unrouted, 1);
+        assert_eq!(numbers(&p), [crate::check::numbers::FEEDTHROUGH_PATTERN]);
+        let item = placement_of(&p.s.doc, t, &c).unwrap().0.id;
+        for (name, x) in [("A1", -5.0), ("P2", 45.0)] {
+            let ch = crate::point_pattern3d::define_point(
+                &p.s.doc,
+                p.s.doc.get(item).unwrap(),
+                name,
+                v3(x, 90.0, 30.0),
+                v3(x.signum(), 0.0, 0.0),
+                &c,
+            );
+            p.s.commit("point", ch).unwrap();
+        }
+        assert!(numbers(&p).is_empty());
+        assert_eq!(p.route(None, &Options::default()).routed, 1);
+        assert_eq!(track(&p, k), [left, item, right].map(|x| x.to_string()));
+        let forth = p.length(k);
+        // The wire takes it from whichever side is nearer.
+        p.s.commit_system(
+            "other way",
+            vec![Change::set(
+                k,
+                connection::FEEDTHROUGHS_KEY,
+                Value::Text(format!("{t}:2:1")),
+            )],
+        )
+        .unwrap();
+        p.route(None, &Options::default());
+        assert_eq!(p.length(k), forth);
+        // Away from the network's reach, the message names the transformer.
+        p.s.commit("cut", vec![Change::Remove(right)]).unwrap();
+        p.s.commit("cut", vec![Change::Remove(left)]).unwrap();
+        assert_eq!(p.route(None, &Options::default()).unrouted, 1);
+        assert_eq!(numbers(&p), [crate::check::numbers::FEEDTHROUGH_ENTRY]);
+        assert_eq!(
+            p.routed(k).get(crate::wiring3d::MESSAGE_NUMBER_KEY),
+            Some(&Value::Int(i64::from(
+                crate::check::numbers::NO_TRACK_THROUGH
+            )))
+        );
     }
 
     #[test]
@@ -1859,7 +2604,7 @@ pub(crate) mod tests {
         assert_eq!(track(&p, k), [right.to_string(), bottom.to_string()]);
         p.s.commit(
             "entry",
-            vec![crate::route_control3d::set_entry(k, Some(left))],
+            vec![crate::route_control3d::set_entry(k, false, Some(left))],
         )
         .unwrap();
         p.route(None, &Options::default());
@@ -2042,7 +2787,7 @@ pub(crate) mod tests {
             ]
         );
         // RTE-024: specified through the duct it is in, the way stays the same.
-        let ch = change_route(&p.s.doc, &[k], &[duct]);
+        let ch = change_route(&p.s.doc, p.root, &[k], &[duct]);
         p.s.commit_system("spec", ch).unwrap();
         assert_eq!(routed_length(&mut p, k, &Options::default()), 130.0);
     }
@@ -2081,7 +2826,7 @@ pub(crate) mod tests {
         assert_eq!(routed_length(&mut p, k, &Options::default()), 790.0);
         assert_eq!(tp::track(p.routed(k)), [upper, upright, lower]);
         // RTE-024: each path is left where the next one lies, not at its far end.
-        let ch = change_route(&p.s.doc, &[k], &[upper, upright, lower]);
+        let ch = change_route(&p.s.doc, p.root, &[k], &[upper, upright, lower]);
         p.s.commit_system("spec", ch).unwrap();
         assert_eq!(routed_length(&mut p, k, &Options::default()), 790.0);
     }
@@ -2097,7 +2842,7 @@ pub(crate) mod tests {
         let b = p.device("-K2", (600.0, 600.0));
         let k = p.wire(a, b, "BK");
         assert_eq!(routed_length(&mut p, k, &Options::default()), 580.0);
-        let ch = change_route(&p.s.doc, &[k], &[lower]);
+        let ch = change_route(&p.s.doc, p.root, &[k], &[lower]);
         p.s.commit_system("spec", ch).unwrap();
         // 40 + 80 left, 430 down, 720 right, 430 up, 140 left + 40.
         assert_eq!(routed_length(&mut p, k, &Options::default()), 1880.0);
