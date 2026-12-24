@@ -145,10 +145,18 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 1. Platzieren Sie Kanäle. Wo Drähte außerhalb von Kanälen laufen, zeichnen Sie Wege mit {cmd:view3d.routing_path}: Jeder Klick setzt den letzten Weg fort, bis Sie Esc drücken, und die Enden von Kanälen und Wegen fangen den Klick.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
-4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
+4. {cmd:routing3d.wiring_manager} listet die Verbindungen dessen auf, was Sie zuletzt auswählen: eines Bauraums, eines Geräts, einer Seite oder einer Verbindung. Jede hat ihre Länge, ihren Status und die erste Meldung dazu. Klicken Sie auf einen Status, um nur dessen Verbindungen zu sehen. Das Kontextmenü führt zur Verbindung und ihren Enden im Schaltplan und in der 3D-Ansicht und routet. **Export** schreibt die Daten für Ablängautomaten.
 5. **Bündeln…** im Kontextmenü des Verbindungsnavigators fasst die Drähte der ausgewählten Verbindungen zusammen, nach den Schemas, die Sie dort wählen.
 
 Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
+
+Beim Routen bekommt jeder Draht auch die Endbehandlung, die sein Anschluss verlangt. Für eine Crimpung oder einen Kabelschuh wird der Artikel ergänzt, den das Anschlussbild nennt. Nennt es keinen, wird ein passender aus der Artikeldatenbank genommen: eine Aderendhülse nach Querschnitt und Länge, ein Kabelschuh nach seinem Bereich, ein Crimpkontakt nach Art und Durchmesser. **Zulässige Leiterarten** im Anschlussbild enthält die erlaubten Leiterklassen, je eine Ziffer: 56 erlaubt die Klassen 5 und 6. Ein Draht, der nicht passt, bekommt eine Meldung.
+
+Eine Verbindung, die im Schaltplan durch einen Stromwandler oder ein anderes Gerät mit Durchführung führt, läuft auch im Schrank durch dieses Gerät. Sein Anschlussbild braucht beide Durchführungsanschlüsse.
+
+In {cmd:settings.open} geben die Projekteinstellungen **Routingverbindungen** jedem Draht eine Zusatzlänge, in Millimetern und in Prozent, je Gewerk. Dort steht auch, wie Drähte an Geräten ohne Anschlussbild enden. Der Wert `maximum` prüft beide Richtungen und nimmt die längste Verlegestrecke, damit kein Draht zu kurz ist.
+
+Drähte zeigen die Anzeigefarbe, die {cmd:data.connection_tables} ihrem Farbkürzel gibt.
 
 {cmd:view3d.routing_path_properties} gibt einem Weg eine eigene Länge, etwa für den Spielraum an einer Tür.
 
