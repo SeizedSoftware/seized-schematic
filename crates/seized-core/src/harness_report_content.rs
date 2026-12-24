@@ -247,6 +247,8 @@ mod tests {
             crate::harness_report_keywords::processing_xml(&doc, doc.get(r).unwrap(), "", "")
                 .is_err()
         );
+        let group = hpj::Node::Group(r, hpj::DocKind::Report);
+        assert!(hpj::commands(&doc, &group, false).contains(&hpj::Command::Update));
         updated(&mut doc, r, 1);
         assert!(hpj::out_of_date(&doc, &node).is_empty());
         let (copies, cs) = hpj::copy_nodes(

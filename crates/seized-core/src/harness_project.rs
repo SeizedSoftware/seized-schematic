@@ -471,8 +471,10 @@ pub fn commands(doc: &Document, n: &Node, open: bool) -> Vec<Command> {
     match n {
         Node::Project => vec![Add, Update, SaveAsTemplate],
         Node::Variant(_) => vec![Add, Copy, Rename, Delete, Update],
-        Node::Group(_, DocKind::Attached | DocKind::Report) => vec![Add],
-        Node::Group(_, DocKind::Nailboard | DocKind::CableDrawing) => vec![Add, Update],
+        Node::Group(_, DocKind::Attached) => vec![Add],
+        Node::Group(_, DocKind::Nailboard | DocKind::CableDrawing | DocKind::Report) => {
+            vec![Add, Update]
+        }
         Node::Group(_, _) => vec![Add, Import],
         Node::Revision(_) => vec![Delete],
         Node::Document(id) => {
