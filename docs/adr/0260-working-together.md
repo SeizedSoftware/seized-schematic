@@ -54,6 +54,7 @@ view, so there is one set of rules.
 * The list of managed projects from a server is cached for a minute in the dialogs that only show it; the management dialog
   reads it each time it opens.
 * The server side was written against the SQL Server client the parts database uses and is covered by a test that runs only
-  with a server (`SEIZED_TEST_SQL_SERVER`). It has not run against a real server yet.
+  with a server (`SEIZED_TEST_SQL_SERVER`). It passes against SQL Server 2022
+  (ADR-0313).
 * There is no revision of the whole project held by one user, so the conflict dialog names no such user: completing pages
   locks the pages it completes, like any edit.

@@ -396,18 +396,11 @@ mod tests {
         exercise(&mut DictionaryFile::create(&file, &["en".to_string()]).unwrap());
     }
 
-    /// TRN-001 against a real server: `SEIZED_TEST_SQL_SERVER` is an ADO connection string to
-    /// a database that does not exist yet; without it the test does nothing.
+    /// TRN-001 against a real server.
     #[test]
     fn a_dictionary_on_a_server_does_the_same() {
-        let Ok(text) = std::env::var("SEIZED_TEST_SQL_SERVER") else {
+        let Some(server) = crate::sql_server::test_server("Dictionary") else {
             return;
-        };
-        let server = Server {
-            catalog: format!("SeizedDictionary{}", std::process::id()),
-            connection_string: text,
-            login: crate::sql_server::Login::Server,
-            ..Server::default()
         };
         let mut d = DictionaryServer::create(server.clone(), &["en".to_string()]).unwrap();
         exercise(&mut d);

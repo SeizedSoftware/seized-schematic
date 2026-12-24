@@ -41,4 +41,4 @@ kept out of translation. Languages were shown by their codes.
 
 * Two people editing the same keyword at once: the last one wins, as for a file on a share.
 * The store is tested by one test for both storages. The server half runs where `SEIZED_TEST_SQL_SERVER` names a server;
-  T14.34 runs it against a real one.
+  it passes against SQL Server 2022 (ADR-0313).
