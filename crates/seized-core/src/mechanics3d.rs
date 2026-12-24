@@ -862,6 +862,11 @@ pub fn length_kind(o: &Object) -> Option<LengthKind> {
         .find(|k| o.text(LENGTH_KIND_KEY) == k.key())
 }
 
+/// Whether the length of item `o` can be changed: a rail's or duct's, or a busbar pole's.
+pub fn varies_in_length(o: &Object) -> bool {
+    length_kind(o).is_some() || crate::busbars3d::is_pole(o)
+}
+
 /// The length of length-variable item `o` (mm).
 pub fn length_of(o: &Object) -> f64 {
     dec(o, LENGTH_KEY)
@@ -882,10 +887,13 @@ pub fn set_length(
     store: &mut Store<'_>,
 ) -> Result<Vec<Change>, String> {
     let o = doc.get(id).ok_or("the item no longer exists")?;
-    let kind = length_kind(o).ok_or("Select a length-variable item")?;
     if length <= 0.0 {
         return Err("A length must be greater than 0".into());
     }
+    if crate::busbars3d::is_pole(o) {
+        return crate::busbars3d::set_pole_length(doc, o, length, store);
+    }
+    let kind = length_kind(o).ok_or("Select a length-variable item")?;
     let section = Section::of(o)?;
     let hash = store(&section.model(length))?;
     let mut changes = vec![

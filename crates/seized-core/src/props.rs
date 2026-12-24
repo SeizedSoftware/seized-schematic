@@ -654,7 +654,7 @@ impl PropertyRegistry {
             crate::function::CLASS,
             PropertyDef::new(bb::BUSBAR_ROLE_KEY, "Busbar system part", ValueType::Text).internal(),
         );
-        for key in bb::BUSBAR_KEYS {
+        for key in bb::BUSBAR_KEYS.into_iter().chain(bb::SUPPORT_KEYS) {
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(key, key, ValueType::Dec).internal(),

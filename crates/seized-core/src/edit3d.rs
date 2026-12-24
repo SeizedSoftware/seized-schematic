@@ -303,7 +303,9 @@ pub fn change_length(
 /// The start and end of length-variable item `o` in its layout space, in the middle of its
 /// top (P3D-024: where its snap points sit).
 pub fn length_ends(doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
-    m3::length_kind(o)?;
+    if !m3::varies_in_length(o) {
+        return None;
+    }
     let (w, h) = m3::profile_of(o);
     let t = p3::world(doc, o);
     Some((
@@ -324,7 +326,7 @@ pub fn fit(
     let mut out = Vec::new();
     for id in ids {
         let o = doc.get(*id).ok_or("the item no longer exists")?;
-        if m3::length_kind(o).is_none() {
+        if !m3::varies_in_length(o) {
             return Err(format!("{} is not length-variable", o.text(p3::NAME_KEY)));
         }
         let at = p3::world(doc, o).inverse().apply(edge).x;

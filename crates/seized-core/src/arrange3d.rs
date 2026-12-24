@@ -349,7 +349,7 @@ pub fn centre_line(doc: &Document, surface: &Object) -> Option<f64> {
         m3::length_kind(item),
         Some(m3::LengthKind::MountingRail | m3::LengthKind::CRail | m3::LengthKind::UserRail)
     );
-    let pole = item.text(crate::busbars3d::BUSBAR_ROLE_KEY) == "pole";
+    let pole = crate::busbars3d::is_pole(item);
     (rail || pole).then(|| size_of(surface).1 / 2.0)
 }
 

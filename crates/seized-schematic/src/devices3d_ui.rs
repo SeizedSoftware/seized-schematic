@@ -10,10 +10,12 @@ use seized_core::devices3d::{self as d3, ToPlace, Unit};
 use seized_core::function;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
+use seized_core::part_reference::Row;
 use seized_core::phase_busbar;
 use seized_core::placement3d as p3;
 
 use crate::macro3d_ui::DeviceBody;
+use crate::mechanics3d_ui::FromPart;
 use crate::state::AppState;
 
 /// What the commands placing in 3D take.
@@ -21,7 +23,7 @@ use crate::state::AppState;
 pub struct PlaceUi {
     /// What the Dimensions dialog proposes where the part says nothing (P3D-018).
     pub dimensions: (f64, f64, f64),
-    /// Busbar systems (P3D-017).
+    /// Busbar systems (P3D-017), all but their length.
     pub busbars: Busbars,
     pub supports: u32,
 }
@@ -32,10 +34,12 @@ impl Default for PlaceUi {
             dimensions: (45.0, 90.0, 70.0),
             busbars: Busbars {
                 poles: 3,
-                length: 500.0,
+                length: 0.0,
                 spacing: 60.0,
                 profile: (30.0, 10.0),
                 support_height: 40.0,
+                support: bb::Support::default(),
+                delivery: None,
             },
             supports: 2,
         }
@@ -276,26 +280,61 @@ impl AppState {
         })
     }
 
-    /// A busbar system (P3D-017) on mounting surface `surface`.
+    /// A busbar system (P3D-017) between two points of mounting surface `surface`: of the part
+    /// chosen, else as typed.
     pub fn place_busbar_system(
         &mut self,
         surface: ObjectId,
-        start: (f64, f64),
-        b: Busbars,
-        supports: u32,
+        points: ((f64, f64), (f64, f64)),
     ) -> Result<ObjectId, String> {
+        let handle = self.logic_ui.mechanics.length_handle;
+        let (b, start, angle) = self.place_ui.busbars.between(points, handle)?;
+        let supports = b.even_supports(self.place_ui.supports);
+        let chosen = self.chosen_part_3d(FromPart::Busbars)?;
+        let parts = match &chosen {
+            Some((db, part, _)) => {
+                let part = db.get(*part).ok_or("the part no longer exists")?;
+                Some((db, bb::from_catalogue(db, part)?))
+            }
+            None => None,
+        };
+        let drawing = parts
+            .as_ref()
+            .and_then(|(db, c)| self.support_body(db, c.support.as_ref()?));
+        if let Some(b) = &drawing {
+            self.store_body(b)?;
+        }
         self.place_built("Busbar system", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            bb::busbar_system(s, start, &b, supports, store)
+            let at = bb::Place {
+                start,
+                angle,
+                supports: &supports,
+            };
+            let parts = parts.as_ref().map(|(db, c)| (*db, c));
+            let drawing = drawing.as_ref().map(|d| &*d.body);
+            bb::busbar_system(doc, s, &at, &b, (parts, drawing), store)
         })
+    }
+
+    /// What the 3D macro of support part `row` of parts database `db` draws.
+    pub(crate) fn support_body(&self, db: &Document, row: &Row) -> Option<DeviceBody> {
+        self.part_body(seized_core::parts::find(db, &row.number, &row.variant)?)
     }
 
     /// Changes busbar system `system`'s supports to `count` (P3D-017).
     pub fn set_busbar_supports(&mut self, system: ObjectId, count: u32) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let part = doc.get(system).and_then(|o| bb::support_part(doc, o));
+        let drawing = part.and_then(|p| self.part_body(p));
+        if let Some(b) = &drawing {
+            self.store_body(b)?;
+        }
         self.place_built("Supports", |doc, store| {
-            bb::set_supports(doc, system, count, store).map(|c| ((), c))
+            let drawing = drawing.as_ref().map(|d| &*d.body);
+            bb::set_supports(doc, system, count, drawing, store).map(|c| ((), c))
         })
     }
 

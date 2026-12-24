@@ -559,18 +559,9 @@ pub fn give_part(
     (id, row): (ObjectId, &Row),
     changes: &mut Vec<Change>,
 ) -> Result<(), String> {
-    for c in changes.iter_mut() {
-        if let Change::Insert(o) = c
-            && o.id == id
-        {
-            let main = Value::Bool(true);
-            o.props.insert_raw(function::MAIN_KEY, 0, main);
-        }
-    }
     let part = [(row.number.clone(), row.variant.clone())];
     changes.extend(pr::store_parts(doc, db, &part)?);
-    changes.extend(pr::new_references(id, std::slice::from_ref(row))?);
-    Ok(())
+    pr::give(id, row, changes)
 }
 
 fn surface_named<'a>(doc: &'a Document, item: ObjectId, name: &str) -> Option<&'a Object> {

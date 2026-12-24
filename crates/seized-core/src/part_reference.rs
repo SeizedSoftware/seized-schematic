@@ -143,6 +143,21 @@ pub fn new_references(function: ObjectId, rows: &[Row]) -> Result<Vec<Change>, S
     Ok(out)
 }
 
+/// Gives item `id`, which `changes` insert, part `row` as its own: the item becomes a main
+/// function, for the lists.
+pub fn give(id: ObjectId, row: &Row, changes: &mut Vec<Change>) -> Result<(), String> {
+    for c in changes.iter_mut() {
+        if let Change::Insert(o) = c
+            && o.id == id
+        {
+            let main = Value::Bool(true);
+            o.props.insert_raw(crate::function::MAIN_KEY, 0, main);
+        }
+    }
+    changes.extend(new_references(id, std::slice::from_ref(row))?);
+    Ok(())
+}
+
 /// The references whose function `applied` removes (ADR-0065): they go with it, whichever
 /// command deleted it.
 pub fn orphaned(doc: &Document, applied: &[Change]) -> Vec<Change> {

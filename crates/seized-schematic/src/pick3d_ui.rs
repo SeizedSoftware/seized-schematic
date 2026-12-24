@@ -903,7 +903,7 @@ impl AppState {
             Want::LengthItem => picker
                 .faces(&ray)
                 .iter()
-                .find(|h| doc.get(h.id).and_then(m3::length_kind).is_some())
+                .find(|h| doc.get(h.id).is_some_and(m3::varies_in_length))
                 .map(from_face),
             // `wiring_pick` and `copper_pick` pick these: they depend on the running command.
             Want::Wiring(_) | Want::Copper(_) => None,

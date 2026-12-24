@@ -1186,16 +1186,22 @@ fn place_one(
                 spacing: map_number(&spec, &["spacing"])?.unwrap_or(60.0),
                 profile: (ph.unwrap_or(12.0), pd.unwrap_or(5.0)),
                 support_height: 30.0,
+                support: bb::Support::default(),
+                delivery: None,
             };
-            let start = (coordinate.unwrap_or((0.0, 0.0)), dims.angle.unwrap_or(0.0));
-            let (id, mut cs) = bb::busbar_system_with(sobj, start, &b, &holders, store)?;
+            let at = bb::Place {
+                start: coordinate.unwrap_or((0.0, 0.0)),
+                angle: dims.angle.unwrap_or(0.0),
+                supports: &holders,
+            };
+            let (id, mut cs) = bb::busbar_system(work, sobj, &at, &b, (None, None), store)?;
             let poles: Vec<(String, ObjectId)> = cs
                 .iter()
                 .filter_map(|ch| match ch {
                     Change::Insert(o) if p3::is_item(o) && o.parent == Some(id) => Some(o),
                     _ => None,
                 })
-                .filter(|o| o.text(bb::BUSBAR_ROLE_KEY) == "pole")
+                .filter(|o| bb::is_pole(o))
                 .filter_map(|o| {
                     inserted_surface(&cs, o.id, "Top")
                         .map(|s| (o.text(p3::NAME_KEY).to_string(), s))
@@ -2234,7 +2240,7 @@ mod tests {
         // Holders 20 from both ends and in the middle.
         let mut centres: Vec<f64> = sdoc
             .children(id_of(bus))
-            .filter(|o| o.text(bb::BUSBAR_ROLE_KEY) == "support")
+            .filter(|o| bb::is_support(o))
             .map(|o| p3::placement(o).translation.x + bb::SUPPORT_WIDTH / 2.0)
             .collect();
         centres.sort_by(f64::total_cmp);
@@ -2569,11 +2575,7 @@ mod tests {
             panic!("{:?}", g.placed[&bus]);
         };
         assert_eq!((poles.len(), holders.len()), (4, 0));
-        assert!(
-            !sdoc
-                .children(*id)
-                .any(|o| o.text(bb::BUSBAR_ROLE_KEY) == "support")
-        );
+        assert!(!sdoc.children(*id).any(|o| bb::is_support(o)));
         let line = lg::world(&sdoc, sdoc.get(poles[0].1).unwrap());
         let up = line.apply_direction(v3(1.0, 0.0, 0.0));
         assert!((up.y - 1.0).abs() < 1e-9, "turned upright: {up:?}");

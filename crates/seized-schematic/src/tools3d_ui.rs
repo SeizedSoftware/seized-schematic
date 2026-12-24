@@ -143,7 +143,7 @@ impl Command {
             Command::Wiring(w) => w.steps(),
             Command::Copper(c) => c.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
-            Command::Length(_) => &[
+            Command::Length(_) | Command::Busbars => &[
                 (Surface, "Pick the start point"),
                 (Surface, "Pick the end point"),
             ],
@@ -156,7 +156,6 @@ impl Command {
                 (LengthItem, "Pick the rail or duct on the other side"),
             ],
             Command::Enclosure | Command::Panel => &[(Ground, "Pick where it stands")],
-            Command::Busbars => &[(Surface, "Pick the start point")],
             Command::LockedArea | Command::RestrictedArea => &[
                 (Surface, "Pick a corner"),
                 (Surface, "Pick the opposite corner"),
@@ -276,7 +275,7 @@ impl Command {
     fn stays_on_surface(self) -> bool {
         matches!(
             self,
-            Command::Length(_) | Command::LockedArea | Command::RestrictedArea
+            Command::Length(_) | Command::Busbars | Command::LockedArea | Command::RestrictedArea
         ) || matches!(self, Command::Wiring(w) if w.stays_on_surface())
             || self.moves_sides()
     }
@@ -1561,7 +1560,7 @@ impl AppState {
             p.surface = Some((below.id, (at.x, at.y)));
             p.at = w.apply(v3(at.x, at.y, 0.0));
         }
-        if let (Command::Length(_), Some((_, from)), Some((s, at))) = (
+        if let (Command::Length(_) | Command::Busbars, Some((_, from)), Some((s, at))) = (
             r.command,
             r.picks.first().and_then(|p| p.surface),
             p.surface,
@@ -2018,7 +2017,11 @@ impl AppState {
 
     /// How many of the devices in hand the next click places.
     fn devices_per_click(&self, r: &Running) -> usize {
-        let n = r.devices.len();
+        // The parts of an assembly go to places of their own (PART-023).
+        let n = match r.devices.iter().position(|d| d.part.is_some()) {
+            Some(first) => first.max(1),
+            None => r.devices.len(),
+        };
         match self.tools3d.arrangement.mode {
             PlacingMode::Individual => n.min(1),
             _ => self.tools3d.quantity.unwrap_or(n).clamp(n.min(1), n),
@@ -2141,9 +2144,8 @@ impl AppState {
                 self.place_free_panel_at(parent, &t, size)?;
             }
             Command::Busbars => {
-                let (surface, at) = on(&last)?;
-                let (b, supports) = (self.place_ui.busbars, self.place_ui.supports);
-                self.place_busbar_system(surface, at, b, supports)?;
+                let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
+                self.place_busbar_system(surface, (a, b))?;
             }
             Command::LockedArea => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -2439,19 +2441,35 @@ impl AppState {
                 let (w, h, d) = self.logic_ui.mechanics.panel;
                 out.extend(self.standing_marks(doc, p, v3(w, h, d)));
             }
-            (Command::Busbars, _, Some(w)) => {
-                let b = &self.place_ui.busbars;
-                let at = p.surface.map_or((0.0, 0.0), |s| s.1);
+            (Command::Busbars, Some(s), Some(w)) => {
+                let Some((_, a)) = first.and_then(|p| p.surface) else {
+                    return out;
+                };
+                let b = p.surface.map_or(a, |s| s.1);
+                let handle = self.logic_ui.mechanics.length_handle;
+                let Ok((b, start, angle)) = self.place_ui.busbars.between((a, b), handle) else {
+                    return out;
+                };
+                let t = w.then_inner(&Rigid {
+                    translation: v3(start.0, start.1, 0.0),
+                    rotation: Quat::axis_angle(v3(0.0, 0.0, 1.0), angle),
+                });
+                let mut boxes = Vec::new();
                 for k in 0..b.poles {
-                    let y = at.1 + f64::from(k) * b.spacing;
-                    let lo = v3(at.0, y, b.support_height);
-                    out.extend(box_marks(
-                        &w,
-                        lo,
-                        lo + v3(b.length, b.profile.0, b.profile.1),
-                        PREVIEW_COLOR,
-                    ));
+                    let y = f64::from(k) * b.spacing - b.profile.0 / 2.0;
+                    let lo = v3(0.0, y, b.support_height);
+                    boxes.push((t, lo, lo + v3(b.length, b.profile.0, b.profile.1)));
                 }
+                for x in b.even_supports(self.place_ui.supports) {
+                    let lo = v3(x, b.low(), 0.0);
+                    let size = v3(b.support.along, b.across(), b.support_height);
+                    boxes.push((t, lo, lo + size));
+                }
+                out.extend(self.placed_marks(doc, &boxes, s.parent, &[]));
+                out.push(Mark3d::Text {
+                    at: p.at,
+                    text: format!("{:.1} mm", b.length),
+                });
             }
             (Command::LockedArea | Command::RestrictedArea, _, Some(w)) => {
                 let Some((_, a)) = first.and_then(|p| p.surface) else {
@@ -3932,13 +3950,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add_enabled(!drawn, egui::DragValue::new(v).range(1.0..=500.0));
             }
             m.set_profile(kind, p);
-            egui::ComboBox::from_label(i.tr("Handle"))
-                .selected_text(i.tr(length_handle_label(m.length_handle)))
-                .show_ui(ui, |ui| {
-                    for h in LENGTH_HANDLES {
-                        ui.selectable_value(&mut m.length_handle, h, i.tr(length_handle_label(h)));
-                    }
-                });
+            length_handle_option(ui, i, &mut m.length_handle);
             ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
         Command::Enclosure => {
@@ -3964,14 +3976,31 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             hierarchy_option(state, ui, i);
         }
         Command::Busbars => {
+            let had = state
+                .logic_ui
+                .mechanics
+                .part_of(FromPart::Busbars)
+                .is_some();
+            let typed = !part_option(state, ui, i, FromPart::Busbars);
             let p = &mut state.place_ui;
+            if had && typed {
+                // What the part said goes with it.
+                p.busbars = crate::devices3d_ui::PlaceUi::default().busbars;
+            }
             let l = ui.label(i.tr("Poles"));
-            ui.add(egui::DragValue::new(&mut p.busbars.poles).range(1..=8))
-                .labelled_by(l.id);
-            number(ui, i, "Length", &mut p.busbars.length, " mm");
+            ui.add_enabled(
+                typed,
+                egui::DragValue::new(&mut p.busbars.poles).range(1..=8),
+            )
+            .labelled_by(l.id);
             let l = ui.label(i.tr("Supports"));
             ui.add(egui::DragValue::new(&mut p.supports).range(0..=20))
                 .labelled_by(l.id);
+            // The handle of the supports' 3D macro goes first.
+            if p.busbars.support.handle.is_none() {
+                length_handle_option(ui, i, &mut state.logic_ui.mechanics.length_handle);
+            }
+            ui.checkbox(&mut state.tools3d.free_angle, i.tr("Any direction"));
         }
         Command::InsertMacro => {
             let m = &mut state.macro3d_ui;
@@ -4086,6 +4115,16 @@ const LENGTH_HANDLES: [LengthHandle; 3] = [
     LengthHandle::Top,
     LengthHandle::Bottom,
 ];
+
+fn length_handle_option(ui: &mut egui::Ui, i: &I18n, handle: &mut LengthHandle) {
+    egui::ComboBox::from_label(i.tr("Handle"))
+        .selected_text(i.tr(length_handle_label(*handle)))
+        .show_ui(ui, |ui| {
+            for h in LENGTH_HANDLES {
+                ui.selectable_value(handle, h, i.tr(length_handle_label(h)));
+            }
+        });
+}
 
 fn length_handle_label(h: LengthHandle) -> &'static str {
     match h {
@@ -4344,7 +4383,7 @@ impl AppState {
         let Some(r) = &self.tools3d.running else {
             return;
         };
-        if let Command::Length(_) = r.command {
+        if matches!(r.command, Command::Length(_) | Command::Busbars) {
             let h = &mut self.logic_ui.mechanics.length_handle;
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];

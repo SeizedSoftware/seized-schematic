@@ -695,7 +695,8 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
         stack.extend(
             doc.children(id)
                 .filter(|c| p3::is_item(c))
-                .map(|c| (c.id, false)),
+                // A busbar system stands on its supports.
+                .map(|c| (c.id, direct && crate::busbars3d::is_support(c))),
         );
     }
     out

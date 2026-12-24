@@ -34,7 +34,7 @@ pub fn nc_relevant(o: &Object) -> bool {
         Some(Value::Bool(b)) => *b,
         _ => {
             lg::generates_surfaces(o.text(crate::function::DEFINITION_KEY))
-                || m3::length_kind(o).is_some()
+                || m3::varies_in_length(o)
         }
     }
 }

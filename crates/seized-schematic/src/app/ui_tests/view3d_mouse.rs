@@ -2557,3 +2557,173 @@ fn a_layer_of_its_own_hides_items_of_the_layout_space() {
         "the rail and its panel"
     );
 }
+
+/// Gives device `function` part `number` of the parts database.
+fn give_part(h: &mut Checked, function: ObjectId, number: &str) {
+    use seized_core::part_reference as pr;
+    let s = &mut h.state_mut().state;
+    let db = s.parts.as_ref().unwrap().session.doc.clone();
+    let project = s.project.as_mut().unwrap();
+    let wanted = [(number.to_string(), String::new())];
+    let mut changes = pr::store_parts(&project.session.doc, &db, &wanted).unwrap();
+    changes.extend(pr::new_references(function, &[pr::Row::new(number, "")]).unwrap());
+    project.session.commit_system("part", changes).unwrap();
+}
+
+fn part_numbers(h: &Checked, items: &[ObjectId]) -> Vec<String> {
+    use seized_core::placement3d as p3;
+    let part = |id: &ObjectId| p3::part_of(doc(h), doc(h).get(*id).unwrap());
+    let number = |p: &seized_core::object::Object| p.text(seized_core::parts::NUMBER_KEY).into();
+    items
+        .iter()
+        .map(|id| part(id).map_or(String::new(), number))
+        .collect()
+}
+
+fn mounted(h: &Checked, device: ObjectId) -> seized_core::devices3d::Mounted {
+    let groups = h.state().state.mounting_devices();
+    let mut all = groups.into_iter().flat_map(|g| g.devices);
+    all.find(|d| d.id == device).unwrap()
+}
+
+#[test]
+fn an_assembly_can_be_placed_in_separate_parts() {
+    // PART-023: a main switch split between the panel and the door.
+    use seized_core::part_structure as ps;
+    use seized_core::value::Value;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    sized_part(&mut h, "SWITCH", [60.0, 80.0, 70.0], &[]);
+    sized_part(&mut h, "HANDLE", [40.0, 40.0, 30.0], &[]);
+    use seized_core::format::Choice;
+    let kind = Value::Int(seized_core::parts::RecordType::Assembly.code());
+    let more = [
+        (seized_core::parts::RECORD_TYPE_KEY, kind),
+        (ps::DISTRIBUTED_ASSEMBLY_KEY, Value::Bool(true)),
+    ];
+    let assembly = sized_part(&mut h, "SET", [60.0, 80.0, 100.0], &more);
+    for number in ["SWITCH", "HANDLE"] {
+        let db = h.state_mut().state.parts.as_mut().unwrap();
+        let row = [(ps::POS_PART_KEY, Value::Text(number.into()))];
+        let (_, c) = ps::POSITIONS.add(&db.session.doc, assembly, &row);
+        db.session.commit("row", vec![c]).unwrap();
+    }
+    let q1 = devices(&mut h, &["Q1"])[0];
+    give_part(&mut h, q1, "SET");
+    h.state_mut().state.mounting_nav.selected = vec![q1];
+    command(&mut h, "Place", "Place devices");
+    click_on(&mut h, panel, (100.0, 200.0));
+    let placed = mounted(&h, q1);
+    assert_eq!(part_numbers(&h, &placed.items), ["SWITCH"]);
+    assert!(placed.to_place(), "the handle is in hand");
+    assert_eq!(h.state().state.mounting_nav.selected, [q1]);
+    click_on(&mut h, panel, (300.0, 200.0));
+    let placed = mounted(&h, q1);
+    let mut numbers = part_numbers(&h, &placed.items);
+    numbers.sort();
+    assert_eq!(numbers, ["HANDLE", "SWITCH"]);
+    assert!(!placed.to_place() && h.state().state.tools3d.running.is_none());
+    // The assembly is counted once: the items have no references of their own.
+    let refs = |id: &ObjectId| seized_core::part_reference::references(doc(&h), *id).len();
+    assert_eq!(placed.items.iter().map(refs).sum::<usize>(), 0);
+    // EDT-036: the Go to list of the device leads to both.
+    let s = &mut h.state_mut().state;
+    s.fill_go_to(q1, seized_core::find::GoTo::CrossReferenced)
+        .unwrap();
+    assert!(placed.items.iter().all(|id| s.results.go_to.contains(id)));
+    // The handle deleted is to be placed again, alone.
+    let handle = placed.items.iter().zip(part_numbers(&h, &placed.items));
+    let handle = handle.filter(|(_, n)| n == "HANDLE").map(|(id, _)| *id);
+    let handle: Vec<ObjectId> = handle.collect();
+    let s = &mut h.state_mut().state;
+    s.delete_items_3d(&handle).unwrap();
+    let left = s.devices_to_place(&[q1]);
+    let part = left[0].part(&s.session().unwrap().doc).unwrap();
+    assert_eq!(
+        (left.len(), part.text(seized_core::parts::NUMBER_KEY)),
+        (1, "HANDLE")
+    );
+    s.place_unit_3d(left[0]).unwrap();
+    click_on(&mut h, panel, (300.0, 500.0));
+    assert!(!mounted(&h, q1).to_place());
+}
+
+#[test]
+fn place_in_the_device_navigator_puts_a_mechanical_device_into_the_layout_space() {
+    // FUN-015: all unplaced mechanical functions of the device, whichever is chosen.
+    use seized_core::{command::Change, function};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    let functions = devices(&mut h, &["U1", "U1"]);
+    let gland = "mechanics/system_accessories/system_accessories/general/cable_gland";
+    let kind = |id: &ObjectId| {
+        let gland = seized_core::value::Value::Text(gland.into());
+        Change::set(*id, function::DEFINITION_KEY, gland)
+    };
+    let changes = functions.iter().map(kind).collect();
+    let project = h.state_mut().state.project.as_mut().unwrap();
+    project.session.commit("kind", changes).unwrap();
+    for (f, number) in functions.iter().zip(["LEFT", "RIGHT"]) {
+        sized_part(&mut h, number, [30.0, 30.0, 20.0], &[]);
+        give_part(&mut h, *f, number);
+    }
+    let s = &mut h.state_mut().state;
+    s.place_functions(vec![functions[1]]).unwrap();
+    click_on(&mut h, panel, (100.0, 200.0));
+    click_on(&mut h, panel, (200.0, 200.0));
+    let device = h.state().state.devices_of(&functions)[0];
+    let placed = mounted(&h, device);
+    let mut numbers = part_numbers(&h, &placed.items);
+    numbers.sort();
+    assert_eq!(numbers, ["LEFT", "RIGHT"]);
+    assert!(!placed.to_place());
+}
+
+#[test]
+fn a_busbar_system_goes_between_two_clicks_as_its_part_says() {
+    // P3D-017.
+    use seized_core::{busbars3d as bb, value::Value};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    command(&mut h, "Place", "Busbar system");
+    let text = |t: &str| Value::Text(t.into());
+    sized_part(&mut h, "RAIL", [1.0, 30.0, 10.0], &[]);
+    let mut values = vec![
+        ("part.busbars_part_number", text("RAIL")),
+        ("part.busbars_number_of_rails", Value::Int(4)),
+        ("part.busbars_rail_spacing", Value::Dec(60.0)),
+    ];
+    let incomplete = sized_part(&mut h, "SHORT", [1.0, 1.0, 1.0], &values);
+    choose_part_3d(&mut h, incomplete);
+    let told = h.state().state.status.clone();
+    assert!(told.contains("no distance to the mounting panel"), "{told}");
+    let distance = "part.busbars_distance_between_rails_and_mounting_panel";
+    values.push((distance, Value::Dec(40.0)));
+    let part = sized_part(&mut h, "SYSTEM", [1.0, 1.0, 1.0], &values);
+    choose_part_3d(&mut h, part);
+    assert_eq!(h.state().state.place_ui.busbars.poles, 4);
+    click_on(&mut h, panel, (100.0, 400.0));
+    click_on(&mut h, panel, (500.0, 400.0));
+    let system = doc(&h).iter().find(|o| bb::busbars_of(o).is_some());
+    let system = system.expect(&h.state().state.status).id;
+    let poles = doc(&h).children(system).filter(|o| bb::is_pole(o));
+    let poles: Vec<ObjectId> = poles.map(|o| o.id).collect();
+    assert_eq!(part_numbers(&h, &poles), ["RAIL"; 4]);
+    let length = seized_core::mechanics3d::length_of(doc(&h).get(poles[0]).unwrap());
+    assert!((length - 400.0).abs() < 1e-6, "{length}");
+    // A pole is made shorter alone.
+    h.state_mut()
+        .state
+        .change_length_3d(poles[0], 300.0, false)
+        .unwrap();
+    let lengths = poles
+        .iter()
+        .map(|id| seized_core::mechanics3d::length_of(doc(&h).get(*id).unwrap()));
+    assert_eq!(lengths.map(f64::round).sum::<f64>(), 1500.0);
+}
