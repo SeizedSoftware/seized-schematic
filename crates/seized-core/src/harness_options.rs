@@ -70,6 +70,86 @@ fn project_root(doc: &Document) -> Result<ObjectId, String> {
         .ok_or_else(|| "No project".into())
 }
 
+/// The first free name of the form `<prefix> <number>` among `taken`: "Function 1" for an
+/// option not named yet (HPRJ-022: the column's default header), "Configuration 1" likewise.
+fn free_name(prefix: &str, taken: &[&Object]) -> String {
+    (1..)
+        .map(|n| format!("{prefix} {n}"))
+        .find(|n| taken.iter().all(|o| o.text(NAME_KEY) != n))
+        .unwrap_or_default()
+}
+
+/// The name a new option starts with.
+pub fn new_option_name(doc: &Document) -> String {
+    free_name("Function", &options(doc))
+}
+
+/// The name a new configuration of `variant` starts with.
+pub fn new_configuration_name(doc: &Document, variant: ObjectId) -> String {
+    free_name("Configuration", &configurations(doc, variant))
+}
+
+/// Every list of option names in the project with `from` replaced by `to`, or left out
+/// without one: options are referred to by their names.
+fn renamed_everywhere(doc: &Document, from: &str, to: Option<&str>) -> Vec<Change> {
+    let mut out = Vec::new();
+    for o in doc.iter() {
+        let key = if o.class == CONFIGURATION_CLASS {
+            OPTIONS_KEY
+        } else {
+            OBJECT_OPTIONS_KEY
+        };
+        let names = lines(o.text(key));
+        if names.iter().any(|n| n == from) {
+            let names: Vec<&str> = (names.iter())
+                .filter_map(|n| if n == from { to } else { Some(n) })
+                .collect();
+            out.push(Change::set(o.id, key, Value::Text(names.join("\n"))));
+        }
+    }
+    out
+}
+
+/// The changes giving option `id` a name and a description (HPRJ-021). The configurations
+/// and objects that have it follow the name.
+pub fn edit_option(
+    doc: &Document,
+    id: ObjectId,
+    name: &str,
+    description: &str,
+) -> Result<Vec<Change>, String> {
+    let o = doc.get(id).ok_or("No such electrical option")?;
+    let (name, old) = (name.trim(), o.text(NAME_KEY));
+    if name.is_empty() {
+        return Err("An electrical option needs a name".into());
+    }
+    if options(doc)
+        .iter()
+        .any(|x| x.id != id && x.text(NAME_KEY) == name)
+    {
+        return Err(format!("There is already an option named {name}"));
+    }
+    let mut out = vec![Change::set(
+        id,
+        DESCRIPTION_KEY,
+        Value::Text(description.trim().into()),
+    )];
+    if name != old {
+        out.push(Change::set(id, NAME_KEY, Value::Text(name.into())));
+        out.extend(renamed_everywhere(doc, old, Some(name)));
+    }
+    Ok(out)
+}
+
+/// The changes deleting option `id`: configurations and objects lose it.
+pub fn delete_option(doc: &Document, id: ObjectId) -> Vec<Change> {
+    let mut out = doc.get(id).map_or_else(Vec::new, |o| {
+        renamed_everywhere(doc, o.text(NAME_KEY), None)
+    });
+    out.extend(crate::command::remove_subtree(doc, id));
+    out
+}
+
 /// The changes adding option `name` (HPRJ-021): names are unique.
 pub fn add_option(
     doc: &Document,
@@ -132,6 +212,93 @@ pub struct Configuration {
     pub description: String,
 }
 
+impl Configuration {
+    /// What configuration object `o` holds.
+    pub fn of(o: &Object) -> Self {
+        Configuration {
+            name: o.text(NAME_KEY).into(),
+            options: configuration_options(o),
+            number: o.text(NUMBER_KEY).into(),
+            description: o.text(DESCRIPTION_KEY).into(),
+        }
+    }
+
+    /// Its properties, once it may stand in `variant`, as configuration `own` if it is there
+    /// already.
+    fn checked(
+        &self,
+        doc: &Document,
+        variant: ObjectId,
+        own: Option<ObjectId>,
+    ) -> Result<[(&'static str, String); 4], String> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("A configuration needs a name".into());
+        }
+        if configurations(doc, variant)
+            .iter()
+            .any(|o| Some(o.id) != own && o.text(NAME_KEY) == name)
+        {
+            return Err(format!(
+                "The variant has a configuration named {name} already"
+            ));
+        }
+        let known: Vec<&str> = options(doc).iter().map(|o| o.text(NAME_KEY)).collect();
+        if let Some(x) = self.options.iter().find(|x| !known.contains(&x.as_str())) {
+            return Err(format!("There is no electrical option {x}"));
+        }
+        Ok([
+            (NAME_KEY, name.to_string()),
+            (OPTIONS_KEY, self.options.join("\n")),
+            (NUMBER_KEY, self.number.trim().to_string()),
+            (DESCRIPTION_KEY, self.description.trim().to_string()),
+        ])
+    }
+}
+
+/// The documents of `o`'s variant that show or are derived for configuration `o`.
+fn shown_in<'a>(doc: &'a Document, o: &'a Object) -> impl Iterator<Item = ObjectId> + 'a {
+    o.parent
+        .into_iter()
+        .flat_map(|v| doc.children(v))
+        .filter(|d| !o.text(NAME_KEY).is_empty() && d.text(SELECTED_KEY) == o.text(NAME_KEY))
+        .map(|d| d.id)
+}
+
+/// The changes making configuration `id` what `c` says (HPRJ-022). The documents that show
+/// it follow its name.
+pub fn edit_configuration(
+    doc: &Document,
+    id: ObjectId,
+    c: &Configuration,
+) -> Result<Vec<Change>, String> {
+    let o = doc.get(id).ok_or("No such configuration")?;
+    let variant = o.parent.ok_or("No such variant")?;
+    let props = c.checked(doc, variant, Some(id))?;
+    let mut out = Vec::new();
+    for (k, v) in props {
+        if o.text(k) != v {
+            if k == NAME_KEY {
+                let v = || Value::Text(v.clone());
+                out.extend(shown_in(doc, o).map(|d| Change::set(d, SELECTED_KEY, v())));
+            }
+            out.push(Change::set(id, k, Value::Text(v)));
+        }
+    }
+    Ok(out)
+}
+
+/// The changes deleting configuration `id`: the documents that show it show everything.
+pub fn delete_configuration(doc: &Document, id: ObjectId) -> Vec<Change> {
+    let mut out: Vec<Change> = doc.get(id).map_or_else(Vec::new, |o| {
+        shown_in(doc, o)
+            .map(|d| Change::set(d, SELECTED_KEY, Value::Text(String::new())))
+            .collect()
+    });
+    out.extend(crate::command::remove_subtree(doc, id));
+    out
+}
+
 /// The change adding configuration `c` to variant `variant` (HPRJ-022): a unique name in
 /// the variant, options of the project.
 pub fn add_configuration(
@@ -142,30 +309,9 @@ pub fn add_configuration(
     doc.get(variant)
         .filter(|o| o.class == hpj::VARIANT_CLASS)
         .ok_or("No such variant")?;
-    let name = c.name.trim();
-    if name.is_empty() {
-        return Err("A configuration needs a name".into());
-    }
-    if configurations(doc, variant)
-        .iter()
-        .any(|o| o.text(NAME_KEY) == name)
-    {
-        return Err(format!(
-            "The variant has a configuration named {name} already"
-        ));
-    }
-    let known: Vec<&str> = options(doc).iter().map(|o| o.text(NAME_KEY)).collect();
-    if let Some(x) = c.options.iter().find(|x| !known.contains(&x.as_str())) {
-        return Err(format!("There is no electrical option {x}"));
-    }
     let mut o = Object::new(CONFIGURATION_CLASS);
     o.parent = Some(variant);
-    for (k, v) in [
-        (NAME_KEY, name.to_string()),
-        (OPTIONS_KEY, c.options.join("\n")),
-        (NUMBER_KEY, c.number.trim().to_string()),
-        (DESCRIPTION_KEY, c.description.trim().to_string()),
-    ] {
+    for (k, v) in c.checked(doc, variant, None)? {
         o.props.insert_raw(k, 0, Value::Text(v));
     }
     Ok((o.id, Change::Insert(o)))
@@ -399,5 +545,50 @@ mod tests {
         s.commit("select", vec![c]).unwrap();
         assert_eq!(visible(&s), [true, true, true]);
         assert!(select(&s.doc, d, "Missing").is_err());
+    }
+
+    #[test]
+    fn what_refers_to_an_option_or_configuration_follows_its_name() {
+        let (mut s, v, d) = project();
+        let cs = paste_options(&s.doc, "ABS\nAC\n").unwrap();
+        s.commit("options", cs).unwrap();
+        let cs = paste_configurations(&s.doc, v, "Basic;x;x\nFull;x;x\n").unwrap();
+        s.commit("configurations", cs).unwrap();
+        let mut o = Object::new(crate::harness_doc::PLACEMENT_CLASS);
+        o.parent = Some(d);
+        let part = o.id;
+        s.commit("object", vec![Change::Insert(o)]).unwrap();
+        let cs = set_object_options(&s.doc, part, &["AC".into()]).unwrap();
+        s.commit("options", cs).unwrap();
+        let c = select(&s.doc, d, "Basic").unwrap();
+        s.commit("select", vec![c]).unwrap();
+
+        let ac = options(&s.doc)[1].id;
+        assert!(edit_option(&s.doc, ac, "ABS", "").is_err());
+        let cs = edit_option(&s.doc, ac, "Climate", "Two zones").unwrap();
+        s.commit("rename", cs).unwrap();
+        let basic = configurations(&s.doc, v)[0];
+        assert_eq!(configuration_options(basic), ["ABS", "Climate"]);
+        assert_eq!(object_options(s.doc.get(part).unwrap()), ["Climate"]);
+
+        let mut c = Configuration::of(basic);
+        let id = basic.id;
+        c.name = "Full".into();
+        assert!(edit_configuration(&s.doc, id, &c).is_err());
+        c.name = "Entry".into();
+        let cs = edit_configuration(&s.doc, id, &c).unwrap();
+        s.commit("rename", cs).unwrap();
+        assert_eq!(selected(&s.doc, s.doc.get(d).unwrap()).unwrap().id, id);
+
+        s.commit("delete", delete_option(&s.doc, ac)).unwrap();
+        assert!(object_options(s.doc.get(part).unwrap()).is_empty());
+        let left = configuration_options(s.doc.get(id).unwrap());
+        assert_eq!(left, ["ABS"]);
+        s.commit("delete", delete_configuration(&s.doc, id))
+            .unwrap();
+        assert_eq!(s.doc.get(d).unwrap().text(SELECTED_KEY), "");
+        // HPRJ-022: a column not named yet is headed "Function [number]".
+        assert_eq!(new_option_name(&s.doc), "Function 1");
+        assert_eq!(new_configuration_name(&s.doc, v), "Configuration 1");
     }
 }

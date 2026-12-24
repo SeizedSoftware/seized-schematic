@@ -201,3 +201,53 @@ fn bundles_that_meet_are_imported_step_by_step() {
     assert!(h.query_by_label("Finish").is_some());
     assert_eq!(bundles(&h), 3, "none twice");
 }
+
+#[test]
+fn options_and_configurations_are_edited_at_their_nodes() {
+    // HPRJ-021 AC, HPRJ-022 AC and HPRJ-023 AC through the structure window.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, document) = workspace(tmp.path());
+    let variant = doc(&h).get(document).unwrap().parent.unwrap();
+    let select = |h: &mut Checked, n: Node| {
+        let structure = h.state_mut().state.harness_structure.as_mut().unwrap();
+        structure.selected = Some(n);
+        h.run_steps(3);
+    };
+    select(&mut h, Node::Project);
+    let rows = "ABS;Brakes\nAC;Climate\nRadio;Sound";
+    let role = egui::accesskit::Role::MultilineTextInput;
+    h.get_by_role_and_label(role, "Paste rows (name; description)")
+        .focus();
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Paste(rows.into()));
+    h.run_steps(2);
+    press(&mut h, "Add pasted options");
+    assert_eq!(opt::options(doc(&h)).len(), 3);
+    press(&mut h, "Add electrical option");
+    write(&mut h, "Function 1: Description", "Not named yet");
+    press(&mut h, "Radio: Delete");
+    let names: Vec<&str> = (opt::options(doc(&h)).iter())
+        .map(|o| o.text(opt::NAME_KEY))
+        .collect();
+    assert_eq!(names, ["ABS", "AC", "Function 1"]);
+
+    select(&mut h, Node::Variant(variant));
+    press(&mut h, "Add configuration");
+    for option in ["Configuration 1: ABS", "Configuration 1: Function 1"] {
+        h.get_by_label(option).scroll_to_me();
+        h.run_steps(3);
+        press(&mut h, option);
+    }
+    h.get_by_label("Configuration 1: Name").scroll_to_me();
+    h.run_steps(3);
+    write(&mut h, "Configuration 1: Name", "Basic");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let c = opt::configurations(doc(&h), variant)[0];
+    assert_eq!(opt::Configuration::of(c).options, ["ABS", "Function 1"]);
+    assert_eq!(c.text(opt::NAME_KEY), "Basic");
+    // It is offered in the 3D document.
+    let c = opt::select(doc(&h), document, "Basic").unwrap();
+    let s = &mut h.state_mut().state;
+    s.harness_project_commit("select", vec![c]).unwrap();
+}
