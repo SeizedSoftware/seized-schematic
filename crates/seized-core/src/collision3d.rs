@@ -379,6 +379,33 @@ pub fn shift_area(o: &Object, dx: f64, dy: f64) -> Option<Change> {
     Some(Change::set(o.id, LOCKED_KEY, Value::Text(text)))
 }
 
+/// The extent of locked area `o` on its surface.
+pub fn area_limits(o: &Object) -> Option<lg::Limits> {
+    let [x, y, w, h] = rect(o)?;
+    Some(lg::Limits {
+        min: (x, y),
+        max: (x + w, y + h),
+    })
+}
+
+/// The locked or restricted area of `surface` at `(x, y)`: the smallest where several are.
+pub fn area_at(doc: &Document, surface: ObjectId, (x, y): (f64, f64)) -> Option<ObjectId> {
+    let size = |[_, _, w, h]: [f64; 4]| w * h;
+    doc.children(surface)
+        .filter(|o| o.class == LOCKED_CLASS)
+        .filter_map(|o| Some((o.id, rect(o)?)))
+        .filter(|(_, [ax, ay, w, h])| (*ax..=ax + w).contains(&x) && (*ay..=ay + h).contains(&y))
+        .min_by(|(_, a), (_, b)| size(*a).total_cmp(&size(*b)))
+        .map(|(id, _)| id)
+}
+
+/// Change size (P3D-020): locked area `o` reaches over `to` on its surface.
+pub fn resize_area(o: &Object, to: lg::Limits) -> Result<Change, String> {
+    let (w, h) = to.size()?;
+    let text = format!("{},{},{w},{h}", to.min.0, to.min.1);
+    Ok(Change::set(o.id, LOCKED_KEY, Value::Text(text)))
+}
+
 /// Whether a rectangle at `(x, y)` of `w` × `h` on `surface` overlaps one of its locked
 /// areas (P3D-020: such a placement is refused).
 pub fn in_locked_area(

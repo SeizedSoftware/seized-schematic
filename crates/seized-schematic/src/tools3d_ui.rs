@@ -63,6 +63,8 @@ pub enum Command {
     /// The sides of a mounting surface, or of the field it is machined to.
     SurfaceSize,
     FieldSize,
+    /// Those of a locked area.
+    AreaSize,
     Exchange,
     Activate,
     /// Routing (T14.9, ADR-0239).
@@ -92,6 +94,8 @@ impl Command {
                 | Command::Enclosure
                 | Command::Panel
                 | Command::Busbars
+                | Command::LockedArea
+                | Command::RestrictedArea
                 | Command::InsertMacro
                 | Command::Cutout
                 | Command::CutoutPattern
@@ -113,7 +117,13 @@ impl Command {
         }
         matches!(
             (self, n),
-            (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
+            (
+                Command::RoutingPath
+                    | Command::Point(_)
+                    | Command::LockedArea
+                    | Command::RestrictedArea,
+                _
+            ) | (Command::DefinePoint, 1)
         )
     }
 
@@ -175,6 +185,11 @@ impl Command {
                 (Surface, "Drag a side, or pick it"),
                 (Surface, "Pick its new place, or type a change"),
             ],
+            Command::AreaSize => &[
+                (Surface, "Pick a locked area"),
+                (Surface, "Drag a side, or pick it"),
+                (Surface, "Pick its new place, or type a change"),
+            ],
             Command::Exchange => &[
                 (Surface, "Pick a mounting surface"),
                 (Surface, "Pick the mounting surface to exchange it with"),
@@ -221,6 +236,7 @@ impl Command {
                 | Command::MountingLine
                 | Command::SurfaceSize
                 | Command::FieldSize
+                | Command::AreaSize
                 | Command::RoutingPath
                 | Command::DefinePoint
                 | Command::PointDirection
@@ -239,7 +255,10 @@ impl Command {
     /// Whether it moves the sides of a rectangle on the surface picked first, one after
     /// another.
     fn moves_sides(self) -> bool {
-        matches!(self, Command::SurfaceSize | Command::FieldSize)
+        matches!(
+            self,
+            Command::SurfaceSize | Command::FieldSize | Command::AreaSize
+        )
     }
 
     /// Whether it works on the selected items.
@@ -307,6 +326,11 @@ impl Running {
 pub struct Tools3d {
     pub running: Option<Running>,
     pub arrangement: ar::Arrangement,
+    /// How many devices of a row one click places; all of them when not set (P3D-013).
+    pub quantity: Option<usize>,
+    /// The device placed last while others of its row are still in hand: its surface, where
+    /// it stands on it and what it takes up.
+    row_end: Option<(ObjectId, Rigid, ar::Footprint)>,
     /// Lines run along the axes of their surface only.
     pub free_angle: bool,
     /// Extended handle logic is switched off: devices whose handle permits certain mounting
@@ -322,6 +346,8 @@ pub struct Tools3d {
     /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
     pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
     pub asking: Option<crate::devices3d_ui::AskDimensions>,
+    /// The size of a locked area, being typed (P3D-020).
+    pub area_size: Option<crate::collision3d_ui::AreaSize>,
     /// Where the connections of the devices in hand end on those placed already, by device
     /// (P3D-006), and whether they are not to be shown.
     ends: std::collections::HashMap<ObjectId, Vec<Vec3>>,
@@ -485,6 +511,13 @@ const COMMANDS: &[Entry] = &[
         "Draw an area of a mounting surface in which nothing may be cut out",
         None,
         Command::RestrictedArea,
+    ),
+    (
+        "view3d.area_size",
+        "Change size of locked area",
+        "Move the sides of a locked area or of a restricted cut-out area",
+        None,
+        Command::AreaSize,
     ),
     (
         "view3d.cutout",
@@ -870,6 +903,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.insert_macro",
             "view3d.locked_area",
             "view3d.restricted_area",
+            "view3d.area_size",
             "view3d.cutout",
             "view3d.cutout_pattern",
         ],
@@ -1163,6 +1197,7 @@ impl AppState {
         self.tools3d.measure_hidden = false;
         self.tools3d.free_handles = false;
         self.tools3d.snap_on = None;
+        self.tools3d.row_end = None;
         self.tools3d.in_hierarchy = matches!(command, Command::Move | Command::Copy)
             && self
                 .session()
@@ -1297,6 +1332,10 @@ impl AppState {
                 ..p
             };
         }
+        if r.command == Command::AreaSize && r.picks.is_empty() {
+            let (surface, at) = p.surface?;
+            p.aid = Some(c3::area_at(doc, surface, at)?);
+        }
         if let Some((s, _)) = p.surface.filter(|_| r.command == Command::Exchange) {
             // On a device: the spot of the surface below it.
             let below = doc.get(crate::collision3d_ui::below_device(doc, s))?;
@@ -1333,6 +1372,19 @@ impl AppState {
         let (x, y, z) = self.tools3d.offset;
         if (x, y, z) == (0.0, 0.0, 0.0) || !r.command.has_offset(r.picks.len()) {
             return p;
+        }
+        // Along the surface when the command stays on it.
+        if r.command.stays_on_surface()
+            && let Some((id, (sx, sy))) = p.surface
+            && let Some(s) = self.session()
+            && let Some(surface) = s.doc.get(id)
+        {
+            let at = (sx + x, sy + y);
+            return Pick {
+                at: lg::world(&s.doc, surface).apply(v3(at.0, at.1, 0.0)),
+                surface: Some((id, at)),
+                ..p
+            };
         }
         Pick {
             at: p.at + v3(x, y, z),
@@ -1400,12 +1452,12 @@ impl AppState {
         }
         match self.finish_tool3d(&r) {
             Ok(()) => {
-                let one_each = r.command == Command::Devices
-                    && self.tools3d.arrangement.mode == PlacingMode::Individual;
-                if one_each {
-                    r.devices.remove(0);
-                }
-                let more = one_each && !r.devices.is_empty();
+                let placed = match r.command {
+                    Command::Devices => self.devices_per_click(&r),
+                    _ => r.devices.len(),
+                };
+                r.devices.drain(..placed);
+                let more = !r.devices.is_empty();
                 if (r.command.repeats() || more) && r.held == Held::Not {
                     // RTE-013: a path goes on where the last one ended.
                     let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
@@ -1469,12 +1521,11 @@ impl AppState {
             return Ok(());
         }
         if r.command.moves_sides() {
-            let (Entry::Number(by), Some((surface, side))) = (entry, self.held_side(&r)) else {
+            let (Entry::Number(by), Some(side)) = (entry, self.held_side(&r)) else {
                 return Err("Pick a side, then type by how much it moves out".into());
             };
-            let field = r.command == Command::FieldSize;
-            let limits = self.surface_limits(surface, field).ok_or("Pick a side")?;
-            self.limit_surface(surface, limits.grown(side, by), field)?;
+            let limits = self.sides_of(&r).ok_or("Pick a side")?;
+            self.set_sides(&r, limits.grown(side, by))?;
             if let Some(r) = &mut self.tools3d.running {
                 r.picks.truncate(1);
             }
@@ -1522,18 +1573,35 @@ impl AppState {
         Ok(())
     }
 
-    /// The surface and the side of it that the running command `r` moves.
-    fn held_side(&self, r: &Running) -> Option<(ObjectId, lg::Side)> {
-        let (surface, at) = r.picks.get(1)?.surface?;
-        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
-        Some((surface, limits.nearest(at)))
+    /// The rectangle whose sides the running command `r` moves, as it is now.
+    fn sides_of(&self, r: &Running) -> Option<lg::Limits> {
+        let first = r.picks.first()?;
+        if r.command == Command::AreaSize {
+            return c3::area_limits(self.session()?.doc.get(first.aid?)?);
+        }
+        self.surface_limits(first.surface?.0, r.command == Command::FieldSize)
+    }
+
+    /// Stores `to` as that rectangle.
+    fn set_sides(&mut self, r: &Running, to: lg::Limits) -> Result<(), String> {
+        let first = r.picks.first().ok_or("Pick a mounting surface")?;
+        if r.command == Command::AreaSize {
+            return self.resize_area_3d(first.aid.ok_or("Pick a locked area")?, to);
+        }
+        let (surface, _) = first.surface.ok_or("Pick a mounting surface")?;
+        self.limit_surface(surface, to, r.command == Command::FieldSize)
+    }
+
+    /// The side of it that `r` moves.
+    fn held_side(&self, r: &Running) -> Option<lg::Side> {
+        let (_, at) = r.picks.get(1)?.surface?;
+        Some(self.sides_of(r)?.nearest(at))
     }
 
     /// The rectangle with the side the running command `r` moves at `to`.
     fn side_moved(&self, r: &Running, to: &Pick) -> Option<lg::Limits> {
-        let (surface, side) = self.held_side(r)?;
-        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
-        Some(limits.moved(side, to.surface?.1))
+        let side = self.held_side(r)?;
+        Some(self.sides_of(r)?.moved(side, to.surface?.1))
     }
 
     /// The four lines around the surface whose sides are moved, and the one under the mouse.
@@ -1542,14 +1610,14 @@ impl AppState {
             return Vec::new();
         };
         let w = lg::world(doc, surface);
-        let now = self.surface_limits(surface.id, r.command == Command::FieldSize);
+        let now = self.sides_of(r);
         let moved = p.and_then(|p| self.side_moved(r, p));
         let Some(limits) = moved.or(now) else {
             return Vec::new();
         };
         let c = limits.corners().map(|(x, y)| w.apply(v3(x, y, 0.0)));
         let side = match self.held_side(r) {
-            Some((_, side)) => Some(side),
+            Some(side) => Some(side),
             None => p.and_then(|p| Some(limits.nearest(p.surface?.1))),
         };
         [
@@ -1651,13 +1719,33 @@ impl AppState {
                 (s.at.0 - at.0).hypot(s.at.1 - at.1) <= near
             });
         let Some(seat) = seat else {
-            return (at, a);
+            let row = self.row_goes_on_at(doc, r, (surface, at), &a);
+            return (row.filter(|_| aid.is_none()).unwrap_or(at), a);
         };
         a.graphical = false;
         a.handle = Handle { column: 1, row: 1 };
         a.angle = seat.angle;
         a.offset = (0.0, 0.0, seat.z);
         (seat.at, a)
+    }
+
+    /// Where the row whose first devices are placed goes on, when `at` of `surface` lies near
+    /// it: within the next device of that place.
+    fn row_goes_on_at(
+        &self,
+        doc: &Document,
+        r: &Running,
+        (surface, at): (ObjectId, (f64, f64)),
+        a: &ar::Arrangement,
+    ) -> Option<(f64, f64)> {
+        let (on, stands, last) = self.tools3d.row_end.as_ref()?;
+        if *on != surface || a.mode == PlacingMode::Individual {
+            return None;
+        }
+        let next = self.next_devices(doc, r).first()?.footprint(doc);
+        let to = ar::row_goes_on((last, stands), &next, a);
+        let near = next.size.0.max(next.size.1) + self.view3d.reach() * 2.0;
+        ((to.0 - at.0).hypot(to.1 - at.1) <= near).then_some(to)
     }
 
     /// The mounting points the devices in hand may go to (P3D-028); none when they go
@@ -1694,15 +1782,20 @@ impl AppState {
             .collect()
     }
 
+    /// How many of the devices in hand the next click places.
+    fn devices_per_click(&self, r: &Running) -> usize {
+        let n = r.devices.len();
+        match self.tools3d.arrangement.mode {
+            PlacingMode::Individual => n.min(1),
+            _ => self.tools3d.quantity.unwrap_or(n).clamp(n.min(1), n),
+        }
+    }
+
     /// The devices the next click places, with their sizes.
     fn next_devices(&self, doc: &Document, r: &Running) -> Vec<d3::ToPlace> {
-        let n = match self.tools3d.arrangement.mode {
-            PlacingMode::Individual => 1,
-            _ => r.devices.len(),
-        };
         r.devices
             .iter()
-            .take(n)
+            .take(self.devices_per_click(r))
             .map(|f| {
                 crate::devices3d_ui::to_place(
                     doc,
@@ -1767,7 +1860,12 @@ impl AppState {
                 let sizes: std::collections::HashMap<_, _> =
                     next.iter().map(|d| (d.function, d.size)).collect();
                 let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
+                let prints: Vec<_> = next.iter().map(|d| d.footprint(doc)).collect();
                 self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
+                self.tools3d.row_end = ar::row(&prints, at, &a)
+                    .pop()
+                    .zip(prints.last())
+                    .map(|(t, print)| (surface, t, *print));
                 self.mounting_nav
                     .selected
                     .retain(|id| !functions.contains(id));
@@ -1918,10 +2016,9 @@ impl AppState {
                 }
                 self.adjust_surface_axis(surface, a, b)?;
             }
-            Command::SurfaceSize | Command::FieldSize => {
-                let (surface, _) = on(&first)?;
+            Command::SurfaceSize | Command::FieldSize | Command::AreaSize => {
                 let to = self.side_moved(r, &last).ok_or("Pick a side")?;
-                self.limit_surface(surface, to, r.command == Command::FieldSize)?;
+                self.set_sides(r, to)?;
             }
             Command::Exchange => {
                 let ((a, _), (b, _)) = (on(&first)?, on(&last)?);
@@ -2745,7 +2842,9 @@ impl AppState {
             return Vec::new();
         };
         let doc = &s.doc;
-        let mut surfaces: Vec<ObjectId> = if self.view3d.show_aids {
+        let picks_area = |r: &Running| r.command == Command::AreaSize;
+        let all = self.view3d.show_aids || self.tools3d.running.as_ref().is_some_and(picks_area);
+        let mut surfaces: Vec<ObjectId> = if all {
             crate::devices3d_ui::surfaces(doc, space)
                 .into_iter()
                 .map(|(id, _)| id)
@@ -3236,8 +3335,6 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
         .labelled_by(l.id);
 }
 
-/// Which drilling pattern the devices the next click places use, for each part among them
-/// that has one for each way of mounting it (P3D-018).
 /// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
 fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.checkbox(
@@ -3355,6 +3452,23 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                         ui.selectable_value(&mut a.mode, m, i.tr(m.label()));
                     }
                 });
+            let in_hand = state
+                .tools3d
+                .running
+                .as_ref()
+                .map_or(0, |r| r.devices.len());
+            if in_hand > 1 && a.mode != PlacingMode::Individual {
+                let quantity = &mut state.tools3d.quantity;
+                let mut n = quantity.unwrap_or(in_hand).min(in_hand);
+                let l = ui.label(i.tr("Quantity"));
+                let field = egui::DragValue::new(&mut n).range(1..=in_hand);
+                let field = ui.add(field).labelled_by(l.id);
+                if field.changed() {
+                    *quantity = (n < in_hand).then_some(n);
+                }
+                let hint = "So many are placed with one click. The rest stays in hand and goes on with the row.";
+                field.on_hover_text(i.tr(hint));
+            }
             number(ui, i, "Distance", &mut a.distance, " mm");
             let mut centres = a.reference == DistanceReference::Centers;
             if ui
@@ -3495,6 +3609,12 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
         }
         Command::RoutingPath => offset_fields(state, ui, i),
+        // Both corners lie on the surface.
+        Command::LockedArea | Command::RestrictedArea => {
+            let o = &mut state.tools3d.offset;
+            number(ui, i, "Offset X", &mut o.0, " mm");
+            number(ui, i, "Offset Y", &mut o.1, " mm");
+        }
         Command::Wiring(w) => {
             wc::options_ui(state, ui, i, w);
             if w.has_offset() {

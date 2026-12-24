@@ -115,7 +115,7 @@ view.potential_tracking view.power_density_3d view.preview view.properties
 view.properties_as_numbers view.relative_input view.reset_layout view.rotated_placements
 view.routing_network_3d view.signal_tracking view.synchronize_selection view.system_messages
 view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_window
-view3d.activate_surface view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
+view3d.activate_surface view3d.area_size view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
 view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars view3d.c_rail
 view3d.change_length view3d.connection_point view3d.connection_point_direction view3d.cutout
 view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size

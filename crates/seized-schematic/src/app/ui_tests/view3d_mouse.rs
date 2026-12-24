@@ -161,11 +161,25 @@ pub(super) fn with_panel(dir: &std::path::Path) -> (Checked, ObjectId) {
 
 /// Devices K1 and K2, 30 × 80 × 60, placed from `at` on `surface`, `distance` apart.
 fn two_devices(h: &mut Checked, surface: ObjectId, at: (f64, f64), distance: f64) -> Vec<ObjectId> {
-    use seized_core::{command::Change, function, identifier::Block, object::Object};
+    let functions = devices(h, &["K1", "K2"]);
+    let a = ar::Arrangement {
+        distance,
+        ..Default::default()
+    };
     let s = &mut h.state_mut().state;
-    let project = s.project.as_mut().unwrap();
+    let placed = s
+        .place_devices_3d(surface, &functions, at, &a, |_| (30.0, 80.0, 60.0))
+        .unwrap();
+    h.run_steps(3);
+    placed
+}
+
+/// New devices that are not placed yet.
+fn devices(h: &mut Checked, tags: &[&str]) -> Vec<ObjectId> {
+    use seized_core::{command::Change, function, identifier::Block, object::Object};
+    let project = h.state_mut().state.project.as_mut().unwrap();
     let mut functions = Vec::new();
-    for tag in ["K1", "K2"] {
+    for tag in tags.iter().copied() {
         let mut f = Object::new(function::CLASS);
         f.parent = Some(project.root);
         for (key, text) in [
@@ -175,7 +189,7 @@ fn two_devices(h: &mut Checked, surface: ObjectId, at: (f64, f64), distance: f64
                 seized_core::panel_layout::PLACEMENT,
             ),
         ] {
-            f.props.insert_raw(key, 0, Value::Text(text.into()));
+            f.props.insert_raw(key, 0, Value::Text(text.to_string()));
         }
         functions.push(f.id);
         project
@@ -183,15 +197,50 @@ fn two_devices(h: &mut Checked, surface: ObjectId, at: (f64, f64), distance: f64
             .commit_system("f", vec![Change::Insert(f)])
             .unwrap();
     }
-    let a = ar::Arrangement {
-        distance,
-        ..Default::default()
-    };
-    let placed = s
-        .place_devices_3d(surface, &functions, at, &a, |_| (30.0, 80.0, 60.0))
-        .unwrap();
+    functions
+}
+
+#[test]
+fn the_rest_of_a_row_of_devices_follows_another_distance_reference() {
+    // P3D-013 acceptance.
+    use seized_core::logic3d as lg;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let ids = devices(&mut h, &["K1", "K2", "K3", "K4"]);
+    h.state_mut().state.place_generated_3d(&ids).unwrap();
     h.run_steps(3);
-    placed
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
+    let left = |h: &Checked| -> Vec<f64> {
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let to = lg::world(doc(h), doc(h).get(panel).unwrap()).inverse();
+        let mut all: Vec<f64> = p3::items_in(doc(h), space)
+            .into_iter()
+            .filter(|o| Some(o.id) != doc(h).get(panel).unwrap().parent)
+            .map(|o| to.apply(p3::world(doc(h), o).translation).x)
+            .collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    option(&mut h, "Distance", 10.0);
+    option(&mut h, "Quantity", 2.0);
+    click_on(&mut h, panel, (100.0, 400.0));
+    let first = left(&h);
+    assert_eq!(first.len(), 2, "{}", h.state().state.status);
+    let wide = first[1] - first[0] - 10.0;
+    assert!(wide > 1.0);
+    // The rest, from centre to centre, clicked only roughly where the row goes on.
+    h.get_by_label("Centre to centre").click();
+    h.run_steps(2);
+    let apart = wide + 30.0;
+    option(&mut h, "Distance", apart);
+    click_on(&mut h, panel, (first[1] + apart + 5.0, 408.0));
+    let all = left(&h);
+    assert_eq!(all.len(), 4, "{}", h.state().state.status);
+    for k in [1, 2] {
+        assert!((all[k + 1] - all[k] - apart).abs() < 1e-3, "{all:?}");
+    }
+    assert!(h.state().state.tools3d.running.is_none());
 }
 
 fn rail(h: &mut Checked, surface: ObjectId, y: f64, (from, to): (f64, f64)) -> ObjectId {
@@ -1090,6 +1139,60 @@ fn a_locked_area_shows_where_nothing_may_be_placed() {
     h.state_mut().state.activate_surface(panel);
     h.run_steps(3);
     assert_eq!(filled(&h), 1);
+}
+
+#[test]
+fn a_locked_area_is_drawn_with_an_offset_and_changes_its_size() {
+    // P3D-020.
+    use seized_core::collision3d as c3;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let area = |h: &Checked| {
+        let all = doc(h).of_class(c3::LOCKED_CLASS);
+        all.map(|o| (o.id, c3::rect(o).unwrap())).last().unwrap()
+    };
+    let near = |h: &Checked, want: [f64; 4]| {
+        let (_, have) = area(h);
+        let off = have.iter().zip(want).any(|(a, b)| (a - b).abs() > 1e-6);
+        assert!(!off, "{have:?} instead of {want:?}");
+    };
+    command(&mut h, "Place", "Locked area");
+    option(&mut h, "Offset X", 10.0);
+    click_on(&mut h, panel, (100.0, 100.0));
+    click_on(&mut h, panel, (300.0, 250.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    near(&h, [110.0, 100.0, 200.0, 150.0]);
+    h.state_mut().state.tools3d.offset = Default::default();
+    // The right side picked and put elsewhere, the top one typed.
+    command(&mut h, "Place", "Change size of locked area");
+    click_on(&mut h, panel, (450.0, 500.0));
+    assert!(
+        h.state()
+            .state
+            .tools3d
+            .running
+            .as_ref()
+            .unwrap()
+            .picks
+            .is_empty()
+    );
+    click_on(&mut h, panel, (200.0, 175.0));
+    click_on(&mut h, panel, (310.0, 175.0));
+    click_on(&mut h, panel, (400.0, 175.0));
+    near(&h, [110.0, 100.0, 290.0, 150.0]);
+    click_on(&mut h, panel, (200.0, 250.0));
+    h.state_mut().state.tool3d_type("50").unwrap();
+    near(&h, [110.0, 100.0, 290.0, 200.0]);
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    // Typed in its properties.
+    let (id, _) = area(&h);
+    h.state_mut().state.layout_space_properties(id);
+    h.run_steps(3);
+    option(&mut h, "Width", 120.0);
+    assert!(h.state().state.tools3d.area_size.is_none());
+    near(&h, [110.0, 100.0, 120.0, 200.0]);
 }
 
 #[test]

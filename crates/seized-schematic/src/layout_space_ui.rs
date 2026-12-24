@@ -76,7 +76,7 @@ impl AppState {
     /// the block editing dialog with every property shown, since a new one has none filled.
     /// Curves, ranges and cut-outs open their shape first (RTE-014, RTE-016, RTE-017).
     pub fn layout_space_properties(&mut self, id: ObjectId) {
-        if !self.open_aid_properties(id) {
+        if !self.open_aid_properties(id) && !self.open_area_size(id) {
             self.block_properties(id);
         }
     }

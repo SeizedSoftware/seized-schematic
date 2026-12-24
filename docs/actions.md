@@ -6332,6 +6332,12 @@ Align vertically: Put the middles of the selected items on one vertical line of 
 
 Channels: menus, command line, scripts.
 
+## `view3d.area_size`
+
+Change size of locked area: Move the sides of a locked area or of a restricted cut-out area
+
+Channels: menus, command line, scripts.
+
 ## `view3d.auxiliary_line`
 
 Auxiliary line: Draw a line whose ends and crossings are snap points
