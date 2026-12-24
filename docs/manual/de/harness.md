@@ -52,6 +52,15 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 3. {cmd:harness.draw_bundle}: Zeichnen Sie das Bündel von Stecker zu Stecker. {cmd:harness.draw_wire} zeichnet einen Draht zwischen zwei Kontakten.
 4. {cmd:harness.wire_harness_create} macht aus den verbundenen Objekten einen Kabelbaum.
 
+Über der Ansicht stehen die Griffe und das, worauf Ihre Klicks zielen.
+
+* Klicken Sie auf ein Objekt, um es auszuwählen. Strg+Klick nimmt eines hinzu. Alt+Klick listet alle Objekte an dieser Stelle auf. Ziehen Sie einen Rahmen nach rechts, um auszuwählen, was darin liegt, oder nach links, um auch zu nehmen, was er berührt.
+* **Verschieben**, **Drehen** und **Skalieren** zeigen Griffe an der Auswahl. Ziehen Sie an einem davon. Der Umriss zeigt, wohin die Objekte gehen, mit allem, was auf ihnen montiert ist.
+* Klicken Sie auf die Punkte eines ausgewählten Pfads und ziehen Sie sie. Lassen Sie das Ende eines Drahts auf einem Pin los, um es dort anzuschließen. {cmd:harness.control_point} fügt einen Punkt hinzu.
+* Beim Zeichnen und Platzieren geht der nächste Punkt dorthin, wo die Markierung steht. **Auf Flächen**, **Im freien Raum** und **Auf Schlüsselpunkten** bestimmen, was er nehmen darf. X, Y und Z halten ihn auf einer Achse, mit Umschalt in einer Ebene.
+* Beim Platzieren eines Teils dreht R das Teil, und G hält es an seinem nächsten Punkt.
+* Die rechte Taste beendet, was Sie zeichnen. Sonst öffnet sie die Befehle des Objekts unter ihr.
+
 Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es hat Abschnitte für Kabelbinder und Etiketten, Schutzschläuche, Optionen, Maße und Aufgaben. Dichtungen, Blindstopfen und Kontakte setzen Sie mit **Anbauteile automatisch platzieren** für alle Pins auf einmal.
 
 * Ein Kontakt bringt die Crimpapplikatoren seines Teils mit. Wählen Sie einen davon unter **Anbauteile**; Berichte und Drahtlisten zeigen ihn.
@@ -270,5 +279,26 @@ Ein Teil mit Stiften hat das Register **Funktionsdefinitionen**. Seine Zahl sagt
 | P | {cmd:harness.part_navigator} |
 | W | {cmd:harness.draw_wire} |
 | B | {cmd:harness.draw_bundle} |
+| M | {cmd:harness.move} |
+| R | {cmd:harness.rotate} |
+| Strg+Alt+S | {cmd:harness.scale} |
+| . | {cmd:harness.control_point} |
+| Strg+M | {cmd:harness.manual_route} |
+| Strg+A | {cmd:harness.select_all} |
+| H | {cmd:harness.hide} |
+| S | {cmd:harness.show} |
+| Strg+H | {cmd:harness.hide_others} |
+| Alt+H | {cmd:harness.show_all} |
+| A | {cmd:harness.interactive_visibility} |
+| Strg+I | {cmd:harness.isolate} |
+| Strg+P | {cmd:harness.highlight} |
+| Umschalt+P | {cmd:harness.remove_highlight} |
+| Strg+Umschalt+P | {cmd:harness.remove_highlights} |
+| V | {cmd:harness.show_auxiliary} |
+| Z | {cmd:harness.zoom_area} |
+| L, J, K | {cmd:harness.aim_surface}, {cmd:harness.aim_free}, {cmd:harness.aim_key_point} |
 | Umschalt+C | {cmd:harness.toggle_cutting} |
 | Strg+B | {cmd:harness.add_bookmark} |
+| 1, 3, 4, 6, 7, 9 | Ansichten von vorn, hinten, links, rechts, oben und unten |
+| 5, 0 | Isometrische Ansicht, ganzes Dokument |
+| 8, 2 | Ansicht im Uhrzeigersinn oder zurück drehen |

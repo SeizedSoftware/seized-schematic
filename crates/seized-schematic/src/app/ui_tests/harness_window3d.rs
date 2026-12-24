@@ -11,7 +11,7 @@ use seized_geom::design::Aux;
 use seized_geom::primitives::{Placement, Primitive};
 use seized_geom::view3d::{Vec3, Viewpoint, v3};
 
-use crate::harness_window3d_view_ui::Handles;
+use crate::handles3d::Handles;
 use crate::viewport3d::Mark3d;
 
 /// A part's 3D window, seen from `from`, with a project open beside the library.

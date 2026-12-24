@@ -6,8 +6,7 @@
 
 use crate::command::Change;
 use crate::harness_doc as hd;
-use crate::harness_manipulate as hm;
-use crate::harness_paths::{self as hpa, End, EndSide};
+use crate::harness_paths as hpa;
 use crate::harness_routing as hr;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -114,38 +113,20 @@ fn with(doc: &Document, changes: &[Change]) -> Document {
     d
 }
 
-/// The paths of `document` with a fixed length and snapping, ending on one of `ids`.
-fn snapping<'a>(doc: &'a Document, document: ObjectId, ids: &[ObjectId]) -> Vec<&'a Object> {
-    doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS)
-        .filter(|o| fixed(doc, o).is_some_and(|f| f.snap))
-        .filter(|o| {
-            [EndSide::A, EndSide::B]
-                .iter()
-                .any(|s| match hpa::end(o, *s) {
-                    End::Pin { placement, .. } => ids.contains(&placement),
-                    End::Aux(a) => ids.contains(&a),
-                    End::Free(_) => false,
-                })
-        })
-        .collect()
-}
-
-/// The snap (HPRJ-074): moving `ids` by `delta`, a snapping fixed-length path ending on
-/// them whose Length comes within its tolerance gets exactly its required length: the move
-/// is shortened or lengthened along its direction to make it so. Otherwise `delta` as it
-/// is.
-pub fn snap_delta(
+/// How much of a motion is made (HPRJ-074), `by` giving the changes of a share of it: a
+/// snapping fixed-length path whose Length it brings within the tolerance gets exactly its
+/// required length, the motion a little shorter or longer for it; else 1, all of it.
+pub fn snap(
     doc: &Document,
     document: ObjectId,
-    ids: &[ObjectId],
-    delta: [f64; 3],
-) -> [f64; 3] {
-    let scaled = |t: f64| delta.map(|v| v * t);
-    for p in snapping(doc, document, ids) {
-        let Some(f) = fixed(doc, p) else { continue };
+    by: &dyn Fn(f64) -> Result<Vec<Change>, String>,
+) -> f64 {
+    for p in doc.children(document).filter(|o| o.class == hd::PATH_CLASS) {
+        let Some(f) = fixed(doc, p).filter(|f| f.snap) else {
+            continue;
+        };
         let length = |t: f64| {
-            hm::move_objects(doc, document, ids, scaled(t), false)
+            by(t)
                 .ok()
                 .map(|cs| with(doc, &cs))
                 .and_then(|d| d.get(p.id).map(|o| hr::length(&d, o)))
@@ -154,7 +135,7 @@ pub fn snap_delta(
         if (at_one - f.required).abs() > f.tolerance {
             continue;
         }
-        // The secant method from the move as asked: the length changes smoothly with it.
+        // The secant method from the motion as asked: the length changes smoothly with it.
         let (mut t0, mut l0) = (1.0, at_one);
         let Some(l1) = length(0.9) else { continue };
         let (mut t1, mut l1) = (0.9, l1);
@@ -166,11 +147,32 @@ pub fn snap_delta(
             let Some(l) = length(t) else { break };
             (t0, l0, t1, l1) = (t1, l1, t, l);
             if (l - f.required).abs() < 1e-6 {
-                return scaled(t);
+                return t;
             }
         }
     }
-    delta
+    1.0
+}
+
+/// The annotations of the fixed-length paths `changes` would make longer or shorter, with
+/// whether each stays within its tolerance (HPRJ-074: shown while something is dragged).
+pub fn live(doc: &Document, document: ObjectId, changes: &[Change]) -> Vec<(String, bool)> {
+    let paths: Vec<&Object> = doc
+        .children(document)
+        .filter(|o| o.class == hd::PATH_CLASS && fixed(doc, o).is_some())
+        .collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let after = with(doc, changes);
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let o = after.get(p.id)?;
+            let changed = (hr::length(&after, o) - hr::length(doc, p)).abs() > 1e-9;
+            changed.then(|| Some((annotation(&after, o), within(&after, o)?)))?
+        })
+        .collect()
 }
 
 /// The block on control point moves (HPRJ-074): moving control point `cp` to `to` is
@@ -206,6 +208,8 @@ mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_library::ItemType;
+    use crate::harness_manipulate as hm;
+    use crate::harness_paths::End;
     use crate::harness_paths::{Draft, PathKind};
     use crate::harness_pins as pn;
     use crate::harness_routing::Segment;
@@ -254,6 +258,13 @@ mod tests {
         let (w, cs) = hpa::finish(&doc, document, &d, end, None).unwrap();
         apply_raw(&mut doc, cs);
         (doc, document, x2, w)
+    }
+
+    /// Moving `ids` by `d` as the application does it: [`snap`]ped.
+    fn snap_delta(doc: &Document, document: ObjectId, ids: &[ObjectId], d: [f64; 3]) -> [f64; 3] {
+        let share = |t: f64| d.map(|v| v * t);
+        let by = |t| hm::move_objects(doc, document, ids, share(t), false);
+        share(snap(doc, document, &by))
     }
 
     #[test]

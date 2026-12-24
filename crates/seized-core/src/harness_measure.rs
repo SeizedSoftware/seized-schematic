@@ -20,7 +20,7 @@ pub fn key_points(doc: &Document, document: ObjectId) -> Vec<Vec3> {
         } else if o.class == hd::PATH_CLASS {
             out.extend(hpa::points(doc, o).iter().map(|p| p.at));
         } else if o.class == ax::CLASS {
-            out.extend(ax::snap_targets(o).iter().map(|p| v3(p[0], p[1], p[2])));
+            out.extend(ax::snap_points(o).iter().map(|p| v3(p[0], p[1], p[2])));
         }
     }
     out

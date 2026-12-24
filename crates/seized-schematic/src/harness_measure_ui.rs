@@ -5,18 +5,12 @@
 //! starts, or Delete is pressed over the 3D view.
 
 use eframe::egui;
-use seized_core::harness_doc as hd;
-use seized_core::harness_measure as hme;
 use seized_core::harness_prefs as prefs;
-use seized_core::object::ObjectId;
 use seized_geom::primitives::chain;
-use seized_geom::view3d::{Mesh, Vec3, v3};
+use seized_geom::view3d::Vec3;
 
+use crate::harness_aim_ui::{Aids, Lock};
 use crate::state::AppState;
-
-/// How near the click ray must pass a key point to take it, mm.
-const KEY_SNAP: f64 = 10.0;
-pub(crate) const MEASURE_COLOR: [f32; 4] = [0.85, 0.35, 0.1, 1.0];
 
 /// Where a measured point is taken (HPRJ-087).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,6 +29,16 @@ impl Mode {
         (Mode::KeyPoint, "Key point"),
         (Mode::Surface, "Surface dimension"),
     ];
+
+    /// The design aids this mode stands for.
+    pub fn aids(self, lock: Option<Lock>) -> Aids {
+        Aids {
+            surface: self != Mode::KeyPoint,
+            free: self == Mode::Free,
+            key_point: self == Mode::KeyPoint,
+            lock,
+        }
+    }
 }
 
 /// The measurement in the open document.
@@ -86,42 +90,11 @@ impl AppState {
         self.view3d.label_font = egui::FontId::new(size, family);
     }
 
-    /// The point the click ray from `origin` along `dir` measures to in `document`, by
-    /// `mode`.
-    fn measured_point(
-        &self,
-        document: ObjectId,
-        origin: Vec3,
-        dir: Vec3,
-        mode: Mode,
-    ) -> Option<Vec3> {
-        let doc = &self.session()?.doc;
-        if mode == Mode::KeyPoint {
-            return hme::nearest(&hme::key_points(doc, document), origin, dir, KEY_SNAP);
-        }
-        let boxes: Vec<(ObjectId, Vec3, Vec3)> = doc
-            .children(document)
-            .filter(|o| o.class == hd::PLACEMENT_CLASS && !hd::hidden(o))
-            .map(|o| {
-                let (lo, hi) = self.harness_bounds(doc, o);
-                (o.id, lo, hi)
-            })
-            .collect();
-        if let Some((_, p, _)) = crate::harness_place_ui::surface_hit(origin, dir, &boxes) {
-            return Some(p);
-        }
-        // Free: the ground plane.
-        (mode == Mode::Free && dir.z.abs() > 1e-12)
-            .then(|| -origin.z / dir.z)
-            .filter(|t| *t >= 0.0)
-            .map(|t| origin + dir * t)
-    }
-
     /// Takes the 3D view's click for the measurement, when measuring. `true` when taken.
     pub fn take_harness_measure_click(&mut self) -> bool {
-        let Some(document) = self.open_harness_document_id() else {
+        if self.open_harness_document_id().is_none() {
             return false;
-        };
+        }
         let Some(m) = self
             .harness_panel
             .as_ref()
@@ -134,7 +107,9 @@ impl AppState {
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let p = self.measured_point(document, c.origin, c.dir, mode);
+        let last = self.harness_last_point();
+        let aids = self.harness_command_aids();
+        let p = self.harness_aim_with(&c, last, aids).map(|a| a.at);
         if let Some(m) = self.harness_panel.as_mut().map(|p| &mut p.measure) {
             match p {
                 Some(p) => {
@@ -155,22 +130,6 @@ impl AppState {
         }
         true
     }
-}
-
-/// The measurement drawn: its points and the links between them.
-pub fn meshes(m: &Measuring) -> Vec<Mesh> {
-    let mut out: Vec<Mesh> = m
-        .points
-        .iter()
-        .map(|p| {
-            let h = 1.5;
-            Mesh::cuboid(*p - v3(h, h, h), *p + v3(h, h, h), MEASURE_COLOR)
-        })
-        .collect();
-    if m.points.len() > 1 {
-        out.push(Mesh::tube(&m.points, 0.4, 6, MEASURE_COLOR));
-    }
-    out
 }
 
 /// The Measure distance section of the document panel (HPRJ-087).
@@ -227,6 +186,7 @@ pub fn section(ui: &mut egui::Ui, i: &crate::i18n::I18n, m: &mut Measuring) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seized_geom::view3d::v3;
 
     #[test]
     fn a_linear_measurement_restarts_after_two_points_and_a_chain_until_finished() {

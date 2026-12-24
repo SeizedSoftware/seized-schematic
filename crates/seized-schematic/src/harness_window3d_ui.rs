@@ -696,7 +696,7 @@ fn tools(
     crate::harness_exchange_ui::window_exchange(state, ui, i, &w.selection, ask);
     // Move, Rotate, Scale (HLIB-041).
     ui.horizontal_wrapped(|ui| {
-        use crate::harness_window3d_view_ui::Handles;
+        use crate::handles3d::Handles;
         ui.label(i.tr("Handles"));
         for (h, label, tip) in [
             (Handles::Move, "Move", "Drag an arrow or a square"),

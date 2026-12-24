@@ -213,46 +213,49 @@ impl Keymap {
         Ok(())
     }
 
-    /// The bindings that count now (ADR-0169), as (action, key): over the 3D view its own
-    /// and the global ones it does not shadow, elsewhere the global ones. A key in conflict
-    /// within its scope counts for none (ECA-023), and neither does a sequence whose first key
-    /// is a shortcut itself.
+    /// The bindings that count now (ADR-0169), as (action, key): those of the environments
+    /// `open`, the narrowest first, and the global ones, each where no narrower one holds the
+    /// key. A key in conflict within its scope counts for none (ECA-023), and neither does a
+    /// sequence whose first key is a shortcut itself.
     ///
     /// Asked on every frame, so it goes over the bindings once instead of once for each key.
-    pub fn active(&self, in_view3d: bool) -> Vec<(String, String)> {
+    pub fn active(&self, open: &[KeyScope]) -> Vec<(String, String)> {
         // Each key of a scope with whether several actions hold it, and the first keys of the
-        // sequences over the 3D view.
+        // scope's sequences.
         let mut held: BTreeMap<(KeyScope, &str), (&str, bool)> = BTreeMap::new();
-        let mut begun_in_view3d = BTreeSet::new();
+        let mut begun = BTreeSet::new();
         for (id, keys) in &self.bindings {
             let scope = self.scope_of(id);
             for k in keys {
                 let (first, shared) = held.entry((scope, k)).or_insert((id, false));
                 *shared |= *first != id;
-                if let (KeyScope::View3d, Some((begin, _))) = (scope, k.split_once(' ')) {
-                    begun_in_view3d.insert(begin);
+                if let Some((begin, _)) = k.split_once(' ') {
+                    begun.insert((scope, begin));
                 }
             }
         }
-        let is_held = |scope, k: &str| held.contains_key(&(scope, k));
-        let begins_with_held =
-            |scope, k: &str| k.split_once(' ').is_some_and(|(b, _)| is_held(scope, b));
+        let begins_with_held = |scope, k: &str| {
+            k.split_once(' ')
+                .is_some_and(|(b, _)| held.contains_key(&(scope, b)))
+        };
         let mut out = Vec::new();
         for (id, keys) in &self.bindings {
             let scope = self.scope_of(id);
+            let narrower = match open.iter().position(|s| *s == scope) {
+                Some(n) => &open[..n],
+                None if scope == KeyScope::Global => open,
+                None => continue,
+            };
             for k in keys {
                 if held[&(scope, k.as_str())].1 || begins_with_held(scope, k) {
                     continue;
                 }
-                let shadowed = scope == KeyScope::Global
-                    && (is_held(KeyScope::View3d, k)
-                        || begins_with_held(KeyScope::View3d, k)
-                        || begun_in_view3d.contains(k.as_str()));
-                let counts = match scope {
-                    KeyScope::View3d => in_view3d,
-                    KeyScope::Global => !(in_view3d && shadowed),
-                };
-                if counts {
+                let shadowed = narrower.iter().any(|s| {
+                    held.contains_key(&(*s, k.as_str()))
+                        || begins_with_held(*s, k)
+                        || begun.contains(&(*s, k.as_str()))
+                });
+                if !shadowed {
                     out.push((id.clone(), k.clone()));
                 }
             }
@@ -260,7 +263,7 @@ impl Keymap {
         out
     }
 
-    /// The actions of the other scope holding a key `id` holds (ADR-0169: shown in red).
+    /// The actions of other scopes holding a key `id` holds (ADR-0169: shown in red).
     pub fn shadowing(&self, id: &str) -> Vec<String> {
         let scope = self.scope_of(id);
         self.keys(id)
@@ -376,14 +379,14 @@ mod tests {
                 vec!["page.new".to_string(), "project.new".to_string()]
             )]
         );
-        assert!(!k.active(false).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(!k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
         // Kept through the stored overrides; resolved by removing one.
         let mut again = keymap();
         again.apply_overrides(&k.overrides());
         assert_eq!(again.conflicts().len(), 1);
         k.remove("page.new", "Ctrl+N");
         assert!(k.conflicts().is_empty());
-        assert!(k.active(false).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
         assert!(matches!(
             k.bind_also("page.new", "nonsense+"),
             Err(AssignError::Invalid(_))
@@ -419,7 +422,8 @@ mod tests {
         ];
         let mut k = Keymap::from_defs(defs.iter());
         let has = |k: &Keymap, over: bool, id: &str| {
-            k.active(over).iter().any(|(a, key)| a == id && key == "Z")
+            let open: &[KeyScope] = if over { &[KeyScope::View3d] } else { &[] };
+            k.active(open).iter().any(|(a, key)| a == id && key == "Z")
         };
         assert!(has(&k, false, "view.zoom") && !has(&k, false, "place.lock_z"));
         assert!(has(&k, true, "place.lock_z") && !has(&k, true, "view.zoom"));
@@ -489,7 +493,7 @@ mod tests {
         ];
         let mut k = Keymap::from_defs(defs.iter());
         assert!(k.conflicts().is_empty());
-        assert_eq!(k.active(false).len(), 2);
+        assert_eq!(k.active(&[]).len(), 2);
         assert_eq!(
             k.assign("page.new", "Alt+E", false),
             Err(AssignError::Taken("new.component".into()))
@@ -506,7 +510,7 @@ mod tests {
             )]
         );
         assert_eq!(
-            k.active(false),
+            k.active(&[]),
             [("page.new".to_string(), "Alt+E".to_string())]
         );
         // The stored form keeps a sequence, and moving the key frees it from all.

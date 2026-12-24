@@ -15,7 +15,7 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_visibility_ui::Look;
 use crate::state::AppState;
-use crate::viewport3d::Mark3d;
+use crate::viewport3d::{Mark3d, screen};
 
 /// How far the grid goes beyond what lies on the workdesk (mm); an empty one shows this much
 /// on every side of its origin.
@@ -35,12 +35,7 @@ fn line(points: Vec<Vec3>, color: egui::Color32) -> Mark3d {
 
 /// The colour object `o` names under `key`, else the setting's; none when neither does.
 fn color(s: &AppState, o: &Object, key: &str, setting: &str) -> Option<egui::Color32> {
-    let of = |t: &str| {
-        seized_core::connection_data::rgba(t).map(|c| {
-            let b = |x: f32| (x * 255.0).round() as u8;
-            egui::Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))
-        })
-    };
+    let of = |t: &str| seized_core::connection_data::rgba(t).map(screen);
     of(o.text(key)).or_else(|| of(&s.settings.text(setting)))
 }
 
@@ -64,19 +59,8 @@ fn extent(doc: &Document, document: ObjectId) -> (Vec3, Vec3) {
 }
 
 impl AppState {
-    /// Lays the marks of the open harness document over the 3D view.
-    pub(crate) fn mark_harness_view(&mut self, ctx: &egui::Context) {
-        let Some(document) = self.open_harness_document_id() else {
-            return;
-        };
-        let marks = self.harness_marks(document, ctx);
-        if self.view3d.overlay != marks {
-            self.view3d.overlay = marks;
-            ctx.request_repaint();
-        }
-    }
-
-    fn harness_marks(&mut self, document: ObjectId, ctx: &egui::Context) -> Vec<Mark3d> {
+    /// The marks of harness document `document`; the pointer's come over them.
+    pub(crate) fn harness_marks(&mut self, document: ObjectId, ctx: &egui::Context) -> Vec<Mark3d> {
         let annotation = self.project_font(
             ctx,
             pp::ANNOTATION_FONT_SETTING,

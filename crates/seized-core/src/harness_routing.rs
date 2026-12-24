@@ -131,6 +131,67 @@ pub(crate) fn set_routed(id: ObjectId, segs: &[Segment]) -> Change {
     Change::set(id, ROUTED_KEY, Value::Text(segments_text(segs)))
 }
 
+/// The routes of the paths running through organizer `o` once `f` has put each of its
+/// segments, given by index and whether it is run backwards, into the new ones.
+fn rerouted(doc: &Document, o: &Object, f: &dyn Fn(usize, bool) -> Vec<usize>) -> Vec<Change> {
+    let points = hpa::points(doc, o);
+    let Some(document) = o.parent else {
+        return Vec::new();
+    };
+    doc.children(document)
+        .filter(|p| p.class == hd::PATH_CLASS)
+        .filter_map(|p| {
+            let old = routed(p);
+            let through = |k: usize| old.get(k).filter(|s| s.organizer == o.id).map(|s| s.index);
+            let start = hpa::points(doc, p).first().map(|c| c.at);
+            let mut new: Vec<Segment> = Vec::new();
+            for (n, s) in old.iter().enumerate() {
+                let Some(k) = through(n) else {
+                    new.push(*s);
+                    continue;
+                };
+                let before = n.checked_sub(1).and_then(through);
+                let after = through(n + 1);
+                let back = match (before, after, start) {
+                    (Some(b), _, _) if b != k => b > k,
+                    (_, Some(a), _) if a != k => a < k,
+                    // Alone in the organizer: entered at the end nearer the path's start.
+                    (_, _, Some(at)) if k + 1 < points.len() => {
+                        (points[k + 1].at - at).length() < (points[k].at - at).length()
+                    }
+                    _ => false,
+                };
+                for index in f(k, back) {
+                    let s = Segment {
+                        organizer: o.id,
+                        index,
+                    };
+                    if new.last() != Some(&s) {
+                        new.push(s);
+                    }
+                }
+            }
+            (new != old).then(|| set_routed(p.id, &new))
+        })
+        .collect()
+}
+
+/// The routes through organizer `o` when its segment `k` gets a point within it: they run
+/// through both its halves.
+pub(crate) fn split_segment(doc: &Document, o: &Object, k: usize) -> Vec<Change> {
+    rerouted(doc, o, &|s, back| match s.cmp(&k) {
+        std::cmp::Ordering::Less => vec![s],
+        std::cmp::Ordering::Greater => vec![s + 1],
+        std::cmp::Ordering::Equal if back => vec![s + 1, s],
+        std::cmp::Ordering::Equal => vec![s, s + 1],
+    })
+}
+
+/// The routes through organizer `o` when its point `k` goes, joining the segments beside it.
+pub(crate) fn join_segments(doc: &Document, o: &Object, k: usize) -> Vec<Change> {
+    rerouted(doc, o, &|s, _| vec![if s >= k { s - 1 } else { s }])
+}
+
 /// The paths routed through organizer `organizer` (ADR-0156: its content).
 pub fn content(doc: &Document, document: ObjectId, organizer: ObjectId) -> Vec<ObjectId> {
     doc.children(document)
