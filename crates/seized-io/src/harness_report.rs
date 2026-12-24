@@ -3,6 +3,7 @@
 //! the core's; workbooks go through the list file writers (ADR-0061).
 
 use crate::list_file::CellValue;
+use seized_core::harness_report_content as content;
 use seized_core::harness_reports as rep;
 use seized_core::harness_translation::Translations;
 use seized_core::object::{Document, Object};
@@ -60,6 +61,9 @@ pub fn export(
     tr: Option<&Translations>,
 ) -> Result<Written, String> {
     let t = rep::report_type(o).ok_or("The document is no report")?;
+    if content::Content::stored(o).is_none() {
+        return Err(content::NEVER_UPDATED.into());
+    }
     Ok(match format {
         Format::Txt => Written {
             bytes: rep::to_txt(doc, o, tr).into_bytes(),
@@ -96,7 +100,7 @@ pub fn export(
                     })
                     .collect()
             };
-            rows.extend(rep::display_rows(doc, o, tr).into_iter().map(row));
+            rows.extend(rep::display_rows(o, tr).into_iter().map(row));
             let sheets = [(t.label(), rows)];
             Written {
                 bytes: if format == Format::Xls {

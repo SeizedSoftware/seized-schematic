@@ -726,14 +726,15 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                     })
                     .transpose()
                     .map_err(failed)?;
-                return seized_io::harness_report::write(
-                    &p.session.doc,
-                    o,
-                    Path::new(out_file),
-                    tr.as_ref(),
-                    own.as_ref().map(Path::new),
-                )
-                .map_err(failed);
+                let doc = &p.session.doc;
+                let style = own.as_ref().map(Path::new);
+                seized_io::harness_report::write(doc, o, Path::new(out_file), tr.as_ref(), style)
+                    .map_err(failed)?;
+                // The file has the rows of the last update; a script may still want them.
+                if seized_core::harness_report_content::outdated(doc, o) {
+                    eprintln!("seized-schematic-cli: report '{report}' is out of date");
+                }
+                return Ok(());
             }
             let [sub, dir, name] = a.exactly(3, "new <folder> <name>")? else {
                 unreachable!("three checked")

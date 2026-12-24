@@ -1,15 +1,16 @@
 //! Harness reports (T10.13, ADR-0159; spec HDOC-053, HDOC-055, HDOC-057, HDOC-058): report
 //! documents with their type, sources and columns; report types as functions from the
-//! harness model to rows (main, sub-entity and totals rows); one column registry per type;
-//! exports to txt, csv and xml with the type's style sheet. Never stored, never stale.
+//! harness model to rows (main, sub-entity and totals rows), stored at every update
+//! ([`crate::harness_report_content`]); one column registry per type; exports to txt, csv and
+//! xml with the type's style sheet.
 
 use std::borrow::Cow;
 
 use crate::command::Change;
-use crate::harness_doc as hd;
 use crate::harness_groups as hg;
 use crate::harness_nailboard::Source;
-use crate::harness_report_cells::{Entry, cell, mm, plain};
+use crate::harness_report_cells::{mm, plain};
+use crate::harness_report_content::{Content, Entry};
 use crate::harness_report_types::{self as types, Query};
 use crate::harness_translation::{self as trn, Translations};
 use crate::object::{Document, Object, ObjectId};
@@ -239,7 +240,8 @@ pub struct Column {
 }
 
 /// What a row is (HDOC-053's row colours).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RowKind {
     Main,
     Sub,
@@ -524,16 +526,17 @@ fn compare(a: &str, b: &str) -> std::cmp::Ordering {
 /// `rows` as a report or a drawing's table shows them: only those `filter` lets pass, which
 /// sees the `captions` of the shown columns, those `first` puts in front in its order, then
 /// as `columns` sort, the first of them foremost. A sub row stays with its main row.
-pub(crate) fn arrange(
-    rows: Vec<(Entry, Vec<String>)>,
+pub(crate) fn arrange<E>(
+    rows: Vec<(E, Vec<String>)>,
+    kind: fn(&E) -> RowKind,
     columns: &[Shown],
     captions: &[String],
     filter: Option<&Filter>,
-    first: &dyn Fn(&Entry) -> usize,
-) -> Vec<(Entry, Vec<String>)> {
-    let mut groups: Vec<Vec<(Entry, Vec<String>)>> = Vec::new();
+    first: &dyn Fn(&E) -> usize,
+) -> Vec<(E, Vec<String>)> {
+    let mut groups: Vec<Vec<(E, Vec<String>)>> = Vec::new();
     for r in rows {
-        match groups.last_mut().filter(|_| r.0.kind == RowKind::Sub) {
+        match groups.last_mut().filter(|_| kind(&r.0) == RowKind::Sub) {
             Some(g) => g.push(r),
             None => groups.push(vec![r]),
         }
@@ -628,23 +631,31 @@ pub fn query(doc: &Document, o: &Object, kind: ReportType) -> Query {
     }
 }
 
-/// Report `o`'s rows (ADR-0159, ADR-0284): its type's entries, sorted and filtered, and, when a column of it is
-/// totalled, the totals row.
-pub fn rows(doc: &Document, o: &Object) -> Vec<Row> {
-    let Some(t) = report_type(o) else {
+/// Report `o`'s rows (ADR-0159, ADR-0284) as its last update stored them, sorted and filtered,
+/// and, when a column of it is totalled, the totals row; none before the first update.
+pub fn rows(o: &Object) -> Vec<Row> {
+    let (Some(t), Some(content)) = (report_type(o), Content::stored(o)) else {
         return Vec::new();
     };
     let cols = columns(o);
     let captions: Vec<String> = cols.iter().map(|c| c.caption.to_string()).collect();
-    let all = types::entries(doc, &query(doc, o, t))
-        .into_iter()
+    let all = content
+        .entries
+        .iter()
         .map(|e| {
-            let cells = cols.iter().map(|c| cell(doc, &e, &c.key)).collect();
+            let cells = cols.iter().map(|c| content.cell(e, &c.key)).collect();
             (e, cells)
         })
         .collect();
-    let listed = arrange(all, &shown(o), &captions, filter(o).as_ref(), &|_| 0);
-    let (entries, cells): (Vec<Entry>, Vec<Vec<String>>) = listed.into_iter().unzip();
+    let listed = arrange(
+        all,
+        |e| e.kind,
+        &shown(o),
+        &captions,
+        filter(o).as_ref(),
+        &|_| 0,
+    );
+    let (entries, cells): (Vec<&Entry>, Vec<Vec<String>>) = listed.into_iter().unzip();
     let mut out: Vec<Row> = entries
         .iter()
         .zip(cells)
@@ -655,15 +666,15 @@ pub fn rows(doc: &Document, o: &Object) -> Vec<Row> {
             cells,
         })
         .collect();
-    out.extend(totals(doc, t, &entries, &cols));
+    out.extend(totals(&content, t, &entries, &cols));
     out
 }
 
 /// The totals row (HDOC-053): the costs, weights and thresholds of lead time (the longest)
 /// and temperature (the range every part stands), of the main rows, whose sub rows are part
 /// of them; for the wire list the wires' lengths too, wherever a wire is listed.
-fn totals(doc: &Document, t: ReportType, entries: &[Entry], cols: &[Column]) -> Option<Row> {
-    let number = |e: &Entry, key: &str| cell(doc, e, key).parse::<f64>().ok();
+fn totals(content: &Content, t: ReportType, entries: &[&Entry], cols: &[Column]) -> Option<Row> {
+    let number = |e: &Entry, key: &str| content.cell(e, key).parse::<f64>().ok();
     let main = |key: &str| -> Vec<f64> {
         entries
             .iter()
@@ -671,17 +682,12 @@ fn totals(doc: &Document, t: ReportType, entries: &[Entry], cols: &[Column]) -> 
             .filter_map(|e| number(e, key))
             .collect()
     };
-    let is_wire = |e: &&Entry| {
-        e.object
-            .and_then(|o| doc.get(o))
-            .is_some_and(|o| o.text(hd::PATH_KIND_KEY) == "wire")
-    };
     // Costs in different currencies do not add up: each its own sum.
     let cost = |key: &str| {
         let mut by: Vec<(String, f64)> = Vec::new();
         for e in entries.iter().filter(|e| e.kind == RowKind::Main) {
             let Some(v) = number(e, key) else { continue };
-            let currency = cell(doc, e, "currency");
+            let currency = content.cell(e, "currency");
             match by.iter_mut().find(|(c, _)| *c == currency) {
                 Some((_, n)) => *n += v,
                 None => by.push((currency, v)),
@@ -709,7 +715,7 @@ fn totals(doc: &Document, t: ReportType, entries: &[Entry], cols: &[Column]) -> 
         Some(match key {
             "raw_length" | "length" if list => mm(entries
                 .iter()
-                .filter(is_wire)
+                .filter(|e| e.wire)
                 .filter_map(|e| number(e, key))
                 .sum()),
             "raw_total_cost" | "total_cost" => cost(key),
@@ -784,7 +790,7 @@ pub fn heading<'a>(
 pub fn header(doc: &Document, o: &Object, tr: Option<&Translations>) -> Vec<String> {
     let columns = columns(o);
     let listed = if columns.iter().any(|c| typed(o, c)) {
-        rows(doc, o)
+        rows(o)
     } else {
         Vec::new()
     };
@@ -796,8 +802,8 @@ pub fn header(doc: &Document, o: &Object, tr: Option<&Translations>) -> Vec<Stri
 
 /// The rows as the report shows them: [`rows`] with the Type column in the report's
 /// translation language when it has one (HDOC-049).
-pub fn display_rows(doc: &Document, o: &Object, tr: Option<&Translations>) -> Vec<Row> {
-    let mut rs = rows(doc, o);
+pub fn display_rows(o: &Object, tr: Option<&Translations>) -> Vec<Row> {
+    let mut rs = rows(o);
     if let Some(k) = columns(o).iter().position(|c| c.key == "type") {
         for r in &mut rs {
             if let Some(cell) = r.cells.get_mut(k) {
@@ -819,7 +825,7 @@ pub fn to_txt(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
     if with_header(o) {
         lines.push(header(doc, o, tr).join("\t"));
     }
-    for r in display_rows(doc, o, tr) {
+    for r in display_rows(o, tr) {
         lines.push(
             r.cells
                 .iter()
@@ -851,7 +857,7 @@ pub fn to_csv(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
                 .join(","),
         );
     }
-    for r in display_rows(doc, o, tr) {
+    for r in display_rows(o, tr) {
         lines.push(
             r.cells
                 .iter()
@@ -889,7 +895,7 @@ pub fn to_xml(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
         out.push_str(&format!("<column>{}</column>", xml_text(&caption)));
     }
     out.push_str("</columns>\n");
-    for r in display_rows(doc, o, tr) {
+    for r in display_rows(o, tr) {
         out.push_str(&format!("  <row kind=\"{}\">", r.kind.key()));
         for (c, v) in cols.iter().zip(&r.cells) {
             let tag = &c.key;
@@ -914,6 +920,7 @@ pub fn find<'a>(doc: &'a Document, name: &str) -> Option<&'a Object> {
 pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
+    use crate::harness_doc as hd;
     use crate::harness_library::ItemType;
     use crate::harness_paths::{self as hpa, Draft, End, PathKind};
     use crate::harness_pins as pn;
@@ -1006,6 +1013,22 @@ pub(crate) mod tests {
     }
 
     /// Sets report `r` to `t` with its default columns and `settings` on.
+    /// Report `r` as an update now leaves it.
+    pub(crate) fn current(doc: &Document, r: ObjectId) -> Object {
+        let mut o = doc.get(r).unwrap().clone();
+        for c in crate::harness_report_content::update(doc, &o, 0) {
+            if let Change::SetProp {
+                key,
+                value: Some(v),
+                ..
+            } = c
+            {
+                o.props.insert_raw(&key, 0, v);
+            }
+        }
+        o
+    }
+
     pub(crate) fn retype(doc: &mut Document, r: ObjectId, t: ReportType, settings: &[&str]) {
         apply_raw(
             doc,
@@ -1033,7 +1056,7 @@ pub(crate) mod tests {
                 .unwrap()
         };
         let lengths = |doc: &Document| -> Vec<f64> {
-            rows(doc, doc.get(r).unwrap())
+            rows(&current(doc, r))
                 .iter()
                 .filter(|x| x.kind == RowKind::Main)
                 .map(|x| x.cells[col(doc)].parse().unwrap())
@@ -1058,7 +1081,7 @@ pub(crate) mod tests {
             vec![Change::set(root, ROUNDING_KEY, Value::Dec(0.0))],
         );
         let w = sources(doc.get(r).unwrap())[0].document;
-        let wire = rows(&doc, doc.get(r).unwrap())[0].object.unwrap();
+        let wire = rows(&current(&doc, r))[0].object.unwrap();
         let raw = hr::raw_length(&doc, doc.get(wire).unwrap());
         let before = hr::length(&doc, doc.get(wire).unwrap());
         apply_raw(
@@ -1086,21 +1109,21 @@ pub(crate) mod tests {
         };
         // Aggregated: both connectors in one line, both wires by their length in another.
         retype(&mut doc, r, ReportType::BomAggregated, &[]);
-        let rows_now = rows(&doc, doc.get(r).unwrap());
+        let rows_now = rows(&current(&doc, r));
         assert_eq!(rows_now.len(), 2);
         assert_eq!(rows_now[0].cells[col(&doc, "quantity_length")], "2");
         assert_eq!(rows_now[1].cells[col(&doc, "quantity_length")], "941.0 mm");
         // Single-line: each connector and each wire piece.
         retype(&mut doc, r, ReportType::BomSingleLine, &[]);
-        assert_eq!(rows(&doc, doc.get(r).unwrap()).len(), 4);
+        assert_eq!(rows(&current(&doc, r)).len(), 4);
         // HDOC-056 AC: show pins adds the pin rows.
         retype(&mut doc, r, ReportType::ConnectableObject, &[]);
-        let plain = rows(&doc, doc.get(r).unwrap());
+        let plain = rows(&current(&doc, r));
         assert_eq!(plain.len(), 2);
         assert_eq!(plain[0].cells[col(&doc, "pins")], "2");
         let c = set_setting(doc.get(r).unwrap(), "show_pins", true);
         apply_raw(&mut doc, vec![c]);
-        let with_pins = rows(&doc, doc.get(r).unwrap());
+        let with_pins = rows(&current(&doc, r));
         assert_eq!(with_pins.len(), 6);
         assert_eq!(with_pins[1].kind, RowKind::Sub);
         assert_eq!(with_pins[1].cells[col(&doc, "pin")], "1");
@@ -1186,9 +1209,9 @@ pub(crate) mod tests {
         let cs = hg::assign(&doc, src.document, cable, Some(src.harness), false);
         apply_raw(&mut doc, cs);
         retype(&mut doc, r, ReportType::Cable, &[]);
-        assert_eq!(rows(&doc, doc.get(r).unwrap()).len(), 1);
+        assert_eq!(rows(&current(&doc, r)).len(), 1);
         retype(&mut doc, r, ReportType::Cable, &["show_wires"]);
-        let rs = rows(&doc, doc.get(r).unwrap());
+        let rs = rows(&current(&doc, r));
         let kinds: Vec<RowKind> = rs.iter().map(|x| x.kind).collect();
         assert_eq!(kinds, vec![RowKind::Main, RowKind::Sub, RowKind::Sub]);
         assert_eq!(rs[1].cells[0], "a");
@@ -1198,7 +1221,7 @@ pub(crate) mod tests {
             ReportType::Cable,
             &["show_wires", "show_other_content"],
         );
-        assert_eq!(rows(&doc, doc.get(r).unwrap()).len(), 4);
+        assert_eq!(rows(&current(&doc, r)).len(), 4);
         // The wire list shows the cable before its wires when asked.
         retype(
             &mut doc,
@@ -1206,7 +1229,7 @@ pub(crate) mod tests {
             ReportType::WireList,
             &["show_cables", "show_cable_content"],
         );
-        let rs = rows(&doc, doc.get(r).unwrap());
+        let rs = rows(&current(&doc, r));
         assert_eq!(rs[0].object, Some(cable));
         assert_eq!(rs.len(), 1 + 3 + 2 + 1);
     }
@@ -1232,8 +1255,8 @@ pub(crate) mod tests {
     #[test]
     fn the_wire_list_of_the_slice() {
         let (doc, r) = slice();
-        let o = doc.get(r).unwrap();
-        let rows = rows(&doc, o);
+        let o = &current(&doc, r);
+        let rows = rows(o);
         // T10.13 AC: one row per wire, then the totals.
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[2].kind, RowKind::Totals);
@@ -1295,7 +1318,7 @@ pub(crate) mod tests {
         apply_raw(&mut doc, vec![set_columns(r, &cols)]);
         assert_eq!(shown(doc.get(r).unwrap()), cols);
         let lengths = |doc: &Document| -> Vec<f64> {
-            rows(doc, doc.get(r).unwrap())
+            rows(&current(doc, r))
                 .iter()
                 .map(|x| x.cells[1].parse().unwrap())
                 .collect()
@@ -1309,7 +1332,7 @@ pub(crate) mod tests {
         apply_raw(&mut doc, vec![set_filter(r, f.as_ref())]);
         assert_eq!(filter(doc.get(r).unwrap()), f);
         assert_eq!(lengths(&doc), [all[0], all[0]], "the wire and the total");
-        assert_eq!(to_csv(&doc, doc.get(r).unwrap(), None).lines().count(), 3);
+        assert_eq!(to_csv(&doc, &current(&doc, r), None).lines().count(), 3);
         // A template keeps the order, not the filter.
         let t = save_template(doc.get(r).unwrap()).unwrap();
         assert_eq!(t.columns, ["name", "length:desc"]);

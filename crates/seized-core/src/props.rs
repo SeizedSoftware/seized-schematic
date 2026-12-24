@@ -2258,6 +2258,7 @@ impl PropertyRegistry {
             (rep::COLUMNS_KEY, "Columns"),
             (rep::FILTER_KEY, "Filter"),
             (rep::SETTINGS_KEY, "Report settings"),
+            (crate::harness_report_content::CONTENT_KEY, "Report content"),
         ] {
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,
@@ -2267,6 +2268,15 @@ impl PropertyRegistry {
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
             PropertyDef::new(rep::HEADER_KEY, "Export header row", ValueType::Bool),
+        );
+        self.define(
+            crate::harness_project::DOCUMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_report_content::UPDATED_KEY,
+                "Last report update",
+                ValueType::DateTime,
+            )
+            .internal(),
         );
         // T10.12: nailboards (ADR-0158).
         use crate::harness_nailboard as nb;

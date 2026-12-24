@@ -237,6 +237,7 @@ pub mod harness_prototypes;
 pub mod harness_queries;
 pub mod harness_replace;
 pub mod harness_report_cells;
+pub mod harness_report_content;
 pub mod harness_report_keywords;
 pub mod harness_report_types;
 pub mod harness_reports;

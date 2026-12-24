@@ -154,7 +154,11 @@ Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**.
 <a id="harness-reports"></a>
 ### Auswertungen anlegen
 
-{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
+{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen.
+
+Eine Auswertung behält ihre Zeilen, bis Sie sie aktualisieren. Hat sich das Projekt seitdem geändert, zeigt sie **Veraltet**: **Aktualisieren** füllt sie erneut. **Aktualisieren** an einem Knoten des Projektbaums aktualisiert alle Auswertungen und Zeichnungen darunter. Ein Export schreibt die Zeilen der letzten Aktualisierung.
+
+**Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
 
 **Verarbeiten nach** übergibt eine Auswertung an ein anderes Programm, das Sie in den Einstellungen für jede Art von Auswertung nennen. Sie können weiterarbeiten, während es läuft.
 

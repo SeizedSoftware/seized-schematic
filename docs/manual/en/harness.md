@@ -164,7 +164,11 @@ A filter is a list of conditions, joined by **And** or **Or**. A group in the li
 <!-- help: #harness_report_wizard; #harness_report; #harness_report_settings; #harness_bom_ids; #harness_translation_editor -->
 ### Create reports
 
-{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
+{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file.
+
+A report keeps its rows until you update it. When the project has changed since then, the report says **Out of date**: choose **Update** to fill it again. **Update** on a node of the project tree updates every report and drawing below it. An export writes the rows of the last update.
+
+**Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
 
 **Process to** hands a report to another program that you name in the settings for each type of report. You can go on working while it runs.
 

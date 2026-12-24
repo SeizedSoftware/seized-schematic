@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use crate::command::Change;
 use crate::harness_nailboard as nb;
 use crate::harness_project::{self as hpj, CopyOf, DocKind};
+use crate::harness_report_content as content;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -121,24 +122,30 @@ pub fn create(
             o.props.remove(MADE_KEY, 0);
         }
     }
-    // A revised drawing names the revised 3D document now: its signature is taken again
-    // from that, so it is current exactly when its original was.
+    // A revised drawing or report names the revised 3D document now: its signature or content
+    // is taken again from that, so it is current exactly when its original was.
     let mut planned = doc.clone();
     crate::command::apply_raw(&mut planned, copies.clone());
     for (old, new) in roots.iter().zip(&ids) {
         let Some(copy) = planned.get(*new) else {
             continue;
         };
-        if !hpj::is_drawing(copy) || nb::outdated(doc, old) {
+        let (key, value) = if hpj::kind(copy) == Some(DocKind::Report) {
+            // A report names documents, which have other names now.
+            if content::outdated(doc, old) {
+                continue;
+            }
+            (content::CONTENT_KEY, content::text(&planned, copy))
+        } else if hpj::is_drawing(copy) && !nb::outdated(doc, old) {
+            (nb::SIGNATURE_KEY, nb::current_signature(&planned, copy))
+        } else {
             continue;
-        }
-        let sig = nb::current_signature(&planned, copy);
+        };
         for c in &mut copies {
             if let Change::Insert(o) = c
                 && o.id == *new
             {
-                o.props
-                    .insert_raw(nb::SIGNATURE_KEY, 0, Value::Text(sig.clone()));
+                o.props.insert_raw(key, 0, Value::Text(value.clone()));
             }
         }
     }

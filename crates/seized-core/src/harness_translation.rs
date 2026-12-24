@@ -196,7 +196,7 @@ mod tests {
         rep::tests::retype(&mut doc, r, ReportType::ConnectableObject, &[]);
         let tr = Translations::parse("en,de\nType,Typ\nConnector,Stecker\n").unwrap();
         let type_cells = |doc: &crate::object::Document| {
-            rep::display_rows(doc, doc.get(r).unwrap(), Some(&tr))
+            rep::display_rows(&rep::tests::current(doc, r), Some(&tr))
                 .into_iter()
                 .map(|x| x.cells[3].clone())
                 .collect::<Vec<_>>()
@@ -206,11 +206,11 @@ mod tests {
         assert_eq!(type_cells(&doc), ["Stecker", "Stecker"]);
         assert_eq!(rep::header(&doc, doc.get(r).unwrap(), Some(&tr))[3], "Typ");
         // In XML too, where the element names stay for the programs that read it.
-        let xml = rep::to_xml(&doc, doc.get(r).unwrap(), Some(&tr));
+        let xml = rep::to_xml(&doc, &rep::tests::current(&doc, r), Some(&tr));
         assert!(xml.contains("<column>Typ</column>"), "{xml}");
         assert!(xml.contains("<type>Stecker</type>"), "{xml}");
         assert_eq!(
-            rep::rows(&doc, doc.get(r).unwrap())[0].cells[3],
+            rep::rows(&rep::tests::current(&doc, r))[0].cells[3],
             "Connector"
         );
     }

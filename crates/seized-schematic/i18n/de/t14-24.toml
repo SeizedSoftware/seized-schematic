@@ -600,3 +600,5 @@
 "Max. current" = "Max. Strom"
 "Text colours as indexed colours" = "Textfarben als indizierte Farben"
 "DXF and DWG files hold the nearest indexed colour of each text, which older programs can read; off: the exact colour too (HDOC-067, HLIB-069)" = "DXF- und DWG-Dateien enthalten die nächste indizierte Farbe jedes Textes, die auch ältere Programme lesen; aus: zusätzlich die genaue Farbe (HDOC-067, HLIB-069)"
+"Fills the report again from its sources" = "Füllt die Auswertung erneut aus ihren Quellen"
+"The report has no content yet: update it first" = "Die Auswertung hat noch keinen Inhalt: Aktualisieren Sie sie zuerst"
