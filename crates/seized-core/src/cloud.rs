@@ -198,6 +198,9 @@ pub struct Shares {
     pub external: Vec<ExternalGrant>,
 }
 
+/// The path (below [`API`]) that answers when the server works; it needs no sign-in.
+pub const HEALTH: &str = "/health";
+
 /// The path prefix (below [`API`]) of external links: `GET /links/{secret}` needs no token.
 pub const LINKS: &str = "/links";
 

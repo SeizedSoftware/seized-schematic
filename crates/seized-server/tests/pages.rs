@@ -19,7 +19,13 @@ fn header<'a>(a: &'a Answer, name: &str) -> &'a str {
 #[test]
 fn every_page_runs_the_servers_scripts_only() {
     let s = Server::open();
-    for path in ["/account/", "/downloads", "/jobs/admin", "/viewer/"] {
+    for path in [
+        "/account/",
+        "/assistant/",
+        "/downloads",
+        "/jobs/admin",
+        "/viewer/",
+    ] {
         let page = get(&s.server, path);
         assert_eq!(page.status, 200, "{path}");
         let policy = header(&page, "content-security-policy");

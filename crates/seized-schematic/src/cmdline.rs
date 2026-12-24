@@ -62,6 +62,8 @@ pub struct CommandLine {
     pub setup_restore: Vec<seized_core::settings::Layer>,
     /// `/PathsScheme`: the directory scheme put in force.
     pub paths_scheme: Option<String>,
+    /// `--network-settings` (SYS-016): show the network settings tool only.
+    pub network_settings: bool,
     /// `--self-check` (SYS-004): print the environment report and exit.
     pub self_check: bool,
     /// `/LogToCsv:file` (RPT-014: the standalone converter): a system message log file
@@ -235,6 +237,7 @@ impl CommandLine {
                     c.paths_scheme = Some(value.ok_or("/PathsScheme needs a name")?.to_string())
                 }
                 "selfcheck" => c.self_check = true,
+                "networksettings" => c.network_settings = true,
                 "logtocsv" => {
                     c.log_to_csv = Some(value.ok_or("/LogToCsv needs a file")?.to_string())
                 }
@@ -547,6 +550,7 @@ mod tests {
         assert_eq!(c.action.unwrap().1.get("name").unwrap(), "1");
         assert!(CommandLine::parse(&["/Frame:x".to_string()]).is_err());
         assert!(parse("--self-check").self_check);
+        assert!(parse("--network-settings").network_settings);
         assert_eq!(
             parse("/Library:C:/conn/Cars.toml").library.as_deref(),
             Some("C:/conn/Cars.toml")

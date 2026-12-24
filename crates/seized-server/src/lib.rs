@@ -5,6 +5,7 @@
 //! product asked for ([`accounts`]). Permissions follow `seized_core::cloud_access`.
 
 mod accounts;
+mod assistant;
 mod callbacks;
 mod catalog;
 mod downloads;
@@ -22,6 +23,7 @@ mod schemes;
 pub mod service;
 mod storage;
 mod tls;
+mod usage;
 mod viewer;
 
 pub use accounts::openid::{
@@ -36,6 +38,7 @@ pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
 pub use storage::older_name;
 pub use tls::Https;
+pub use usage::reports as usage_reports;
 pub use viewer::set_tier;
 
 use std::net::SocketAddr;
@@ -144,6 +147,9 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     c.execute_batch(orders::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(production::SCHEMA)
         .map_err(|e| e.to_string())?;
+    c.execute_batch(usage::SCHEMA).map_err(|e| e.to_string())?;
+    c.execute_batch(assistant::SCHEMA)
+        .map_err(|e| e.to_string())?;
     c.execute_batch(accounts::SCHEMA)
         .map_err(|e| e.to_string())?;
     accounts::upgrade(&c)?;
@@ -248,6 +254,8 @@ pub struct Shared {
     pub(crate) proxies: Vec<std::net::IpAddr>,
     /// What a free organization may store, in bytes.
     pub(crate) free_storage: u64,
+    /// The AI services the assistant may use (ADR-0323).
+    pub(crate) assistants: Vec<String>,
 }
 
 impl Shared {
@@ -297,7 +305,12 @@ pub struct Options {
     pub proxies: Vec<std::net::IpAddr>,
     /// What one free organization may store, in bytes: anyone can make one on an open server.
     pub free_storage: u64,
+    /// The AI services organizations may use for the assistant with keys of their own, as
+    /// [`assistant_service`] checks them. Without any there is no assistant.
+    pub assistants: Vec<String>,
 }
+
+pub use assistant::service as assistant_service;
 
 impl Https {
     /// HTTPS as the command line sets it: on `addr` with key store `store`, whose password is
@@ -480,6 +493,7 @@ impl Default for Options {
             relay: None,
             proxies: Vec::new(),
             free_storage: FREE_STORAGE,
+            assistants: Vec::new(),
         }
     }
 }
@@ -963,6 +977,7 @@ fn shared_with(
         turns: accounts::Turns::default(),
         proxies: options.proxies,
         free_storage: options.free_storage,
+        assistants: options.assistants,
     }))
 }
 
@@ -1481,6 +1496,27 @@ fn account_routes() -> Router<AppState> {
             &at("/organizations/{id}/restore"),
             post(organizations::restore),
         )
+        .route(&at(seized_core::assistant::PATH), get(assistant::overview))
+        .route(
+            &at("/assistant/settings"),
+            get(assistant::get_settings).put(assistant::put_settings),
+        )
+        .route(&at("/assistant/chats"), post(assistant::create))
+        .route(
+            &at("/assistant/chats/{id}"),
+            get(assistant::get_chat)
+                .put(assistant::rename)
+                .delete(assistant::delete),
+        )
+        .route(
+            &at("/assistant/chats/{id}/messages"),
+            post(assistant::add_message),
+        )
+        .route(
+            &at("/assistant/chats/{id}/results"),
+            post(assistant::add_results),
+        )
+        .route(&at("/assistant/chats/{id}/stop"), post(assistant::stop))
         .route(&at("/organization/tiles"), get(organizations::dashboard))
         .route(
             &at("/organization/policy"),
@@ -1531,8 +1567,21 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/members/{id}/hand-over"), post(members::hand_over))
         .route(&at("/notices"), get(notices::list))
         .route(&at("/notices/read"), post(notices::read))
+        .route(&at(seized_core::usage::PATH), post(usage::take))
+        .route(&at(seized_core::cloud::HEALTH), get(health))
         // Much of this is asked without a sign-in.
         .layer(DefaultBodyLimit::max(64 << 10))
+}
+
+/// `GET /health`: whether the server and its database answer, for the network tool (SYS-016)
+/// and whatever watches the server.
+async fn health(State(s): State<AppState>) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    accounts::db(&s, |c| {
+        c.query_row("SELECT COUNT(*) FROM organizations", [], |_| Ok(()))
+            .map_err(internal)
+    })
+    .await?;
+    Ok(axum::Json(serde_json::json!({ "status": "ok" })))
 }
 
 /// Refuses parts data to a program of a release that is no longer served (SYS-012). A caller
@@ -1875,6 +1924,7 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
         "startstop",
         &format!("Job server started on {addr}"),
     );
+    assistant::interrupted(&state.db()).map_err(|e| e.1)?;
     let app = routes(state.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)

@@ -102,3 +102,14 @@ pre { overflow: auto; max-height: 300px; margin: 4px 0; font-size: 12px; text-al
 .sev-error { color: var(--bad); }
 .sev-warning { color: #d06a00; }
 .sev-detail { color: var(--muted); }
+.chat { min-width: 0; }
+.chat .title h1 { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.talk { display: grid; gap: 12px; margin: 18px 0; }
+.said { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
+        max-width: 90%; }
+.said div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.said.person { background: var(--on); justify-self: end; }
+.used { margin: 0; color: var(--muted); font-size: 13px; }
+.writer textarea { min-height: 76px; }
+.prompts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; margin-top: 24px; }
+.prompts button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }

@@ -244,6 +244,12 @@ const Shell = (() => {
     const me = session.identity, org = organization();
     const parts = [];
     if (session.step === "Ready") {
+      const helper = h("a", { href: "/assistant/", className: "icon", hidden: true, title: T("Assistant"),
+        "aria-label": T("Assistant") }, "\u2728\uFE0E");
+      json("GET", "/assistant").then(({ availability, manages }) => {
+        helper.hidden = !(availability === "Ready" || (availability === "NoKey" && manages));
+      }).catch(() => {});
+      parts.push(helper);
       const count = h("span", { className: "count", hidden: true });
       const bell = h("button", { type: "button", className: "icon", title: T("Notifications"),
         "aria-label": T("Notifications") }, "\u{1F514}\uFE0E", count);
@@ -293,6 +299,76 @@ const Shell = (() => {
     place.replaceChildren(...parts);
   }
 
+  function field(label, props, ...options) {
+    const input = h(options.length ? "select" : "input", props, ...options);
+    return h("label", {}, label, input);
+  }
+
+  function check(label, props, note) {
+    return h("label", { className: "check" }, h("input", { type: "checkbox", ...props }),
+      h("span", {}, label, note && h("small", {}, h("br"), note)));
+  }
+
+  function choice(value, label, selected) {
+    return h("option", { value, selected }, label);
+  }
+
+  function button(label, onclick, className) {
+    return h("button", { type: "button", onclick, className }, label);
+  }
+
+  /** A form whose button waits for `run`, which gets the fields by name; its failure shows above. */
+  function form(props, submit, run, ...children) {
+    const error = h("p", { className: "error", role: "alert" });
+    const send = h("button", { className: "main" }, submit);
+    const f = h("form", props, error, ...children, h("div", { className: "actions" }, send));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      error.textContent = "";
+      send.disabled = true;
+      try {
+        await run(Object.fromEntries(new FormData(f)), f);
+      } catch (x) {
+        error.textContent = x.message;
+      } finally {
+        send.disabled = false;
+      }
+    });
+    return f;
+  }
+
+  /**
+   * Opens a dialog; `fill` gets its close function. Resolves with what it is closed with. One
+   * with something that shows only once has no way to cancel it.
+   */
+  function dialog(title, fill, only) {
+    return new Promise((resolve) => {
+      const d = h("dialog", { "aria-label": title });
+      const close = (value) => {
+        d.close();
+        d.remove();
+        resolve(value);
+      };
+      d.append(h("h2", {}, title), ...[fill(close)].flat(Infinity).filter(Boolean));
+      if (!only) {
+        const actions = d.querySelector(".actions") || d.appendChild(h("div", { className: "actions" }));
+        actions.append(button(T("Cancel"), () => close(null)));
+      }
+      d.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        if (!only) close(null);
+      });
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+
+  /** Asks before something that is not undone. */
+  function sure(title, text, yes) {
+    return dialog(title, (close) => [h("p", {}, text),
+      h("div", { className: "actions" }, button(yes, () => close(true), "main danger"))]);
+  }
+
   let face = null;
   /** The address of the person's picture, read once. */
   function picture(again) {
@@ -303,7 +379,7 @@ const Shell = (() => {
   }
 
   /** Where to go after signing in: one of the server's own pages only. */
-  const PAGES = ["/viewer/", "/downloads", "/jobs/admin"];
+  const PAGES = ["/viewer/", "/downloads", "/jobs/admin", "/assistant/"];
   function remember() {
     if (PAGES.includes(location.pathname)) keep("next", location.pathname);
   }
@@ -380,7 +456,7 @@ const Shell = (() => {
   pick(null);
   return {
     T, L, h, said, ask, json, load, mount, toast, task, attempt, date, size, next, organization, picture, initials,
-    keep, kept, page, lost, signOut, forget, KEPT,
+    keep, kept, page, lost, signOut, forget, KEPT, field, check, choice, button, form, dialog, sure,
     session: () => session, set: (s) => { session = s; pick(s && s.identity && s.identity.settings); },
   };
 })();

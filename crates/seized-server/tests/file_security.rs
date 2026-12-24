@@ -152,10 +152,17 @@ fn a_guest_starts_no_jobs() {
     };
     as_a("Guest");
     assert_eq!(ada.get("/jobs"), json!([]));
-    for path in ["/jobs", "/jobs/request/plan.jmx", "/jobs/1/stop"] {
+    for path in [
+        "/jobs",
+        "/jobs/request/plan.jmx",
+        "/jobs/1/stop",
+        "/jobs/1/cancel",
+    ] {
         ada.refused(403, "POST", path, json!({"definition": "plan.jmx"}));
     }
+    ada.refused(403, "PUT", "/jobs/1/note", json!("mine"));
     ada.refused(403, "DELETE", "/jobs/1", Value::Null);
     as_a("User");
+    ada.refused(404, "POST", "/jobs/1/cancel", Value::Null);
     ada.refused(404, "DELETE", "/jobs/1", Value::Null);
 }

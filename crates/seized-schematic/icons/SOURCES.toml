@@ -40,6 +40,9 @@
 "data.comparison_results" = { kind = "own", from = "list + git-compare" }
 "data.revision_add_markers" = { kind = "own", from = "cloud + plus" }
 "data.revision_delete_markers" = { kind = "own", from = "cloud + x" }
+"tools.assistant" = { kind = "own", from = "a speech bubble with a spark" }
+"data.dashboard" = { kind = "own", from = "a cloud with three tiles" }
+"tools.network" = { kind = "own", from = "three computers on a line" }
 "data.revision_delete_permanently" = { kind = "own", from = "trash + x" }
 "data.revision_deleted_pages" = { kind = "own", from = "file + x" }
 "data.project_options_navigator" = { kind = "own", from = "list-tree + toggle-right" }

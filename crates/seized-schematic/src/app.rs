@@ -129,6 +129,7 @@ impl SeizedSchematicApp {
             // not in an automatic run, which asks nothing.
             if !cmd.auto {
                 s.check_shipped_master_data();
+                s.check_services();
                 s.check_updates_at_start();
                 s.check_compatibility();
             }
@@ -194,7 +195,6 @@ impl SeizedSchematicApp {
         // start.
         s.check_cloud_parts();
         s.check_cloud_master_data();
-        s.check_portal_access();
         // ECU-003, ECA-060: the form page the settings name, alone with the perspective.
         if let Err(e) = s.start_form_ui() {
             s.report_error(format!("Form UI at start: {e}"));
@@ -2718,6 +2718,7 @@ impl eframe::App for SeizedSchematicApp {
         // Session writes are throttled; keep the last page change.
         crate::session::flush(&mut self.state);
         self.state.keep_config_log();
+        self.state.send_usage();
     }
 
     /// What goes on between frames, and also while the window is minimized, hidden or covered,
@@ -3098,6 +3099,10 @@ impl SeizedSchematicApp {
         crate::plc_exchange_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);
         crate::cloud_ui::window(&mut self.state, &ctx);
+        self.dashboard(&ctx);
+        crate::assistant_ui::window(&mut self.state, &ctx);
+        crate::improvement::question(&mut self.state, &ctx);
+        crate::network_ui::window(&mut self.state, &ctx);
         crate::cloud_parts::prompt(&mut self.state, &ctx);
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
@@ -3225,6 +3230,8 @@ mod ui_tests {
     }
 
     mod agents;
+    mod assistant;
+    mod cloud_services;
     mod configurator;
     mod exchange_files;
     mod export3d;

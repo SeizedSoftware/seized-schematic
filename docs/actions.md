@@ -2086,6 +2086,12 @@ Correct main functions…: Leave every device one main function
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.dashboard`
+
+Cloud dashboard…: Sign in to the online services, open those of the organization and see what is new
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `data.delete_connection_designations`
 
 Delete connection designations…: Delete the connection designations, or the empty definition points, of the selection
@@ -2169,6 +2175,16 @@ Channels: menus, command line, scripts, ribbon customization.
 3D mounting layout: Open the 3D mounting layout navigator: the project's devices, placed onto a mounting surface one after another
 
 Channels: menus, command line, scripts.
+
+## `data.online_service`
+
+Open online service: Open a service of the organization in the program or in the browser
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `service` | The service | no |  |  |
 
 ## `data.panel_layout_navigator`
 
@@ -5910,6 +5926,12 @@ Channels: menus, command line, scripts.
 | `Project` | The configurator project, by name | no |  |  |
 | `Discipline` | The text discipline, by name | no |  |  |
 
+## `tools.assistant`
+
+Assistant…: Ask the organization's AI assistant about the project and the data on the server, and have it change the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.automation_run`
 
 Automated processing…: Run the actions of an automated processing scheme on the project or the selected pages
@@ -6039,6 +6061,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `tools.model_views`
 
 Model views…: List, update, freeze and number the project's model views, and generate pages of them
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.network`
+
+Network settings…: Set the proxy, test the connections the program uses, and choose TLS version, log and sign-in browser
 
 Channels: menus, command line, scripts, ribbon customization.
 

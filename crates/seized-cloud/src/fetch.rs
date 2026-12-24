@@ -46,13 +46,11 @@ fn config(url: &str) -> Result<Config, String> {
     if !url.starts_with("https://") && !(url.starts_with("http://") && local) {
         return Err(format!("{url}: only https addresses are read"));
     }
-    let config = ureq::Agent::config_builder()
+    Ok(crate::network::agent(url)?
         // The library's own name would do as well: this says who asks, not who the user is.
         .user_agent("seized-schematic")
         .https_only(!local)
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_recv_response(Some(Duration::from_secs(60)));
-    Ok(if local { config.proxy(None) } else { config })
+        .timeout_recv_response(Some(Duration::from_secs(60))))
 }
 
 fn call(

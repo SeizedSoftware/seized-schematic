@@ -104,3 +104,8 @@ Two things already exist and should be reused:
   behaviours and validation are shared.
 * The catalog's contents are the operator's: the server ships none. Selectors and configurators that run at the
   manufacturer (CLD-043) are external pages and remain a gap. Our selection aids are the filters.
+
+## Amendment (2026-12-24, T14.30)
+
+The portal is offered by the roles of the signed-in member, asked once for all services in the background
+([ADR-0322](0322-the-program-and-the-online-services.md)), not by a request of its own.

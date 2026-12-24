@@ -37,5 +37,30 @@ Decisions that follow from it are in [ADR-0301](../adr/0301-accounts-and-organiz
 The named tests fail on the reviewed version and pass on the corrected one, two excepted that need its new options
 (`a_free_organization_has_so_much_storage`, `several_organizations_name_their_own_result_folders`).
 
-Not covered: Entra ID and Google were never tried for real. The parts of the server from before T14.30 (library, catalog,
-viewer, markups, orders) are reviewed at the end of T14.30, with the browser pages.
+Not covered: Entra ID and Google were never tried for real.
+
+## The rest of the server
+
+2026-12-24, with the browser pages, the program's side and the assistant. Read by their author, who knows them: this is
+no second pair of eyes, unlike the review above. Scope: library, catalog, viewer, markups, orders, production, storage,
+jobs, downloads, mails, pages, assistant, and how uploaded projects and databases are opened. The tests are in
+`crates/seized-server/tests/file_security.rs`; each failed before its fix.
+
+| | Finding | Answer | Test |
+|---|---|---|---|
+| Critical | An element of the library could name its own document: a Designer read, and removed, any file the server can reach, `server.db` included. Older than the accounts | a document comes from an upload only; what is no hash names no file | `a_library_element_names_no_file_of_its_own_choice` |
+| Medium | Files of replaced releases and discarded drafts stayed for ever and counted for nobody | removed with their last use | `documents_released_or_discarded_leave_no_file_behind` |
+| Medium | An uploaded project, parts database or model could hold a view that never ends in the place of a table | databases with views, triggers or virtual tables are refused | `a_database_that_brings_queries_is_refused` |
+| Medium | Uploads at the same time passed the storage of a free organization | what is left is checked again after the upload | none: read |
+| Medium | The viewer's search held the database, and with it everybody, while it read a project | reads beside it | none: read |
+| Low | Guests started, stopped and removed jobs | needs the role User | `a_guest_starts_no_jobs` |
+| Low | Users saw what is wrong with a draft they do not see | told with the draft only | none: read |
+
+Accepted:
+* A Designer who knows the production administration's code chooses its mail server, which may be any address the server
+  reaches. Companies only.
+* The code of the production administration and the PINs of workplaces can be tried without limit by members. They keep
+  colleagues apart; they are no protection from an attacker, who needs to be a member first.
+* Rows in the database (chats, orders, markups) do not count against a free organization's storage; bodies are limited.
+* What a file or a comment says can mislead the assistant (ADR-0323). It reads what the member may read, and changes only
+  the open project, in steps to undo.
