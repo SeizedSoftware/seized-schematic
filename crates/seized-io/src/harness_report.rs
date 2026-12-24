@@ -1,8 +1,9 @@
 //! Harness report files (T10.13, ADR-0159; spec HDOC-058): a report written as txt, csv,
-//! xml (with the type's style sheet to write beside it) or xlsx. The text formats are the
-//! core's; xlsx goes through the list file workbook writer (ADR-0061).
+//! xml (with the type's style sheet to write beside it), xls or xlsx. The text formats are
+//! the core's; workbooks go through the list file writers (ADR-0061).
 
 use crate::list_file::CellValue;
+use seized_core::harness_report_content as content;
 use seized_core::harness_reports as rep;
 use seized_core::harness_translation::Translations;
 use seized_core::object::{Document, Object};
@@ -13,17 +14,25 @@ pub enum Format {
     Txt,
     Csv,
     Xml,
+    Xls,
     Xlsx,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::Txt, Format::Csv, Format::Xml, Format::Xlsx];
+    pub const ALL: [Format; 5] = [
+        Format::Txt,
+        Format::Csv,
+        Format::Xml,
+        Format::Xls,
+        Format::Xlsx,
+    ];
 
     pub fn extension(self) -> &'static str {
         match self {
             Format::Txt => "txt",
             Format::Csv => "csv",
             Format::Xml => "xml",
+            Format::Xls => "xls",
             Format::Xlsx => "xlsx",
         }
     }
@@ -52,6 +61,9 @@ pub fn export(
     tr: Option<&Translations>,
 ) -> Result<Written, String> {
     let t = rep::report_type(o).ok_or("The document is no report")?;
+    if content::Content::stored(o).is_none() {
+        return Err(content::NEVER_UPDATED.into());
+    }
     Ok(match format {
         Format::Txt => Written {
             bytes: rep::to_txt(doc, o, tr).into_bytes(),
@@ -62,10 +74,10 @@ pub fn export(
             style_sheet: None,
         },
         Format::Xml => Written {
-            bytes: rep::to_xml(doc, o).into_bytes(),
+            bytes: rep::to_xml(doc, o, tr).into_bytes(),
             style_sheet: Some((t.style_sheet_name(), t.style_sheet().to_string())),
         },
-        Format::Xlsx => {
+        Format::Xls | Format::Xlsx => {
             let mut rows: Vec<Vec<CellValue>> = Vec::new();
             if rep::with_header(o) {
                 let header = rep::header(doc, o, tr);
@@ -88,9 +100,14 @@ pub fn export(
                     })
                     .collect()
             };
-            rows.extend(rep::display_rows(doc, o, tr).into_iter().map(row));
+            rows.extend(rep::display_rows(o, tr).into_iter().map(row));
+            let sheets = [(t.label(), rows)];
             Written {
-                bytes: crate::list_file::write_workbook(&[(t.label(), rows)]),
+                bytes: if format == Format::Xls {
+                    crate::list_file::write_xls(&sheets)?
+                } else {
+                    crate::list_file::write_workbook(&sheets)
+                },
                 style_sheet: None,
             }
         }
@@ -110,8 +127,8 @@ pub fn write(
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default();
-    let format =
-        Format::of(ext).ok_or_else(|| format!("{}: not txt, csv, xml or xlsx", path.display()))?;
+    let format = Format::of(ext)
+        .ok_or_else(|| format!("{}: not txt, csv, xml, xls or xlsx", path.display()))?;
     let mut w = export(doc, o, format, tr)?;
     if let (Some((_, text)), Some(own)) = (&mut w.style_sheet, style_sheet) {
         *text = std::fs::read_to_string(own).map_err(|e| format!("{}: {e}", own.display()))?;

@@ -1,0 +1,20 @@
+[package]
+name = "seized-webview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Web pages inside a window (ADR-0177), a crate of its own because it is the only one that speaks
+# to the systems' web views.
+[dependencies]
+raw-window-handle = "0.6.2"
+
+# WebView2 and WKWebView come with the systems. Without the default features, which are for the
+# Linux library this crate loads itself.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = { version = "0.58.2", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8.9"

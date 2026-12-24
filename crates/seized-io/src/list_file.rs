@@ -289,6 +289,44 @@ pub fn write_xlsx<S: AsRef<str>>(sheets: &[(S, Vec<Vec<String>>)]) -> Vec<u8> {
     write_workbook(&cells)
 }
 
+/// The names of `sheets` as a workbook takes them: valid and unique.
+fn sheet_names<S: AsRef<str>, T>(sheets: &[(S, T)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (k, (name, _)) in sheets.iter().enumerate() {
+        let mut n: String = name
+            .as_ref()
+            .chars()
+            .filter(|c| !matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\'))
+            .take(31)
+            .collect();
+        if n.trim().is_empty() {
+            n = format!("Sheet{}", k + 1);
+        }
+        let mut unique = n.clone();
+        let mut m = 2;
+        while names.iter().any(|x| x.eq_ignore_ascii_case(&unique)) {
+            let suffix = format!(" ({m})");
+            unique = format!(
+                "{}{suffix}",
+                n.chars().take(31 - suffix.len()).collect::<String>()
+            );
+            m += 1;
+        }
+        names.push(unique);
+    }
+    names
+}
+
+/// [`write_workbook`] in the binary format of Excel 97 to 2003, which holds less: refused
+/// when a sheet has more than it can.
+pub fn write_xls<S: AsRef<str>>(sheets: &[(S, Vec<Vec<CellValue>>)]) -> Result<Vec<u8>, String> {
+    let named: Vec<(String, &[Vec<CellValue>])> = sheet_names(sheets)
+        .into_iter()
+        .zip(sheets.iter().map(|(_, rows)| rows.as_slice()))
+        .collect();
+    crate::xls::write(&named)
+}
+
 /// [`write_xlsx`] with cells that may be numbers.
 pub fn write_workbook<S: AsRef<str>>(sheets: &[(S, Vec<Vec<CellValue>>)]) -> Vec<u8> {
     let col = |mut k: usize| {
@@ -315,29 +353,7 @@ pub fn write_workbook<S: AsRef<str>>(sheets: &[(S, Vec<Vec<CellValue>>)]) -> Vec
         sheet.push_str("</sheetData></worksheet>");
         sheet
     };
-    let mut names: Vec<String> = Vec::new();
-    for (k, (name, _)) in sheets.iter().enumerate() {
-        let mut n: String = name
-            .as_ref()
-            .chars()
-            .filter(|c| !matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\'))
-            .take(31)
-            .collect();
-        if n.trim().is_empty() {
-            n = format!("Sheet{}", k + 1);
-        }
-        let mut unique = n.clone();
-        let mut m = 2;
-        while names.iter().any(|x| x.eq_ignore_ascii_case(&unique)) {
-            let suffix = format!(" ({m})");
-            unique = format!(
-                "{}{suffix}",
-                n.chars().take(31 - suffix.len()).collect::<String>()
-            );
-            m += 1;
-        }
-        names.push(unique);
-    }
+    let names = sheet_names(sheets);
     let count = sheets.len().max(1);
     let overrides: String = (1..=count)
         .map(|k| format!("<Override PartName=\"/xl/worksheets/sheet{k}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"))

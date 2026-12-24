@@ -73,13 +73,23 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 
 Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:insert.cut_out_legends} macht dasselbe für die Bohransichten der Seite: Deren Legende listet jeden Ausschnitt mit Lage und Größe auf. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
+<a id="look-around-3d"></a>
+### Sich in der 3D-Ansicht umsehen
+
+* Ziehen Sie mit der mittleren Maustaste, um das Bild zu verschieben, mit Umschalt, um es zu drehen. Die Einstellungen vertauschen beides. Das Mausrad zoomt an der Stelle der Maus. {cmd:view3d.rotate_mode} lässt die linke Taste drehen.
+* Klicken Sie auf eine Fläche, Kante oder Ecke des Würfels oben rechts, um von dort zu schauen. Dieselben Blickpunkte stehen in der Gruppe **3D-Ansicht** der Registerkarte **Ansicht**, von {cmd:view3d.front} bis {cmd:view3d.nw}.
+* Ist die Maus über der Ansicht und läuft kein Befehl, zeigt 7 die Ansicht von oben, 1 von vorn, 3 von rechts und 5 von Südwesten. Mit Strg zeigen 7, 1 und 3 die Gegenseite und 5, 6 und 4 die anderen Ecken. Strg+8 und Strg+2 drehen das Bild um einen rechten Winkel.
+* {cmd:view3d.set_home} merkt sich den jetzigen Blickpunkt, und {cmd:view3d.home} kehrt zu ihm zurück.
+
+Die Tasten mit Strg und die der Ausgangsansicht lassen sich in {cmd:settings.keys} ändern.
+
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
 
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Fehlen einem Artikel Breite, Höhe oder Tiefe, fragt das Programm zuerst danach. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander, zwischen den Kanten oder **Mitte zu Mitte** gemessen. Mit einer kleineren **Anzahl** platziert ein Klick nur so viele; ändern Sie bei Bedarf den Abstand und klicken Sie in die Nähe des Reihenendes, wo die übrigen anschließen. Sie können sie auch auf die Fläche ziehen. Fehlen einem Artikel Breite, Höhe oder Tiefe, fragt das Programm zuerst danach. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehrere Arten montieren, wählt **Verwendetes Bohrbild** über der Ansicht, welche Löcher er braucht. Die Vorschau wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
@@ -94,6 +104,8 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Eine Montageplatte oder ein Schrank steht frei im Bauraum. Mit **In die Schrankhierarchie einordnen** über der Ansicht hängt das Teil unter dem, auf das Sie es setzen, und beide bewegen sich zusammen. Um das später zu ändern, starten Sie {cmd:view3d.move}, schalten die Option um und setzen das Teil wieder ab.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
+
+{cmd:view3d.simplified} macht einen vollen Schrank übersichtlicher und lässt ihn schneller drehen: Eine Klemmenleiste wird ein Block mit ihrem BMK, und 3D-Makros, Schienen und Kabelkanäle werden einfache Quader. Der Befehl gilt für die im Navigator gewählten Bauräume, sonst für den geöffneten, auch für alles, was Sie dort später platzieren. Nichts verschiebt sich, und jedes Teil lässt sich weiter anklicken. Rufen Sie den Befehl erneut auf, um alle Einzelheiten zu sehen. **Klemmenleisten vereinfachen** und **3D-Makros, Schienen und Kabelkanäle vereinfachen** in den 3D-Einstellungen legen fest, was vereinfacht wird.
 
 <a id="views-3d"></a>
 ### Eine Ansicht eines Schranks speichern
@@ -141,6 +153,7 @@ Gespeicherte Ansichten werden nicht mitkopiert.
 | {cmd:view3d.mounting_point} | Legt einen Punkt fest, an dem Teile beim Platzieren einrasten. Die rote Linie zeigt seine X-Achse: {cmd:view3d.rotate_90} dreht sie um einen rechten Winkel, **Winkel** um jeden anderen. **Versatz X**, **Versatz Y** und **Versatz Z** rücken ihn vom angeklickten Ort weg. Bezugspunkte und Basispunkte werden genauso festgelegt. Solange {cmd:view.mounting_aids} sie anzeigt, wählen Sie einen mit einem Klick aus und ziehen, drehen oder löschen ihn wie ein Teil |
 | {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
+| {cmd:view3d.locked_area} | Hält ein Rechteck einer Montagefläche frei. {cmd:view3d.restricted_area} hält nur Ausbrüche fern. **Versatz X** und **Versatz Y** verschieben die Ecken gegenüber der angeklickten Stelle. {cmd:view3d.area_size} verschiebt die Seiten wie bei einer Montagefläche; die Eigenschaften der Fläche im Bauraum-Navigator haben ihre **Breite** und **Höhe** |
 
 Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
 
@@ -257,9 +270,25 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 <a id="model-views"></a>
 ### Zeichnungen aus dem 3D-Aufbau machen
 
-1. Fügen Sie auf einer Seite eine Modellansicht ein und ziehen Sie ihren Rahmen auf.
-2. Wählen Sie Bauraum, Blickrichtung, Maßstab und Bemaßung.
-3. {cmd:tools.model_views} listet alle Ansichten auf. **Aktualisieren** zeichnet veraltete neu.
+1. Wählen Sie auf einer Seite {cmd:insert.model_view} und klicken Sie zwei Ecken des Rahmens an. {cmd:insert.drilling_view} und {cmd:insert.copper_unfold} erzeugen die anderen Arten von Ansichten auf dieselbe Weise.
+2. Wählen Sie auf der Registerkarte **Ansicht** den Bauraum, die Blickrichtung, den Stil und den Maßstab. Ohne **Basisobjekte** zeigt die Ansicht den ganzen Bauraum. Die Schaltfläche daneben öffnet die Liste seiner 3D-Objekte: Was Sie dort auswählen, wird mit allem gezeichnet, was darauf montiert ist.
+3. **Objektbeschriftung** legt fest, welche Objekte Texte erhalten und welche Eigenschaften diese zeigen. **Darstellung** ordnet die Eigenschaften dieser Ansicht an, **Rechteck** stellt den Rahmen in Zahlen ein, und **Format** gibt ihm eine Linie.
+4. Wählen Sie **OK**. Die Ansicht wird gezeichnet.
+
+Um eine Ansicht zu ändern, doppelklicken Sie auf ihren Rahmen. Bei ausgewählter Ansicht helfen diese Befehle:
+
+* {cmd:edit.model_view_visibility} blendet einzelne 3D-Objekte nur in dieser Ansicht aus. Im Baum gilt ein Häkchen für ein Objekt und alles darunter, in der Liste nur für das Objekt.
+* {cmd:edit.model_view_update} zeichnet die Ansicht neu, nachdem sich der Aufbau geändert hat. Das Programm kennzeichnet veraltete Ansichten.
+* {cmd:edit.model_view_center} und {cmd:edit.model_view_move} platzieren das Bild in seinem Rahmen.
+* Ziehen Sie einen Text der Ansicht, um ihn zu verschieben, mit Umschalt in feineren Schritten. Beim Aktualisieren der Ansicht bleibt er dort. {cmd:edit.model_view_reset_texts} setzt ihn zurück.
+
+Ein Schema für **Objektbeschriftung** oder **Auswahlschema** enthält Zeilen. Jede gilt für eine Art von 3D-Objekt, eine Funktionsdefinition oder beides. Es zählt die erste Zeile, die zu einem Objekt passt; stellen Sie die besonderen also über die allgemeinen. **Aus Bauraum** übernimmt die Texte, die der Bauraum zeigt.
+
+Ein Schema für **Automatische Bemaßung** sagt, was die Ansicht selbst bemaßt. Die Registerkarte **Elemente** nennt die Objekte, bis zu einer Hierarchieebene. Tragschienen und Sammelschienen bekommen ihre Länge. Von anderen Objekten in einer Reihe wird das erste bemaßt, und nach einer Lücke wieder das erste. Die Registerkarte **Bemaßung** legt fest, wo das Messen beginnt und auf welcher Seite die Maße stehen. **Ausbrüche bemaßen** nimmt die Ausbrüche der Montageflächen dazu. Ein Maß stimmt nur, wo die Ansicht gerade auf die Montagefläche blickt. Tut sie das nicht, sagt das Programm es: Schalten Sie dann **Blickrichtung auf Montagefläche anwenden** ein. Aktualisieren erneuert die automatischen Maße einer Ansicht und lässt Ihre stehen.
+
+{cmd:tools.model_views}, {cmd:tools.drilling_views} und {cmd:tools.copper_unfolds} listen die Ansichten jeder Art nach Bauraum auf. Dort aktualisieren und nummerieren Sie sie, frieren sie ein, löschen sie oder erzeugen Seiten aus Vorlagen. Eine eingefrorene Ansicht behält ihr Bild, was auch immer mit dem Aufbau geschieht.
+
+{cmd:edit.go_to_all_representations} an einem Gerät listet auch die Ansichten auf, die es zeigen, und hebt dort seine Linien hervor.
 
 Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte zeigt nur die Linien neben ihnen.
 
@@ -270,7 +299,7 @@ Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte 
 2. Wählen Sie {cmd:insert.copper_busbar}. Geben Sie Artikel, Form und Biegeradius an. **Flachkant biegen** geht über die breite Seite, **Hochkant biegen** über die schmale. Enthält das 3D-Makro des Artikels eine gebogene Schiene, kommen Form und Radius aus dem Makro.
 3. Klicken Sie auf die Stelle der Schiene. N legt sie in ein neues Kupferbündel; auf einer Schiene kommt sie in deren Bündel. **Um 180° gedreht hinter der Fläche** in der Zeile über der Ansicht setzt sie auf die Rückseite.
 
-Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**.
+Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**. Während Sie eine Schiene setzen, hat das Bündel, in das sie kommt, einen farbigen Umriss; **Farbe des aktiven Kupferbündels** in den 3D-Einstellungen ändert die Farbe.
 
 Um eine Schiene zu formen, wählen Sie einen dieser Befehle und klicken auf einen Griff. Statt des letzten Klicks können Sie einen Wert eingeben.
 

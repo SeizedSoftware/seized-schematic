@@ -77,6 +77,16 @@ Double-click a placed part or a mounting panel.
 
 A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:insert.cut_out_legends} does the same for the drilling views of the page: their legend lists each cut-out with its position and size. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
+<a id="look-around-3d"></a>
+### Look around in the 3D view
+
+* Drag with the middle mouse button to move the picture, with Shift to rotate it. The settings swap the two. The wheel zooms where the mouse is. {cmd:view3d.rotate_mode} lets the left button rotate.
+* Click a face, an edge or a corner of the cube at the top right to look from there. The same viewpoints are in the **3D view** group of the **View** tab, from {cmd:view3d.front} to {cmd:view3d.nw}.
+* With the mouse over the view and no command running, 7 looks from the top, 1 from the front, 3 from the right and 5 from the south-west. With Ctrl, 7, 1 and 3 show the opposite side and 5, 6 and 4 the other corners. Ctrl+8 and Ctrl+2 turn the picture by a right angle.
+* {cmd:view3d.set_home} keeps the present viewpoint, and {cmd:view3d.home} goes back to it.
+
+The keys with Ctrl, and those of the home view, can be changed in {cmd:settings.keys}.
+
 <a id="panel-3d"></a>
 <!-- help: panel:Layout spaces; panel:Layout space views; panel:3D mounting layout; Device dimensions -->
 ### Build a cabinet in 3D
@@ -84,7 +94,7 @@ A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. When a part has no width, height or depth, the program asks for them first. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set, between their edges or **Centre to centre**. With a smaller **Quantity** one click places only so many; change the distance if you like and click near the end of the row, where the rest goes on. You can also drag them onto the surface. When a part has no width, height or depth, the program asks for them first. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. If a part can be mounted in several ways, **Used drilling pattern** above the view chooses which holes it needs. The preview turns red where items would collide, and the program refuses such a place.
 
@@ -99,6 +109,8 @@ The preview shows where a click places. If a part can be mounted in several ways
 * A mounting panel or an enclosure stands free in the layout space. Tick **Integrate into enclosure hierarchy** above the view to hang it below the item you put it on, so that both move together. To change this later, start {cmd:view3d.move}, tick or untick the option and put it down again.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
+
+{cmd:view3d.simplified} makes a full cabinet easier to read and faster to turn: a terminal strip becomes one block with its device tag, and 3D macros, rails and wire ducts become plain cuboids. It applies to the layout spaces chosen in the navigator, or else to the open one, also to what you place there later. Nothing moves, and you can still click every part. Use the command again to see all details. **Simplify terminal strips** and **Simplify 3D macros, rails and wire ducts** in the 3D settings say what is reduced.
 
 <a id="views-3d"></a>
 ### Save a view of a cabinet
@@ -148,6 +160,7 @@ Saved views are not copied.
 | {cmd:view3d.mounting_point} | Defines a point that catches items when they are placed. The red line shows its X axis: {cmd:view3d.rotate_90} turns it by a right angle, **Angle** by any other. **Offset X**, **Offset Y** and **Offset Z** move it away from the spot you click. Handles and base points work in the same way. While {cmd:view.mounting_aids} shows them, click one to select it, then drag, turn or delete it as an item |
 | {cmd:view3d.surface_size} | Sets the usable area of a mounting surface. Click the surface, then drag its sides or type by how much a side moves out. What stands on it stays where it is. The space bar ends the command |
 | {cmd:view3d.field_size} | Sets in the same way the area of a mounting surface that is machined. Without it the whole surface counts |
+| {cmd:view3d.locked_area} | Keeps a rectangle of a mounting surface free. {cmd:view3d.restricted_area} keeps only cut-outs away. **Offset X** and **Offset Y** move the corners away from where you click. {cmd:view3d.area_size} moves the sides as for a mounting surface; the properties of the area in the layout space navigator have its **Width** and **Height** |
 
 A double click on a handle in the layout space navigator opens its properties, as on every mounting aid. They have the tab **Handle logic**. Untick **All mounting points permitted** and assign the mounting points the handle may go to. The list on the left holds the points of the project. **New** adds the name of a point that the project does not have yet. Do this before you save the 3D macro.
 
@@ -268,12 +281,28 @@ The properties of the device list the points under **Connection point pattern**.
 **Generate connection point pattern**, in the context menu of the item in the navigator, writes the points into the parts database as a new pattern. Rename it there and assign it to parts.
 
 <a id="model-views"></a>
-<!-- help: Model views -->
+<!-- help: #model_views; #model_view_dialog; #model_view_objects; #model_view_schemes -->
 ### Make drawings from the 3D layout
 
-1. On a page, insert a model view and draw its frame.
-2. Choose the layout space, the viewpoint, the scale and the dimensioning.
-3. {cmd:tools.model_views} lists all views. **Update** redraws those that are out of date.
+1. On a page, choose {cmd:insert.model_view} and click two corners of its frame. {cmd:insert.drilling_view} and {cmd:insert.copper_unfold} make the other kinds of view the same way.
+2. On the tab **View**, choose the layout space, the viewpoint, the style and the scale. Without **Basic items** the view shows the whole layout space. The button beside them opens the list of its 3D objects: what you select there is drawn with everything mounted on it.
+3. **Item labeling** says which items get texts, and which properties those show. **Display** arranges the properties of this view, **Rectangle** sets the frame in numbers, and **Format** gives it a line.
+4. Choose **OK**. The view is drawn.
+
+To change a view, double-click its frame. With a view selected, these commands help:
+
+* {cmd:edit.model_view_visibility} hides single 3D objects in this view only. In the tree a tick counts for an object and all below it, in the list for the object alone.
+* {cmd:edit.model_view_update} draws the view again after the layout changed. The program marks views that are out of date.
+* {cmd:edit.model_view_center} and {cmd:edit.model_view_move} place the picture in its frame.
+* Drag a text of the view to move it, with Shift in finer steps. It stays there when the view is updated. {cmd:edit.model_view_reset_texts} puts it back.
+
+A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a kind of 3D object, a function definition, or both. The first row that fits an object counts, so put the special ones above the general ones. **From layout space** takes the texts the layout space shows.
+
+A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours.
+
+{cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
+
+{cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
 
 Auxiliary lines of the layout space appear dashed. A view of single items shows only the lines beside them.
 
@@ -285,7 +314,7 @@ Auxiliary lines of the layout space appear dashed. A view of single items shows 
 2. Choose {cmd:insert.copper_busbar}. Give the part, the form and the bending radius. **Flat bending** bends over the wide side, **Edgewise bending** over the narrow side. If the part's 3D macro has a bent busbar in it, the macro gives the form and the radius.
 3. Click where the busbar goes. N puts it into a new copper bundle; on a busbar it joins the bundle of that one. **Turned by 180° behind the surface** in the line above the view puts it on the back.
 
-A click selects the whole copper bundle, with Shift one busbar. The layout space navigator lists the bundles under **Copper bundles**.
+A click selects the whole copper bundle, with Shift one busbar. The layout space navigator lists the bundles under **Copper bundles**. While you place a busbar, the bundle it joins has a coloured outline; **Active copper bundle colour** in the 3D settings changes the colour.
 
 To shape a busbar, choose one of these and click a grip. You can type a value instead of the last click.
 

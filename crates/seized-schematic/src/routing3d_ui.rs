@@ -171,7 +171,7 @@ impl AppState {
     }
 
     /// The layout spaces Generate works on: those chosen in the navigator, else the open one.
-    fn network_spaces(&self) -> Vec<ObjectId> {
+    fn chosen_spaces(&self) -> Vec<ObjectId> {
         let Some(s) = self.session() else {
             return Vec::new();
         };
@@ -196,7 +196,7 @@ impl AppState {
     /// Generate routing path network (RTE-019) for the chosen layout spaces, each its own:
     /// one report for them all.
     pub fn generate_network(&mut self) -> Result<(), String> {
-        let spaces = self.network_spaces();
+        let spaces = self.chosen_spaces();
         if spaces.is_empty() {
             return Err("Open a layout space".into());
         }
@@ -373,8 +373,28 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         });
         r.enabled_when(id, in_space);
     }
+    // P3D-011, GED-050: of the layout spaces chosen in the navigator, else of the open one.
+    r.register(
+        ActionDef::new(
+            "view3d.simplified",
+            "Simplified representation",
+            "Draw terminal strips as blocks and 3D macros, rails and wire ducts as cuboids in the chosen layout spaces, else in the open one, or all in full again",
+        )
+        .channels(crate::actions::NOT_ON_RIBBON)
+        .effect(seized_core::action::Effect::Edit),
+        |s: &mut AppState, _| {
+            let changes = s.session().map_or(Vec::new(), |p| {
+                seized_core::simplified3d::switch(&p.doc, &s.chosen_spaces())
+            });
+            s.commit_3d("Simplified representation", changes)
+                .map_err(crate::actions::fail)
+        },
+    );
+    r.enabled_when("view3d.simplified", |s| {
+        s.can_edit() && !s.chosen_spaces().is_empty()
+    });
     r.enabled_when("routing3d.generate", |s| {
-        s.can_edit() && !s.network_spaces().is_empty()
+        s.can_edit() && !s.chosen_spaces().is_empty()
     });
     r.enabled_when("routing3d.delete_automatic", move |s| {
         in_space(s) && s.can_edit()

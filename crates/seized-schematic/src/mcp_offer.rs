@@ -19,7 +19,7 @@ use crate::state::AppState;
 /// drawing tool, the view. An agent would get an empty answer and leave the user with a
 /// window they did not open. Other programs may still call them (remote control, API-002).
 const WINDOW: &str = "\
-CleanWorkspace InformationPortal InsertDevice JobServerOpen OpenWorkspace PartSelection Preview
+CleanWorkspace InformationPortal InsertDevice OpenWorkspace PartSelection Preview
 SaveWorkspace StartInteraction UpdatesOpen app.backstage app.exit config.open_popup
 configurator.workbench data.align_connection_designations data.cables data.cloud
 data.cloud_master_data data.compare_projects data.comparison_results data.connection_tables
@@ -103,7 +103,7 @@ project.working_sections project.working_sections_admin routing3d.wiring_manager
 tools.automation_run tools.check tools.clean_up tools.comments_import tools.comments_navigator
 tools.compress tools.connection_numbering tools.designation_sets tools.dictionary
 tools.generate_cables tools.identifier_subclasses tools.identifiers tools.labeling
-tools.machining_export tools.messages tools.model_views tools.number_cables tools.number_plc
+tools.machining_export tools.messages tools.number_cables tools.number_plc
 tools.numbering tools.numbering_formats tools.parts_database tools.production_client
 tools.project_generator tools.property_arrangements tools.remove_translation tools.reports
 tools.sql_server tools.translate tools.translation_settings tools.translation_test
@@ -127,11 +127,11 @@ view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
 view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors view3d.only_mounting_panels
 view3d.panel view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear
-view3d.restricted_area view3d.right view3d.rotate view3d.routing_path view3d.routing_path_properties
+view3d.restricted_area view3d.right view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
 view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
 view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
-view3d.top view3d.user_rail view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
+view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
 
 /// Actions that change neither the project nor anything outside it.
 const READ: &str = "\

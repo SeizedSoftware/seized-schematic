@@ -147,9 +147,9 @@ Das Nagelbrettfenster steht neben einem geöffneten Nagelbrett oder einer Kabelz
 5. **Hervorhebungsfarben** gehören dem Projekt. Sie stehen überall zur Wahl, wo Sie etwas dauerhaft hervorheben.
 6. Ein ganzer Kabelbaum ist eine eigene Zeile unter **Kabelbäume**. Mit **Maßstab** wird er kleiner oder größer gezeichnet, zum Beispiel 1:2. Die Maße zeigen weiter die wahren Längen.
 7. Ein selbst geschriebener Text kann einen Wert der Zeichnung oder des Projekts zeigen. Wählen Sie ihn aus und klicken Sie auf **Formel…**.
-8. Eine importierte Zeichnung ist eine Zeile unter **Freie Symbole**. Sie heißt wie die Datei, bis Sie den Namen ändern.
+8. Eine importierte Zeichnung ist eine Zeile unter **Freie Symbole**. Sie heißt wie die Datei, bis Sie den Namen ändern. Unter **Eigenschaften** können Sie sie auch um drei Achsen drehen und ihre Höhe **Z** festlegen. Die Seite zeigt sie von oben, und ein höheres Symbol verdeckt ein niedrigeres.
 
-Um zwei Nagelbretter zu vergleichen, wählen Sie eines in der Struktur des Projekts und klicken Sie auf **Vergleichen…**. Wählen Sie das zweite Nagelbrett, die Arten der Objekte und die Eigenschaften. Die Ergebnisse stehen unter **Vergleichen** im Nagelbrettfenster. Ein Doppelklick auf ein Ergebnis führt zum Objekt, auf dem zweiten Nagelbrett, wenn nur dieses es hat.
+Um zwei Nagelbretter zu vergleichen, wählen Sie eines in der Struktur des Projekts und klicken Sie auf **Vergleichen…**. Wählen Sie das zweite Nagelbrett, die Arten der Objekte und die Eigenschaften. Die Ergebnisse stehen unter **Vergleichen** im Nagelbrettfenster. Ein Doppelklick auf ein Ergebnis führt zum Objekt, auf dem zweiten Nagelbrett, wenn nur dieses es hat. Ein Objekt, das nur einen anderen Namen bekommen hat, erscheint als ein Ergebnis, **Name**.
 
 Drücken Sie H, um die ausgewählten Objekte auszublenden.
 
@@ -159,7 +159,7 @@ Drücken Sie H, um die ausgewählten Objekte auszublenden.
 1. Wählen Sie unter **Rahmen und Schriftfelder** einen Rahmen oder ein Schriftfeld aus der Bibliothek, klicken Sie auf **Rahmen platzieren** oder **Schriftfeld platzieren** und dann auf die linke untere Ecke auf der Seite.
 2. Öffnen Sie ein Schriftfeld in der Liste, um seine Felder zu sehen. Sie zeigen die allgemeinen Angaben der Zeichnung. Schalten Sie **Wert sperren** aus, um einen eigenen Text einzugeben. Das Schriftfeld in der Bibliothek bleibt unverändert.
 3. Klicken Sie unter **Druckbereiche** auf **Druckbereich platzieren** und dann auf die linke untere Ecke dessen, was Sie drucken möchten. Legen Sie Papier und Maßstab fest und bei einer großen Zeichnung die Anzahl der Spalten und Zeilen. Jedes Feld des Bereichs wird auf ein Blatt gedruckt.
-4. Wählen Sie einen Drucker für den Bereich und klicken Sie auf **Drucken**. Auch {cmd:project.print} druckt die Bereiche einer Zeichnung.
+4. Wählen Sie einen Drucker für den Bereich und klicken Sie auf **Drucken**. Auch {cmd:project.print} druckt die Bereiche einer Zeichnung. **Eigenschaften…** öffnet die Einstellungen des Druckers. Das dort gewählte Papier ist das Papier des Druckbereichs.
 
 Ohne Druckbereich wird die Seite auf ein Blatt gedruckt. Der Bereich selbst wird nie gedruckt.
 
@@ -204,7 +204,11 @@ Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**.
 <a id="harness-reports"></a>
 ### Auswertungen anlegen
 
-{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
+{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen.
+
+Eine Auswertung behält ihre Zeilen, bis Sie sie aktualisieren. Hat sich das Projekt seitdem geändert, zeigt sie **Veraltet**: **Aktualisieren** füllt sie erneut. **Aktualisieren** an einem Knoten des Projektbaums aktualisiert alle Auswertungen und Zeichnungen darunter. Ein Export schreibt die Zeilen der letzten Aktualisierung.
+
+**Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
 
 **Verarbeiten nach** übergibt eine Auswertung an ein anderes Programm, das Sie in den Einstellungen für jede Art von Auswertung nennen. Sie können weiterarbeiten, während es läuft.
 

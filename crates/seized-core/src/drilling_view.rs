@@ -9,10 +9,11 @@ use crate::command::Change;
 use crate::drilling::{self as dr, DrillType};
 use crate::format::Choice;
 use crate::machining as mc;
-use crate::model_view::{self as mv, Look, Settings};
+use crate::model_view::{self as mv, Settings};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d as p3;
 use crate::value::Value;
+use crate::view_dimensions as vd;
 
 /// The cut-out legend report type (MFG-018, RPT-016).
 pub const CUT_OUT_LEGEND: &str = "cut_out_legend";
@@ -65,7 +66,7 @@ pub fn fields(doc: &Document, s: &Settings) -> Vec<mc::Field> {
 
 /// What a drilling view's content depends on, for its signature (MFG-017): the fields, the
 /// user outlines cut out and the items mounted there.
-pub fn signature_text(doc: &Document, s: &Settings, from: mv::Sources<'_>) -> String {
+pub fn signature_text(doc: &Document, s: &Settings, ctx: &mv::Context<'_>) -> String {
     let fields = fields(doc, s);
     let mut outlines: Vec<&str> = fields
         .iter()
@@ -77,7 +78,7 @@ pub fn signature_text(doc: &Document, s: &Settings, from: mv::Sources<'_>) -> St
     outlines.dedup();
     let outlines: Vec<_> = outlines
         .into_iter()
-        .map(|name| (name, (from.outline)(name).and_then(|o| o.vertices())))
+        .map(|name| (name, (ctx.outline)(name).and_then(|o| o.vertices())))
         .collect();
     let mounted: Vec<_> = fields
         .iter()
@@ -91,7 +92,26 @@ pub fn signature_text(doc: &Document, s: &Settings, from: mv::Sources<'_>) -> St
             (o.text(p3::MODEL_KEY), p3::world(doc, o), box_of)
         })
         .collect();
-    format!("{fields:?}{outlines:?}{mounted:?}")
+    let labels = mv::label_signature(doc, s, &labelled(doc, s, &fields, ctx), ctx);
+    format!("{fields:?}{outlines:?}{mounted:?}{labels}")
+}
+
+/// The items a drilling view labels (MFG-017): those drilled, and those mounted on them.
+fn labelled<'a>(
+    doc: &'a Document,
+    s: &Settings,
+    fields: &[mc::Field],
+    ctx: &mv::Context<'_>,
+) -> Vec<&'a Object> {
+    if s.labeling.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for f in fields {
+        out.extend(doc.get(f.item));
+        out.extend(mc::mounted(doc, f, ctx.models).into_iter().map(|m| m.0));
+    }
+    out
 }
 
 fn polyline(points: Vec<Point>, bulges: Vec<f64>) -> Shape {
@@ -114,8 +134,7 @@ pub fn generate(
     page: ObjectId,
     frame: Rect,
     offset: (f64, f64),
-    look: &Look,
-    from: mv::Sources<'_>,
+    ctx: &mv::Context<'_>,
 ) -> Vec<Change> {
     let fields = fields(doc, s);
     if fields.is_empty() {
@@ -146,7 +165,7 @@ pub fn generate(
         }
         c
     };
-    let tag = |c: Change| drawn(c, look.line, s.edge_width);
+    let tag = |c: Change| drawn(c, ctx.look.line, s.edge_width);
     let mut changes = Vec::new();
     let mut left = 0.0;
     let mut position = 0i64;
@@ -169,37 +188,47 @@ pub fn generate(
             polyline(rect, Vec::new()),
         )
         .1));
-        for (a, b) in mc::silhouettes(doc, f, from.models, mv::PAPER_CELL * n, s.silhouettes) {
+        for (a, b) in mc::silhouettes(doc, f, ctx.models, mv::PAPER_CELL * n, s.silhouettes) {
             let shape = Shape::Line {
                 a: to_paper(a.0, a.1),
                 b: to_paper(b.0, b.1),
             };
             let line = crate::graphics::new_element(page, shape).1;
-            changes.push(drawn(line, look.hidden, 0.0));
+            changes.push(drawn(line, ctx.look.hidden, 0.0));
         }
-        if s.auto_dimension {
-            // Along the lower and the left edge of the field: where its cut-outs lie.
-            let places = |of: fn(&dr::Cutout) -> f64, end: f64| {
-                let own = f.features.iter().map(|x| of(&x.cutout));
-                let mut v: Vec<f64> = own.chain([0.0, end]).collect();
-                v.sort_by(f64::total_cmp);
-                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-                v
+        if !s.labeling.is_empty() {
+            let field = Rect::from_corners(pt(0.0, 0.0), pt(f.size.0, f.size.1));
+            let own = doc.get(f.item).map(|o| (o, field));
+            let texts = f64::from(s.rotation % 4) * 90.0;
+            for (o, r) in own.into_iter().chain(mc::mounted(doc, f, ctx.models)) {
+                let at = to_paper((r.min.x + r.max.x) / 2.0, (r.min.y + r.max.y) / 2.0);
+                changes.extend(
+                    mv::label(doc, s, o, (page, at, texts), ctx)
+                        .into_iter()
+                        .map(&tag),
+                );
+            }
+        }
+        if let Some(scheme) = ctx.schemes.dimensions(&s.dimensioning) {
+            let on_paper = |r: Rect| {
+                let corners = [(r.min.x, r.min.y), (r.max.x, r.max.y)];
+                let [a, b] = corners.map(|(x, y)| to_paper(x, y));
+                Rect::from_corners(a, b)
             };
-            let quarter = f64::from(s.rotation % 4) * 90.0;
-            let below = places(|c| c.at.0, w).into_iter().map(|x| to_paper(x, 0.0));
-            let left_of = places(|c| c.at.1, h).into_iter().map(|y| to_paper(0.0, y));
-            for (points, angle, gap) in [
-                (below.collect(), quarter, -mv::DIMENSION_GAP),
-                (left_of.collect(), quarter + 90.0, mv::DIMENSION_GAP),
-            ] {
-                let d = mv::dimension(page, points, angle, gap, n);
-                changes.push(tag(Change::Insert(d)));
+            let field = on_paper(Rect::from_corners(pt(0.0, 0.0), pt(w, h)));
+            let places = f.features.iter().map(|x| x.cutout.at);
+            let places = places.map(|(x, y)| to_paper(x, y));
+            let items: Vec<_> = mc::mounted(doc, f, ctx.models)
+                .into_iter()
+                .map(|(o, r)| (o, on_paper(r)))
+                .collect();
+            for d in vd::of_field(doc, scheme, field, places, &items, n) {
+                changes.push(tag(Change::Insert(vd::element(page, d, n))));
             }
         }
         for feature in &f.features {
             let c = &feature.cutout;
-            let outline = (c.kind == DrillType::Outline).then(|| (from.outline)(&c.outline));
+            let outline = (c.kind == DrillType::Outline).then(|| (ctx.outline)(&c.outline));
             match mc::contour(c, feature.mirrored, outline.flatten().as_ref()) {
                 Some(v) => {
                     let points = v.iter().map(|(x, y, _)| to_paper(*x, *y)).collect();
@@ -396,17 +425,7 @@ mod tests {
         };
         let (view, c) = mv::new(&s.doc, page, frame, &set);
         s.commit("view", vec![c]).unwrap();
-        let from = mv::Sources {
-            models: &|_| None,
-            outline: &|_| None,
-        };
-        let fmt = crate::value::DisplayFormat::new(
-            crate::value::Lang::new("en"),
-            crate::value::Lang::new("en"),
-        );
-        let lang = crate::value::Lang::new("en");
-        let look = Look::default();
-        let ch = mv::update(&s.doc, view, from, &fmt, &lang, &look).unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         assert_eq!(records(&s.doc).len(), 4);
@@ -418,10 +437,10 @@ mod tests {
         assert_eq!(drawn, 5);
         // A change: the view is out of date but unchanged until Update.
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(!mv::outdated(&s.doc, &vo, from, &fmt));
+        assert!(!mv::testing::is_outdated(&s.doc, &vo));
         s.commit("del", vec![Change::Remove(rect)]).unwrap();
         let vo = s.doc.get(view).unwrap().clone();
-        assert!(mv::outdated(&s.doc, &vo, from, &fmt));
+        assert!(mv::testing::is_outdated(&s.doc, &vo));
         assert_eq!(cut_outs(&s.doc, view).len(), 4);
         // Frozen: Update is refused and the view stays.
         s.commit(
@@ -429,13 +448,13 @@ mod tests {
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(true))],
         )
         .unwrap();
-        assert!(mv::update(&s.doc, view, from, &fmt, &lang, &look).is_err());
+        assert!(mv::testing::updated(&s.doc, view).is_err());
         s.commit(
             "thaw",
             vec![Change::set(view, mv::FROZEN_KEY, Value::Bool(false))],
         )
         .unwrap();
-        let ch = mv::update(&s.doc, view, from, &fmt, &lang, &look).unwrap();
+        let ch = mv::testing::updated(&s.doc, view).unwrap();
         s.commit("update", ch).unwrap();
         assert_eq!(cut_outs(&s.doc, view).len(), 3);
         // Suppressed: no legend.
@@ -482,22 +501,19 @@ mod tests {
             seized_geom::view3d::v3(0.0, 0.0, 0.0),
             seized_geom::view3d::v3(300.0, 35.0, 7.5),
         ));
-        let from = mv::Sources {
-            models: &|_| Some(rail.clone()),
-            outline: &|name| (name == "Window").then(|| outline.clone()),
-        };
+        let models = |_: &Object| Some(rail.clone());
+        let window = |name: &str| (name == "Window").then(|| outline.clone());
         let mut set = Settings::new(space);
         set.drilling = true;
-        set.auto_dimension = true;
+        set.dimensioning = crate::view_schemes::DEFAULT.into();
         set.edge_width = 0.5;
         let frame = Rect {
             min: pt(0.0, 0.0),
             max: pt(600.0, 400.0),
         };
-        let of = |set: &Settings, from: mv::Sources<'_>| -> Vec<Object> {
+        let of = |set: &Settings, ctx: &mv::Context<'_>| -> Vec<Object> {
             let id = ObjectId::new();
-            let look = Look::default();
-            generate(&s.doc, id, set, page, frame, (0.0, 0.0), &look, from)
+            generate(&s.doc, id, set, page, frame, (0.0, 0.0), ctx)
                 .into_iter()
                 .filter_map(|c| match c {
                     Change::Insert(o) => Some(o),
@@ -505,46 +521,59 @@ mod tests {
                 })
                 .collect()
         };
-        let all = of(&set, from);
-        let dimensions = all.iter().filter(|o| o.class == class::DIMENSION);
-        assert_eq!(dimensions.count(), 2);
-        let bulged = |o: &&Object| {
-            matches!(crate::graphics::shape_of(o), Some(Shape::Polyline { bulges, .. })
+        mv::testing::with(|c| {
+            let from = &mv::Context {
+                models: &models,
+                outline: &window,
+                ..*c
+            };
+            let all = of(&set, from);
+            let dimensions = all.iter().filter(|o| o.class == class::DIMENSION);
+            // Two of the field, one along the rail.
+            assert_eq!(dimensions.count(), 3);
+            let bulged = |o: &&Object| {
+                matches!(crate::graphics::shape_of(o), Some(Shape::Polyline { bulges, .. })
                 if bulges.iter().any(|b| *b != 0.0))
-        };
-        let ring = all.iter().find(bulged).unwrap();
-        assert_eq!(
-            ring.get(crate::graphics::LINE_THICKNESS_KEY),
-            Some(&Value::Coord(0.5))
-        );
-        let lines = |v: &[Object]| -> Vec<(Point, Point)> {
-            v.iter()
-                .filter_map(|o| match crate::graphics::shape_of(o)? {
-                    Shape::Line { a, b } => Some((*a, *b)),
-                    _ => None,
-                })
-                .collect()
-        };
-        // Drawn at 1:1 in the middle of the frame: the rail's edges where it lies.
-        let rail_lines = lines(&all);
-        assert!(!rail_lines.is_empty());
-        for (a, b) in &rail_lines {
-            for p in [a, b] {
-                assert!((99.9..=400.1).contains(&p.x), "{p:?}");
-                assert!((82.4..=117.6).contains(&p.y), "{p:?}");
+            };
+            let ring = all.iter().find(bulged).unwrap();
+            assert_eq!(
+                ring.get(crate::graphics::LINE_THICKNESS_KEY),
+                Some(&Value::Coord(0.5))
+            );
+            let lines = |v: &[Object]| -> Vec<(Point, Point)> {
+                v.iter()
+                    .filter_map(|o| match crate::graphics::shape_of(o)? {
+                        Shape::Line { a, b } => Some((*a, *b)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            // Drawn at 1:1 in the middle of the frame: the rail's edges where it lies.
+            let rail_lines = lines(&all);
+            assert!(!rail_lines.is_empty());
+            for (a, b) in &rail_lines {
+                for p in [a, b] {
+                    assert!((99.9..=400.1).contains(&p.x), "{p:?}");
+                    assert!((82.4..=117.6).contains(&p.y), "{p:?}");
+                }
             }
-        }
-        set.silhouettes = false;
-        assert_eq!(lines(&of(&set, from)).len(), 4);
-        // Its file gone, the outline is a cross and the view out of date.
-        let gone = mv::Sources {
-            outline: &|_| None,
-            ..from
-        };
-        assert_eq!(lines(&of(&set, gone)).len(), 6);
-        assert_ne!(
-            signature_text(&s.doc, &set, from),
-            signature_text(&s.doc, &set, gone)
-        );
+            // Item labeling: the panel and the rail on it.
+            assert!(all.iter().all(|o| o.class != class::TEXT));
+            set.labeling = crate::view_schemes::DEFAULT.into();
+            let texts = |v: Vec<Object>| v.iter().filter(|o| o.class == class::TEXT).count();
+            assert_eq!(texts(of(&set, from)), 2);
+            set.silhouettes = false;
+            assert_eq!(lines(&of(&set, from)).len(), 4);
+            // Its file gone, the outline is a cross and the view out of date.
+            let gone = &mv::Context {
+                outline: &|_| None,
+                ..*from
+            };
+            assert_eq!(lines(&of(&set, gone)).len(), 6);
+            assert_ne!(
+                signature_text(&s.doc, &set, from),
+                signature_text(&s.doc, &set, gone)
+            );
+        });
     }
 }

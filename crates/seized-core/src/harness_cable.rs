@@ -22,6 +22,13 @@ pub const NODE_IMPRINT_KEY: &str = "harness_cable_node.imprint";
 pub const NODE_MATERIAL_KEY: &str = "harness_cable_node.material";
 /// mm².
 pub const NODE_SECTION_KEY: &str = "harness_cable_node.cross_section";
+/// The highest resistivity its conductor may have.
+pub const NODE_RESISTIVITY_KEY: &str = "harness_cable_node.resistivity";
+pub const NODE_MAX_CURRENT_KEY: &str = "harness_cable_node.max_current";
+pub const NODE_MAX_VOLTAGE_KEY: &str = "harness_cable_node.max_voltage";
+pub const NODE_STRANDS_KEY: &str = "harness_cable_node.strands";
+/// As multiples of the outside diameter.
+pub const NODE_BENDING_KEY: &str = "harness_cable_node.min_bending_radius_factor";
 /// mm.
 pub const NODE_DIAMETER_KEY: &str = "harness_cable_node.outside_diameter";
 /// Insulation: on, the outside diameter is entered; off, computed (as for wires, HPRT-019).
@@ -109,6 +116,11 @@ impl Node {
                 NODE_IMPRINT_KEY,
                 NODE_MATERIAL_KEY,
                 NODE_SECTION_KEY,
+                NODE_STRANDS_KEY,
+                NODE_RESISTIVITY_KEY,
+                NODE_MAX_CURRENT_KEY,
+                NODE_MAX_VOLTAGE_KEY,
+                NODE_BENDING_KEY,
                 NODE_INSULATION_KEY,
                 NODE_DIAMETER_KEY,
             ],

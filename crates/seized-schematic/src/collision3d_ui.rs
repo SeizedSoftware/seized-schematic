@@ -74,8 +74,8 @@ impl AppState {
         Ok(id)
     }
 
-    /// Update part placement (P3D-041) of the devices, rails, ducts and panels with parts among `ids` and all below
-    /// them, once the user has agreed to the list of them.
+    /// Update part placement (P3D-041) of the devices, rails, ducts and panels with parts
+    /// among `ids` and all below them, once the user has agreed to the list of them.
     pub fn ask_update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut devices: Vec<ObjectId> = Vec::new();

@@ -25,14 +25,45 @@ pub const MECHATRONIC: &str = "T_Mechatronic";
 /// The option on the feeder: whether it inspects (and so discards).
 pub const INSPECT_OPTION: &str = "InspectAvailable";
 
-/// The demo model's initial form on the feeder (ECA-001, ECA-005): what a new installation and
-/// the web configurator show first.
+/// The feeder's form UI (ECA-001, ECA-005): what a new installation and the web configurator
+/// show first. The second form holds the usual elements, to be copied into other models
+/// (ECU-001).
 pub const DEMO_FORM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<uis><form id="start" title="Feeder">
-  <label>Configure the feeder station.</label>
-  <input type="toggle" id="Inspection" text="With an inspection unit"
-         receiver="parameter('InspectAvailable')"/>
-</form></uis>"#;
+<uis>
+  <form id="start" title="Feeder">
+    <label>Configure the feeder station.</label>
+    <input type="toggle" id="Inspection" text="With an inspection unit"
+           receiver="parameter('InspectAvailable')"/>
+  </form>
+  <!-- Elements to copy into forms of your own. -->
+  <form id="elements" title="Elements">
+    <group title="Fields">
+      <table columns="2">
+        <td><label>Comment</label></td>
+        <td><input id="Comment" receiver="this" key="comment"/></td>
+        <td><label>Inspection</label></td>
+        <td><input type="check" id="Inspection check" receiver="parameter('InspectAvailable')"/></td>
+      </table>
+    </group>
+    <tabbedPane>
+      <tab title="Table">
+        <pureTable id="Components" receiver="mos()" variable="x" rows="8">
+          <column heading="Name"><label text="x.name"/></column>
+          <column heading="Comment"><input id="Part comment" receiver="x" key="comment"/></column>
+        </pureTable>
+      </tab>
+      <tab title="Buttons">
+        <line>
+          <action name="config.set_value" type="button"
+                  arguments="this, 'InspectAvailable', true">With inspection</action>
+          <action name="config.set_value" type="button"
+                  arguments="this, 'InspectAvailable', false">Without inspection</action>
+        </line>
+      </tab>
+    </tabbedPane>
+    <tree root="this"><treeNode name="node.name"/></tree>
+  </form>
+</uis>"#;
 
 /// A working copy the steps are applied to, and the changes they made.
 struct Build {
@@ -193,6 +224,10 @@ pub fn feeder(doc: &Document) -> Result<Vec<Change>, String> {
 
     // ECT-017: the option parameters.
     b.param(id("Feeder"), INSPECT_OPTION, "false")?;
+    b.apply(vec![crate::config_form::set_form_ui(
+        id("Feeder"),
+        DEMO_FORM,
+    )]);
     for s in ["Sensor2", "Sensor3", "Sensor4"] {
         b.param(id("Axis"), s, "true")?;
     }

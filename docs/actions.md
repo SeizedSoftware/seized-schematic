@@ -658,9 +658,15 @@ Channels: menus, command line, scripts.
 | `TargetPoints` | Connection point designations, separated by semicolons; empty: every free point | yes |  |  |
 | `Cable` | The cable DT; empty: wire connections | yes |  |  |
 
+## `JobServerBrowser`
+
+Job server in the browser: Open the job server's workers, jobs and logs in the browser (ECC-042)
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `JobServerOpen`
 
-Job server: Open the job server's workers, jobs and logs in the browser (ECC-042)
+Job server: Show the job server's workers, jobs and logs (ECC-030, ECC-042)
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -1378,6 +1384,9 @@ Channels: menus, command line, scripts.
 | `Description` | How to reproduce the problem | yes |  |  |
 | `Priority` | low, medium or high | yes | low |  |
 | `IncludeModel` | true: the model file goes into the archive | yes | true |  |
+| `IncludeResources` | true: the files of the global resource path go into it | yes | true |  |
+| `IncludePlugins` | true: the plug-ins go into it | yes | true |  |
+| `IncludeQueries` | true: the recorded database queries go into it | yes | true |  |
 | `SendViaEmail` | true: a mail draft to support is opened | yes | false |  |
 | `Folder` | Where the archive is written; none: the model's folder | yes |  |  |
 
@@ -3013,6 +3022,42 @@ Mirror: Mirror the selected elements about an axis through two points; Ctrl copi
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.model_view_center`
+
+Center contents: Put the selected model view's content in the middle of its frame
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_move`
+
+Move contents: Place the selected model view's content in its frame with a click
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_properties`
+
+Model view properties…: Show and change the properties of the selected model view
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_reset_texts`
+
+Reset moved property text: Put the moved property texts of the selected items of a model view back
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_update`
+
+Update model view: Draw the selected model view anew from its layout space
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_visibility`
+
+Show/hide 3D objects…: Choose which 3D objects the selected model view shows
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `edit.move`
 
 Move: Move the selected elements: base point, target; Ctrl copies
@@ -4037,6 +4082,12 @@ Busbar (bending): Place a bent copper busbar from a busbar part and a form on a 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.copper_unfold`
+
+Copper unfold: Draw the frame of a copper unfold: busbars laid flat with their bending lines
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.cut_out_legends`
 
 Place cut-out legends: Place the cut-out legend of each drilling view of the page, one after the other
@@ -4088,6 +4139,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.drilling_pattern_frame_polygon`
 
 Drilling pattern frame (polygon): Draw a drilling pattern frame point by point; Space completes it (macro projects)
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.drilling_view`
+
+2D drilling view: Draw the frame of a 2D drilling view: holes, cut-outs and outlines of a layout space's items
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4256,6 +4313,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.macro_box_polygon`
 
 Macro box (polygon): Draw a macro box point by point; Space completes it (macro projects)
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.model_view`
+
+Model view: Draw the frame of a model view: a view of a layout space's 3D items
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5949,6 +6012,12 @@ Connection numbering…: Schemes of filter, placement, format groups and display
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `tools.copper_unfolds`
+
+Copper unfolds…: List, update, freeze and number the project's copper unfolds, and generate pages of them
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.delete_automatic_cables`
 
 Delete automatically generated cables: Remove generated cable definition lines and points of the selection's pages (Shift: of the project)
@@ -5964,6 +6033,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `tools.dictionary`
 
 Dictionary…: Create, open and edit the dictionary used for translation
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.drilling_views`
+
+2D drilling views…: List, update, freeze and number the project's 2D drilling views, and generate pages of them
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6011,7 +6086,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `tools.model_views`
 
-Model views…: List, update, freeze, number and insert the project's model views
+Model views…: List, update, freeze and number the project's model views, and generate pages of them
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6565,7 +6640,7 @@ Channels: menus, command line, scripts.
 
 Bottom: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+7 (in the 3D view).
 
 ## `view3d.busbars`
 
@@ -6721,7 +6796,7 @@ Channels: menus, command line, scripts.
 
 Front: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.group`
 
@@ -6739,7 +6814,7 @@ Channels: menus, command line, scripts.
 
 Home view: Go to the home view of the 3D view
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Home (in the 3D view).
 
 ## `view3d.insert_macro`
 
@@ -6751,7 +6826,7 @@ Channels: menus, command line, scripts.
 
 Left: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+3 (in the 3D view).
 
 ## `view3d.line_up_bottom`
 
@@ -6841,7 +6916,7 @@ Channels: menus, command line, scripts.
 
 NE isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+6 (in the 3D view).
 
 ## `view3d.new_bend`
 
@@ -6859,7 +6934,7 @@ Channels: menus, command line, scripts. Shortcut: A (in the 3D view).
 
 NW isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+4 (in the 3D view).
 
 ## `view3d.only_copper`
 
@@ -6919,7 +6994,7 @@ Channels: menus, command line, scripts.
 
 Rear: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+1 (in the 3D view).
 
 ## `view3d.restricted_area`
 
@@ -6931,7 +7006,7 @@ Channels: menus, command line, scripts.
 
 Right: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.rotate`
 
@@ -6944,6 +7019,12 @@ Channels: menus, command line, scripts.
 Rotate by 90°: Turn the selected items, or the devices or the point in hand, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
+
+## `view3d.rotate_mode`
+
+Rotate viewing angle: Rotate the 3D view by dragging with the left mouse button
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.routing_connection`
 
@@ -7033,17 +7114,23 @@ Channels: menus, command line, scripts.
 
 SE isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+5 (in the 3D view).
 
 ## `view3d.set_home`
 
 Set as home view: Make the current viewpoint of the 3D view the home view
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Home (in the 3D view).
 
 ## `view3d.show_all`
 
 Show all: Show the whole layout space again: no single surface or kind of item, and nothing hidden
+
+Channels: menus, command line, scripts.
+
+## `view3d.simplified`
+
+Simplified representation: Draw terminal strips as blocks and 3D macros, rails and wire ducts as cuboids in the chosen layout spaces, else in the open one, or all in full again
 
 Channels: menus, command line, scripts.
 
@@ -7069,7 +7156,7 @@ Channels: menus, command line, scripts.
 
 SW isometric: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.tie`
 
@@ -7081,13 +7168,25 @@ Channels: menus, command line, scripts.
 
 Top: Look at the 3D view from this viewpoint
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.track_network`
 
 Track routing path network: Show everything wires can reach from a wire duct, routing path or curve
 
 Channels: menus, command line, scripts.
+
+## `view3d.turn_ccw`
+
+Rotate 90° counter-clockwise: Turn the 3D view on the screen
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+2 (in the 3D view).
+
+## `view3d.turn_cw`
+
+Rotate 90° clockwise: Turn the 3D view on the screen
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+8 (in the 3D view).
 
 ## `view3d.ungroup`
 
@@ -7123,11 +7222,11 @@ Channels: menus, command line, scripts.
 
 Zoom in: Zoom the 3D view about the coordinate origin
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view3d.zoom_out`
 
 Zoom out: Zoom the 3D view about the coordinate origin
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 

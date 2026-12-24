@@ -40,6 +40,8 @@ pub struct SeizedSchematicApp {
     start_minimized: bool,
     /// `/Frame:0`: hide it again, for eframe shows it with its first frame.
     start_hidden: bool,
+    /// The web pages in the window (ECU-036).
+    web_pages: crate::web_page::WebPages,
 }
 
 /// The window title (PRJ-009): the open project and the program; with `-showlocation`
@@ -52,18 +54,27 @@ pub(crate) fn window_title(state: &AppState) -> String {
         ),
         None => APP_NAME.to_string(),
     };
-    // ECA-020: the model the configurator uses, by its absolute path.
-    if state
-        .settings
-        .bool(seized_core::config_prefs::MODEL_IN_TITLE_SETTING)
-        && let Some(p) = state
-            .config_workbench
-            .as_ref()
-            .and_then(|w| w.model.as_ref())
-            .and_then(|m| m.path.as_ref())
-    {
-        let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
-        title.push_str(&format!(" - {}", abs.display()));
+    // ECC-025: with the configurator, the version, the model (ECA-020: a file by its absolute
+    // path, one on a server by its address) and whether it may be changed.
+    if let Some(w) = &state.config_workbench {
+        title.push_str(&format!(" {APP_VERSION}"));
+        let shown = state
+            .settings
+            .bool(seized_core::config_prefs::MODEL_IN_TITLE_SETTING);
+        let file = w.model.as_ref().and_then(|m| m.path.as_ref());
+        if let Some(p) = file.filter(|_| shown) {
+            let at = match &w.server {
+                Some(s) => s.address(),
+                None => std::path::absolute(p)
+                    .unwrap_or_else(|_| p.clone())
+                    .display()
+                    .to_string(),
+            };
+            title.push_str(&format!(" - {at}"));
+        }
+        if w.model.as_ref().is_some_and(|m| m.session.read_only) {
+            title.push_str(&format!(" ({})", state.i18n.tr("Read-only")));
+        }
     }
     if let Some(alias) = &state.startup.show_location {
         title.push_str(&format!(" - {}", state.projects_dir.display()));
@@ -223,6 +234,7 @@ impl SeizedSchematicApp {
             prop_cfg_name: String::new(),
             start_minimized: false,
             start_hidden: false,
+            web_pages: Default::default(),
         }
     }
 
@@ -841,6 +853,7 @@ impl SeizedSchematicApp {
 
     fn show_dialogs(&mut self, ctx: &egui::Context) {
         crate::config_files_ui::command_browser(&mut self.state, ctx);
+        crate::support_ui::report_window(&mut self.state, ctx);
         crate::part_request_ui::window(&mut self.state, ctx);
         crate::updates_ui::show(&mut self.state, ctx);
         #[cfg(target_os = "macos")]
@@ -2737,7 +2750,19 @@ impl eframe::App for SeizedSchematicApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.draw(ui);
+        // After every way a frame ends, so that no page stays on a screen without it.
+        let store = || self.state.config.root.join("station").join("web_pages");
+        for url in self.web_pages.follow(ui.ctx(), frame, store) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+}
+
+impl SeizedSchematicApp {
+    /// The whole window.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.state.prop_ui.editing.start_frame();
         // Before every screen: some of them end the frame here.
@@ -3062,7 +3087,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::net_ui::window(&mut self.state, &ctx);
         crate::preplanning_import_ui::windows(&mut self.state, &ctx);
         crate::list_import_ui::windows(&mut self.state, &ctx);
-        crate::model_view_ui::window(&mut self.state, &ctx);
+        crate::model_view_ui::windows(&mut self.state, &ctx);
         crate::drilling_frame_ui::window(&mut self.state, &ctx);
         crate::machining_ui::window(&mut self.state, &ctx);
         crate::copper_ui::place_window(&mut self.state, &ctx);
@@ -3221,6 +3246,7 @@ mod ui_tests {
     mod list_import;
     mod manual;
     mod manufacturing;
+    mod model_views;
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;

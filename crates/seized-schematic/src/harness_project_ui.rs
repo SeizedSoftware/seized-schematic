@@ -281,10 +281,15 @@ impl AppState {
                 let changes = hpj::delete_node(self.project_doc()?, *id);
                 self.harness_project_commit("Delete", changes)
             }
-            // HPRJ-013: every out-of-date drawing below the node.
+            // HPRJ-013: every out-of-date drawing and report below the node.
             (n, Command::Update) => {
                 for id in hpj::out_of_date(self.project_doc()?, n) {
-                    self.update_nailboard(id)?;
+                    let doc = self.project_doc()?;
+                    if doc.get(id).and_then(hpj::kind) == Some(DocKind::Report) {
+                        self.update_harness_report(id)?;
+                    } else {
+                        self.update_nailboard(id)?;
+                    }
                 }
                 Ok(())
             }
