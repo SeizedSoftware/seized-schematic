@@ -3153,6 +3153,7 @@ mod ui_tests {
     mod large_project;
     mod list_import;
     mod manual;
+    mod model_views;
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;

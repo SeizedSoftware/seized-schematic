@@ -55,7 +55,7 @@ enum Ask {
     Properties(ObjectId),
     OpenPage(ObjectId),
     GoTo(ObjectId),
-    AskNumber,
+    Numbering,
     Number,
     Template(String),
     NewTemplate,
@@ -214,7 +214,7 @@ fn answer(state: &mut AppState, d: &mut Manager, ask: Ask) -> Result<bool, Strin
             state.go_to_object(id)?;
             return Ok(false);
         }
-        Ask::AskNumber => d.numbering = Some((1, 0)),
+        Ask::Numbering => d.numbering = Some((1, 0)),
         Ask::Number => {
             if let Some((start, digits)) = d.numbering.take() {
                 state.number_model_views(start, digits)?;
@@ -264,7 +264,7 @@ fn views_tab(
         for (label, make) in [
             ("Update", (|| Ask::Update) as fn() -> Ask),
             ("Delete", || Ask::Delete),
-            ("Number views…", || Ask::AskNumber),
+            ("Number views…", || Ask::Numbering),
         ] {
             if ui
                 .add_enabled(edit && !rows.is_empty(), egui::Button::new(i.tr(label)))
@@ -303,6 +303,7 @@ fn views_tab(
     egui::Panel::right(ui.scope_id().with("view_values"))
         .default_size(270.0)
         .show(ui, |ui| {
+            ui.take_available_width();
             if let Some(o) = &selected {
                 values(state, ui, i, o, ask);
             }
@@ -416,10 +417,7 @@ fn view_node(
             (true, "Go to (graphic)", Ask::GoTo(r.id)),
             (true, "Properties…", Ask::Properties(r.id)),
         ] {
-            if ui
-                .add_enabled(on, egui::Button::new(i.tr(label)))
-                .clicked()
-            {
+            if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
                 *ask = Some(a);
                 ui.close();
             }
@@ -493,11 +491,7 @@ fn templates_tab(
     let chosen = d.template.is_some();
     ui.horizontal(|ui| {
         for (on, label, make) in [
-            (
-                chosen,
-                "Generate report",
-                (|| Ask::Generate) as fn() -> Ask,
-            ),
+            (chosen, "Generate report", (|| Ask::Generate) as fn() -> Ask),
             (true, "New", || Ask::NewTemplate),
             (chosen, "Delete", || Ask::DeleteTemplate),
         ] {
@@ -544,9 +538,9 @@ fn template_fields(ui: &mut egui::Ui, i: &I18n, t: &mut Template, labeling: &[St
     let l = ui.label(i.tr("Filter"));
     ui.text_edit_singleline(&mut t.filter)
         .labelled_by(l.id)
-        .on_hover_text(i.tr(
-            "Part of the basic items' function definition; empty: one view per layout space",
-        ));
+        .on_hover_text(
+            i.tr("Part of the basic items' function definition; empty: one view per layout space"),
+        );
     ui.end_row();
     let l = ui.label(i.tr("Page description"));
     ui.text_edit_singleline(&mut t.description)

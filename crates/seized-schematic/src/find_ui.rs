@@ -902,7 +902,10 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                     *id,
                     o.text(seized_core::model_view::NAME_KEY).to_string(),
                     i.tr("Model view").to_string(),
-                    format!("{page} ({})", i.tr(seized_core::PageType::PanelLayout.label())),
+                    format!(
+                        "{page} ({})",
+                        i.tr(seized_core::PageType::PanelLayout.label())
+                    ),
                 ));
             }
             // EDT-037: a report placeholder shows its text and its page's type.
@@ -953,10 +956,10 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                     }
                 });
         });
-    if let Some(k) = go {
-        if let Err(e) = state.go_to_entry(k) {
-            state.status = e;
-        }
+    if let Some(k) = go
+        && let Err(e) = state.go_to_entry(k)
+    {
+        state.status = e;
     }
 }
 

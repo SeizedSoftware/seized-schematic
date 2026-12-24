@@ -270,8 +270,7 @@ pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangement
 impl Settings {
     pub fn set_kind(&mut self, kind: Kind) {
         self.drilling = kind == Kind::DrillingView;
-        self.unfold =
-            (kind == Kind::CopperUnfold).then(crate::copper_unfold::Show::default);
+        self.unfold = (kind == Kind::CopperUnfold).then(crate::copper_unfold::Show::default);
     }
 
     /// The Display tab these settings give.
@@ -518,7 +517,11 @@ pub fn frozen(o: &Object) -> bool {
 
 /// View `id` given the frame `r`.
 pub fn set_frame(id: ObjectId, r: Rect) -> Change {
-    Change::set(id, crate::graphics::GEOMETRY_KEY, Value::Shape(rectangle(r)))
+    Change::set(
+        id,
+        crate::graphics::GEOMETRY_KEY,
+        Value::Shape(rectangle(r)),
+    )
 }
 
 fn rectangle(r: Rect) -> Shape {

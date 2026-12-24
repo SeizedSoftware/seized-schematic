@@ -191,10 +191,7 @@ enum Ask {
 
 fn menu(ui: &mut egui::Ui, i: &I18n, d: &Objects, ask: &mut Option<Ask>) {
     let mut item = |ui: &mut egui::Ui, on: bool, label: &str, a: Ask| {
-        if ui
-            .add_enabled(on, egui::Button::new(i.tr(label)))
-            .clicked()
-        {
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
             *ask = Some(a);
             ui.close();
         }
@@ -344,14 +341,7 @@ fn tick(ui: &mut egui::Ui, i: &I18n, d: &Objects, r: &Row, ask: &mut Option<Ask>
     }
 }
 
-fn row_label(
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &Objects,
-    r: &Row,
-    text: &str,
-    ask: &mut Option<Ask>,
-) {
+fn row_label(ui: &mut egui::Ui, i: &I18n, d: &Objects, r: &Row, text: &str, ask: &mut Option<Ask>) {
     let b = ui.selectable_label(d.selected.contains(&r.id), text);
     if b.clicked() {
         *ask = Some(Ask::Select(r.id, ui.input(|x| x.modifiers.command)));

@@ -48,10 +48,7 @@ impl SchemesDialog {
     }
 
     pub fn labeling(state: &AppState, current: &str) -> SchemesDialog {
-        Self::new(
-            Of::Labeling(vs::labeling_schemes(&state.settings)),
-            current,
-        )
+        Self::new(Of::Labeling(vs::labeling_schemes(&state.settings)), current)
     }
 
     pub fn selection(state: &AppState, current: &str) -> SchemesDialog {
@@ -116,16 +113,9 @@ fn toolbar<T>(
         .and_then(|k| all.get(k))
         .map(|s| s.value.clone())
         .unwrap_or_default();
-    if let Err(e) = scheme_action(
-        state,
-        ask,
-        all,
-        scheme,
-        name,
-        description,
-        &current,
-        |_| Ok(()),
-    ) {
+    if let Err(e) = scheme_action(state, ask, all, scheme, name, description, &current, |_| {
+        Ok(())
+    }) {
         *error = Some(i.tr(&e).to_string());
     }
 }
@@ -358,12 +348,7 @@ pub fn ui(
     i: &I18n,
     d: &mut SchemesDialog,
 ) -> Option<bool> {
-    let bar = (
-        &mut d.scheme,
-        &mut d.name,
-        &mut d.description,
-        &mut d.error,
-    );
+    let bar = (&mut d.scheme, &mut d.name, &mut d.description, &mut d.error);
     match &mut d.schemes {
         Of::Labeling(all) => toolbar(state, ui, i, &[vs::DEFAULT, vs::FROM_SPACE], all, bar),
         Of::Selection(all) => toolbar(state, ui, i, &[vs::DEFAULT], all, bar),
@@ -391,9 +376,7 @@ pub fn ui(
                 .get_mut(&scheme)
                 .and_then(|s| s.value.rows.get_mut(k))
                 .map(|r| &mut r.items),
-            Of::Selection(all) => all
-                .get_mut(&scheme)
-                .and_then(|s| s.value.rows.get_mut(k)),
+            Of::Selection(all) => all.get_mut(&scheme).and_then(|s| s.value.rows.get_mut(k)),
         };
         if let Some(items) = items {
             items.definition = key;

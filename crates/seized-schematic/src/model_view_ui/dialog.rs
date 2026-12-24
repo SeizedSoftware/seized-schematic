@@ -64,8 +64,7 @@ const BORDER: [&str; 6] = [
 impl AppState {
     fn view_dialog(&self, target: Target, settings: Settings, frame: Rect) -> Option<ViewDialog> {
         let doc = &self.session()?.doc;
-        let named =
-            seized_core::project_arrangements::for_symbol(doc, &mv::arrangement_subject());
+        let named = seized_core::project_arrangements::for_symbol(doc, &mv::arrangement_subject());
         let border = match target {
             Target::Existing(id) => doc.get(id)?.clone(),
             Target::New(_) => Object::new(mv::CLASS),
@@ -85,12 +84,16 @@ impl AppState {
 
     /// Asks for the properties of a new view of `kind` with the frame `shape` drawn on
     /// `page` (P3D-050).
-    pub fn new_model_view(&mut self, page: ObjectId, kind: Kind, shape: &Shape) -> Result<(), String> {
+    pub fn new_model_view(
+        &mut self,
+        page: ObjectId,
+        kind: Kind,
+        shape: &Shape,
+    ) -> Result<(), String> {
         let space = self.first_layout_space()?;
         let mut settings = Settings::new(space);
         settings.set_kind(kind);
-        self.model_views.view =
-            self.view_dialog(Target::New(page), settings, shape.bounds());
+        self.model_views.view = self.view_dialog(Target::New(page), settings, shape.bounds());
         self.tools.cancel();
         Ok(())
     }
@@ -209,7 +212,11 @@ pub(super) fn scheme_field(
 ) -> bool {
     let l = ui.label(i.tr(label));
     ui.horizontal(|ui| {
-        let shown = if chosen.is_empty() { i.tr(none).to_string() } else { chosen.clone() };
+        let shown = if chosen.is_empty() {
+            i.tr(none).to_string()
+        } else {
+            chosen.clone()
+        };
         egui::ComboBox::from_id_salt(label)
             .selected_text(shown)
             .show_ui(ui, |ui| {
@@ -383,12 +390,7 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                     &mut s.upright,
                     "Do not automatically rotate texts from layout space",
                 );
-                flag(
-                    ui,
-                    true,
-                    &mut s.auto_dimension,
-                    "Automatic dimensioning",
-                );
+                flag(ui, true, &mut s.auto_dimension, "Automatic dimensioning");
                 if scheme_field(
                     ui,
                     i,
@@ -532,7 +534,7 @@ fn format_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog)
             let l = ui.label(i.tr("Line type"));
             let was = int(border, fm::LINE_TYPE_KEY).unwrap_or(LineType::ALL[0].code());
             let mut code = was;
-            crate::widgets::code_choice(ui, i, "mv_line_type", &LineType::ALL, &mut code)
+            crate::widgets::code_choice(ui, i, "mv_line_type", LineType::ALL, &mut code)
                 .labelled_by(l.id);
             if code != was {
                 put(border, fm::LINE_TYPE_KEY, Some(Value::Int(code)));
@@ -541,7 +543,7 @@ fn format_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog)
             let l = ui.label(i.tr("Visibility"));
             let was = int(border, fm::VISIBILITY_KEY).unwrap_or(Visibility::ALL[0].code());
             let mut code = was;
-            crate::widgets::code_choice(ui, i, "mv_visibility", &Visibility::ALL, &mut code)
+            crate::widgets::code_choice(ui, i, "mv_visibility", Visibility::ALL, &mut code)
                 .labelled_by(l.id);
             if code != was {
                 put(border, fm::VISIBILITY_KEY, Some(Value::Int(code)));
@@ -573,6 +575,7 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ViewDialog)
     if let Some(mut s) = d.schemes.take() {
         let mut answer = None;
         egui::Window::new(i.tr(s.title()))
+            .id(egui::Id::unique("model_view_schemes"))
             .collapsible(false)
             .order(egui::Order::Foreground)
             .default_width(560.0)
@@ -624,15 +627,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 Tab::Display => {
                     let languages = state.translation_languages();
                     let lang = state.lang.clone();
-                    if let Some(Request::Save(name, default)) = crate::arrangement_ui::tab_ui(
-                        ui,
-                        &i,
-                        &lang,
-                        &languages,
-                        &mut d.display,
-                        0,
-                    ) && let Err(e) =
-                        state.save_named_arrangement(&mut d.display, &name, default)
+                    if let Some(Request::Save(name, default)) =
+                        crate::arrangement_ui::tab_ui(ui, &i, &lang, &languages, &mut d.display, 0)
+                        && let Err(e) = state.save_named_arrangement(&mut d.display, &name, default)
                     {
                         d.error = Some(e);
                     }

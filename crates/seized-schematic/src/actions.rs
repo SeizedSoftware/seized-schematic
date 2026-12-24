@@ -3569,9 +3569,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         r.enabled_when(id, |s| {
             s.can_edit()
                 && !s.open_pages().is_empty()
-                && s.session().is_some_and(|x| {
-                    !seized_core::layout_space::layout_spaces(&x.doc).is_empty()
-                })
+                && s.session()
+                    .is_some_and(|x| !seized_core::layout_space::layout_spaces(&x.doc).is_empty())
         });
     }
     // EDT-026, PLC-011: boxes drawn as polygons, completed with Space.

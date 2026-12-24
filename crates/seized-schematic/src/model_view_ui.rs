@@ -1049,6 +1049,7 @@ mod tests {
         assert!(Settings::of(&o).unwrap().moved.is_empty());
         let mut hidden = Settings::of(&o).unwrap();
         hidden.hidden = vec![panel];
+        hidden.selection.clear();
         s.apply_model_view_settings(view, &hidden).unwrap();
         assert_eq!(count(&s), 0, "nothing left to draw");
     }
