@@ -513,7 +513,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 items.retain(|x| listed.shows(x.id));
                 items.sort_by_cached_key(|x| state.item_name_3d(x.id));
             }
-            if !cui.mode.list && open == Some(o.id) {
+            if !listed.list && open == Some(o.id) {
                 copper_bundles(state, ui, &i, o.id, &mut ask);
             }
             for item in items {
