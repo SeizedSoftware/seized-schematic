@@ -193,6 +193,27 @@ fn an_order_from_a_project_backup_in_data_management() {
     p.session
         .commit_system("k1", vec![Change::Insert(f)])
         .unwrap();
+    // The same device in a layout space, drawn with a model of its own (BLD-042).
+    let (space, c) = seized_core::layout_space::create(&p.session.doc, p.root, "S1", "").unwrap();
+    p.session.commit("space", vec![c]).unwrap();
+    use seized_geom::{model3d::Model, view3d::v3};
+    let model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(45.0, 80.0, 60.0));
+    let hash = seized_store::models::store(&p.path, &model).unwrap();
+    let mut item = seized_core::placement3d::new_item(
+        space,
+        "K1",
+        &hash,
+        &seized_geom::model3d::Rigid::IDENTITY,
+        "",
+    );
+    item.props.insert_raw(
+        seized_core::identifier::Block::Device.key(),
+        0,
+        Value::Text("K1".into()),
+    );
+    p.session
+        .commit_system("item", vec![Change::Insert(item)])
+        .unwrap();
     let path = p.path.clone();
     drop(p);
     let backup = o.work.join("Plant.sschbak");
@@ -235,6 +256,58 @@ fn an_order_from_a_project_backup_in_data_management() {
         .collect();
     assert_eq!(tags.len(), 1);
     assert!(tags[0].ends_with("K1"), "{tags:?}");
+    // The workshop fetches the model the project had; a stranger's hash gives nothing.
+    assert_eq!(order.data.models().into_iter().collect::<Vec<_>>(), [&hash]);
+    let to = o.work.join(format!("{hash}.szm"));
+    o.user.order_model(&hash, &to).unwrap();
+    assert_eq!(
+        seized_store::models::load_in(&o.work, &hash).unwrap(),
+        model
+    );
+    assert!(o.user.order_model(&"0".repeat(64), &to).is_err());
+    assert!(o.guest.order_model(&hash, &to).is_err());
+    let absent = "1".repeat(64);
+    assert_eq!(
+        o.designer.missing_order_models(&[&hash, &absent]).unwrap(),
+        [absent.as_str()]
+    );
+    // A file under another model's name is refused.
+    assert!(o.designer.send_order_model(&absent, &to).is_err());
+}
+
+#[test]
+fn a_large_cabinets_order_is_taken() {
+    // Its wire routes alone are more than the two megabytes other requests may hold.
+    let o = org();
+    let mut data = seized_core::prod_order::from_rows(&template()).unwrap();
+    let route = seized_core::prod_order::Route3d {
+        space: "S1".into(),
+        points: (0..100)
+            .map(|k| [f64::from(k) + 0.123, 456.789, 12.345])
+            .collect(),
+        diameter: 2.8,
+    };
+    let wire = data.connections[0].clone();
+    data.connections = (0..2000)
+        .map(|k| {
+            let mut w = wire.clone();
+            w.designation = k.to_string();
+            w.route = Some(route.clone());
+            w
+        })
+        .collect();
+    let order = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Large".into(),
+            source: OrderSource::Data { data },
+            workplaces: vec![],
+        })
+        .unwrap();
+    assert_eq!(
+        o.user.order(&order.id).unwrap().data.connections.len(),
+        2000
+    );
 }
 
 #[test]

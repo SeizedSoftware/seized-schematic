@@ -58,6 +58,11 @@ pub enum WorkAction {
         item: ItemRef,
         lock: bool,
     },
+    /// Terminals grouped, to be worked as one, or their group dissolved (BLD-036).
+    Group {
+        items: Vec<ItemRef>,
+        on: bool,
+    },
     /// One end of a connection installed (BLD-037), the list filtered as shown.
     End {
         index: usize,
@@ -128,6 +133,7 @@ impl WorkAction {
             WorkAction::Add { step, .. } => Some((Some(*step), 1)),
             WorkAction::Modification { .. } => Some((Some(WorkStep::Modifications), 1)),
             WorkAction::Lock { .. }
+            | WorkAction::Group { .. }
             | WorkAction::ReadInstruction { .. }
             | WorkAction::Comment { .. } => None,
         }
@@ -175,6 +181,7 @@ pub fn apply(
         WorkAction::Click { item, filter } => click(o, *item, filter),
         WorkAction::RailNode { rail, state } => set_rail_node(o, *rail, *state).map(|_| None),
         WorkAction::Lock { item, lock } => set_lock(o, account, *item, *lock).map(|_| None),
+        WorkAction::Group { items, on } => group(o, items, *on).map(|_| None),
         WorkAction::End { index, end, filter } => install(o, *index, Some(*end), filter),
         WorkAction::Whole { index, filter } => install(o, *index, None, filter),
         WorkAction::Edit {
@@ -667,17 +674,75 @@ pub fn state(o: &Order, r: ItemRef) -> Option<WorkState> {
     }
 }
 
-/// Sets items `items` to `state` (BLD-035: bulk status change), refused when any is locked;
-/// nothing changes then.
+/// Item `r` and those grouped with it (BLD-036).
+pub fn grouped(o: &Order, r: ItemRef) -> Vec<ItemRef> {
+    let Some(n) = o.groups.get(&r.key()) else {
+        return vec![r];
+    };
+    (0..o.data.components.len())
+        .map(|index| ItemRef {
+            step: WorkStep::Components,
+            index,
+        })
+        .filter(|x| o.groups.get(&x.key()) == Some(n))
+        .collect()
+}
+
+/// Groups terminals `items`, or dissolves the groups they are in (BLD-036): only terminals of
+/// one strip that stand side by side and are the same part.
+pub fn group(o: &mut Order, items: &[ItemRef], on: bool) -> Result<(), String> {
+    let mut all: Vec<ItemRef> = items.iter().flat_map(|r| grouped(o, *r)).collect();
+    all.sort_by_key(|r| r.index);
+    all.dedup();
+    if !on {
+        for r in all {
+            o.groups.remove(&r.key());
+        }
+        return Ok(());
+    }
+    if all.len() < 2 {
+        return Err("Mark the terminals to group".into());
+    }
+    let terminal = |r: &ItemRef| {
+        o.data
+            .components
+            .get(r.index)
+            .filter(|c| r.step == WorkStep::Components && !c.strip.is_empty())
+            .ok_or("Only terminals of a strip are grouped")
+    };
+    let first = terminal(&all[0])?;
+    for r in &all {
+        let c = terminal(r)?;
+        if c.strip != first.strip || c.part != first.part {
+            return Err("Only terminals of one strip with the same part are grouped".into());
+        }
+    }
+    let strip = &strips(o)[&first.strip];
+    let place = strip.iter().position(|k| *k == all[0].index).unwrap_or(0);
+    if !all
+        .iter()
+        .map(|r| r.index)
+        .eq(strip[place..].iter().copied().take(all.len()))
+    {
+        return Err("Only terminals side by side are grouped".into());
+    }
+    let n = o.groups.values().max().map_or(0, |n| n + 1);
+    o.groups.extend(all.iter().map(|r| (r.key(), n)));
+    Ok(())
+}
+
+/// Sets items `items`, and what is grouped with them, to `state` (BLD-035: bulk status
+/// change), refused when any is locked; nothing changes then.
 pub fn set_states(o: &mut Order, items: &[ItemRef], state: WorkState) -> Result<(), String> {
-    for r in items {
+    let items: Vec<ItemRef> = items.iter().flat_map(|r| grouped(o, *r)).collect();
+    for r in &items {
         unlocked(o, *r)?;
         // Checked up front so a missing item changes nothing either.
         if self::state(o, *r).is_none() {
             return Err(format!("The order has no item {}", r.key()));
         }
     }
-    for r in items {
+    for r in &items {
         *state_mut(o, *r)? = state;
         // A connection's ends follow what is set for the whole.
         if r.step == WorkStep::Connections
@@ -751,37 +816,47 @@ pub fn click(o: &mut Order, r: ItemRef, filter: &Filter) -> Result<Option<ItemRe
         .find(|x| to_do(o, *x)))
 }
 
-/// A rail node of the multi view (BLD-036): the rail and the components it carries.
+/// A node of the multi view (BLD-036): a rail, or a door or panel, and the components on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RailNode {
-    /// The rail's index; none for the components on no rail.
+    /// The rail's index; none for a door or panel.
     pub rail: Option<usize>,
+    /// What the components are mounted on; empty for those mounted on nothing known.
+    pub on: String,
     pub components: Vec<usize>,
 }
 
-/// The multi view: each rail with the components on it, then those on none.
+/// The multi view: each rail with the components on it, then the doors and panels, then
+/// what is on none.
 pub fn by_rail(o: &Order) -> Vec<RailNode> {
     let d = &o.data;
     let mut nodes: Vec<RailNode> = (0..d.rails.len())
         .map(|k| RailNode {
             rail: Some(k),
+            on: d.rails[k].designation.clone(),
             components: (0..d.components.len())
                 .filter(|c| d.components[*c].rail == d.rails[k].designation)
                 .collect(),
         })
         .collect();
-    let loose: Vec<usize> = (0..d.components.len())
-        .filter(|c| {
-            let r = &d.components[*c].rail;
-            r.is_empty() || !d.rails.iter().any(|x| &x.designation == r)
-        })
-        .collect();
-    if !loose.is_empty() {
-        nodes.push(RailNode {
-            rail: None,
-            components: loose,
-        });
+    let mut others: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (k, c) in d.components.iter().enumerate() {
+        if !d.rails.iter().any(|r| r.designation == c.rail) {
+            others.entry(&c.rail).or_default().push(k);
+        }
     }
+    // The empty name sorts first and is shown last.
+    let loose = others.remove("");
+    nodes.extend(
+        others
+            .into_iter()
+            .chain(loose.map(|l| ("", l)))
+            .map(|(on, components)| RailNode {
+                rail: None,
+                on: on.to_string(),
+                components,
+            }),
+    );
     nodes
 }
 
@@ -857,6 +932,7 @@ mod tests {
             mounting_site: "Panel".into(),
             rail: rail.into(),
             strip: strip.into(),
+            page: String::new(),
             gtin: if part == "TB-2.5" {
                 "4012345678901".into()
             } else {
@@ -890,6 +966,7 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
+            groups: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
@@ -939,6 +1016,48 @@ mod tests {
     }
 
     #[test]
+    fn terminals_side_by_side_are_grouped_and_worked_as_one() {
+        // BLD-036: only adjacent components with the same part number.
+        let mut o = order();
+        let mut t = o.data.components[0].clone();
+        t.strip = "-X9".into();
+        t.part = "UT 4".into();
+        t.state = WorkState::Open;
+        let from = o.data.components.len();
+        for (n, part) in [(1, "UT 4"), (2, "UT 4"), (3, "UT 4"), (4, "UT 6")] {
+            t.device_tag = format!("-X9:{n}");
+            t.part = part.into();
+            o.data.components.push(t.clone());
+        }
+        let at = |k: usize| ItemRef {
+            step: WorkStep::Components,
+            index: from + k,
+        };
+        assert!(group(&mut o, &[at(0)], true).is_err(), "one alone");
+        assert!(
+            group(&mut o, &[at(0), at(2)], true).is_err(),
+            "not adjacent"
+        );
+        assert!(group(&mut o, &[at(2), at(3)], true).is_err(), "other part");
+        group(&mut o, &[at(1), at(0)], true).unwrap();
+        click(&mut o, at(0), &Filter::default()).unwrap();
+        assert_eq!(state(&o, at(1)), Some(WorkState::Done));
+        assert_eq!(state(&o, at(2)), Some(WorkState::Open));
+        group(&mut o, &[at(1)], false).unwrap();
+        assert!(o.groups.is_empty());
+    }
+
+    #[test]
+    fn a_door_is_a_node_of_the_multi_view() {
+        // BLD-036: hierarchical by rail or door.
+        let mut o = order();
+        o.data.components[0].rail = "Door 1".into();
+        let nodes = by_rail(&o);
+        let door = nodes.iter().find(|n| n.on == "Door 1").unwrap();
+        assert_eq!((door.rail, door.components.as_slice()), (None, &[0][..]));
+    }
+
+    #[test]
     fn a_rail_node_marks_every_child() {
         // BLD-036 AC: in the multi view, installed on a rail node marks its components.
         let mut o = order();
@@ -983,6 +1102,9 @@ mod tests {
 
     fn wire(from: &str, to: &str, kind: ConnectionKind) -> crate::prod_order::Wire {
         crate::prod_order::Wire {
+            route: None,
+            ends: [None, None],
+            page: String::new(),
             designation: String::new(),
             from: from.into(),
             to: to.into(),

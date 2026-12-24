@@ -552,6 +552,7 @@
 "file.export_3d" = { kind = "own", from = "a cube with a download arrow" }
 "file.export_design_space" = { kind = "own", from = "a cube in a frame with a download arrow" }
 "file.export_production_planning" = { kind = "own", from = "a cabinet outline with a download arrow" }
+"file.export_production_package" = { kind = "own", from = "a parcel with a download arrow" }
 "insert.macro_box" = { kind = "own", from = "structure-box + macro" }
 "insert.macro_box_polygon" = { kind = "own", from = "structure-box-polygon + macro" }
 "insert.mounting_panel" = { kind = "own", from = "plate + mounting holes" }

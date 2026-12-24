@@ -1062,32 +1062,54 @@ impl Outline {
     }
 }
 
-/// One mark of a [`sheet`]: page mm, y up.
+/// One mark of [`sheets`]: page mm, y up.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
     /// An open line through the points, `width` mm wide.
     Line(Vec<Point>, f64),
     /// A closed ring through the points.
     Ring(Vec<Point>, f64),
-    /// A text of em size `em` mm centred on `at`.
-    Text { at: Point, em: f64, text: String },
+    /// A text of em size `em` mm centred on `at`, in `font` or the built-in one.
+    Text {
+        at: Point,
+        em: f64,
+        text: String,
+        font: Option<String>,
+    },
 }
 
-/// A one-page PDF of exactly `size_mm` with `marks` drawn black at 1:1 (MFG-015): printed
-/// at 100 %, a millimetre of the drawing is a millimetre on the paper.
-pub fn sheet<R: Resources>(
+/// A PDF of pages of exactly `size_mm`, each with its marks of `pages` drawn black at 1:1
+/// (MFG-015): printed at 100 %, a millimetre of the drawing is a millimetre on the paper.
+pub fn sheets<R: Resources>(
     size_mm: (f64, f64),
-    marks: &[Mark],
+    pages: &[Vec<Mark>],
     res: &mut R,
 ) -> Result<Vec<u8>, String> {
     let mut doc = Document::new();
     let builtin = crate::output::builtin(res)?;
     let mut images = HashMap::new();
-    let settings =
-        krilla::page::PageSettings::from_wh((size_mm.0 * PT) as f32, (size_mm.1 * PT) as f32)
-            .ok_or("the sheet has no size")?;
-    let mut p = doc.start_page_with(settings);
-    {
+    let mut fonts: HashMap<&str, OutputFont> = HashMap::new();
+    for m in pages.iter().flatten() {
+        if let Mark::Text { font: Some(f), .. } = m
+            && !fonts.contains_key(f.as_str())
+            && let Some(face) = res.font(f, false, false).as_ref().and_then(Loaded::new)
+        {
+            let chain = std::iter::once(Arc::new(face)).chain(builtin.iter().cloned());
+            fonts.insert(
+                f,
+                OutputFont {
+                    chain: chain.collect(),
+                    vertical: false,
+                    italic_face: false,
+                },
+            );
+        }
+    }
+    for marks in pages {
+        let settings =
+            krilla::page::PageSettings::from_wh((size_mm.0 * PT) as f32, (size_mm.1 * PT) as f32)
+                .ok_or("the sheet has no size")?;
+        let mut p = doc.start_page_with(settings);
         let mut surface = p.surface();
         // Page mm, y up, onto PDF points, y down from the top.
         surface.push_transform(&krilla_transform(Affine([
@@ -1111,14 +1133,15 @@ pub fn sheet<R: Resources>(
             match m {
                 Mark::Line(points, width) => s.stroke(points, *width, BLACK),
                 Mark::Ring(points, width) => s.outline(points, *width, BLACK),
-                Mark::Text { at, em, text } => {
-                    let (w, h) = s.measure(text, None, *em);
+                Mark::Text { at, em, text, font } => {
+                    let font = font.as_deref().and_then(|f| fonts.get(f));
+                    let (w, h) = s.measure(text, font, *em);
                     s.text(&TextRun {
                         text,
                         top_left: pt(at.x - w / 2.0, at.y + h / 2.0),
                         angle: 0.0,
                         em: *em,
-                        font: None,
+                        font,
                         color: BLACK,
                         italic: false,
                         underline: false,
@@ -1128,8 +1151,8 @@ pub fn sheet<R: Resources>(
         }
         surface.pop();
         surface.finish();
+        p.finish();
     }
-    p.finish();
     doc.finish().map_err(|e| format!("{e:?}"))
 }
 
@@ -1204,9 +1227,10 @@ mod tests {
                 at: pt(50.0, 50.0),
                 em: 2.5,
                 text: "D10".into(),
+                font: None,
             },
         ];
-        let pdf = sheet((240.0, 140.0), &marks, &mut Test).unwrap();
+        let pdf = sheets((240.0, 140.0), &[marks.to_vec()], &mut Test).unwrap();
         let text = String::from_utf8_lossy(&pdf);
         // 240 mm and 140 mm in points.
         let k = text.find("MediaBox").expect("a media box");

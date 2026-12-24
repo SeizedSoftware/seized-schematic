@@ -24,6 +24,7 @@ use seized_store::settings_store::{self, ConfigDirs};
 
 use crate::state::AppState;
 
+pub use crate::cloud_ui::Connection;
 pub use seized_core::PageType;
 
 /// Where a window or symbol macro goes (API-022 move kind).
@@ -195,6 +196,63 @@ impl Engine {
             .state
             .generate_from_file(g.store, g.library, g.version, g.file);
         self.opened()?;
+        result
+    }
+
+    /// [`Engine::generate`] into project `name` of folder `folder` (names joined by `/`) of
+    /// the organization's data management (BLD-025): the stored project is fetched, generated
+    /// into and stored again; `g.project` is not read. A run that fails stores nothing.
+    pub fn generate_in_storage(
+        &mut self,
+        g: &Generation<'_>,
+        c: &Connection,
+        folder: &str,
+        name: &str,
+    ) -> Result<Vec<String>, String> {
+        use seized_store::backup;
+        use seized_store::project_file::PROJECT_EXT;
+        let client = self.state.cloud_client(c)?;
+        let folders = client.folders()?;
+        let mut at = None;
+        for part in folder.split('/').map(str::trim).filter(|p| !p.is_empty()) {
+            let below = |f: &&seized_core::cloud::Folder| f.parent == at && f.name == part;
+            let found = folders.iter().find(below);
+            at = Some(
+                found
+                    .map(|f| f.id.clone())
+                    .ok_or_else(|| format!("There is no folder {folder}"))?,
+            );
+        }
+        let folder = at.ok_or("Name the folder of the data management")?;
+        let work = crate::cloud_ui::WorkDir::new()?;
+        let project = work.path().join(format!("{name}.{PROJECT_EXT}"));
+        // The name becomes a file's: nothing outside the working folder.
+        if name.trim().is_empty() || project.parent() != Some(work.path()) {
+            return Err(format!("'{name}' is no project name"));
+        }
+        let stored = format!("{name}.{}", backup::BACKUP_EXT);
+        let item = client
+            .items()?
+            .into_iter()
+            .find(|i| i.folder == folder && i.name == stored && i.format.is_none());
+        if let Some(item) = item.filter(|_| !g.overwrite) {
+            let copy = work.path().join("stored");
+            client.download(&item.id, &copy)?;
+            backup::restore(&copy, work.path(), name, false, self.state.env.as_ref())
+                .map(drop)
+                .map_err(|e| e.to_string())?;
+        }
+        let result = self
+            .generate(&Generation {
+                project: &project,
+                ..*g
+            })
+            .and_then(|messages| {
+                self.state.cloud_upload_project(c, &folder, false)?;
+                Ok(messages)
+            });
+        // The working folder goes away with this call.
+        self.state.close_project();
         result
     }
 
@@ -472,6 +530,7 @@ impl Engine {
 /// What headless generation needs (BLD-025): the library store, library and version (empty:
 /// the newest available), the target project file, the template a new project is made from,
 /// whether an existing project is made afresh, and the configuration file (XML or XLSX).
+#[derive(Clone, Copy)]
 pub struct Generation<'a> {
     pub store: &'a Path,
     pub library: &'a str,
@@ -587,6 +646,43 @@ mod tests {
         let err = e.generate(&g).unwrap_err();
         assert!(err.contains("Colour"), "{err}");
         assert_eq!(e.pages().unwrap().len(), 1);
+        // Into the organization's data management: made from the template, then added to.
+        let data = tmp.path().join("server");
+        let token = seized_server::init(&data, "Acme", "admin@example.com", "Admin")
+            .unwrap()
+            .secret;
+        let server = std::sync::Arc::new(seized_server::InProcess::new(&data).unwrap());
+        let client = seized_cloud::Client::with(server.clone(), &token);
+        client
+            .add_folder(&seized_core::cloud::NewFolder {
+                parent: None,
+                name: "Plants".into(),
+            })
+            .unwrap();
+        e.state.cloud_transport = Some(server);
+        let c = crate::cloud_ui::Connection {
+            url: "http://127.0.0.1".into(),
+            token,
+        };
+        g.file = &xml;
+        for pages in [2, 4] {
+            e.generate_in_storage(&g, &c, "Plants", "Plant 7").unwrap();
+            let items = client.items().unwrap();
+            assert_eq!(items.len(), 1);
+            let copy = tmp.path().join("copy.bak");
+            client.download(&items[0].id, &copy).unwrap();
+            let dir = tmp.path().join(format!("copy{pages}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let env = e.state.env.as_ref();
+            let path = seized_store::backup::restore(&copy, &dir, "Copy", false, env)
+                .map(|p| p.path.clone())
+                .unwrap();
+            e.open_project(&path).unwrap();
+            assert_eq!(e.pages().unwrap().len(), pages);
+        }
+        for (folder, name) in [("Gone", "Plant 7"), ("", "Plant 7"), ("Plants", "../x")] {
+            assert!(e.generate_in_storage(&g, &c, folder, name).is_err());
+        }
         // A project to create needs a template.
         g.template = None;
         let other = tmp.path().join("out").join("Other.ssch");

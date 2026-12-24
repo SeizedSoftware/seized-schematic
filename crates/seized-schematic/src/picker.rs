@@ -68,6 +68,7 @@ pub enum FileKind {
     BillOfMaterials,
     /// A spreadsheet template (RPT-042).
     Workbook,
+    Ifc,
     /// A system message log file (RPT-014).
     SystemLog,
     /// A table: a workbook or CSV (P3D-047: IFC property sets).
@@ -110,6 +111,10 @@ pub enum FileKind {
     HarnessLibrary,
     /// A text or CSV file of parts, its header or template file (HLIB-013).
     PartsText,
+    /// A library of the project generator (BLD-006).
+    GeneratorLibrary,
+    /// A configuration of the project generator (BLD-026, BLD-027).
+    GeneratorConfiguration,
 }
 
 impl FileKind {
@@ -158,6 +163,7 @@ impl FileKind {
             FileKind::DeviceList => ("Device list", &["xml", "csv", "txt"]),
             FileKind::BillOfMaterials => ("Bill of materials", &["xlsx", "csv"]),
             FileKind::Workbook => ("Workbook", &["xlsx", "xlsm"]),
+            FileKind::Ifc => ("IFC", &["ifc"]),
             FileKind::SystemLog => ("System message log", &["db"]),
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
             FileKind::TextTable => ("Text file", &["txt", "csv"]),
@@ -167,7 +173,10 @@ impl FileKind {
             FileKind::Imx => ("IMX", &["imx"]),
             FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),
             FileKind::ImportScheme => ("Stylesheet or schema", &["xsl", "xslt", "xml"]),
-            FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
+            FileKind::Macro => (
+                "Seized Schematic macro",
+                &["sschwm", "sschsm", "sschpm", "sschlm"],
+            ),
             FileKind::PreplanningMacro => (
                 "Seized Schematic pre-planning macro",
                 &[seized_store::preplanning_macro::EXTENSION],
@@ -197,6 +206,10 @@ impl FileKind {
                 "Harness library export",
                 &[seized_core::harness_library_exchange::EXTENSION],
             ),
+            FileKind::GeneratorLibrary => {
+                ("Generator library", &[crate::bld_area_ui::LIBRARY_FILE_EXT])
+            }
+            FileKind::GeneratorConfiguration => ("Configuration", &["xlsx", "xml"]),
             FileKind::PartsText => ("Text and CSV files", &["txt", "csv"]),
             FileKind::Dictionary => (
                 "Seized Schematic dictionary",

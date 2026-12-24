@@ -46,6 +46,24 @@ pub enum Direction {
     Down,
 }
 
+impl Direction {
+    pub const ALL: [Direction; 4] = [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Direction::Left => "Left",
+            Direction::Right => "Right",
+            Direction::Up => "Up",
+            Direction::Down => "Down",
+        }
+    }
+}
+
 /// Where a window or symbol macro is placed (BLD-011). Numbers are written as text, plain or
 /// as a formula.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -153,6 +171,16 @@ pub fn set_position(t: &mut Typical, at: usize, p: Position) -> Result<(), Strin
     Ok(())
 }
 
+/// Takes a sequential position from the first macro, after others were moved or deleted:
+/// nothing precedes it.
+pub fn first_stands_alone(t: &mut Typical) {
+    if let Some(m) = t.macros.first_mut()
+        && matches!(m.position, Position::Sequential { .. })
+    {
+        m.position = Position::FromMacro;
+    }
+}
+
 /// Sets macro `at`'s structure identifiers (BLD-012): only those the library offers.
 pub fn set_structure(
     t: &mut Typical,
@@ -198,14 +226,7 @@ pub fn generate_variable(t: &mut Typical, at: usize, var: &str) -> Result<String
     if matches!(m.bindings.get(var), Some(Binding::Fixed(_))) {
         return Err(format!("{var} has a fixed value: nothing to ask for"));
     }
-    let mut selection: Vec<String> = Vec::new();
-    for p in m.source.placeholders.iter().filter(|p| p.is_value_set()) {
-        for v in p.values_of(var) {
-            if !selection.contains(&v) {
-                selection.push(v);
-            }
-        }
-    }
+    let selection = m.source.values_of(var);
     let name = std::iter::once(var.to_string())
         .chain((1..).map(|k| format!("{var}_{k}")))
         .find(|n| t.variables.iter().all(|v| &v.name != n) && bld_vars::valid_name(n).is_ok())
@@ -284,7 +305,7 @@ pub struct Footprint {
 }
 
 impl Footprint {
-    fn moved_to(self, at: Point) -> Footprint {
+    pub fn moved_to(self, at: Point) -> Footprint {
         let (dx, dy) = (at.x - self.at.x, at.y - self.at.y);
         Footprint {
             at,

@@ -27,9 +27,12 @@ A production order is a copy of the data the workshop needs: rails and ducts, co
 ### Generate a schematic
 
 1. Choose {cmd:tools.project_generator} and then **Generation**.
-2. Choose the library and its version, the project and the configurator.
-3. Answer the questions. **Mandatory only** hides those that need no answer.
-4. Click **Generate**. The pages are created in one step, so one undo removes them.
+2. Choose the version of a library.
+3. Choose the project: the open one, another one, or a new one from a template with **Create and continue**.
+4. Choose the configurator and answer the questions. **Mandatory only** hides those that need no answer. With **Instances** an element comes several times, each with its own answers.
+5. Click **Generate**. The pages are created in one step, so one undo removes them.
+
+**Export answers…** saves the answers as a spreadsheet or an XML file. **Import answers…** reads such a file, for example after you filled it in somewhere else.
 
 <a id="author"></a>
 ### Maintain a generator library
@@ -41,7 +44,29 @@ A production order is a copy of the data the workshop needs: rails and ducts, co
 3. **Publish** fixes the state of the library as a new version for its users.
 4. **Share** puts the library with its versions into a folder on the [server](collaboration.md). **Import shared** takes one from there.
 
-The window shows the macros, variables and elements of a typical. It cannot edit them yet. A script or the command line adds macros, with the command `generator.add_macro`; a typical with its rules comes with a library file, with `generator.import_library`.
+Every change is stored at once. The version that users see stays as it was until you publish again.
+
+<a id="author-typical"></a>
+<!-- help: #generator_macro_choice; #generator_add_elements; #generator_rail; #generator_delete; #generator_show -->
+### Write a typical
+
+1. Create a typical under **Macro Typicals**. Give it a variable for everything that a user must decide, with **New variable**.
+2. Select a variable to change its type, its **Selection values**, its **Default value** and the condition under which it is asked, **Visible when**.
+3. Click **Add macro…** and choose a macro from the macro folder. Select it in the list to see its rules.
+4. Set the **Status** and the **Position** of the macro, and what its own variables get: a fixed value, a variable of the typical or a formula. **Generate variable** makes a variable of the typical from one of the macro.
+5. Create a configurator. **Add elements…** puts typicals into it.
+
+* A Typical Group holds other typicals, so that several of them come together. **Import variables into the group** has the questionnaire ask their variables for the group.
+* A Layout Space Typical holds one 3D macro of a cabinet. Give each mounting rail the function definitions of the devices that go on it.
+* A Script Typical runs a script after the pages were generated.
+* **Usage of the variables** and **Usage of the macro** show where something is needed before you change it. A variable with a new name is renamed in every formula that reads it.
+* A click with Ctrl selects several rows. **Move** puts them at another position.
+
+<a id="formula-editor"></a>
+<!-- help: #generator_formula -->
+### Write a formula
+
+A text that starts with `=` is a formula, for example `='Feeder ' + Motor`. The **Formula editor** shows long ones on several lines. Ctrl+Space lists the variables you can use. An error shows below the field while you type.
 
 <a id="create-order"></a>
 <!-- help: #production_order_dialog -->
@@ -58,8 +83,14 @@ Finish the [panel layout](panel.md), route the wires and [connect to the server]
 * **Instructions…** adds what the workshop must read, for the whole order, a work step or one item. They can come from a file.
 * **Copy link** gives an address that opens the order at its work step.
 
+<a id="production-package"></a>
+<!-- help: #production_package -->
+### Export a package for another application
+
+{cmd:file.export_production_package} writes one archive with the layout spaces, their 3D graphics, the pages and the routed wires. An application for assembly guidance reads it. Without **Entire project** the archive holds what is selected in the navigators.
+
 <a id="work-order"></a>
-<!-- help: panel:Production; #production_reset -->
+<!-- help: panel:Production; #production_reset; #production_schematic -->
 ### Work through an order
 
 1. {cmd:tools.production_client} changes the window to the workshop view.
@@ -69,8 +100,20 @@ Finish the [panel layout](panel.md), route the wires and [connect to the server]
 
 * The search finds an item by its [device tag](glossary.md#device-tag) or by scanning its bar code.
 * **Mark several** lets a click mark items, and an action then goes to all of them.
+* The 3D view shows the shapes of the parts, the wires and the drill holes. Select a wire to see its way; **Go to source** and **Go to target** show its ends.
+* **Show schematic page** shows a picture of the page where the item is drawn. Hold Ctrl and turn the wheel to zoom, drag to move; **Whole page** fits it again. Only orders made from the open project have these pictures.
+* **Group** joins terminals side by side with the same part. They are then worked on together.
+* **Parts portal** opens the page of a part on the web, once the administrator has given the address.
 * The 3D view can fill the window or be a window of its own, for example on a second screen.
 * **Leave production** returns to the normal window.
+
+<a id="print-labels"></a>
+<!-- help: #production_print_labels -->
+### Print labels and send wires to a machine
+
+**Print labels** prints a label for each marked item, or for every item of the work step. Under **My settings** you choose what a wire label shows, and the size of labels for a normal printer.
+
+A workplace can have a label printer or a machine that cuts wires. The administrator sets both up with the workplace. **Send the marked wires** gives the wires to the machine. **Read the machine's file…** reads in which holder each finished wire lies.
 
 <a id="order-items"></a>
 <!-- help: #production_edit_window; #production_properties_window -->
@@ -86,6 +129,7 @@ Finish the [panel layout](panel.md), route the wires and [connect to the server]
 
 **Annotations** shows the comments and the instructions of the order.
 
+* Comments can be sent by mail with their files. The administrator sets up the mail server.
 * A comment can carry files. **Attach the 3D view** adds a picture of what the 3D view shows.
 * Some instructions must be confirmed. The confirmation is stored with name and time.
 
@@ -112,6 +156,8 @@ The settings in the **Administration** hold for every workplace:
 * **Workflow**: the order of the work, the messages, the check, and after how many minutes without input a person is signed out.
 * **Editing elements**: which properties can be changed in each work step, their permitted values, and which are locked.
 * **Column schemes**, **Property lists** and **Button schemes**: what people can choose from. Drag a column to move it.
+* **Parts portal**: the web address of a part, with `{part}` where the part number goes.
+* **Mail server**: the server that sends comments. The password goes only over an encrypted connection. Enter it again when you change the address or the port.
 * **Tags**: the marks people can put on items, each with a colour or a graphic.
 
 Some of them change only while nobody works on an order.

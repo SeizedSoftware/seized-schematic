@@ -24,6 +24,9 @@ serde_urlencoded = "0.7.1"
 # Job completion callbacks (ECS-046).
 ureq = "3.5.2"
 sha2 = "0.11.1"
+# Mail through the mail server of the production settings (BLD-050, ADR-0296): the
+# certificates are the system's, because a workshop's mail server often has its own authority.
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "rustls", "ring", "rustls-native-certs"] }
 uuid = { version = "1.29.0", features = ["v4"] }
 # The in-process transport hands requests to the router directly (ADR-0146).
 tower = { version = "0.5.3", features = ["util"] }
@@ -34,4 +37,5 @@ windows-service = "0.8.1"
 
 [dev-dependencies]
 seized-cloud.workspace = true
+seized-geom.workspace = true
 tempfile = "3.27.0"

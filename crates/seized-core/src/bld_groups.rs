@@ -70,54 +70,6 @@ pub fn add_element(c: &mut Content, to: &str, typical: &str) -> Result<usize, St
     Ok(t.elements.len() - 1)
 }
 
-/// Moves the elements at `picked` of `name` to position `to` (from 1), in their order.
-pub fn move_elements(
-    c: &mut Content,
-    name: &str,
-    picked: &[usize],
-    to: usize,
-) -> Result<(), String> {
-    let t = container(c, name)?;
-    if to == 0 || to > t.elements.len() {
-        return Err(format!("Give a position from 1 to {}", t.elements.len()));
-    }
-    let (mut taken, mut rest) = (Vec::new(), Vec::new());
-    for (k, e) in t.elements.drain(..).enumerate() {
-        if picked.contains(&k) {
-            taken.push(e);
-        } else {
-            rest.push(e);
-        }
-    }
-    let at = (to - 1).min(rest.len());
-    rest.splice(at..at, taken);
-    t.elements = rest;
-    Ok(())
-}
-
-/// Duplicates the elements at `picked` of `name`, after the last.
-pub fn duplicate_elements(c: &mut Content, name: &str, picked: &[usize]) -> Result<(), String> {
-    let t = container(c, name)?;
-    let copies: Vec<Element> = picked
-        .iter()
-        .filter_map(|k| t.elements.get(*k).cloned())
-        .collect();
-    t.elements.extend(copies);
-    Ok(())
-}
-
-/// Removes the elements at `picked` of `name`.
-pub fn remove_elements(c: &mut Content, name: &str, picked: &[usize]) -> Result<(), String> {
-    let t = container(c, name)?;
-    let mut k = 0;
-    t.elements.retain(|_| {
-        let keep = !picked.contains(&k);
-        k += 1;
-        keep
-    });
-    Ok(())
-}
-
 /// Sets element `at` of `name` always generated or dependent on a formula (BLD-016).
 pub fn set_element_status(c: &mut Content, name: &str, at: usize, s: Status) -> Result<(), String> {
     container(c, name)?
@@ -210,6 +162,7 @@ pub fn import_variables(c: &mut Content, name: &str, at: usize) -> Result<Vec<St
         .clone();
     let open: Vec<Variable> = open_variables(c, &e)?.into_iter().cloned().collect();
     let mut imported = Vec::new();
+    let mut renamed: Vec<(String, String)> = Vec::new();
     let g = container(c, name)?;
     for v in open {
         let mut copy = v.clone();
@@ -220,6 +173,17 @@ pub fn import_variables(c: &mut Content, name: &str, at: usize) -> Result<Vec<St
         g.elements[at]
             .values
             .insert(v.name.clone(), Binding::Variable(copy.name.clone()));
+        renamed.push((v.name.clone(), copy.name.clone()));
+        // Its visibility reads the variables imported with it by their names here; without
+        // one of them it is always shown.
+        for r in crate::bld_formula::references_of(&copy.visibility) {
+            match renamed.iter().find(|(old, _)| *old == r) {
+                Some((old, new)) => {
+                    copy.visibility = crate::bld_formula::rename(&copy.visibility, old, new);
+                }
+                None => copy.visibility.clear(),
+            }
+        }
         imported.push(copy.name.clone());
         g.variables.push(copy);
     }
@@ -244,6 +208,23 @@ pub struct Asked<'a> {
     pub element: String,
     pub instances: Instancing,
     pub variables: Vec<&'a Variable>,
+    /// The instantiable elements inside it.
+    pub nested: Vec<Asked<'a>>,
+}
+
+fn asked_of<'a>(c: &'a Content, e: &Element, depth: usize) -> Result<Asked<'a>, String> {
+    if depth > 64 {
+        return Err(format!("{}: the groups nest too deep", e.typical));
+    }
+    Ok(Asked {
+        element: e.typical.clone(),
+        instances: e.instances,
+        variables: asked_variables(c, e)?,
+        nested: crate::bld_plan::nested_elements(c, find(c, &e.typical)?)?
+            .into_iter()
+            .map(|(_, ne)| asked_of(c, ne, depth + 1))
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 /// The variables the questionnaire asks for configurator `name` (BLD-018, BLD-022): per
@@ -253,16 +234,7 @@ pub fn asked<'a>(c: &'a Content, name: &str) -> Result<Vec<Asked<'a>>, String> {
     if conf.kind != TypicalKind::Configurator {
         return Err(format!("{name} is no configurator"));
     }
-    conf.elements
-        .iter()
-        .map(|e| {
-            Ok(Asked {
-                element: e.typical.clone(),
-                instances: e.instances,
-                variables: asked_variables(c, e)?,
-            })
-        })
-        .collect()
+    conf.elements.iter().map(|e| asked_of(c, e, 0)).collect()
 }
 
 fn escape(t: &str) -> String {
@@ -311,17 +283,30 @@ pub fn template(c: &Content, name: &str, picked: &[String]) -> Result<String, St
     out.push_str("  <ConfigurationVariables>\n");
     out.push_str(&entries(&plain, "    "));
     out.push_str("  </ConfigurationVariables>\n");
-    for a in asked
-        .iter()
-        .filter(|a| a.instances != Instancing::Off)
-        .filter(|a| picked.is_empty() || picked.contains(&a.element))
-    {
-        out.push_str(&format!(
-            "  <TypicalInstance name=\"{}\">\n    <Instance>\n      <ConfigurationVariables>\n",
+    fn block(a: &Asked<'_>, entries: &dyn Fn(&[&Variable], &str) -> String, pad: &str) -> String {
+        let mut out = format!(
+            "{pad}<TypicalInstance name=\"{}\">\n{pad}  <Instance>\n{pad}    <ConfigurationVariables>\n",
             escape(&a.element)
-        ));
-        out.push_str(&entries(&a.variables, "        "));
-        out.push_str("      </ConfigurationVariables>\n    </Instance>\n  </TypicalInstance>\n");
+        );
+        out.push_str(&entries(&a.variables, &format!("{pad}      ")));
+        out.push_str(&format!("{pad}    </ConfigurationVariables>\n"));
+        for n in &a.nested {
+            out.push_str(&block(n, entries, &format!("{pad}    ")));
+        }
+        out.push_str(&format!("{pad}  </Instance>\n{pad}</TypicalInstance>\n"));
+        out
+    }
+    for a in &asked {
+        if !picked.is_empty() && !picked.contains(&a.element) {
+            continue;
+        }
+        if a.instances != Instancing::Off {
+            out.push_str(&block(a, &entries, "  "));
+        } else {
+            for n in &a.nested {
+                out.push_str(&block(n, &entries, "  "));
+            }
+        }
     }
     out.push_str("</Configuration>\n");
     Ok(out)
@@ -330,6 +315,7 @@ pub fn template(c: &Content, name: &str, picked: &[String]) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bld::{delete_rows, duplicate_rows, move_rows};
     use crate::bld_formula as f;
     use crate::bld_rules::{Position, place};
     use crate::bld_typicals::create;
@@ -487,12 +473,12 @@ mod tests {
         add_element(&mut c, "Outer", "Rack").unwrap();
         assert!(add_element(&mut c, "Rack", "Outer").is_err(), "a loop");
         assert!(add_element(&mut c, "Rack", "Rack").is_err());
-        duplicate_elements(&mut c, "Rack", &[0]).unwrap();
-        move_elements(&mut c, "Rack", &[2], 1).unwrap();
+        duplicate_rows(&mut container(&mut c, "Rack").unwrap().elements, &[0]);
+        move_rows(&mut container(&mut c, "Rack").unwrap().elements, &[2], 1).unwrap();
         let rack = c.typicals.iter().find(|t| t.name == "Rack").unwrap();
         let names: Vec<&str> = rack.elements.iter().map(|e| e.typical.as_str()).collect();
         assert_eq!(names, ["Interface", "Interface", "Module"]);
-        remove_elements(&mut c, "Rack", &[0]).unwrap();
+        delete_rows(&mut container(&mut c, "Rack").unwrap().elements, &[0]);
         set_element_status(&mut c, "Rack", 0, Status::Dependent("=bWith".into())).unwrap();
         assert!(set_element_value(&mut c, "Rack", 1, "nope", None).is_err());
     }

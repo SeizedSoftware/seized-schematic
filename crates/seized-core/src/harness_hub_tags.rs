@@ -20,20 +20,17 @@ use crate::value::{DisplayFormat, Value};
 /// `file` without the connection points no connection of it ends on (HDOC-071: export
 /// unconnected pins, off).
 pub fn connected_only(file: &mut File) {
-    let used: BTreeSet<_> = file
+    // A terminal's point counts whichever side of it a connection leaves on.
+    let used: BTreeSet<(String, String)> = file
         .connections
         .iter()
         .filter(|k| !k.delete)
-        .flat_map(|k| [k.source.clone(), k.target.clone()])
+        .flat_map(|k| [&k.source, &k.target])
+        .map(|e| (e.dt.clone(), e.point.clone()))
         .collect();
     for f in &mut file.functions {
-        let dt = f.dt.clone();
-        f.points.retain(|p| {
-            used.contains(&crate::harness_exchange::FileEnd {
-                dt: dt.clone(),
-                point: p.clone(),
-            })
-        });
+        let dt = &f.dt;
+        f.points.retain(|p| used.contains(&(dt.clone(), p.clone())));
     }
 }
 
@@ -167,13 +164,6 @@ mod tests {
     use crate::harness_exchange::{FileConnection, FileEnd, FileFunction};
     use crate::harness_tags::{Piece, Template};
 
-    fn end(dt: &str, point: &str) -> FileEnd {
-        FileEnd {
-            dt: dt.into(),
-            point: point.into(),
-        }
-    }
-
     #[test]
     fn pins_without_a_connection_stay_out_and_an_unplaced_function_has_tags() {
         // HDOC-071.
@@ -185,8 +175,8 @@ mod tests {
                 ..Default::default()
             }],
             connections: vec![FileConnection {
-                source: end("=A+B-X1", "2"),
-                target: end("=A+B-X2", "1"),
+                source: FileEnd::new("=A+B-X1", "2"),
+                target: FileEnd::new("=A+B-X2", "1"),
                 ..Default::default()
             }],
             ..Default::default()

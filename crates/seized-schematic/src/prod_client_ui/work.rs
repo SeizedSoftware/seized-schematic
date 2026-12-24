@@ -11,7 +11,7 @@ use seized_core::prod_order::{ConnectionKind, ModificationKind, WorkState, WorkS
 use seized_core::prod_schemes::{self as ps, Button, DEFAULT_SCHEME, FilterField};
 use seized_core::prod_work::{self as pw, Direction, End, ItemRef, Scope};
 
-use super::{ProductionClient, WorkRow, notes, step_label};
+use super::{Done, ProductionClient, WorkRow, notes, step_label};
 use crate::i18n::I18n;
 use crate::prod_order_ui::{ListView, ProductionView};
 use crate::state::AppState;
@@ -30,8 +30,6 @@ pub struct EditDialog {
 pub struct Reset {
     pub index: usize,
 }
-
-type Done = Result<(), String>;
 
 pub fn kind_label(k: ConnectionKind) -> &'static str {
     match k {
@@ -69,6 +67,8 @@ pub(super) fn button_label(b: Button) -> &'static str {
         Button::Edit => "Edit",
         Button::PrintLabels => "Print labels",
         Button::SendToMachine => "Send to machine",
+        Button::PartsPortal => "Parts portal",
+        Button::ShowPage => "Show schematic page",
     }
 }
 
@@ -651,14 +651,15 @@ fn status_icon(ui: &mut egui::Ui, s: WorkState, squares: bool, name: &str) -> eg
 
 /// A row of the table: a rail with what it carries (BLD-036, the multi view), or an item.
 enum Line {
-    Rail(Option<usize>),
+    Node(pw::RailNode),
     Item(usize, WorkRow),
 }
 
 /// What a click in the table asks for.
 enum Asked {
     Toggle(usize),
-    Rail(usize, WorkState),
+    /// Everything on a rail, door or panel, the rail with it.
+    Node(pw::RailNode, WorkState),
     MarkAll(Vec<usize>),
     Open(usize, egui::Modifiers),
 }
@@ -690,18 +691,11 @@ fn table(state: &mut AppState, ui: &mut egui::Ui, v: &ProductionView, result: &m
                 .partition(|(k, _)| node.components.contains(k));
             rows = rest;
             if !mine.is_empty() {
-                lines.push(Line::Rail(node.rail));
+                lines.push(Line::Node(node.clone()));
                 lines.extend(mine.into_iter().map(|(k, r)| Line::Item(k, r)));
             }
         }
     }
-    let carried = |rail: Option<usize>| -> Vec<usize> {
-        nodes
-            .iter()
-            .filter(|n| n.rail == rail)
-            .flat_map(|n| n.components.iter().copied())
-            .collect()
-    };
     let columns = if step == WorkStep::Modifications {
         vec!["Device tag".to_string(), "Modification".to_string()]
     } else {
@@ -757,7 +751,7 @@ fn table(state: &mut AppState, ui: &mut egui::Ui, v: &ProductionView, result: &m
             body.rows(height, lines.len(), |mut row| {
                 let line = &lines[row.index()];
                 match line {
-                    Line::Rail(rail) => rail_row(&mut row, &i, v, *rail, &carried, &p, &mut asked),
+                    Line::Node(n) => node_row(&mut row, &i, v, n, &p, &mut asked),
                     Line::Item(k, r) => {
                         row.set_selected(v.selected == Some(*k) || v.marked.contains(k));
                         item_row(
@@ -779,7 +773,12 @@ fn table(state: &mut AppState, ui: &mut egui::Ui, v: &ProductionView, result: &m
     match asked {
         None => {}
         Some(Asked::Toggle(k)) => *result = state.production_toggle(k),
-        Some(Asked::Rail(k, to)) => *result = state.production_rail_node(k, to),
+        Some(Asked::Node(n, to)) => {
+            *result = match n.rail {
+                Some(k) => state.production_rail_node(k, to),
+                None => state.production_set_all(&n.components, to),
+            };
+        }
         Some(Asked::MarkAll(all)) => {
             if let Some(v) = state.production.as_mut() {
                 v.marking = true;
@@ -836,21 +835,23 @@ fn keep_widths(
     }
 }
 
-/// A rail of the multi view: its state sets everything on it, its name marks it all.
-fn rail_row(
+/// A node of the multi view: its state sets everything on it, its name marks it all.
+fn node_row(
     row: &mut egui_extras::TableRow<'_, '_>,
     i: &I18n,
     v: &ProductionView,
-    rail: Option<usize>,
-    carried: &dyn Fn(Option<usize>) -> Vec<usize>,
+    node: &pw::RailNode,
     p: &ProductionClient,
     asked: &mut Option<Asked>,
 ) {
-    let all = carried(rail);
+    let all = &node.components;
     let done = |k: &usize| v.order.data.components[*k].state != WorkState::Open;
     let count = all.iter().filter(|k| done(k)).count();
     row.col(|ui| {
-        let Some(k) = rail else { return };
+        // What is mounted on nothing known is not one piece of work.
+        if node.on.is_empty() {
+            return;
+        }
         let (state, to, label) = if count == all.len() {
             (
                 WorkState::Done,
@@ -863,16 +864,17 @@ fn rail_row(
             (WorkState::Partial, WorkState::Done, "Install all")
         };
         if status_icon(ui, state, p.user.alternative_icons, i.tr(label)).clicked() {
-            *asked = Some(Asked::Rail(k, to));
+            *asked = Some(Asked::Node(node.clone(), to));
         }
     });
     row.col(|ui| {
         ui.label(format!("{count}/{}", all.len()));
     });
     row.col(|ui| {
-        let title = match rail {
-            Some(k) => v.order.data.rails[k].designation.as_str(),
-            None => i.tr("On no rail"),
+        let title = if node.on.is_empty() {
+            i.tr("On no rail")
+        } else {
+            &node.on
         };
         if ui
             .add(egui::Button::new(egui::RichText::new(title).strong()).frame(false))
@@ -971,6 +973,13 @@ fn marks(ui: &mut egui::Ui, i: &I18n, v: &ProductionView, r: ItemRef, p: &Produc
             &format!("{} {name}", i.tr("Locked by")),
         );
     }
+    if o.groups.contains_key(&r.key()) {
+        badge(
+            ui,
+            icons::SEGMENT_LINK,
+            i.tr("Grouped: worked together with its neighbours"),
+        );
+    }
     if pw::edited(o, r) {
         badge(ui, icons::DIRECT_EDITING, i.tr("Edited"));
     }
@@ -1043,6 +1052,24 @@ fn details(
             }
         });
     }
+    if step == WorkStep::Connections && state.production3d_shown() {
+        // Where it is in the 3D view beside the list.
+        ui.horizontal_wrapped(|ui| {
+            use crate::prod_scene::Side;
+            for (side, label) in [
+                (Side::Source, "Go to source"),
+                (Side::Target, "Go to target"),
+            ] {
+                if ui.button(i.tr(label)).clicked() {
+                    *result = state.production_zoom_end(side);
+                }
+            }
+            let mut on = state.production3d.animated.is_some();
+            if ui.toggle_value(&mut on, i.tr("Animation")).clicked() {
+                state.production3d.animated = on.then(|| ui.input(|i| i.time));
+            }
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         let (shown, more) = state.production_buttons();
         for b in shown {
@@ -1057,6 +1084,17 @@ fn details(
         }
         if several {
             bulk_state(state, ui, index, result);
+        }
+        if v.view == ListView::Strips && step == WorkStep::Components {
+            let grouped = v.order.groups.contains_key(&r.key());
+            let label = if grouped { "Ungroup" } else { "Group" };
+            if ui
+                .add_enabled(grouped || several, egui::Button::new(i.tr(label)))
+                .on_disabled_hover_text(i.tr("Mark terminals side by side with the same part"))
+                .clicked()
+            {
+                *result = state.production_group(index, !grouped);
+            }
         }
     });
     let shown = state.production_details();
@@ -1125,6 +1163,26 @@ fn action(
         }
         return;
     }
+    if b == Button::SendToMachine {
+        super::devices::machine_menu(state, ui, i.tr(button_label(b)), r.index, result);
+        return;
+    }
+    if b == Button::PartsPortal {
+        // Nothing to open without a portal or a part.
+        if let Some(url) = state.production_part_page(r.index)
+            && ui.button(i.tr(button_label(b))).clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        return;
+    }
+    if b == Button::ShowPage {
+        // An item nobody drew, or a page without a picture, offers nothing.
+        if state.production_schematic(r).is_some() && ui.button(i.tr(button_label(b))).clicked() {
+            *result = state.production_show_schematic(r);
+        }
+        return;
+    }
     let installed = pw::state(&v.order, r).is_some_and(|s| s != WorkState::Open);
     let label = match b {
         Button::Install if v.order.check_mode => "Check",
@@ -1158,15 +1216,16 @@ fn action(
         Button::PrintLabels => match state
             .production_targets(r.index)
             .map(|items| items.iter().map(|r| r.index).collect::<Vec<_>>())
-            .and_then(|k| state.production_label_data(&k))
         {
-            Ok(text) => {
-                ui.ctx().copy_text(text);
-                say(state, "The label data is on the clipboard");
+            Ok(k) => {
+                let dialog = state.production_print_dialog(k);
+                if let Some(p) = state.production_client.as_mut() {
+                    p.print = Some(dialog);
+                }
             }
             Err(e) => *result = Err(e),
         },
-        Button::SendToMachine => *result = read_holders(state),
+        Button::SendToMachine | Button::PartsPortal | Button::ShowPage => {}
         Button::Annotations | Button::Properties | Button::Edit | Button::Tags => {
             let items = state.production_targets(r.index);
             if let Some(p) = state.production_client.as_mut() {
@@ -1188,7 +1247,7 @@ fn action(
     }
 }
 
-fn say(state: &mut AppState, message: &str) {
+pub(super) fn say(state: &mut AppState, message: &str) {
     let text = state.i18n.tr(message).to_string();
     if let Some(p) = state.production_client.as_mut() {
         p.message = Some(text);
@@ -1196,7 +1255,7 @@ fn say(state: &mut AppState, message: &str) {
 }
 
 /// Reads the holders the wire-fabrication machine gave the wires (BLD-048) from its file.
-fn read_holders(state: &mut AppState) -> Done {
+pub(super) fn read_holders(state: &mut AppState) -> Done {
     let Some(path) = state
         .picker
         .open_file(&state.projects_dir, crate::picker::FileKind::Csv)
@@ -1221,6 +1280,8 @@ fn read_holders(state: &mut AppState) -> Done {
 pub(super) fn dialogs(state: &mut AppState, ctx: &egui::Context, result: &mut Done) {
     reset_dialog(state, ctx, result);
     edit_dialog(state, ctx, result);
+    super::devices::print_dialog(state, ctx);
+    super::schematic::window(state, ctx);
     properties_dialog(state, ctx);
 }
 

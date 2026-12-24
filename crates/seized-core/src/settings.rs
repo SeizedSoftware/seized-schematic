@@ -1979,6 +1979,15 @@ impl SettingsRegistry {
                 "The last basic projects used to create projects, most recent first",
             ),
             def(
+                "user.generator.configuration_file",
+                Layer::User,
+                "",
+                Text,
+                t(""),
+                "Last configuration file of the project generator",
+                "The file answers were last exported to or imported from (BLD-026)",
+            ),
+            def(
                 crate::master_data::DIRECTORY_SCHEME_SETTING,
                 Layer::User,
                 "Paths",

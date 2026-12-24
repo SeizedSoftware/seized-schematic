@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::bld::{Content, Typical, TypicalKind};
-use crate::dictionary::Dictionary;
+use crate::bld_layout::{LayoutContent, layout_mut, set_layout_macro};
+use crate::bld_rules::Binding;
+use crate::dictionary::{Dictionary, Index, Options};
 use crate::macros::{self, Kind};
 use crate::object::Object;
 use crate::placeholder;
@@ -103,6 +105,21 @@ impl MacroRef {
     }
 }
 
+impl MacroRef {
+    /// The values its value sets give macro variable `var`, each once (BLD-013).
+    pub fn values_of(&self, var: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in self.placeholders.iter().filter(|p| p.is_value_set()) {
+            for v in p.values_of(var) {
+                if !out.contains(&v) {
+                    out.push(v);
+                }
+            }
+        }
+        out
+    }
+}
+
 fn placeholder_of(o: &Object) -> Option<MacroPlaceholder> {
     if !placeholder::is(o) {
         return None;
@@ -138,7 +155,7 @@ pub struct MacroElement {
     pub ladder: String,
     /// Macro variable → its binding (BLD-013).
     #[serde(default)]
-    pub bindings: BTreeMap<String, crate::bld_rules::Binding>,
+    pub bindings: BTreeMap<String, Binding>,
 }
 
 impl MacroElement {
@@ -177,7 +194,7 @@ pub struct Element {
     /// The element's variable → a fixed value, a formula, or the container's variable it was
     /// imported as (BLD-016, BLD-022); unbound variables are asked where the element is.
     #[serde(default)]
-    pub values: BTreeMap<String, crate::bld_rules::Binding>,
+    pub values: BTreeMap<String, Binding>,
 }
 
 impl Element {
@@ -302,33 +319,41 @@ pub fn translate(
     Ok(())
 }
 
-/// Fills `name`'s display names from `dict` (BLD-008, translations imported automatically):
-/// the keyword whose `source`-language text is its display name in `source` (else its
-/// technical name) gives the texts of the library's other languages; names already given
-/// stay. The languages filled.
+/// Fills the missing display names of `name` and its variables from `dict` (BLD-008,
+/// translations imported automatically), as the project's texts are translated: the display
+/// name in `source` (else the technical name) as a whole, else word by word. Names already
+/// given stay. How many were filled.
 pub fn translate_from(
     c: &mut Content,
     languages: &[String],
     name: &str,
     dict: &Dictionary,
     source: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<usize, String> {
     let t = find_mut(c, name)?;
-    let text = t
-        .display
-        .get(source)
-        .cloned()
-        .unwrap_or_else(|| t.name.clone());
-    let Some(k) = dict.keywords.iter().find(|k| k.text(source) == text) else {
-        return Err(format!("The dictionary has no keyword {text}"));
-    };
-    let mut filled = Vec::new();
-    for l in languages {
-        let x = k.text(l);
-        if !x.is_empty() && !t.display.contains_key(l) {
-            t.display.insert(l.clone(), x.to_string());
-            filled.push(l.clone());
+    let mut texts: Vec<(String, &mut BTreeMap<String, String>)> =
+        vec![(t.name.clone(), &mut t.display)];
+    texts.extend(
+        t.variables
+            .iter_mut()
+            .map(|v| (v.name.clone(), &mut v.display)),
+    );
+    let mut filled = 0;
+    for l in languages.iter().filter(|l| *l != source) {
+        let index = Index::new(dict, source, l, Options::default());
+        for (technical, display) in &mut texts {
+            if display.contains_key(l) {
+                continue;
+            }
+            let translated = index.translate(display.get(source).unwrap_or(technical));
+            if translated.missing.is_empty() && !translated.text.trim().is_empty() {
+                display.insert(l.clone(), translated.text);
+                filled += 1;
+            }
         }
+    }
+    if filled == 0 {
+        return Err(format!("The dictionary has no translation for {name}"));
     }
     Ok(filled)
 }
@@ -367,49 +392,6 @@ pub fn replace_macro(
     Ok(())
 }
 
-/// Moves the macros at `picked` of `name` to position `to` (from 1), in their order.
-pub fn move_macros(c: &mut Content, name: &str, picked: &[usize], to: usize) -> Result<(), String> {
-    let t = macro_typical(c, name)?;
-    if to == 0 || to > t.macros.len() {
-        return Err(format!("Give a position from 1 to {}", t.macros.len()));
-    }
-    let (mut taken, mut rest) = (Vec::new(), Vec::new());
-    for (k, m) in t.macros.drain(..).enumerate() {
-        if picked.contains(&k) {
-            taken.push(m);
-        } else {
-            rest.push(m);
-        }
-    }
-    let at = (to - 1).min(rest.len());
-    rest.splice(at..at, taken);
-    t.macros = rest;
-    Ok(())
-}
-
-/// Duplicates the macros at `picked` of `name`, each after the last.
-pub fn duplicate_macros(c: &mut Content, name: &str, picked: &[usize]) -> Result<(), String> {
-    let t = macro_typical(c, name)?;
-    let copies: Vec<MacroElement> = picked
-        .iter()
-        .filter_map(|k| t.macros.get(*k).cloned())
-        .collect();
-    t.macros.extend(copies);
-    Ok(())
-}
-
-/// Deletes the macros at `picked` of `name`.
-pub fn delete_macros(c: &mut Content, name: &str, picked: &[usize]) -> Result<(), String> {
-    let t = macro_typical(c, name)?;
-    let mut k = 0;
-    t.macros.retain(|_| {
-        let keep = !picked.contains(&k);
-        k += 1;
-        keep
-    });
-    Ok(())
-}
-
 /// The Macro Typicals using macro file `file` (BLD-009 "usage").
 pub fn macro_usage(c: &Content, file: &str) -> Vec<String> {
     c.typicals
@@ -419,48 +401,72 @@ pub fn macro_usage(c: &Content, file: &str) -> Vec<String> {
         .collect()
 }
 
-/// Synchronizes the macros of `content` with the macro library
-/// (BLD-007): `current` reads a macro afresh (its placeholders as the file now holds them),
-/// or says why it cannot (the file or the variant is gone). A changed macro is taken over with its rules
-/// kept; a binding of a macro variable the macro no longer has is dropped. The messages name
-/// every dangling reference and every binding dropped.
+/// Reads a macro afresh from the macro library, or says why it cannot.
+pub type Reread<'a, T> = &'a dyn Fn(&MacroRef) -> Result<T, String>;
+
+/// Synchronizes the macros of `content` with the macro library (BLD-007): `current` reads a
+/// macro afresh (its placeholders as the file now holds them), `layout` a 3D layout macro
+/// with what it holds; both say why they cannot (the file or the variant is gone). A changed
+/// macro is taken over with its rules kept, a variable generated from a macro variable gets
+/// the values its value sets now have; what the macro no longer has is dropped: bindings of
+/// its variables, function definitions of its rails. The messages name every dangling
+/// reference and everything dropped.
 pub fn sync_macros(
     content: &mut Content,
-    current: &dyn Fn(&MacroRef) -> Result<MacroRef, String>,
+    current: Reread<'_, MacroRef>,
+    layout: Reread<'_, (MacroRef, LayoutContent)>,
 ) -> Vec<String> {
     let mut messages = Vec::new();
+    let mut layouts = Vec::new();
     for t in &mut content.typicals {
         for (k, m) in t.macros.iter_mut().enumerate() {
+            let at = format!("{} macro {}: {}", t.name, k + 1, m.source.file);
             let fresh = match current(&m.source) {
                 Ok(f) => f,
                 Err(e) => {
-                    messages.push(format!(
-                        "{} macro {}: {} variant {}: {e}",
-                        t.name,
-                        k + 1,
-                        m.source.file,
-                        m.source.variant
-                    ));
+                    messages.push(format!("{at} variant {}: {e}", m.source.variant));
                     continue;
                 }
             };
-            let vars = fresh.variables();
-            let gone: Vec<String> = m
-                .bindings
-                .keys()
-                .filter(|b| !vars.contains(b))
-                .cloned()
-                .collect();
-            for b in gone {
-                m.bindings.remove(&b);
-                messages.push(format!(
-                    "{} macro {}: {} no longer has the variable {b}",
-                    t.name,
-                    k + 1,
-                    m.source.file
-                ));
+            for (var, b) in &m.bindings {
+                let Binding::Variable(name) = b else {
+                    continue;
+                };
+                let old = m.source.values_of(var);
+                if let Some(v) = t.variables.iter_mut().find(|v| &v.name == name)
+                    && v.macro_variable.as_ref() == Some(var)
+                    && v.selection == old
+                {
+                    v.selection = fresh.values_of(var);
+                }
             }
+            let vars = fresh.variables();
+            m.bindings.retain(|b, _| {
+                let keep = vars.contains(b);
+                if !keep {
+                    messages.push(format!("{at} no longer has the variable {b}"));
+                }
+                keep
+            });
             m.source = fresh;
+        }
+        if let Some(l) = &t.layout {
+            layouts.push((t.name.clone(), l.clone()));
+        }
+    }
+    for (name, old) in layouts {
+        let at = format!("{name}: {}", old.source.file);
+        let set = layout(&old.source)
+            .and_then(|(source, holds)| set_layout_macro(content, &name, source, &holds));
+        match set.and_then(|()| layout_mut(content, &name)) {
+            Err(e) => messages.push(format!("{at} variant {}: {e}", old.source.variant)),
+            Ok(now) => {
+                for r in old.rails.iter().filter(|r| !r.definitions.is_empty()) {
+                    if !now.rails.iter().any(|n| n.rail == r.rail) {
+                        messages.push(format!("{at} no longer has the rail {}", r.rail));
+                    }
+                }
+            }
         }
     }
     messages
@@ -469,7 +475,7 @@ pub fn sync_macros(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bld_rules::Binding;
+    use crate::bld::{delete_rows, duplicate_rows, move_rows};
 
     #[test]
     fn syncing_reports_dangling_references_and_keeps_rules() {
@@ -486,13 +492,17 @@ mod tests {
             .bindings
             .insert("Y".into(), Binding::Fixed("2".into()));
         t.macros[0].ladder = "7".into();
-        let messages = sync_macros(&mut c, &|m| {
-            if m.file == "a.ems" {
-                Ok(macro_ref("a.ems", &["X", "Z"]))
-            } else {
-                Err("there is no such variant".into())
-            }
-        });
+        let messages = sync_macros(
+            &mut c,
+            &|m| {
+                if m.file == "a.ems" {
+                    Ok(macro_ref("a.ems", &["X", "Z"]))
+                } else {
+                    Err("there is no such variant".into())
+                }
+            },
+            &|_| Err("the file is gone".into()),
+        );
         assert_eq!(
             messages,
             [
@@ -576,12 +586,20 @@ mod tests {
             .map(|(l, t)| ((*l).to_string(), (*t).to_string()))
             .collect(),
         });
-        let filled = translate_from(&mut c, &langs, "Motor", &dict, "en").unwrap();
-        assert_eq!(
-            filled,
-            ["de"],
-            "nl has no text, fr is not a library language"
-        );
+        // A name no keyword holds as a whole is translated word by word.
+        for (id, de, en) in [(2, "Reserve", "Spare"), (3, "Motor", "Motor")] {
+            dict.keywords.push(crate::dictionary::Keyword {
+                id,
+                comment: String::new(),
+                texts: BTreeMap::from([("en".into(), en.into()), ("de".into(), de.into())]),
+            });
+        }
+        let vars = &mut c.typicals[0].variables;
+        crate::bld_vars::create(vars, "Second").unwrap();
+        vars[0].display.insert("en".into(), "Spare Motor".into());
+        // nl has no text, fr is not a language of the library.
+        assert_eq!(translate_from(&mut c, &langs, "Motor", &dict, "en"), Ok(2));
+        assert_eq!(c.typicals[0].variables[0].display["de"], "Reserve Motor");
         assert_eq!(c.typicals[0].display["de"], "Motorstarter");
         assert!(translate_from(&mut c, &langs, "Drives", &dict, "en").is_err());
     }
@@ -610,11 +628,11 @@ mod tests {
         assert_eq!(m.bindings["Power"], Binding::Variable("vPower".into()));
         // Usage, move, duplicate, delete.
         assert_eq!(macro_usage(&c, "Lamp.sschwm"), ["Motor"]);
-        move_macros(&mut c, "Motor", &[1], 1).unwrap();
+        move_rows(&mut c.typicals[0].macros, &[1], 1).unwrap();
         assert_eq!(c.typicals[0].macros[0].source.file, "Lamp.sschwm");
-        duplicate_macros(&mut c, "Motor", &[0, 1]).unwrap();
+        duplicate_rows(&mut c.typicals[0].macros, &[0, 1]);
         assert_eq!(c.typicals[0].macros.len(), 4);
-        delete_macros(&mut c, "Motor", &[0, 2]).unwrap();
+        delete_rows(&mut c.typicals[0].macros, &[0, 2]);
         let files: Vec<&str> = c.typicals[0]
             .macros
             .iter()

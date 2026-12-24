@@ -1012,14 +1012,8 @@ mod tests {
             ..FileFunction::default()
         };
         let conn = |p: &str| FileConnection {
-            source: FileEnd {
-                dt: "=A-X1".into(),
-                point: p.into(),
-            },
-            target: FileEnd {
-                dt: "=A-X2".into(),
-                point: p.into(),
-            },
+            source: FileEnd::new("=A-X1", p),
+            target: FileEnd::new("=A-X2", p),
             wire_harness_name: "H1".into(),
             ..FileConnection::default()
         };
@@ -1214,14 +1208,8 @@ mod tests {
         let schematic = p.path.clone();
         // Three connections of H1, imported through the harness synchronisation (T7.22).
         let conn = |a: &str, b: &str| FileConnection {
-            source: FileEnd {
-                dt: "-X1".into(),
-                point: a.into(),
-            },
-            target: FileEnd {
-                dt: "-X2".into(),
-                point: b.into(),
-            },
+            source: FileEnd::new("-X1", a),
+            target: FileEnd::new("-X2", b),
             wire_harness_name: "H1".into(),
             ..FileConnection::default()
         };

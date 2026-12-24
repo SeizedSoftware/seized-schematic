@@ -484,6 +484,30 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         ),
         |s: &mut AppState, _| s.ask_dxf_macros().map_err(fail),
     );
+    const DELETE_VARIANT: &[seized_core::action::Param] = &[
+        seized_core::action::Param::required(
+            "File",
+            "The macro file; relative ones below the macro folder",
+        ),
+        seized_core::action::Param::required("Variant", "The variant's letter"),
+    ];
+    r.register(
+        ActionDef::new(
+            "macros.delete_variant",
+            "Delete a macro variant",
+            "Delete one variant from a macro file; its other variants and placed macros stay",
+        )
+        .params(DELETE_VARIANT)
+        .channels(NOT_ON_RIBBON)
+        .effect(seized_core::action::Effect::External),
+        |s: &mut AppState, ctx| {
+            let path = s.macros_dir.join(ctx.get("File").unwrap_or_default());
+            let letter = ctx.get("Variant").and_then(|v| v.trim().chars().next());
+            let letter = letter.ok_or_else(|| fail("Name the variant".to_string()))?;
+            s.delete_macro_variant(&path, letter.to_ascii_uppercase())
+                .map_err(fail)
+        },
+    );
     r.register(
         def(
             "project.store_files",
@@ -5575,6 +5599,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_nailboard_ui::register(&mut r);
     crate::harness_report_ui::register(&mut r);
     crate::export3d_ui::register(&mut r);
+    crate::production_package_ui::register(&mut r);
     crate::subprojects_ui::register(&mut r);
     crate::project_actions::register(&mut r);
     crate::output_actions::register(&mut r);

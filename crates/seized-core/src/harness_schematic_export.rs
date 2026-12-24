@@ -86,13 +86,10 @@ fn end(doc: &Document, e: End, selected: &[ObjectId]) -> Option<FileEnd> {
     if !selected.contains(&placement) {
         return None;
     }
-    Some(FileEnd {
-        dt: device_tag(doc.get(placement)?).to_string(),
-        point: doc
-            .get(pin)?
-            .text(crate::harness_pins::DESIGNATION_KEY)
-            .to_string(),
-    })
+    Some(FileEnd::new(
+        device_tag(doc.get(placement)?),
+        doc.get(pin)?.text(crate::harness_pins::DESIGNATION_KEY),
+    ))
 }
 
 /// Export to schematic (HWS-049): the `selected` placed parts as functions (full device
