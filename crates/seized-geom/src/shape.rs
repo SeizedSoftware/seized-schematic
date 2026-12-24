@@ -265,7 +265,9 @@ impl Shape {
             return Vec::new();
         };
         let n = points.len();
-        let count = if *closed && n > 2 {
+        // Two points close when an arc leads back: a circle is two half circles.
+        let back = n == 2 && bulges.get(1).is_some_and(|b| *b != 0.0);
+        let count = if *closed && (n > 2 || back) {
             n
         } else {
             n.saturating_sub(1)
@@ -1384,6 +1386,24 @@ mod tests {
             "straight polylines store no bulges: {json}"
         );
         assert_eq!(serde_json::from_str::<Shape>(&json).unwrap(), shape);
+    }
+
+    #[test]
+    fn two_half_circles_are_a_closed_polyline() {
+        let circle = Shape::Polyline {
+            points: vec![pt(-5.0, 0.0), pt(5.0, 0.0)],
+            closed: true,
+            bulges: vec![1.0, 1.0],
+        };
+        assert_eq!(circle.segments().len(), 2);
+        let b = circle.bounds();
+        assert!((b.height() - 10.0).abs() < 0.1, "{b:?}");
+        assert_eq!(
+            Shape::polyline(vec![pt(0.0, 0.0), pt(5.0, 0.0)], true)
+                .segments()
+                .len(),
+            1
+        );
     }
 
     #[test]

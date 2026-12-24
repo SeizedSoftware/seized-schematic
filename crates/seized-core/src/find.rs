@@ -435,10 +435,25 @@ pub enum GoTo {
     PartAssemblies,
 }
 
+/// The 3D items of the device of `id` (P3D-049), itself included. An element of a model view
+/// stands for the item it shows.
+pub fn device_items(
+    doc: &Document,
+    id: ObjectId,
+    c: &crate::device_tag::Completion,
+) -> Vec<ObjectId> {
+    let item = doc.get(id).and_then(|o| crate::model_view::item_of(doc, o));
+    crate::function::device_of(doc, item.unwrap_or(id), c)
+        .into_iter()
+        .filter(|f| doc.get(*f).is_some_and(crate::placement3d::is_item))
+        .collect()
+}
+
 /// The Go to list of `id` (EDT-036): of a function, the placed functions of its device,
 /// itself included, and the report entries read from them; of an interruption point, every
 /// point of its name; of a structure box, every box of its DT (EDT-028). A report entry
-/// stands for the object it was read from. With [`GoTo::PartAssemblies`], the report
+/// stands for the object it was read from. The model views showing the device's 3D items
+/// follow (P3D-049). With [`GoTo::PartAssemblies`], the report
 /// entries of the device's parts. In graphical order.
 pub fn go_to_list(
     doc: &Document,
@@ -463,6 +478,9 @@ pub fn go_to_list(
     // EDT-038: a report entry leads to its source.
     if let Some(source) = crate::report::source_of(doc, o) {
         o = source;
+    }
+    if let Some(item) = crate::model_view::item_of(doc, o).and_then(|i| doc.get(i)) {
+        o = item;
     }
     let id = o.id;
     // PRE-023: every placement of the segment and the functions linked to it.
@@ -513,12 +531,22 @@ pub fn go_to_list(
             })
             .collect()
     };
+    // P3D-049: the model views showing the device's 3D items.
+    let items = device_items(doc, id, c);
+    let views: Vec<&Object> = if items.is_empty() {
+        Vec::new()
+    } else {
+        crate::model_view::showing(doc, &items)
+            .into_iter()
+            .filter_map(|v| doc.get(v))
+            .collect()
+    };
     // EDT-036: the report placeholders read from them.
     let entries: Vec<&Object> = members
         .iter()
         .flat_map(|m| crate::report::entries_of(doc, m.id))
         .collect();
-    let members: Vec<&Object> = members.into_iter().chain(entries).collect();
+    let members: Vec<&Object> = members.into_iter().chain(views).chain(entries).collect();
     let mut out: Vec<(GraphicKey, ObjectId)> = members
         .into_iter()
         .filter_map(|o| Some((graphic_key(doc, o, page_order)?, o.id)))
@@ -541,6 +569,10 @@ pub fn counterpiece(
     // EDT-038: from a report page to the object an entry was read from.
     if let Some(source) = crate::report::source_of(doc, o) {
         return Some(source.id);
+    }
+    // P3D-049: from a model view to the 3D item shown.
+    if let Some(item) = crate::model_view::item_of(doc, o) {
+        return Some(item);
     }
     if o.class == crate::boxes::STRUCTURE_BOX_CLASS {
         return crate::xref::same_boxes(doc, o)

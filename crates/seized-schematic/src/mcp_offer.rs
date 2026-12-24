@@ -101,7 +101,7 @@ project.working_sections project.working_sections_admin routing3d.wiring_manager
 tools.automation_run tools.check tools.clean_up tools.comments_import tools.comments_navigator
 tools.compress tools.connection_numbering tools.designation_sets tools.dictionary
 tools.generate_cables tools.identifier_subclasses tools.identifiers tools.labeling
-tools.machining_export tools.messages tools.model_views tools.number_cables tools.number_plc
+tools.machining_export tools.messages tools.number_cables tools.number_plc
 tools.numbering tools.numbering_formats tools.parts_database tools.production_client
 tools.project_generator tools.property_arrangements tools.remove_translation tools.reports
 tools.sql_server tools.translate tools.translation_settings tools.translation_test
