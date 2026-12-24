@@ -189,8 +189,18 @@ pub fn add_aux(
     {
         return Err("An annotation needs a text".into());
     }
+    Ok(new_aux(parent, a, at, name))
+}
+
+/// [`add_aux`] for an object known to be allowed.
+pub(crate) fn new_aux(
+    parent: ObjectId,
+    a: &Aux,
+    at: &Placement,
+    name: &str,
+) -> (ObjectId, Vec<Change>) {
     let json = serde_json::to_string(a).expect("an auxiliary object serializes");
-    Ok(add_body(parent, AUX_KEY, json, at, name))
+    add_body(parent, AUX_KEY, json, at, name)
 }
 
 /// The change setting parameter `k` of primitive object `o` (HLIB-045).

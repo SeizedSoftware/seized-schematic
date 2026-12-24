@@ -1,7 +1,8 @@
 //! The server as a service of the operating system (T14.5, ADR-0227; spec ECA-007, ECA-052):
 //! `seized-server service install` registers `serve` with systemd, launchd or the Windows
 //! service manager under a name of its own, so that several versions run side by side, and
-//! `service uninstall` stops and removes it. The data directory stays.
+//! `service uninstall` stops and removes it. The data directory stays. The synchronizer of
+//! harness libraries (ADR-0286) is installed the same way.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,12 +11,16 @@ use std::process::Command;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     pub name: String,
+    /// What the service manager shows for it.
+    pub title: String,
     /// The program the service runs: this one.
     pub program: PathBuf,
     /// The data directory; the service runs in it.
     pub data: PathBuf,
-    /// The arguments of `serve`, `--data` included.
-    pub serve: Vec<String>,
+    /// The program's arguments. On Windows they lead to [`run`].
+    pub arguments: Vec<String>,
+    /// Whether it writes nothing outside the data directory.
+    pub confined: bool,
     /// The account it runs as; none: the data directory's owner (on Windows, a virtual
     /// account of the service's own).
     pub user: Option<String>,
@@ -65,15 +70,23 @@ fn systemd_word(text: &str) -> String {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn systemd_unit(s: &Service, user: &str) -> String {
     let command: Vec<String> = std::iter::once(s.program.display().to_string())
-        .chain(std::iter::once("serve".to_string()))
-        .chain(s.serve.iter().cloned())
+        .chain(s.arguments.iter().cloned())
         .map(|w| systemd_word(&w))
         .collect();
     // A path is no command line: only its specifiers are replaced.
     let data = s.data.display().to_string().replace('%', "%%");
+    let rights = if s.confined {
+        format!(
+            "# It writes its data directory and nothing else.\n\
+             ProtectSystem=strict\n\
+             ReadWritePaths=\"{data}\"\n"
+        )
+    } else {
+        "ProtectSystem=full\n".to_string()
+    };
     format!(
         "[Unit]\n\
-         Description=Seized Schematic server ({name})\n\
+         Description={title} ({name})\n\
          After=network-online.target\n\
          Wants=network-online.target\n\
          \n\
@@ -84,14 +97,13 @@ fn systemd_unit(s: &Service, user: &str) -> String {
          ExecStart={command}\n\
          WorkingDirectory={data}\n\
          Restart=on-failure\n\
-         # The server writes its data directory and nothing else.\n\
-         ProtectSystem=strict\n\
-         ReadWritePaths=\"{data}\"\n\
+         {rights}\
          PrivateTmp=true\n\
          NoNewPrivileges=true\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
+        title = s.title,
         name = s.name,
         command = command.join(" "),
     )
@@ -108,8 +120,7 @@ fn xml(text: &str) -> String {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn launchd_job(s: &Service, user: &str) -> String {
     let arguments: String = std::iter::once(s.program.display().to_string())
-        .chain(std::iter::once("serve".to_string()))
-        .chain(s.serve.iter().cloned())
+        .chain(s.arguments.iter().cloned())
         .map(|w| format!("    <string>{}</string>\n", xml(&w)))
         .collect();
     let log = xml(&s.data.join("service.log").display().to_string());
@@ -275,16 +286,12 @@ mod manager {
             .create_service(
                 &ServiceInfo {
                     name: OsString::from(&s.name),
-                    display_name: OsString::from(format!("Seized Schematic server ({})", s.name)),
+                    display_name: OsString::from(format!("{} ({})", s.title, s.name)),
                     service_type: ServiceType::OWN_PROCESS,
                     start_type: ServiceStartType::AutoStart,
                     error_control: ServiceErrorControl::Normal,
                     executable_path: s.program.clone(),
-                    launch_arguments: ["service", "run", "--name", &s.name]
-                        .into_iter()
-                        .map(OsString::from)
-                        .chain(s.serve.iter().map(OsString::from))
-                        .collect(),
+                    launch_arguments: s.arguments.iter().map(OsString::from).collect(),
                     dependencies: vec![],
                     account_name: Some(OsString::from(&account)),
                     account_password: None,
@@ -292,9 +299,7 @@ mod manager {
                 ServiceAccess::START | ServiceAccess::CHANGE_CONFIG | ServiceAccess::QUERY_STATUS,
             )
             .map_err(text)?;
-        service
-            .set_description("Online services and job server of Seized Schematic")
-            .map_err(text)?;
+        service.set_description(&s.title).map_err(text)?;
         // The account may write the data directory, which the administrator made.
         super::system(
             "icacls",
@@ -357,10 +362,7 @@ const LOG: &str = "service.log";
 pub fn install(s: &Service) -> Result<(), String> {
     check_name(&s.name)?;
     if !s.data.is_dir() {
-        return Err(format!(
-            "{} is no folder: set it up with seized-server init",
-            s.data.display()
-        ));
+        return Err(format!("{} is no folder", s.data.display()));
     }
     manager::install(s)
 }
@@ -371,13 +373,17 @@ pub fn uninstall(name: &str) -> Result<(), String> {
     manager::uninstall(name)
 }
 
-/// Runs as the Windows service the service manager started: `serve` starts the server, which
-/// stops when the manager asks for it.
+/// What a service does until it is stopped: dropped, it ends.
+#[cfg(windows)]
+pub type Work = Box<dyn std::any::Any>;
+
+/// Runs as the Windows service the service manager started: `serve` starts its work, which
+/// ends when the manager asks for it.
 #[cfg(windows)]
 pub fn run(
     name: &str,
     data: &Path,
-    serve: impl FnOnce() -> Result<crate::Running, String> + Send + 'static,
+    serve: impl FnOnce() -> Result<Work, String> + Send + 'static,
 ) -> Result<(), String> {
     windows_entry::run(name, data, Box::new(serve))
 }
@@ -395,7 +401,7 @@ mod windows_entry {
     use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
     use windows_service::{define_windows_service, service_dispatcher};
 
-    type Serve = Box<dyn FnOnce() -> Result<crate::Running, String> + Send>;
+    type Serve = Box<dyn FnOnce() -> Result<Work, String> + Send>;
 
     /// What the entry function, which the system calls without a context, runs.
     static JOB: Mutex<Option<(String, PathBuf, Serve)>> = Mutex::new(None);
@@ -471,9 +477,17 @@ mod tests {
             name: "seized-2".into(),
             program: "/opt/seized schematic/seized-server".into(),
             data: "/srv/100% data".into(),
-            serve: ["--data", "/srv/100% data", "--mail-from", "a$b\"c@x"]
-                .map(String::from)
-                .to_vec(),
+            title: "Seized Schematic server".into(),
+            arguments: [
+                "serve",
+                "--data",
+                "/srv/100% data",
+                "--mail-from",
+                "a$b\"c@x",
+            ]
+            .map(String::from)
+            .to_vec(),
+            confined: true,
             user: None,
         }
     }
@@ -502,22 +516,29 @@ mod tests {
         );
         assert!(u.contains("WorkingDirectory=/srv/100%% data\n"), "{u}");
         assert!(u.contains("ReadWritePaths=\"/srv/100%% data\"\n"), "{u}");
+        // The synchronizer writes the libraries, wherever they lie.
+        let free = Service {
+            confined: false,
+            ..service()
+        };
+        let u = systemd_unit(&free, "seized");
+        assert!(u.contains("ProtectSystem=full\nPrivateTmp=true\n"), "{u}");
     }
 
     #[test]
     fn the_launchd_job_is_well_formed_and_holds_every_argument() {
         let mut s = service();
-        s.serve.push("<a&b>".into());
+        s.arguments.push("<a&b>".into());
         let job = launchd_job(&s, "seized");
         assert!(job.contains("<string>&lt;a&amp;b&gt;</string>"), "{job}");
         assert!(job.contains("<key>Label</key><string>seized-2</string>"));
-        assert_eq!(job.matches("    <string>").count(), 2 + s.serve.len());
+        assert_eq!(job.matches("    <string>").count(), 1 + s.arguments.len());
     }
 
     #[cfg(unix)]
     #[test]
     fn nothing_is_installed_without_a_data_directory() {
         let e = install(&service()).unwrap_err();
-        assert!(e.contains("seized-server init"), "{e}");
+        assert!(e.contains("is no folder"), "{e}");
     }
 }

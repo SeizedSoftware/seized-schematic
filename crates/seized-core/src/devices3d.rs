@@ -97,10 +97,15 @@ pub struct ToPlace {
 }
 
 impl ToPlace {
-    pub fn footprint(&self) -> crate::arrange3d::Footprint {
+    pub fn footprint(&self, doc: &Document) -> crate::arrange3d::Footprint {
+        let function = doc.get(self.function);
+        let [left, right, above, below, _] = function
+            .and_then(|f| crate::collision3d::clearances(doc, f))
+            .unwrap_or_default();
         crate::arrange3d::Footprint {
             size: (self.size.0, self.size.1),
             graphical: self.handle().map(|h| h.at),
+            clearances: [left, right, above, below],
         }
     }
 
@@ -180,7 +185,7 @@ pub fn place_devices(
     (gap, reference): (f64, m3::DistanceReference),
     store: &mut Store<'_>,
 ) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
-    let sizes: Vec<_> = devices.iter().map(ToPlace::footprint).collect();
+    let sizes: Vec<_> = devices.iter().map(|d| d.footprint(doc)).collect();
     let frames = crate::arrange3d::row(
         &sizes,
         start,
