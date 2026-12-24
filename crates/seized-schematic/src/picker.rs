@@ -49,7 +49,7 @@ pub enum FileKind {
     /// (TRM-036).
     Scheme,
     /// A parts database (PART-002, ADR-0064).
-    RevisionedFile,
+    PartsDatabase,
     /// A project management database (PRJ-016).
     ManagementDatabase,
     /// A parts exchange file: archive, XML or CSV (PART-036, ADR-0072).
@@ -200,7 +200,7 @@ impl FileKind {
                 &[seized_core::dictionary::EXTENSION],
             ),
             FileKind::ManagementDatabase => ("Project management database", &["db"]),
-            FileKind::RevisionedFile => (
+            FileKind::PartsDatabase => (
                 "Seized Schematic parts database",
                 &[seized_store::parts_store::EXTENSION],
             ),

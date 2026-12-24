@@ -467,7 +467,7 @@ fn parts_databases_ui(
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(new_name);
                 if ui.button(i.tr("New parts database")).clicked() {
-                    requests.push(Request::NewRevisionedFile(new_name.trim().to_string()));
+                    requests.push(Request::NewPartsDatabase(new_name.trim().to_string()));
                 }
             });
         }
@@ -668,7 +668,7 @@ fn run_request(
             ));
             Ok(false)
         }
-        Request::NewRevisionedFile(name) => {
+        Request::NewPartsDatabase(name) => {
             client()?.create_parts_database(&seized_core::cloud::NewRevisionedFile {
                 name,
                 description: String::new(),
