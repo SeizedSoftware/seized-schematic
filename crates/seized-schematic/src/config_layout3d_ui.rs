@@ -71,7 +71,9 @@ impl AppState {
             cs.extend([ch, mark]);
         }
         self.harness_project_commit("Generate layout spaces", cs)?;
-        self.place_layout3d(&cdoc, &s)
+        self.progress.expect(1);
+        self.place_layout3d(&cdoc, &s)?;
+        self.progress.step("layout3d")
     }
 
     /// The contents of the generated layout spaces (ADR-0186, T11.40): every component of
@@ -251,7 +253,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::actions::tests::test_state;
     use crate::config_workbench_ui::CONNECTION_SETTING;
     use seized_core::config_component as cc;
@@ -260,17 +262,17 @@ mod tests {
     use seized_core::layout_space;
     use seized_core::value::Value;
 
-    #[test]
-    fn a_layout_space_with_a_path_exports_exactly_one_macro() {
-        // ECM-055 AC: two layout spaces, one with a full path, write one macro file there;
-        // a second run replaces the generated layout spaces. ECA-047 through the model.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
+    /// Model `m.sscm` in `dir` whose project P has two layout spaces, the first with an
+    /// enclosure: the project and that layout space's component.
+    pub(crate) fn two_spaces(
+        s: &mut crate::state::AppState,
+        dir: &std::path::Path,
+    ) -> (seized_core::object::ObjectId, seized_core::object::ObjectId) {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();
         s.open_configurator().unwrap();
-        s.switch_model(&tmp.path().join("m.sscm"), false).unwrap();
+        s.switch_model(&dir.join("m.sscm"), false).unwrap();
         let l = s
             .new_config_assembly(
                 AssemblyKind::Library,
@@ -321,6 +323,16 @@ mod tests {
         )
         .unwrap();
         s.config_commit("size", vec![size]).unwrap();
+        (p, left)
+    }
+
+    #[test]
+    fn a_layout_space_with_a_path_exports_exactly_one_macro() {
+        // ECM-055 AC: two layout spaces, one with a full path, write one macro file there;
+        // a second run replaces the generated layout spaces. ECA-047 through the model.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let (p, left) = two_spaces(&mut s, tmp.path());
         let file = tmp.path().join("out").join("Cabinet.sschlm");
         s.set_config_value(left, l3::EXPORT_PATH, file.to_str().unwrap())
             .unwrap();

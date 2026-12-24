@@ -537,10 +537,11 @@ impl AppState {
             };
             targets.push(dir.join(format!("{name}.{ext}")));
         }
-        let mut written = Vec::new();
+        self.progress.expect(prepared.len());
+        // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
+        let mut files = Vec::new();
         for (p, target) in prepared.iter().zip(&targets) {
             let dir = target.parent().unwrap_or(Path::new(".")).to_path_buf();
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let fonts: HashMap<ObjectId, String> = p
                 .fonts
                 .iter()
@@ -626,19 +627,20 @@ impl AppState {
                 Some((format!("Images/{name}"), w, h))
             };
             let bytes = dxf::export(&page, version, &s.maps, &mut image)?;
-            if s.dwg {
+            let bytes = if s.dwg {
                 let name = target.with_extension("dxf");
                 let name = name
                     .file_name()
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default();
-                let dwg = oda_convert(&converter, &name, &bytes, "DWG", &s.version)?;
-                std::fs::write(target, dwg).map_err(|e| e.to_string())?;
+                oda_convert(&converter, &name, &bytes, "DWG", &s.version)?
             } else {
-                std::fs::write(target, bytes).map_err(|e| e.to_string())?;
-            }
-            written.push(target.clone());
+                bytes
+            };
+            files.push((target.clone(), bytes));
+            self.progress.step(&p.full_name)?;
         }
+        let written = crate::output_ui::write_files(files)?;
         self.status = format!("Exported {} file(s) to {}", written.len(), base.display());
         Ok(written)
     }

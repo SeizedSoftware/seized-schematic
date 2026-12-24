@@ -13,9 +13,11 @@ use crate::state::AppState;
 
 /// The resource templates (MCP-004): stable for the life of an object.
 pub const PAGE_URI: &str = "seized://page/";
-pub const OBJECT_URI: &str = "seized://object/";
+pub const OBJECT_URI: &str = "seized://project/object/";
 pub const CLASS_URI: &str = "seized://class/";
 pub const PROJECT_URI: &str = "seized://project";
+pub const PARTS_URI: &str = "seized://project/parts";
+pub const CONFIGURATOR_URI: &str = "seized://project/configurator";
 
 /// The most results a query returns at once.
 pub const MAX_LIMIT: usize = 500;
@@ -70,7 +72,7 @@ pub fn typed(v: &Value) -> J {
 }
 
 /// A class's property as agents read its schema.
-fn schema_of(d: &PropertyDef) -> J {
+pub(crate) fn schema_of(d: &PropertyDef) -> J {
     let mut j = json!({
         "key": d.key,
         "name": d.name,
@@ -84,6 +86,71 @@ fn schema_of(d: &PropertyDef) -> J {
         j["unit"] = json!(base_unit(g));
     }
     j
+}
+
+/// One condition of the query tool: a property's display text, or its value as a number.
+struct Condition {
+    key: String,
+    equals: Option<String>,
+    contains: Option<String>,
+    /// Comparisons with the operand as the agent wrote it.
+    numbers: Vec<(Compare, String)>,
+}
+
+/// How a condition compares numbers: its name in the arguments, and the test.
+type Compare = (&'static str, fn(&f64, &f64) -> bool);
+
+const COMPARE: [Compare; 4] = [
+    ("greater_than", f64::gt),
+    ("at_least", f64::ge),
+    ("less_than", f64::lt),
+    ("at_most", f64::le),
+];
+
+impl Condition {
+    fn of(c: &J) -> Condition {
+        let text = |k: &str| c[k].as_str().map(String::from);
+        Condition {
+            key: text("key").unwrap_or_default(),
+            equals: text("equals"),
+            contains: text("contains").map(|t| t.to_lowercase()),
+            numbers: COMPARE
+                .into_iter()
+                .filter_map(|x| {
+                    let v = &c[x.0];
+                    (!v.is_null()).then(|| (x, text(x.0).unwrap_or_else(|| v.to_string())))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A value as the number a comparison takes, quantities in their base unit.
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) | Value::DateTime(i) => Some(*i as f64),
+        Value::Dec(d) | Value::Coord(d) => Some(*d),
+        Value::Quantity(q) => Some(q.base),
+        _ => None,
+    }
+}
+
+/// The values property `key` has on object `o`: its own, or for a `part.` property those of
+/// the parts its function carries, as the project stores them (a function's rated current is
+/// its part's).
+fn values<'a>(
+    doc: &'a seized_core::object::Document,
+    o: &'a Object,
+    key: &str,
+) -> Vec<(&'a Object, &'a Value)> {
+    if key.starts_with("part.") && o.class == seized_core::function::CLASS {
+        return seized_core::part_reference::rows(doc, o.id)
+            .iter()
+            .filter_map(|r| seized_core::part_reference::stored(doc, &r.number, &r.variant))
+            .filter_map(|p| Some((p, p.get(key)?)))
+            .collect();
+    }
+    o.get(key).map(|v| (o, v)).into_iter().collect()
 }
 
 impl AppState {
@@ -130,7 +197,9 @@ impl AppState {
             "class": o.class,
             "parent": o.parent.map(|p| p.0.to_string()),
             "page": seized_core::find::page_of(doc, o).map(|p| p.0.to_string()),
-            "properties": props
+            "properties": props,
+            "connection_points": crate::mcp_build::points(doc, o),
+            "parts": part_rows(doc, id),
         }))
     }
 
@@ -153,6 +222,57 @@ impl AppState {
             "name": self.page_title(id).unwrap_or_default(),
             "objects": objects
         }))
+    }
+
+    /// The parts in use (MCP-004): the project's copies with their data, and the devices
+    /// carrying each.
+    pub fn parts_resource(&self) -> Result<J, String> {
+        use seized_core::part_reference as pr;
+        let doc = self.read_doc()?;
+        let syntax = self.completion().syntax;
+        let registry = &self.session().ok_or("No project is open")?.registry;
+        let mut devices: std::collections::BTreeMap<(String, String), Vec<J>> = Default::default();
+        for f in doc.of_class(seized_core::function::CLASS) {
+            for r in pr::rows(doc, f.id) {
+                devices
+                    .entry((r.number, r.variant))
+                    .or_default()
+                    .push(json!({
+                        "id": f.id.0.to_string(),
+                        "device_tag": seized_core::function::Function(f).device_tag(&syntax),
+                        "count": r.count,
+                    }));
+            }
+        }
+        let mut all: Vec<_> = pr::store(doc)
+            .into_iter()
+            .flat_map(|s| seized_core::parts::parts(doc).filter(move |p| p.parent == Some(s.id)))
+            .collect();
+        all.sort_by_key(|p| {
+            let p = seized_core::parts::Part(p);
+            (p.number().to_string(), p.variant().to_string())
+        });
+        let parts: Vec<J> = all
+            .into_iter()
+            .map(|o| {
+                let p = seized_core::parts::Part(o);
+                let key = (p.number().to_string(), p.variant().to_string());
+                let properties: Vec<J> = o
+                    .props
+                    .iter()
+                    .filter(|(k, _, _)| !registry.get(&o.class, k).is_some_and(|d| d.internal))
+                    .map(|(k, n, v)| self.property_entry(o, registry.get(&o.class, k), k, n, v))
+                    .collect();
+                json!({
+                    "id": o.id.0.to_string(),
+                    "number": key.0,
+                    "variant": key.1,
+                    "properties": properties,
+                    "devices": devices.remove(&key).unwrap_or_default(),
+                })
+            })
+            .collect();
+        Ok(json!({"parts": parts}))
     }
 
     /// The property schema of class `class` (MCP-004).
@@ -193,6 +313,12 @@ impl AppState {
         if uri == PROJECT_URI {
             return Some(self.project_resource());
         }
+        if uri == PARTS_URI {
+            return Some(self.parts_resource());
+        }
+        if uri == CONFIGURATOR_URI {
+            return Some(Ok(self.configurator_resource()));
+        }
         if let Some(rest) = uri.strip_prefix(PAGE_URI) {
             return Some(id(rest).and_then(|i| self.page_resource(i)));
         }
@@ -226,21 +352,12 @@ impl AppState {
                 .then(|| seized_core::function::Function(o).device_tag(&syntax))
         };
         let device_tag = args.get("device_tag").and_then(J::as_str);
-        let wheres: Vec<(String, Option<String>, Option<String>)> = args
-            .get("where")
-            .and_then(J::as_array)
-            .map(|w| {
-                w.iter()
-                    .map(|c| {
-                        (
-                            c.get("key").and_then(J::as_str).unwrap_or("").to_string(),
-                            c.get("equals").and_then(J::as_str).map(String::from),
-                            c.get("contains").and_then(J::as_str).map(str::to_lowercase),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let wheres: Vec<Condition> = args["where"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(Condition::of)
+            .collect();
         let fields: Vec<String> = args
             .get("fields")
             .and_then(J::as_array)
@@ -250,25 +367,61 @@ impl AppState {
         let limit =
             (args.get("limit").and_then(J::as_u64).unwrap_or(100) as usize).clamp(1, MAX_LIMIT);
         let display = |o: &Object, key: &str| -> String {
-            match registry.get(&o.class, key) {
-                Some(d) => self.property_text(&[o.id], d, 0),
-                None => o
-                    .get(key)
-                    .map(seized_core::settings::value_text)
-                    .unwrap_or_default(),
+            let v = values(doc, o, key);
+            // Derived properties have a text without a stored value; a part's are stored.
+            let of = v.first().map_or(o, |(of, _)| *of);
+            match registry.get(&of.class, key) {
+                Some(d) if of.id == o.id => self.property_text(&[o.id], d, 0),
+                d => v
+                    .iter()
+                    .map(|(of, v)| match d {
+                        Some(d) => self.property_text(&[of.id], d, 0),
+                        None => seized_core::settings::value_text(v),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
             }
+        };
+        // A property's number compared with the operand, read as the property grid reads it:
+        // `16 A`, or a plain number in the property's own unit.
+        let failed = std::cell::RefCell::new(None);
+        let compares = |o: &Object, c: &Condition| {
+            c.numbers.iter().all(|((_, test), operand)| {
+                values(doc, o, &c.key).iter().any(|(of, v)| {
+                    let parsed = match registry.get(&of.class, &c.key) {
+                        Some(d) => seized_core::props::parse_value(d, operand, None, &self.lang),
+                        None => operand
+                            .trim()
+                            .parse()
+                            .map(|n| Some(Value::Dec(n)))
+                            .map_err(|_| format!("{operand} is no number")),
+                    };
+                    match parsed.map(|w| w.as_ref().and_then(number)) {
+                        Ok(Some(w)) => number(v).is_some_and(|v| test(&v, &w)),
+                        Ok(None) => {
+                            *failed.borrow_mut() = Some(format!("{} holds no number", c.key));
+                            false
+                        }
+                        Err(e) => {
+                            *failed.borrow_mut() = Some(format!("{}: {e}", c.key));
+                            false
+                        }
+                    }
+                })
+            })
         };
         let mut matched: Vec<&Object> = doc
             .iter()
             .filter(|o| class.is_none_or(|c| o.class == c))
             .filter(|o| page.is_none_or(|p| seized_core::find::page_of(doc, o) == Some(p)))
             .filter(|o| {
-                wheres.iter().all(|(k, eq, contains)| {
-                    let v = display(o, k);
-                    eq.as_ref().is_none_or(|e| v == *e)
-                        && contains
+                wheres.iter().all(|c| {
+                    let v = display(o, &c.key);
+                    c.equals.as_ref().is_none_or(|e| v == *e)
+                        && c.contains
                             .as_ref()
-                            .is_none_or(|c| v.to_lowercase().contains(c))
+                            .is_none_or(|t| v.to_lowercase().contains(t))
+                        && compares(o, c)
                 })
             })
             .filter(|o| {
@@ -288,6 +441,10 @@ impl AppState {
                 })
             })
             .collect();
+        // A comparison that cannot be made is a mistake to report, not an empty result.
+        if let Some(e) = failed.take() {
+            return Err(e);
+        }
         matched.sort_by_key(|o| o.id);
         let total = matched.len();
         let items: Vec<J> = matched
@@ -303,7 +460,7 @@ impl AppState {
                     let f: serde_json::Map<String, J> = fields
                         .iter()
                         .map(|k| {
-                            let v = o.get(k).map_or(J::Null, typed);
+                            let v = values(doc, o, k).first().map_or(J::Null, |(_, v)| typed(v));
                             (k.clone(), json!({"value": v, "text": display(o, k)}))
                         })
                         .collect();
@@ -317,12 +474,21 @@ impl AppState {
     }
 }
 
+/// The parts function `id` carries, as an answer names them.
+pub(crate) fn part_rows(doc: &seized_core::object::Document, id: ObjectId) -> Vec<J> {
+    seized_core::part_reference::rows(doc, id)
+        .into_iter()
+        .map(|r| json!({"number": r.number, "variant": r.variant, "count": r.count}))
+        .collect()
+}
+
 /// The resource templates (MCP-004).
 pub fn templates() -> J {
     json!([
         {"uriTemplate": format!("{PAGE_URI}{{id}}"), "name": "page", "title": "A page with its placed objects", "mimeType": "application/json"},
         {"uriTemplate": format!("{OBJECT_URI}{{id}}"), "name": "object", "title": "An object with all its properties", "mimeType": "application/json"},
-        {"uriTemplate": format!("{CLASS_URI}{{class}}"), "name": "class", "title": "The property schema of a class", "mimeType": "application/json"}
+        {"uriTemplate": format!("{CLASS_URI}{{class}}"), "name": "class", "title": "The property schema of a class", "mimeType": "application/json"},
+        {"uriTemplate": format!("{}{{library}}", crate::mcp_prompts::SYMBOLS_URI), "name": "symbols", "title": "The symbols of a library with what each is for", "mimeType": "application/json"}
     ])
 }
 
@@ -333,9 +499,11 @@ pub fn query_input() -> J {
         "properties": {
             "class": {"type": "string", "description": "Only objects of this class"},
             "page": {"type": "string", "description": "Only objects on this page (id)"},
-            "where": {"type": "array", "description": "Every condition must hold: a property key and `equals` or `contains` (display text)", "items": {
+            "where": {"type": "array", "description": "Every condition must hold: a property key and `equals` or `contains` (display text), or a comparison of its number, with a unit where it has one (`16 A`). A function's `part.` keys, such as part.current, are those of its parts", "items": {
                 "type": "object",
-                "properties": {"key": {"type": "string"}, "equals": {"type": "string"}, "contains": {"type": "string"}},
+                "properties": {"key": {"type": "string"}, "equals": {"type": "string"}, "contains": {"type": "string"},
+                    "greater_than": {"type": ["string", "number"]}, "at_least": {"type": ["string", "number"]},
+                    "less_than": {"type": ["string", "number"]}, "at_most": {"type": ["string", "number"]}},
                 "required": ["key"]
             }},
             "text": {"type": "string", "description": "Some property's text holds this"},

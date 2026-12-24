@@ -773,7 +773,7 @@ pub fn exchange_devices(
     let (ta, tb) = (tag(a), tag(b));
     let mut changes = rename_device(doc, &da, &tb);
     changes.extend(rename_device(doc, &db, &ta));
-    Ok(changes)
+    Ok(crate::cable::carry_connections(doc, changes))
 }
 
 /// The changes giving every function of `functions` the DT `blocks` (FUN-014 Rename).

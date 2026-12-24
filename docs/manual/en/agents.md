@@ -58,10 +58,13 @@ If an agent wants to delete many objects, replace files or leave the open projec
 ### Review the changes of an agent
 
 1. Click **Review agent changes** in the status bar.
-2. The list names each step since the last checkpoint and how many objects it changed.
-3. **Accept** keeps a step, **Reject** takes it back.
+2. Choose the checkpoint to start from. Agents set checkpoints before larger work; the newest is chosen first.
+3. The list names each step since that checkpoint and how many objects it changed.
+4. **Accept** keeps a step, **Reject** takes it back. **Accept all** and **Reject all** decide about the whole list.
 
-A step that a later one builds on can only be rejected after the later one.
+A rejected step takes the agents' later steps that build on it along, for example a change to a device the step had placed. If you built on the step yourself, the program does not reject it and names your step. The agent is told what you decided. **Undo** takes a rejection back.
+
+Checkpoints are saved with the project. The undo history shows them between the steps.
 
 ## Reference
 

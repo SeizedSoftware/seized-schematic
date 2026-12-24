@@ -55,10 +55,13 @@ Will ein Agent viele Objekte löschen, Dateien ersetzen oder das offene Projekt 
 ### Die Änderungen eines Agenten prüfen
 
 1. Klicken Sie in der Statusleiste auf **Änderungen der Agenten prüfen**.
-2. Die Liste nennt jeden Schritt seit dem letzten Prüfpunkt und wie viele Objekte er geändert hat.
-3. **Übernehmen** behält einen Schritt, **Verwerfen** nimmt ihn zurück.
+2. Wählen Sie den Prüfpunkt, ab dem Sie prüfen. Agenten setzen Prüfpunkte vor größeren Arbeiten; der neueste ist zuerst gewählt.
+3. Die Liste nennt jeden Schritt seit diesem Prüfpunkt und wie viele Objekte er geändert hat.
+4. **Übernehmen** behält einen Schritt, **Verwerfen** nimmt ihn zurück. **Alle annehmen** und **Alle verwerfen** entscheiden über die ganze Liste.
 
-Ein Schritt, auf dem ein späterer aufbaut, lässt sich erst nach dem späteren verwerfen.
+Ein verworfener Schritt nimmt die späteren Schritte der Agenten mit, die darauf aufbauen, zum Beispiel eine Änderung an einem Betriebsmittel, das der Schritt platziert hatte. Haben Sie selbst auf dem Schritt aufgebaut, verwirft das Programm ihn nicht und nennt Ihren Schritt. Der Agent erfährt, was Sie entschieden haben. **Rückgängig** nimmt ein Verwerfen zurück.
+
+Prüfpunkte werden mit dem Projekt gespeichert. Die Rückgängig-Liste zeigt sie zwischen den Schritten.
 
 ## Referenz
 

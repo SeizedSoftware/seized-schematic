@@ -203,6 +203,8 @@ impl AppState {
                 }
             };
             let row = ProjectLibrary {
+                // No option of the row: the library itself holds it.
+                description: String::new(),
                 id,
                 name: r.name.clone(),
                 prefix: r.prefix.clone(),

@@ -454,6 +454,59 @@ pub fn is_cable(o: &Object) -> bool {
     role(o) == Some(ReportRole::Cable)
 }
 
+/// `changes`, which rename devices, with the connections of the cables among them (CAB-022):
+/// a definition point or an unplaced connection holds its cable's DT itself and takes the
+/// new one, else it would drop out of the cable. A cable of which only some definition
+/// lines are renamed keeps its connections.
+pub fn carry_connections(doc: &Document, mut changes: Vec<Change>) -> Vec<Change> {
+    type Tag = Vec<(Block, String)>;
+    let mut renamed: std::collections::BTreeMap<ObjectId, Tag> = Default::default();
+    for c in &changes {
+        let Change::SetProp { id, key, value, .. } = c else {
+            continue;
+        };
+        let Some(o) = doc.get(*id).filter(|o| is_cable(o)) else {
+            continue;
+        };
+        let tag = renamed
+            .entry(*id)
+            .or_insert_with(|| crate::device_tag::blocks_of(o));
+        if let Some((_, v)) = tag.iter_mut().find(|(b, _)| b.key() == key) {
+            *v = value
+                .as_ref()
+                .and_then(Value::as_text)
+                .unwrap_or("")
+                .to_string();
+        }
+    }
+    let mut tags: std::collections::HashMap<Tag, Tag> = renamed
+        .iter()
+        .filter_map(|(id, new)| Some((crate::device_tag::blocks_of(doc.get(*id)?), new.clone())))
+        .filter(|(old, new)| old != new)
+        .collect();
+    if tags.is_empty() {
+        return changes;
+    }
+    for o in doc.of_class(function::CLASS) {
+        if is_cable(o) && !renamed.contains_key(&o.id) {
+            tags.remove(&crate::device_tag::blocks_of(o));
+        }
+    }
+    let unplaced = connection::connections(doc)
+        .map(|k| k.0)
+        .filter(|k| crate::unplaced::is_unplaced(k));
+    for o in doc.of_class(crate::definition_point::CLASS).chain(unplaced) {
+        let old = crate::device_tag::blocks_of(o);
+        let Some(new) = tags.get(&old) else { continue };
+        for ((b, v), (_, was)) in new.iter().zip(&old) {
+            if v != was {
+                changes.push(Change::set(o.id, b.key(), Value::Text(v.clone())));
+            }
+        }
+    }
+    changes
+}
+
 pub fn is_shield(o: &Object) -> bool {
     role(o) == Some(ReportRole::Shield)
 }
@@ -1204,11 +1257,14 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
             .collect();
         // The second main function is the one to correct (the first graphical one stays).
         if let [_, second, ..] = mains[..] {
-            out.push(Issue::new(
-                second,
-                n::CABLE_MAIN_FUNCTIONS,
-                [cable.dt.clone(), mains.len().to_string()],
-            ));
+            out.push(
+                Issue::new(
+                    second,
+                    n::CABLE_MAIN_FUNCTIONS,
+                    [cable.dt.clone(), mains.len().to_string()],
+                )
+                .with(mains),
+            );
         }
     }
     out

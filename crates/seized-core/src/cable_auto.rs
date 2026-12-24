@@ -292,6 +292,11 @@ pub fn to_manual(doc: &Document, cables: &[Cable]) -> Vec<Change> {
     for o in doc
         .of_class(function::CLASS)
         .chain(doc.of_class(crate::definition_point::CLASS))
+        .chain(
+            crate::connection::connections(doc)
+                .map(|k| k.0)
+                .filter(|k| crate::unplaced::is_unplaced(k)),
+        )
     {
         let dt = crate::device_tag::full(&blocks(o), &c.syntax);
         if dts.contains(dt.as_str()) {
@@ -807,7 +812,7 @@ pub fn propose(
     out
 }
 
-/// The changes giving every function and cable definition point of DT `old` the device
+/// The changes giving every function, cable definition point and unplaced connection of DT `old` the device
 /// block `device` (CAB-022: all that share the DT are renamed alike; NEWS-014: the cable's
 /// plugs too).
 pub fn rename(doc: &Document, old: &str, device: &str, c: &Completion) -> Vec<Change> {

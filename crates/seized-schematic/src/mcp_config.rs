@@ -14,13 +14,13 @@ use serde_json::{Value as J, json};
 use crate::state::AppState;
 
 /// The open model, or why not.
-fn model(s: &AppState) -> Result<&Document, String> {
+pub(crate) fn model(s: &AppState) -> Result<&Document, String> {
     s.config_doc()
         .ok_or_else(|| "No configurator model is open".to_string())
 }
 
 /// A component, or a project's root, named by id or dotted name.
-fn component(doc: &Document, name: &str) -> Result<ObjectId, String> {
+pub(crate) fn component(doc: &Document, name: &str) -> Result<ObjectId, String> {
     if let Some(id) = ObjectId::parse(name).filter(|id| doc.get(*id).is_some()) {
         return Ok(id);
     }
@@ -36,13 +36,22 @@ fn component(doc: &Document, name: &str) -> Result<ObjectId, String> {
         .ok_or_else(|| format!("There is no component or project {name}"))
 }
 
-fn text<'a>(a: &'a J, key: &str) -> &'a str {
+/// The configurator project named `name`.
+pub(crate) fn project(doc: &Document, name: &str) -> Result<ObjectId, String> {
+    cm::assemblies(doc, cm::AssemblyKind::Project)
+        .into_iter()
+        .find(|p| cm::name(p) == name)
+        .map(|p| p.id)
+        .ok_or_else(|| format!("There is no configurator project {name}"))
+}
+
+pub(crate) fn text<'a>(a: &'a J, key: &str) -> &'a str {
     a.get(key).and_then(J::as_str).unwrap_or("")
 }
 
 /// A component as agents read it: its name, class, whether it is enabled, its parameters'
 /// values.
-fn describe(doc: &Document, id: ObjectId) -> J {
+pub(crate) fn describe(doc: &Document, id: ObjectId) -> J {
     let (enabled, error) = cc::is_enabled(doc, id);
     let values: serde_json::Map<String, J> = doc
         .get(id)
@@ -66,6 +75,41 @@ fn describe(doc: &Document, id: ObjectId) -> J {
         "disabler_error": error,
         "parameters": values,
     })
+}
+
+impl AppState {
+    /// The configurator model (MCP-004): each project's components with their parameters'
+    /// values, and the classes that can be instantiated; none open answers `open: false`.
+    pub fn configurator_resource(&self) -> J {
+        let Some(doc) = self.config_doc() else {
+            return json!({"open": false, "projects": [], "classes": []});
+        };
+        let projects: Vec<J> = cm::assemblies(doc, cm::AssemblyKind::Project)
+            .into_iter()
+            .map(|p| {
+                let components: Vec<J> = cm::mechatronic_root_of(doc, p.id)
+                    .into_iter()
+                    .flat_map(|r| cc::structure(doc, r))
+                    .filter(|c| doc.get(*c).and_then(|o| cc::class_of(doc, o)).is_some())
+                    .map(|c| describe(doc, c))
+                    .collect();
+                json!({"name": cm::name(p), "components": components})
+            })
+            .collect();
+        let mut classes: Vec<J> = doc
+            .of_class(cc::CLASS_CLASS)
+            .filter(|c| cc::instantiable(c))
+            .map(|c| {
+                let parameters: Vec<J> = cc::parameters(doc, c)
+                    .iter()
+                    .map(|p| json!({"name": cm::name(p), "type": cc::param_type(doc, p)}))
+                    .collect();
+                json!({"name": cm::absolute_name(doc, c.id), "parameters": parameters})
+            })
+            .collect();
+        classes.sort_by_key(|c| c["name"].to_string());
+        json!({"open": true, "projects": projects, "classes": classes})
+    }
 }
 
 pub fn instantiate_input() -> J {
@@ -189,16 +233,32 @@ pub fn generate_input() -> J {
 /// answers its file, the generation's messages and its pages.
 pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
     let doc = model(s)?;
-    let name = text(a, "project");
-    let project = cm::assemblies(doc, cm::AssemblyKind::Project)
-        .into_iter()
-        .find(|p| cm::name(p) == name)
-        .map(|p| p.id)
-        .ok_or_else(|| format!("There is no configurator project {name}"))?;
-    let g = s.generate_schematic(project, &PathBuf::from(text(a, "folder")), text(a, "name"))?;
+    let id = project(doc, text(a, "project"))?;
+    let folder = PathBuf::from(text(a, "folder"));
+    let before = s.project.as_ref().map(|p| p.path.clone());
+    let (g, log) =
+        crate::mcp_model::logged(s, |s| s.generate_schematic(id, &folder, text(a, "name")));
+    let g = match g {
+        Ok(g) => g,
+        Err(e) => {
+            // What was made of the new project goes, so a cancelled generation leaves the
+            // one before it open and nothing else (MCP-012).
+            let made = s.project.as_ref().map(|p| p.path.clone());
+            if let Some(made) = made.filter(|p| Some(p) != before.as_ref()) {
+                if let Some(path) = &before {
+                    s.make_current(path)?;
+                }
+                s.close_path(&made);
+                seized_store::project_file::delete(&made, s.env.as_ref())
+                    .map_err(|x| format!("{e}; {}: {x}", made.display()))?;
+            }
+            return Err(e);
+        }
+    };
     Ok(json!({
         "path": g.path.display().to_string(),
         "messages": g.messages,
+        "log": log,
         "pages": s.project_tree()["pages"].clone(),
     }))
 }

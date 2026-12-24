@@ -552,7 +552,9 @@ impl AppState {
         )
         .map_err(|e| e.to_string())?;
         let p = self.project.as_mut().ok_or("no project is open")?;
-        let changes = seized_core::function::rename_device(&p.session.doc, &d.functions, &blocks);
+        let doc = &p.session.doc;
+        let changes = seized_core::function::rename_device(doc, &d.functions, &blocks);
+        let changes = seized_core::cable::carry_connections(doc, changes);
         if changes.is_empty() {
             return Ok(());
         }

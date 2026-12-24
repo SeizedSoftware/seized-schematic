@@ -447,6 +447,14 @@ impl AppState {
         let mut changes = Vec::new();
         for k in &d.add {
             let Some(k) = doc.get(*k) else { continue };
+            // An unplaced connection has no line for a definition point: it holds the
+            // cable's tag itself.
+            if seized_core::unplaced::is_unplaced(k) {
+                for (b, v) in &tag {
+                    changes.push(Change::set(k.id, b.key(), Value::Text(v.clone())));
+                }
+                continue;
+            }
             let (id, ch, point) = seized_core::definition_point::for_connection(
                 doc,
                 seized_core::connection::ConnectionRef(k),
