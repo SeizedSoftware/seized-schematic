@@ -1,6 +1,6 @@
 # ADR-0213: Production guidance: the order service
 
-**Status:** accepted (2026-12-02) · **Spec:** BLD-028, BLD-029 (T12.11); BLD-030…051 build on it · **Builds on:**
+**Status:** accepted (2026-12-02) · **Spec:** BLD-028, BLD-029 (T12.11); BLD-030…051 build on it · **Amended by:** ADR-0295 (what an order carries, devices), ADR-0296 (mail) · **Builds on:**
 ADR-0146 (the self-hostable server), ADR-0148 (backups read with the desktop's code)
 
 ## Context
@@ -29,8 +29,7 @@ so an order lives on a server, not in the project file, and must know who has it
   Opening an order marks it in use by the caller until closed; bulk actions (rename, assign workplace, delete) are
   refused while any chosen order is in use. Managing orders needs the data-management Designer role or higher; opening
   one any signed-in role.
-* **Series are created in one request.** The spec's background creation is a server detail; at 30 orders the request
-  stays short.
+* **Series are created in one request**, which the client runs beside the window.
 
 * **Updates carry the work over (T12.12).** Items are matched by identity (rails and ducts by designation, components
   by device tag, connections by their two ends either way round); their work state stays, a new item is open. Done
@@ -52,20 +51,20 @@ so an order lives on a server, not in the project file, and must know who has it
   points, never stored. Property edits of spreadsheet orders follow the order's edit rules (on or off, value ranges,
   locked properties), set only while nobody works on the order, and each change goes to the order's history.
 * **Instructions, comments and tags live in the order (T12.16).** Instructions come from the template and record who
-  read and who confirmed them; comments carry their files in the order (at most 8 MB each) and are mailed through the
-  server's outbox, which now holds attachments, so the operator's relay sends them; tags are the organization's (at
+  read and who confirmed them; comments carry their files in the order (at most 8 MB each) and are mailed by the
+  server (ADR-0296); tags are the organization's (at
   most five, in the production settings) and are put on items by key.
 * **Check mode and monitoring derive from the order (T12.17).** Entering check mode turns installed connections into
   "to be checked" and locks all other work; each check click cycles checked, correction required, to be checked. Every
   state-changing work action is stamped (who, when, step, items) in the order's activity, which gives the processing
   time (gaps of 5 s to 10 minutes, the last change the end) and the monitoring's counts; nothing is stored twice.
 * **The production 3D view draws boxes (T12.18).** An order built from a project carries its mounting layout as
-  world-space boxes, each linked to its work list row, so the workshop needs neither the project nor its models; the
+  world-space boxes, each linked to its work list row, so the workshop does not need the project (parts' own models, wires and holes: ADR-0295); the
   view colours them by transparency level, highlights and focuses the selected row's box and clips along Z.
 * **Devices stay on the workshop's side (T12.19).** The scanner types into the scan field and is matched by the client;
   label data is text the printer vendor's software lays out; workplaces and their PINs live in the organization's
   production settings, checked on the server at sign-in (the PIN never goes back to a client); the wire-fabrication
-  machine's CSV is read into the order as each wire's holder. Nothing is sent to a device's address yet.
+  machine's CSV is read into the order as each wire's holder. What is sent to a device's address: ADR-0295.
 * **Schemes are the organization's, choices the user's (T12.20).** Workflow switches and column, property and button
   schemes live in the production settings, checked as a whole when stored and read by every user through
   `GET /production/workflow`; which scheme a user shows and their display settings stay on the workshop computer

@@ -667,6 +667,7 @@ mod tests {
             seized_core::dictionary::RECENT_SETTING,
             seized_core::dictionary::RECENT_SERVERS_SETTING,
             "user.templates.recent",
+            "user.generator.configuration_file",
             "user.management.sql_recent",
             "user.rights.cloud_account",
             "user.backup.per_project",

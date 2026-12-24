@@ -1,7 +1,7 @@
 //! Orders from the open project (T12.11, ADR-0213; spec BLD-029): the project's order data as
 //! the order service takes it, and the action creating an order on the connected server.
 
-use seized_core::prod_order::{DeepLink, NewOrder, Order, OrderData, OrderSource, WorkStep};
+use seized_core::prod_order::{DeepLink, NewOrder, Order, OrderSource, WorkStep};
 
 use crate::state::AppState;
 
@@ -120,30 +120,34 @@ impl AppState {
     }
 
     /// The order data of the open project (BLD-029): its rails and ducts, devices and
-    /// connections, device tags as the project shows them.
-    pub fn production_order_data(&self) -> Result<OrderData, String> {
+    /// connections, device tags as the project shows them. The 3D models its layout draws go to
+    /// `client`'s server first.
+    pub fn production_order_source(
+        &mut self,
+        client: &seized_cloud::Client,
+    ) -> Result<OrderSource, String> {
         let p = self.project.as_ref().ok_or("No project is open")?;
-        Ok(seized_core::prod_order::from_project(
-            &p.session.doc,
-            &self.completion(),
-            &p.name(),
-        ))
+        let mut data =
+            seized_core::prod_project::from_project(&p.session.doc, &self.completion(), &p.name());
+        let models = seized_store::models::models_dir(&p.path);
+        crate::prod_scene::send_models(client, &data, &models)?;
+        self.send_order_pages(client, &mut data)?;
+        Ok(OrderSource::Data { data })
     }
 
     /// Creates order `name` for workplaces `workplaces` from the open project on the
     /// connected server; its id.
     pub fn create_production_order(
-        &self,
+        &mut self,
         name: &str,
         workplaces: Vec<String>,
     ) -> Result<String, String> {
         let c = crate::cloud_ui::load_connection(&self.config.root)
             .ok_or("Connect to the server first")?;
-        let order = self.cloud_client(&c)?.create_order(&NewOrder {
+        let client = self.cloud_client(&c)?;
+        let order = client.create_order(&NewOrder {
             name: name.to_string(),
-            source: OrderSource::Data {
-                data: self.production_order_data()?,
-            },
+            source: self.production_order_source(&client)?,
             workplaces,
         })?;
         Ok(order.id)

@@ -783,12 +783,15 @@ impl AppState {
             }
             Want::Ground => {
                 let snap = snap();
+                // Moved things stay at the height they were picked up at: taken there, the
+                // target lies under the mouse.
+                let z = l.from.map_or(0.0, |(base, _)| base.z);
                 let mut p =
-                    Pick::at(snap.map_or_else(|| ground(&ray, 0.0), |s| v3(s.at.x, s.at.y, 0.0)));
+                    Pick::at(snap.map_or_else(|| ground(&ray, z), |s| v3(s.at.x, s.at.y, z)));
                 p.snap = snap.map(|s| s.kind);
                 if let Some(step) = self.grid_3d().filter(|_| snap.is_none()) {
                     let on = |v: f64| (v / step).round() * step;
-                    p.at = v3(on(p.at.x), on(p.at.y), 0.0);
+                    p.at = v3(on(p.at.x), on(p.at.y), z);
                 }
                 Some(p)
             }

@@ -74,10 +74,19 @@ The file `docs/scripting.md` in the program's source describes all functions.
 A script or another program can ask you to choose parts. The dialog shows the parts database: select one part, or several where the script allows it, and click **OK**. The script receives your choice. **Cancel** tells it that nothing was chosen.
 
 <a id="lists"></a>
-<!-- help: #list_import -->
+<!-- help: #list_import; #list_import_fields; #list_import_sync; #list_import_part -->
 ### Import device and wiring lists
 
-**Import device data** in {cmd:data.mounting_layout_3d_navigator} creates or changes devices from a table, for example a list from another department. Assign each column to a property. The preview shows which rows are new, changed or deleted before you click **OK**. **Import connection data** does the same for connections.
+**Import device data** in {cmd:data.mounting_layout_3d_navigator} creates or changes devices from a table, for example a list from another department. **Import connection data** does the same for connections.
+
+1. Choose what the data source is: an Excel workbook, a text file or, for devices, an IFC file of a building model. **Choose the data source** opens the file. For a workbook choose the sheet under **Table**.
+2. If the list has a title above its column names, enter in which row the names are and how many rows stand above the data.
+3. **Edit…** opens the field assignment. Each row assigns a column of the list to a property. **New** takes up the next column without a property. Schemes keep an assignment for the next list.
+4. **Synchronize…** compares the list with the project. **Status** shows which rows are new, changed or additional, that is, only in the project. Darker cells differ: point at one to see the value in the project. Choose an action for each row and click **OK**.
+
+A highlighted part number is not in the parts database. **Assign parts** looks for the missing parts by order number and type number, and for wires by colour and cross-section. The button next to a part number lets you choose the part yourself.
+
+The terminals of a strip have one device tag. Assign the terminal designation too, and the level for terminals with several levels. In a wiring list enter what the list calls the internal and the external side of a terminal. A wire that names a cable becomes a conductor of this cable.
 
 <a id="jobs"></a>
 ### Have a server do the work

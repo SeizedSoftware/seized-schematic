@@ -8,6 +8,7 @@ use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_core::value::Value;
 use seized_core::view3d_settings as vs;
+use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::view3d::{Vec3, Viewpoint, v3};
 
 use crate::tools3d_ui::Command;
@@ -156,6 +157,41 @@ pub(super) fn with_panel(dir: &std::path::Path) -> (Checked, ObjectId) {
     look(&mut h, Viewpoint::Top);
     let surface = surface(&h, "MP1");
     (h, surface)
+}
+
+/// Devices K1 and K2, 30 × 80 × 60, placed from `at` on `surface`, `distance` apart.
+fn two_devices(h: &mut Checked, surface: ObjectId, at: (f64, f64), distance: f64) -> Vec<ObjectId> {
+    use seized_core::{command::Change, function, identifier::Block, object::Object};
+    let s = &mut h.state_mut().state;
+    let project = s.project.as_mut().unwrap();
+    let mut functions = Vec::new();
+    for tag in ["K1", "K2"] {
+        let mut f = Object::new(function::CLASS);
+        f.parent = Some(project.root);
+        for (key, text) in [
+            (Block::Device.key(), tag),
+            (
+                function::DEFINITION_KEY,
+                seized_core::panel_layout::PLACEMENT,
+            ),
+        ] {
+            f.props.insert_raw(key, 0, Value::Text(text.into()));
+        }
+        functions.push(f.id);
+        project
+            .session
+            .commit_system("f", vec![Change::Insert(f)])
+            .unwrap();
+    }
+    let a = ar::Arrangement {
+        distance,
+        ..Default::default()
+    };
+    let placed = s
+        .place_devices_3d(surface, &functions, at, &a, |_| (30.0, 80.0, 60.0))
+        .unwrap();
+    h.run_steps(3);
+    placed
 }
 
 fn rail(h: &mut Checked, surface: ObjectId, y: f64, (from, to): (f64, f64)) -> ObjectId {
@@ -334,6 +370,16 @@ fn one_surface_is_activated_and_another_defined_on_a_face() {
         "{by:?} {}",
         h.state().state.status
     );
+    // Seen at an angle, the target is under the mouse at the height it was picked up at.
+    look(&mut h, Viewpoint::SouthWest);
+    command(&mut h, "Edit", "Move");
+    click(&mut h, v3(700.0, 0.0, 400.0));
+    let from = h.state().state.tools3d.running.as_ref().unwrap().picks[0].at;
+    let to = from + v3(150.0, -250.0, 0.0);
+    click(&mut h, to);
+    let by = p3::world(doc(&h), doc(&h).get(door).unwrap()).translation - after;
+    let off = by - v3(150.0, -250.0, 0.0);
+    assert!(off.length() < 12.0 && by.z.abs() < 1e-9, "{by:?}");
 }
 
 #[test]
@@ -588,6 +634,18 @@ fn a_device_dragged_from_the_navigator_is_placed_where_it_is_dropped() {
     );
     assert_eq!(count(&h), before);
     drag(&mut h, row, on_panel, egui::Modifiers::NONE);
+    // P3D-018: its size is asked for where it was dropped; Cancel leaves it out.
+    assert_eq!(
+        (count(&h), h.state().state.tools3d.running.is_none()),
+        (before, true)
+    );
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run_steps(3);
+    assert_eq!(count(&h), before);
+    drag(&mut h, row, on_panel, egui::Modifiers::NONE);
+    option(&mut h, "Width", 120.0);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
     assert_eq!(h.state().state.tools3d.running, None);
     let space = h.state().state.view3d.layout_space.unwrap();
@@ -597,6 +655,12 @@ fn a_device_dragged_from_the_navigator_is_placed_where_it_is_dropped() {
         (at.0 - 200.0).abs() < 6.0 && (at.1 - 300.0).abs() < 6.0,
         "{at:?}"
     );
+    let bounds = h
+        .state()
+        .state
+        .item_bounds(doc(&h), doc(&h).get(id).unwrap());
+    let (lo, hi) = bounds.unwrap();
+    assert!((hi.x - lo.x - 120.0).abs() < 1e-6);
 }
 
 #[test]
@@ -792,6 +856,8 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.get_by_role_and_label(Role::Button, "Place devices")
         .click();
     h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     click_on(&mut h, panel, (200.0, 300.0));
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -808,6 +874,39 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     assert_eq!(h.state().state.mounting_nav.selected, ids);
     let s = &h.state().state;
     assert_eq!(s.devices_to_place(&ids), [ids[1]]);
+
+    // While the second is in hand a line leads to the first, which it is wired to.
+    use seized_core::connection as cn;
+    let mut wire = Object::new(cn::CLASS);
+    let project = h.state_mut().state.project.as_mut().unwrap();
+    wire.parent = Some(project.root);
+    for (key, value) in [
+        (cn::SOURCE_FUNCTION_KEY, Value::Text(ids[0].to_string())),
+        (cn::SOURCE_POINT_KEY, Value::Int(1)),
+        (cn::TARGET_FUNCTION_KEY, Value::Text(ids[1].to_string())),
+        (cn::TARGET_POINT_KEY, Value::Int(1)),
+    ] {
+        wire.props.insert_raw(key, 0, value);
+    }
+    project
+        .session
+        .commit_system("w", vec![seized_core::command::Change::Insert(wire)])
+        .unwrap();
+    h.get_by_role_and_label(Role::Button, "Place devices")
+        .click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
+    let there = on(&h, panel, (500.0, 300.0));
+    point(&mut h, there);
+    let marks = h.state().state.view3d.overlay.len();
+    h.get_by_label("Connection preview").click();
+    h.run_steps(3);
+    assert!(h.state().state.tools3d.hide_connections);
+    point(&mut h, there);
+    assert_eq!(h.state().state.view3d.overlay.len(), marks - 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
 
     h.state_mut().state.selection3d.clear();
     h.state_mut().state.go_to_mounted(&ids).unwrap();
@@ -881,6 +980,9 @@ fn a_new_device_is_chosen_from_the_parts_and_placed_with_a_click() {
     h.get_by_role_and_label(Role::Button, "OK").click();
     h.run_steps(6);
     assert!(h.state().state.dialog.is_none());
+    // P3D-018: the size of a device whose part has none.
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     click_on(&mut h, panel, (200.0, 300.0));
     assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
 }
@@ -1173,50 +1275,17 @@ fn mounting_aids_are_selected_moved_turned_and_deleted_while_they_show() {
 #[test]
 fn devices_are_lined_up_against_the_end_of_their_rail() {
     // P3D-036.
-    use seized_core::object::Object;
     let tmp = tempfile::tempdir().unwrap();
     let (mut h, panel) = with_panel(tmp.path());
     let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
-    let s = &mut h.state_mut().state;
-    let doc_ = &s.session().unwrap().doc;
-    let on_rail = seized_core::logic3d::of_item(doc_, id)
+    let on_rail = seized_core::logic3d::of_item(doc(&h), id)
         .into_iter()
         .find(|o| {
             seized_core::logic3d::kind(o) == Some(seized_core::logic3d::Kind::MountingSurface)
         })
         .unwrap()
         .id;
-    let project = s.project.as_mut().unwrap();
-    let mut functions = Vec::new();
-    for tag in ["K1", "K2"] {
-        let mut f = Object::new(seized_core::function::CLASS);
-        f.parent = Some(project.root);
-        for (key, text) in [
-            (seized_core::identifier::Block::Device.key(), tag),
-            (
-                seized_core::function::DEFINITION_KEY,
-                seized_core::panel_layout::PLACEMENT,
-            ),
-        ] {
-            f.props.insert_raw(key, 0, Value::Text(text.into()));
-        }
-        functions.push(f.id);
-        let insert = vec![seized_core::command::Change::Insert(f)];
-        project.session.commit_system("f", insert).unwrap();
-    }
-    let a = ar::Arrangement {
-        distance: 40.0,
-        ..Default::default()
-    };
-    let size = (30.0, 80.0, 60.0);
-    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, size)
-        .unwrap();
-    h.run_steps(3);
-    let placed: Vec<ObjectId> = doc(&h)
-        .children(id)
-        .filter(|o| p3::is_item(o))
-        .map(|o| o.id)
-        .collect();
+    let placed = two_devices(&mut h, on_rail, (100.0, 0.0), 40.0);
     assert_eq!(placed.len(), 2);
     h.state_mut().state.select_3d(&placed, false);
     command(&mut h, "Align", "Line up against a rail end");
@@ -1390,6 +1459,9 @@ fn a_device_goes_to_a_grid_a_mounting_point_or_the_surface_as_chosen() {
     s.tools3d.arrangement.mode = PlacingMode::Individual;
     s.place_generated_3d(&ids).unwrap();
     h.run_steps(3);
+    // P3D-018: the size of a device whose part has none.
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
     let title = "Several elements lie here";
     let newest = |h: &Checked| {
         let space = h.state().state.view3d.layout_space.unwrap();
@@ -1501,4 +1573,313 @@ fn a_panel_is_hung_below_the_one_it_is_put_on_only_when_asked_to() {
     let moved = at(&h) - before;
     assert!((moved - v3(5.0, -10.0, 0.0)).length() < 1e-6, "{moved:?}");
     assert!(h.state().state.tools3d.running.is_none());
+}
+
+#[test]
+fn an_enclosure_is_exchanged_for_the_macro_variant_chosen() {
+    // P3D-042: the part, the variant of its macro, and the list of what has no place.
+    use seized_core::command::Change;
+    use seized_core::{exchange3d as x3, part_macro as pm, parts};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    let space = s.new_layout_space().unwrap();
+    // Variant A without a mounting panel, variant B whole.
+    let size = (600.0, 300.0, 700.0);
+    let enclosure = s
+        .place_enclosure(space, size, EnclosureType::Component)
+        .unwrap();
+    let file = tmp.path().join("macros").join("Box.sschlm");
+    let handle = seized_geom::model3d::Rigid::IDENTITY;
+    s.write_3d_macro(space, &[enclosure], &file, &handle, ('B', "Whole"), false)
+        .unwrap();
+    let panels = |s: &crate::state::AppState| -> Vec<ObjectId> {
+        let doc = &s.session().unwrap().doc;
+        let items = p3::items_in(doc, space).into_iter();
+        let panels = items.filter(|o| m3::panel_size(o).is_some());
+        panels.map(|o| o.id).collect()
+    };
+    let panel = panels(s)[0];
+    s.delete_items_3d(&[panel]).unwrap();
+    s.write_3d_macro(space, &[enclosure], &file, &handle, ('A', "Bare"), false)
+        .unwrap();
+    s.delete_items_3d(&[enclosure]).unwrap();
+
+    let size = (800.0, 300.0, 1000.0);
+    let enclosure = s
+        .place_enclosure(space, size, EnclosureType::Component)
+        .unwrap();
+    let on = crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0;
+    let points = ((100.0, 200.0), (300.0, 200.0));
+    let rail = LengthKind::MountingRail;
+    let rail = s.place_length_item(on, rail, (35.0, 7.5), points).unwrap();
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    let db = s.parts.as_mut().unwrap();
+    let (part, c) = parts::new_part(&db.session.doc, db.root, "Box", "").unwrap();
+    let file = Value::Text(file.display().to_string());
+    let c = vec![c, Change::set(part, pm::GRAPHICAL_KEY, file)];
+    db.session.commit("p", c).unwrap();
+
+    let mut exchange = |variant: &str| {
+        let s = &mut h.state_mut().state;
+        s.ask_exchange_enclosures(&[enclosure, rail]).unwrap();
+        let chooser = s.exchange3d.as_mut().unwrap().chooser.as_mut().unwrap();
+        chooser.sel = Some(crate::parts_editor::Sel::Record(part));
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+        h.get_by_label(variant).click();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "OK").click();
+        h.run_steps(4);
+        let s = &h.state().state;
+        assert!(s.exchange3d.is_none());
+        let doc = &s.session().unwrap().doc;
+        let holder = doc.get(doc.get(rail).unwrap().parent.unwrap()).unwrap();
+        (x3::is_misplaced(holder), panels(s).len(), s.status.clone())
+    };
+    assert_eq!(exchange("B  Whole"), (false, 1, String::new()));
+    let (misplaced, panels, status) = exchange("A  Bare");
+    assert!(misplaced && panels == 0);
+    assert!(status.contains("Mounting rail"), "{status}");
+}
+
+#[test]
+fn a_layout_space_has_a_window_of_its_own_and_commands_go_to_the_one_clicked() {
+    // P3D-004, Open in new window.
+    use crate::dock::Tab;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    let mut spaces = Vec::new();
+    for _ in 0..2 {
+        let space = s.new_layout_space().unwrap();
+        let size = (600.0, 300.0, 700.0);
+        let kind = EnclosureType::Component;
+        spaces.push((space, s.place_enclosure(space, size, kind).unwrap()));
+    }
+    let [(one, box1), (two, box2)] = spaces[..] else {
+        unreachable!()
+    };
+    s.open_layout_space(one).unwrap();
+    s.selection3d = vec![box1];
+    s.open_layout_space_window(two).unwrap();
+    h.run_steps(4);
+    let s = &h.state().state;
+    assert!(
+        !s.dock
+            .find_tab(&Tab::LayoutSpace(two))
+            .unwrap()
+            .surface
+            .is_main()
+    );
+    assert_eq!(s.view3d.layout_space, Some(two));
+    assert_eq!(s.views3d[&None].layout_space, Some(one), "both show");
+    h.get_by_label("3D view – 2");
+
+    // A command started in the window ends when the other view is clicked, and a click there
+    // selects there.
+    command(&mut h, "Place", "Mounting rail");
+    assert!(h.state().state.tools3d.running.is_some());
+    let window = h
+        .state()
+        .state
+        .dock
+        .find_tab(&Tab::LayoutSpace(two))
+        .unwrap();
+    let state = &mut h.state_mut().state;
+    let w = state.dock.get_window_state_mut(window.surface).unwrap();
+    w.set_position(egui::pos2(0.0, 150.0))
+        .set_size(egui::vec2(420.0, 400.0));
+    h.run_steps(4);
+    let middle = |s: &AppState, slot| {
+        let view = if s.active_view3d == slot {
+            &s.view3d
+        } else {
+            &s.views3d[&slot]
+        };
+        view.on_screen(v3(300.0, 150.0, 350.0))
+    };
+    // The body clicked, of that enclosure.
+    let within = |s: &AppState, enclosure| {
+        let doc = &s.session().unwrap().doc;
+        let [id] = s.selection3d[..] else {
+            return false;
+        };
+        id == enclosure || doc.get(id).unwrap().parent == Some(enclosure)
+    };
+    let press = |h: &mut Checked, at| {
+        h.hover_at(at);
+        h.run_steps(2);
+        button(h, at, true, egui::Modifiers::NONE);
+        h.run_steps(1);
+        button(h, at, false, egui::Modifiers::NONE);
+        h.run_steps(3);
+    };
+    let at = middle(&h.state().state, None);
+    press(&mut h, at);
+    let s = &h.state().state;
+    assert_eq!((s.active_view3d, s.view3d.layout_space), (None, Some(one)));
+    assert!(s.tools3d.running.is_none());
+    assert!(within(s, box1), "{:?}", s.selection3d);
+    let at = middle(s, Some(two));
+    press(&mut h, at);
+    assert_eq!(h.state().state.active_view3d, Some(two));
+    assert!(within(&h.state().state, box2));
+    let idle = "Click an item to select it, drag a frame to select several";
+    assert!(
+        h.query_by_label(idle).is_some(),
+        "nothing selected in the other view"
+    );
+
+    // Opened again it is the same window; deleted, the window closes.
+    let s = &mut h.state_mut().state;
+    s.open_layout_space(one).unwrap();
+    s.open_layout_space(two).unwrap();
+    assert_eq!(s.active_view3d, Some(two));
+    s.delete_layout_space(two).unwrap();
+    h.run_steps(3);
+    let s = &h.state().state;
+    assert!(s.dock.find_tab(&Tab::LayoutSpace(two)).is_none());
+    assert_eq!((s.view3d.layout_space, s.views3d.len()), (Some(one), 0));
+}
+
+#[test]
+fn numbers_typed_over_the_view_go_into_an_input_box_beside_the_mouse() {
+    // GED-013 in 3D, and the setting that keeps the box open.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    look(&mut h, Viewpoint::Top);
+    command(&mut h, "Place", "Mounting rail");
+    let over = on(&h, panel, (300.0, 400.0));
+    let at = point(&mut h, over);
+    let input = |h: &Checked| h.state().state.tools3d.input.clone();
+    assert_eq!(input(&h), None);
+    let typed = |h: &mut Checked, text: &str| {
+        for c in text.chars() {
+            h.input_mut().events.push(egui::Event::Text(c.into()));
+            h.run_steps(2);
+        }
+    };
+    // The 1 is a view key too, not while a command waits for a value.
+    let view = h.state().state.view3d.camera.view;
+    h.key_press(egui::Key::Num1);
+    typed(&mut h, "100 2");
+    assert_eq!(input(&h).unwrap().text, "100 2");
+    assert_eq!(h.state().state.view3d.camera.view, view);
+    let hint = h.get_all_by_value("100 2").next().unwrap().rect();
+    assert!(
+        hint.min.distance(at) < 120.0,
+        "beside the mouse: {hint:?} {at:?}"
+    );
+
+    // Esc closes the box, the command goes on; again it ends the command.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(input(&h), None);
+    assert!(h.state().state.tools3d.running.is_some());
+    typed(&mut h, "100 200");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    // The second value can follow at once.
+    typed(&mut h, "0<250");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let rails = doc(&h).iter().filter(|o| m3::length_kind(o).is_some());
+    let lengths: Vec<f64> = rails.map(m3::length_of).collect();
+    assert_eq!(lengths, [250.0]);
+    assert_eq!(input(&h), None, "after the last value");
+
+    h.get_by_role_and_label(Role::CheckBox, "Input box").click();
+    h.run_steps(3);
+    let running = h.state().state.tools3d.running.is_some();
+    if !running {
+        command(&mut h, "Place", "Mounting rail");
+    }
+    assert_eq!(input(&h).unwrap().text, "", "open without typing");
+    point(&mut h, over);
+    typed(&mut h, "5");
+    assert_eq!(input(&h).unwrap().text, "5");
+}
+
+#[test]
+fn mounting_surfaces_are_chosen_with_tab_and_exchanged() {
+    // P3D-042 AC: two panels' surfaces with the Tab preview, the devices are swapped.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, first) = with_panel(tmp.path());
+    let ids = two_devices(&mut h, first, (100.0, 600.0), 40.0);
+    let panel1 = doc(&h).get(first).unwrap().parent.unwrap();
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    let far = Rigid {
+        translation: v3(1000.0, 0.0, 0.0),
+        rotation: Quat::IDENTITY,
+    };
+    let panel2 = s
+        .place_free_panel_at(space, &far, (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(3);
+    let panels = |h: &Checked| -> Vec<Option<ObjectId>> {
+        ids.iter()
+            .map(|id| doc(h).get(*id).unwrap().parent)
+            .collect()
+    };
+    let world = |h: &Checked, id| p3::world(doc(h), doc(h).get(id).unwrap()).translation;
+    let before = world(&h, ids[0]);
+    look(&mut h, Viewpoint::SouthWest);
+    command(&mut h, "Mounting aids", "Exchange mounting surface");
+    let over = on(&h, first, (400.0, 300.0));
+    point(&mut h, over);
+    let previewed = |h: &Checked| {
+        let id = h.state().state.tools3d.previewed;
+        id.and_then(|id| doc(h).get(id).unwrap().parent)
+    };
+    // The devices' fronts are passed over: two surfaces, round and back.
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        seen.push(previewed(&h).expect("a surface previewed"));
+    }
+    assert_eq!(seen[0], seen[2]);
+    assert_eq!(
+        seen[..2].iter().collect::<std::collections::HashSet<_>>(),
+        [panel1, panel2].iter().collect()
+    );
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(previewed(&h), Some(seen[1]));
+    assert_eq!(h.ctx.memory(|m| m.focused()), None, "Tab stays in the view");
+    while previewed(&h) != Some(panel1) {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(previewed(&h), Some(panel2), "not with itself");
+    assert_eq!(panels(&h), [Some(panel1); 2], "a preview only");
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert_eq!(panels(&h), [Some(panel2); 2], "{}", h.state().state.status);
+    let by = world(&h, ids[0]) - before;
+    assert!((by - v3(1000.0, 0.0, 0.0)).length() < 1e-6, "{by:?}");
+
+    // With clicks: on a device it means the surface the device stands on.
+    command(&mut h, "Mounting aids", "Exchange mounting surface");
+    let device = {
+        let body = h.state().state.view3d.picker.body(ids[0]).unwrap();
+        let (lo, hi) = body.bounds().unwrap();
+        body.at
+            .apply(v3((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, hi.z))
+    };
+    click(&mut h, device);
+    let picks = &h.state().state.tools3d.running.as_ref().unwrap().picks;
+    let surface = picks[0].surface.unwrap().0;
+    assert_eq!(doc(&h).get(surface).unwrap().parent, Some(panel2));
+    click_on(&mut h, first, (400.0, 300.0));
+    assert_eq!(panels(&h), [Some(panel1); 2], "{}", h.state().state.status);
 }

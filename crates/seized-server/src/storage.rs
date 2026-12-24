@@ -247,9 +247,9 @@ pub(crate) fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<b
 }
 
 /// Removes blob `sha` when nothing refers to it any more: no item, no parts database, no
-/// configurator model, no master data file, no library document's draft or release. A blob
-/// still open for a download cannot be removed on every system; it is then left behind, which
-/// costs space, not data.
+/// configurator model, no master data file, no library document's draft or release, no
+/// production order's 3D model. A blob still open for a download cannot be removed on every
+/// system; it is then left behind, which costs space, not data.
 pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiError> {
     let users: i64 = c
         .query_row(
@@ -259,6 +259,7 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
                   + (SELECT COUNT(*) FROM scheme_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM order_models WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM library_elements
                      WHERE instr(coalesce(draft, ''), ?1) > 0
                         OR instr(coalesce(released, ''), ?1) > 0)",
@@ -370,6 +371,7 @@ fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> 
             "SELECT sha256 FROM items WHERE organization = ?1
              UNION SELECT sha256 FROM parts_databases WHERE organization = ?1
              UNION SELECT sha256 FROM config_models WHERE organization = ?1
+             UNION SELECT sha256 FROM order_models WHERE organization = ?1
              UNION SELECT f.sha256 FROM scheme_files f JOIN schemes s ON s.id = f.scheme
                  WHERE s.organization = ?1
              UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p

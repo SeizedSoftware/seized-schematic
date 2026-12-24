@@ -29,7 +29,12 @@ use crate::{ProjectDb, documents, images};
 pub const BASIC_EXT: &str = "sschb";
 
 /// Data-folder subfolders whose files a basic project carries.
-const CARRIED_FOLDERS: [&str; 3] = ["masterdata", documents::DOCUMENTS_DIR, images::IMAGES_DIR];
+const CARRIED_FOLDERS: [&str; 4] = [
+    "masterdata",
+    documents::DOCUMENTS_DIR,
+    images::IMAGES_DIR,
+    crate::models::MODELS_DIR,
+];
 
 /// Prefix of package entries that are not project files (a backup's description, for
 /// one). No data-folder file starts with it: the carried folders do not.

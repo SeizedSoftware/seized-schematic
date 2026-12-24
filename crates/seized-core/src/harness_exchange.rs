@@ -2,7 +2,7 @@
 //! harness design tool, comparing it with the project row by row, applying the actions set
 //! per row, and exporting harness data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,11 @@ use crate::harness::Kind;
 use crate::identifier::{Block, DEVICE_BLOCKS};
 use crate::object::{Document, Object, ObjectId};
 use crate::sync::{Action, Status};
+use crate::terminal;
 use crate::value::{DisplayFormat, Lang, Value};
+
+/// In [`Row::changed`] of a connection: the DT of its cable.
+pub const CABLE: &str = "cable";
 
 /// The connection properties the exchange carries.
 pub const CONNECTION_KEYS: [&str; 5] = [
@@ -64,13 +68,48 @@ pub struct FileFunction {
     /// The function's connection point designations (ADR-0157: a rapid prototype's pins).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<String>,
+    /// The designation of a terminal or pin, which tells the functions of a strip or plug
+    /// apart (MFG-034); empty for the function a DT names by itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub terminal: String,
+}
+
+impl FileFunction {
+    /// What names it: its DT, for a terminal or pin with its designation.
+    pub fn name(&self) -> String {
+        if self.terminal.is_empty() {
+            self.dt.clone()
+        } else {
+            format!("{}:{}", self.dt, self.terminal)
+        }
+    }
+
+    fn level(&self) -> Option<i64> {
+        self.properties
+            .get(terminal::LEVEL_KEY)
+            .and_then(|l| l.trim().parse().ok())
+    }
 }
 
 /// A connection end: a function's full DT and a connection point designation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FileEnd {
     pub dt: String,
+    /// The connection point's designation, or that of the terminal it lies on.
     pub point: String,
+    /// The side of a terminal: its internal or its external one (MFG-035).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internal: Option<bool>,
+}
+
+impl FileEnd {
+    pub fn new(dt: impl Into<String>, point: impl Into<String>) -> FileEnd {
+        FileEnd {
+            dt: dt.into(),
+            point: point.into(),
+            internal: None,
+        }
+    }
 }
 
 /// A connection of the exchange file.
@@ -86,6 +125,12 @@ pub struct FileConnection {
     pub delete: bool,
     #[serde(default)]
     pub properties: BTreeMap<String, String>,
+    /// The DT of the cable it is a conductor of (MFG-034).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cable: String,
+    /// Its function definition; empty: that of its source's connection point.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub definition: String,
 }
 
 /// The exchange file (CAB-072, CAB-074).
@@ -272,10 +317,7 @@ fn designation_of(f: &Object, point: usize) -> String {
 
 fn end_of(doc: &Document, e: End, c: &Completion) -> Option<FileEnd> {
     let f = doc.get(e.function)?;
-    Some(FileEnd {
-        dt: full_dt(f, c),
-        point: designation_of(f, e.point),
-    })
+    Some(FileEnd::new(full_dt(f, c), designation_of(f, e.point)))
 }
 
 /// Function `f`'s main part and connection points as the exchange carries them (ADR-0157).
@@ -316,12 +358,116 @@ fn part_data(doc: &Document, f: &Object) -> FileFunction {
 }
 
 /// The functions with a DT of the project, by full DT.
-fn functions_by_dt<'a>(doc: &'a Document, c: &Completion) -> BTreeMap<String, &'a Object> {
-    doc.of_class(function::CLASS)
-        .filter(|o| !o.text(Block::Device.key()).is_empty())
-        .filter(|o| crate::harness::definition_kind(o).is_none())
-        .map(|o| (full_dt(o, c), o))
-        .collect()
+struct Functions<'a>(BTreeMap<String, Vec<&'a Object>>);
+
+/// Whether `o` is one of several functions of its DT told apart by a designation.
+fn designated(o: &Object) -> bool {
+    terminal::is_terminal(o) || crate::plug::is_pin(o)
+}
+
+impl<'a> Functions<'a> {
+    fn of(doc: &'a Document, c: &Completion) -> Functions<'a> {
+        let mut out: BTreeMap<String, Vec<&'a Object>> = BTreeMap::new();
+        for o in doc
+            .of_class(function::CLASS)
+            .filter(|o| !o.text(Block::Device.key()).is_empty())
+            .filter(|o| crate::harness::definition_kind(o).is_none())
+        {
+            out.entry(full_dt(o, c)).or_default().push(o);
+        }
+        Functions(out)
+    }
+
+    fn named(&self, dt: &str) -> &[&'a Object] {
+        self.0.get(dt).map_or(&[], Vec::as_slice)
+    }
+
+    /// The function `f` describes: the terminal or pin of its designation and level, else
+    /// the main function of its DT.
+    fn find(&self, f: &FileFunction) -> Option<&'a Object> {
+        let all = self.named(&f.dt);
+        if f.terminal.is_empty() {
+            let main = all.iter().find(|o| Function(o).is_main() && !designated(o));
+            return main.or(all.last()).copied();
+        }
+        let same: Vec<&'a Object> = all
+            .iter()
+            .copied()
+            .filter(|o| designated(o) && terminal::designation(o) == f.terminal)
+            .collect();
+        match f.level() {
+            Some(l) => same
+                .iter()
+                .find(|o| terminal::level(o) == l)
+                // One that has no level yet gets it.
+                .or(same.iter().find(|o| terminal::level(o) == 0)),
+            None => same.first(),
+        }
+        .copied()
+    }
+
+    /// Where `e` leads: a function, and the point when it names one rather than a terminal.
+    fn end(&self, e: &FileEnd) -> Option<(&'a Object, Option<usize>)> {
+        let all = self.named(&e.dt);
+        let on_terminal = |designation: &str| {
+            all.iter()
+                .copied()
+                .find(|o| designated(o) && terminal::designation(o) == designation)
+        };
+        if !e.point.is_empty()
+            && let Some(o) = on_terminal(&e.point)
+        {
+            return Some((o, None));
+        }
+        if let Some(found) = all
+            .iter()
+            .find_map(|o| Some((*o, Some(point_of(o, &e.point)?))))
+        {
+            return Some(found);
+        }
+        // A point of a terminal: 3:a.
+        let (designation, point) = e.point.rsplit_once(':')?;
+        let o = on_terminal(designation)?;
+        Some((o, Some(point_of(o, point)?)))
+    }
+}
+
+/// The point where a connection leaves terminal `o` on its `internal` side, and what marks
+/// that side when nothing does yet: the first point is then internal, the last external.
+/// Without a side it is the first point `used` leaves free.
+fn terminal_point(
+    doc: &Document,
+    o: &Object,
+    internal: Option<bool>,
+    used: &BTreeSet<End>,
+) -> (usize, Vec<Change>) {
+    let sides = terminal::internal_sides(doc, o);
+    let free = |points: &mut dyn Iterator<Item = usize>| {
+        let points: Vec<usize> = points.collect();
+        let unused = points.iter().find(|p| {
+            !used.contains(&End {
+                function: o.id,
+                point: **p,
+            })
+        });
+        unused.or(points.first()).copied()
+    };
+    let Some(internal) = internal else {
+        return (free(&mut (1..=sides.len().max(1))).unwrap_or(1), Vec::new());
+    };
+    if sides.contains(&true) && sides.contains(&false) {
+        let mut on_side = (1..=sides.len()).filter(|p| sides[p - 1] == internal);
+        return (free(&mut on_side).unwrap_or(1), Vec::new());
+    }
+    let mut logic = Function(o).logic();
+    if logic.len() < 2 {
+        return (1, Vec::new());
+    }
+    for (k, l) in logic.iter_mut().enumerate() {
+        l.internal = k == 0;
+    }
+    let point = if internal { 1 } else { logic.len() };
+    (point, function::logic_changes(Function(o), &logic))
 }
 
 /// The definition of property `key` of `o` when a file may set it: a key the object's class
@@ -371,6 +517,9 @@ pub enum Scope {
     Connections,
 }
 
+/// A connection of the project with its two ends.
+type Joined<'a> = (End, End, &'a Object);
+
 /// The synchronisation of `file` with the project (CAB-072, CAB-073, MFG-035): a row per file
 /// item, and per project item of `scope` the file lacks.
 pub fn compare(
@@ -380,20 +529,25 @@ pub fn compare(
     fmt: &DisplayFormat,
     scope: Scope,
 ) -> Vec<Row> {
-    let by_dt = functions_by_dt(doc, c);
-    let new_dts: Vec<&str> = file
+    let functions = Functions::of(doc, c);
+    let new_dts: BTreeSet<&str> = file
         .functions
         .iter()
-        .filter(|f| !by_dt.contains_key(&f.dt))
+        .filter(|f| functions.find(f).is_none())
         .map(|f| f.dt.as_str())
         .collect();
     let mut rows = Vec::new();
-    let mut seen: std::collections::BTreeSet<ObjectId> = Default::default();
+    let mut seen: BTreeSet<ObjectId> = Default::default();
     for f in &file.functions {
-        let (status, project, changed) = match by_dt.get(&f.dt) {
+        let (status, project, changed) = match functions.find(f) {
             None => (Status::New, None, Vec::new()),
             Some(o) => {
                 seen.insert(o.id);
+                // The contacts of a contactor go with it.
+                if scope == Scope::Devices && f.terminal.is_empty() {
+                    let rest = functions.named(&f.dt).iter().filter(|o| !designated(o));
+                    seen.extend(rest.map(|o| o.id));
+                }
                 let ch = changes_of(
                     o,
                     &f.properties,
@@ -417,37 +571,54 @@ pub fn compare(
             project,
             status,
             changed,
-            name: f.dt.clone(),
+            name: f.name(),
         });
     }
     // Project connections by their ends.
-    let project_connections: Vec<(FileEnd, FileEnd, &Object)> = crate::connection::connections(doc)
-        .filter_map(|k| {
-            Some((
-                end_of(doc, k.source()?, c)?,
-                end_of(doc, k.target()?, c)?,
-                k.0,
-            ))
+    let ordered = |a: FileEnd, b: FileEnd| if a <= b { (a, b) } else { (b, a) };
+    let mut by_ends: BTreeMap<(FileEnd, FileEnd), Vec<&Object>> = BTreeMap::new();
+    let mut by_functions: BTreeMap<(ObjectId, ObjectId), Vec<Joined<'_>>> = BTreeMap::new();
+    for k in crate::connection::connections(doc) {
+        let (Some(s), Some(t)) = (k.source(), k.target()) else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (end_of(doc, s, c), end_of(doc, t, c)) {
+            by_ends.entry(ordered(a, b)).or_default().push(k.0);
+        }
+        let entry = by_functions.entry((s.function, t.function)).or_default();
+        entry.push((s, t, k.0));
+    }
+    // The first connection between the ends that no row has yet; terminals are matched by
+    // their designation, on whichever point the connection leaves them.
+    let project_connection = |k: &FileConnection, seen: &BTreeSet<ObjectId>| {
+        let bare = |e: &FileEnd| FileEnd {
+            internal: None,
+            ..e.clone()
+        };
+        let exact = by_ends.get(&ordered(bare(&k.source), bare(&k.target)));
+        if let Some(o) = exact.into_iter().flatten().find(|o| !seen.contains(&o.id)) {
+            return Some(*o);
+        }
+        let (a, b) = (functions.end(&k.source)?, functions.end(&k.target)?);
+        let at = |e: &End, p: Option<usize>| p.is_none_or(|p| p == e.point);
+        [(a, b), (b, a)].into_iter().find_map(|(a, b)| {
+            by_functions
+                .get(&(a.0.id, b.0.id))?
+                .iter()
+                .find(|(s, t, o)| at(s, a.1) && at(t, b.1) && !seen.contains(&o.id))
+                .map(|(_, _, o)| *o)
         })
-        .collect();
+    };
     for k in &file.connections {
         let name = format!(
             "{}:{} -> {}:{}",
             k.source.dt, k.source.point, k.target.dt, k.target.point
         );
-        let found = project_connections.iter().find(|(s, t, _)| {
-            (*s == k.source && *t == k.target) || (*s == k.target && *t == k.source)
-        });
-        let known = |e: &FileEnd| {
-            by_dt
-                .get(&e.dt)
-                .is_some_and(|f| point_of(f, &e.point).is_some())
-                || new_dts.contains(&e.dt.as_str())
-        };
-        let (status, project, changed) = match found {
-            Some((_, _, o)) => {
+        let known = |e: &FileEnd| functions.end(e).is_some() || new_dts.contains(e.dt.as_str());
+        let (status, project, changed) = match project_connection(k, &seen) {
+            Some(o) => {
                 seen.insert(o.id);
-                let ch = changes_of(
+                let mut ch = changes_of(
                     o,
                     &k.properties,
                     [
@@ -456,6 +627,10 @@ pub fn compare(
                     ],
                     fmt,
                 );
+                let cable = full_dt(o, c);
+                if !k.cable.is_empty() && k.cable != cable {
+                    ch.push((CABLE.into(), k.cable.clone(), cable));
+                }
                 let st = if ch.is_empty() && !k.delete {
                     Status::Identical
                 } else {
@@ -549,6 +724,18 @@ pub fn apply(
     options: &crate::connection::Options,
     lang: &Lang,
 ) -> Result<Vec<Change>, String> {
+    Ok(apply_rows(doc, rows, c, options, lang)?.0)
+}
+
+/// [`apply`], with the project's object of each row: the one it had, or the one created.
+pub fn apply_rows(
+    doc: &Document,
+    rows: &[Row],
+    c: &Completion,
+    options: &crate::connection::Options,
+    lang: &Lang,
+) -> Result<(Vec<Change>, Vec<Option<ObjectId>>), String> {
+    let mut objects: Vec<Option<ObjectId>> = rows.iter().map(|r| r.project).collect();
     let root = doc
         .of_class(crate::props::class::PROJECT)
         .next()
@@ -562,16 +749,52 @@ pub fn apply(
         }
         out.extend(ch);
     };
+    let blocks_of = |dt: &str| -> Result<Vec<(Block, String)>, String> {
+        let tag = c.syntax.parse_tag(dt, &DEVICE_BLOCKS);
+        Ok(tag.map_err(|e| format!("{dt}: {e:?}"))?.blocks)
+    };
+    let mut cables: BTreeSet<String> = crate::cable::cables(doc, c)
+        .into_iter()
+        .map(|k| k.dt)
+        .collect();
+    // The conductors of cable `dt` belong to it by its DT; a cable the project lacks is
+    // created unplaced.
+    let mut into_cable = |scratch: &Document, id: ObjectId, dt: &str| -> Result<_, String> {
+        let blocks = blocks_of(dt)?;
+        let mut ch = Vec::new();
+        if cables.insert(dt.to_string()) {
+            let key = crate::cable::definition_key(false).ok_or("No cable definition")?;
+            ch.extend(function::create(scratch, root, &key, &blocks, c)?.1);
+        }
+        for b in DEVICE_BLOCKS {
+            let v = blocks.iter().find(|(x, _)| *x == b);
+            let v = v.map(|(_, v)| Value::Text(v.clone()));
+            if scratch.get(id).and_then(|o| o.get(b.key())) != v.as_ref() {
+                ch.push(Change::SetProp {
+                    id,
+                    key: b.key().into(),
+                    slot: 0,
+                    value: v,
+                });
+            }
+        }
+        Ok(ch)
+    };
+    let mut used: BTreeSet<End> = crate::connection::connections(doc)
+        .flat_map(|k| [k.source(), k.target()])
+        .flatten()
+        .collect();
     // Functions first, so new connections find their new ends.
     for pass_functions in [true, false] {
-        for r in rows.iter().filter(|r| r.is_function() == pass_functions) {
+        let before = scratch.clone();
+        let functions = Functions::of(&before, c);
+        for (n, r) in rows.iter().enumerate() {
+            if r.is_function() != pass_functions {
+                continue;
+            }
             match (r.action, &r.item) {
                 (Action::Import, Item::Function(Some(f))) => {
-                    let blocks = c
-                        .syntax
-                        .parse_tag(&f.dt, &DEVICE_BLOCKS)
-                        .map_err(|e| format!("{}: {e:?}", f.dt))?
-                        .blocks;
+                    let blocks = blocks_of(&f.dt)?;
                     if f.definition.is_empty() {
                         return Err(format!("{}: the file names no function definition", f.dt));
                     }
@@ -587,30 +810,52 @@ pub fn apply(
                         }
                     }
                     push(&mut scratch, &mut out, ch);
+                    objects[n] = Some(id);
                     let o = scratch.get(id).cloned().ok_or("created")?;
                     let mut sets = Vec::new();
+                    if !f.terminal.is_empty() {
+                        let v = Value::Text(f.terminal.clone());
+                        sets.push(Change::set(id, terminal::DESIGNATION_KEY, v));
+                    }
                     for (k, v) in &f.properties {
                         sets.extend(set_text(&o, k, v, lang)?);
                     }
                     push(&mut scratch, &mut out, sets);
                 }
                 (Action::Import, Item::Connection(Some(k))) => {
-                    let by_dt = functions_by_dt(&scratch, c);
-                    let end = |e: &FileEnd| -> Result<End, String> {
-                        let f = by_dt
-                            .get(&e.dt)
-                            .ok_or_else(|| format!("{} is missing", e.dt))?;
-                        let point = point_of(f, &e.point).ok_or_else(|| {
-                            format!("{} has no connection point {}", e.dt, e.point)
-                        })?;
+                    let mut marks = Vec::new();
+                    let mut end = |e: &FileEnd| -> Result<End, String> {
+                        let Some((f, point)) = functions.end(e) else {
+                            return Err(match functions.named(&e.dt) {
+                                [] => format!("{} is missing", e.dt),
+                                _ => format!("{} has no connection point {}", e.dt, e.point),
+                            });
+                        };
+                        let f = scratch.get(f.id).unwrap_or(f);
+                        let point = match point {
+                            Some(p) => p,
+                            None => {
+                                let (p, ch) = terminal_point(&scratch, f, e.internal, &used);
+                                marks.extend(ch);
+                                p
+                            }
+                        };
                         Ok(End {
                             function: f.id,
                             point,
                         })
                     };
                     let (s, t) = (end(&k.source)?, end(&k.target)?);
-                    let mut o =
-                        crate::unplaced::new_object(&scratch, Some(s), Some(t), None, options)?;
+                    used.extend([s, t]);
+                    push(&mut scratch, &mut out, marks);
+                    let definition = Some(k.definition.as_str()).filter(|d| !d.is_empty());
+                    let mut o = crate::unplaced::new_object(
+                        &scratch,
+                        Some(s),
+                        Some(t),
+                        definition,
+                        options,
+                    )?;
                     for (key, v) in [
                         (Kind::Harness.name_key(), &k.wire_harness_name),
                         (Kind::CableUnit.name_key(), &k.cable_unit_name),
@@ -621,8 +866,12 @@ pub fn apply(
                     }
                     let id = o.id;
                     push(&mut scratch, &mut out, vec![Change::Insert(o)]);
+                    objects[n] = Some(id);
                     let o = scratch.get(id).cloned().ok_or("created")?;
                     let mut sets = Vec::new();
+                    if !k.cable.is_empty() {
+                        sets.extend(into_cable(&scratch, id, &k.cable)?);
+                    }
                     for (key, v) in &k.properties {
                         sets.extend(set_text(&o, key, v, lang)?);
                     }
@@ -634,6 +883,10 @@ pub fn apply(
                     };
                     let mut sets = Vec::new();
                     for (k, v, _) in &r.changed {
+                        if k == CABLE && !r.is_function() {
+                            sets.extend(into_cable(&scratch, o.id, v)?);
+                            continue;
+                        }
                         sets.extend(set_text(&o, k, v, lang)?);
                     }
                     push(&mut scratch, &mut out, sets);
@@ -647,7 +900,7 @@ pub fn apply(
             }
         }
     }
-    Ok(out)
+    Ok((out, objects))
 }
 
 /// The exchange file of the harnesses and cable units of definitions `definitions`, or of
@@ -713,6 +966,7 @@ pub fn export(
                 cable_unit_name: k.0.text(Kind::CableUnit.name_key()).to_string(),
                 delete: false,
                 properties: props(k.0, &CONNECTION_KEYS),
+                ..Default::default()
             })
         })
         .collect();
@@ -766,14 +1020,8 @@ mod tests {
 
     fn wire(source: (&str, &str), target: (&str, &str), color: &str) -> FileConnection {
         FileConnection {
-            source: FileEnd {
-                dt: source.0.into(),
-                point: source.1.into(),
-            },
-            target: FileEnd {
-                dt: target.0.into(),
-                point: target.1.into(),
-            },
+            source: FileEnd::new(source.0, source.1),
+            target: FileEnd::new(target.0, target.1),
             wire_harness_name: "H1".into(),
             properties: BTreeMap::from([(cd::COLOR_KEY.to_string(), color.to_string())]),
             ..Default::default()
@@ -884,8 +1132,8 @@ mod tests {
         // NEWS-011: the export says where a cable runs, with the plug, and whether its ends
         // are exchanged; a file that says otherwise changes nothing.
         let (mut s, c) = project();
-        let functions = functions_by_dt(&s.doc, &c);
-        let (k1, k2) = (functions["-K1"].id, functions["-K2"].id);
+        let functions = Functions::of(&s.doc, &c);
+        let (k1, k2) = (functions.named("-K1")[0].id, functions.named("-K2")[0].id);
         let cable = crate::function_definitions::library()
             .definitions
             .iter()

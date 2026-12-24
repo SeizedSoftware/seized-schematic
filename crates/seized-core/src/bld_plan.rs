@@ -24,11 +24,40 @@ pub struct MacroAnswer {
 
 /// One instance of a configurator element: its variable values and macro choices, the macros
 /// keyed by their path inside the element ("2" is macro 2 of a Macro Typical, "1/0" macro 0
-/// of the group's element 1).
+/// of the group's element 1), and the instances of the instantiable elements its groups hold,
+/// keyed the same way. What lies below a nested instance is keyed from there.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstanceAnswer {
     pub values: Values,
     pub macros: BTreeMap<String, MacroAnswer>,
+    /// An element without an entry has one unanswered instance.
+    pub nested: BTreeMap<String, Vec<InstanceAnswer>>,
+}
+
+/// Which instance of the questionnaire is meant: of the configurator's element `element`,
+/// then down through the nested instantiable elements, each by its path and instance.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Spot {
+    pub element: usize,
+    pub instance: usize,
+    pub nested: Vec<(String, usize)>,
+}
+
+impl Spot {
+    pub fn of(element: usize, instance: usize) -> Spot {
+        Spot {
+            element,
+            instance,
+            nested: Vec::new(),
+        }
+    }
+
+    /// Instance `instance` of the nested element at `path` inside this instance.
+    pub fn inside(&self, path: &str, instance: usize) -> Spot {
+        let mut s = self.clone();
+        s.nested.push((path.to_string(), instance));
+        s
+    }
 }
 
 /// A configurator element's answers: whether it is used, and its instances (one unless it is
@@ -63,6 +92,85 @@ fn configurator<'a>(c: &'a Content, name: &str) -> Result<&'a Typical, String> {
     Ok(t)
 }
 
+/// Checks that element `e` may have `count` instances (BLD-017).
+fn check_count(e: &Element, count: usize) -> Result<(), String> {
+    let max = match e.instances {
+        Instancing::Off => 1,
+        Instancing::Unlimited => usize::MAX,
+        Instancing::Max(m) => m as usize,
+    };
+    if count == 0 {
+        return Err("An element has at least one instance; exclude it instead".into());
+    }
+    if count > max {
+        return Err(format!("{} takes at most {max} instances", e.typical));
+    }
+    Ok(())
+}
+
+/// The instantiable elements the groups inside `t` hold, by their path. Those below an
+/// instantiable one belong to its instances and are not among them.
+pub fn nested_elements<'a>(
+    c: &'a Content,
+    t: &'a Typical,
+) -> Result<Vec<(String, &'a Element)>, String> {
+    fn walk<'a>(
+        c: &'a Content,
+        t: &'a Typical,
+        rel: &str,
+        depth: usize,
+        out: &mut Vec<(String, &'a Element)>,
+    ) -> Result<(), String> {
+        check_depth(rel, depth)?;
+        for (k, e) in t.elements.iter().enumerate() {
+            let at = join(rel, k);
+            if e.instances == Instancing::Off {
+                walk(c, find(c, &e.typical)?, &at, depth + 1, out)?;
+            } else {
+                out.push((at, e));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(c, t, "", 0, &mut out)?;
+    Ok(out)
+}
+
+fn check_depth(path: &str, depth: usize) -> Result<(), String> {
+    if depth > 64 {
+        return Err(format!("{path}: the groups nest too deep"));
+    }
+    Ok(())
+}
+
+fn join(a: &str, k: usize) -> String {
+    if a.is_empty() {
+        k.to_string()
+    } else {
+        format!("{a}/{k}")
+    }
+}
+
+/// The macro at `key` inside `t` (see [`InstanceAnswer`]).
+fn macro_at<'a>(
+    c: &'a Content,
+    t: &'a Typical,
+    key: &str,
+) -> Result<&'a crate::bld_typicals::MacroElement, String> {
+    let gone = || format!("{} has no macro {key}", t.name);
+    let mut path: Vec<usize> = Vec::new();
+    for p in key.split('/') {
+        path.push(p.parse().map_err(|_| gone())?);
+    }
+    let last = path.pop().ok_or_else(gone)?;
+    let mut here = t;
+    for k in path {
+        here = find(c, &here.elements.get(k).ok_or_else(gone)?.typical)?;
+    }
+    here.macros.get(last).ok_or_else(gone)
+}
+
 impl Configuration {
     /// Empty answers for configurator `name`: one instance per element.
     pub fn new(c: &Content, name: &str) -> Result<Configuration, String> {
@@ -85,17 +193,7 @@ impl Configuration {
     pub fn set_instances(&mut self, c: &Content, at: usize, count: usize) -> Result<(), String> {
         let conf = configurator(c, &self.configurator)?;
         let e = conf.elements.get(at).ok_or("There is no such element")?;
-        let max = match e.instances {
-            Instancing::Off => 1,
-            Instancing::Unlimited => usize::MAX,
-            Instancing::Max(m) => m as usize,
-        };
-        if count == 0 {
-            return Err("An element has at least one instance; exclude it instead".into());
-        }
-        if count > max {
-            return Err(format!("{} takes at most {max} instances", e.typical));
-        }
+        check_count(e, count)?;
         let a = self
             .elements
             .get_mut(at)
@@ -104,28 +202,75 @@ impl Configuration {
         Ok(())
     }
 
-    /// Answers variable `name` of instance `instance` of element `at` with `text`, checked
-    /// against the variable's type and selection; an empty text clears the answer.
+    /// Gives the nested instantiable element at `path` inside instance `spot` `count`
+    /// instances (BLD-017, BLD-024).
+    pub fn set_nested(
+        &mut self,
+        c: &Content,
+        spot: &Spot,
+        path: &str,
+        count: usize,
+    ) -> Result<(), String> {
+        check_count(self.element(c, &spot.inside(path, 0))?, count)?;
+        self.instance_mut(c, spot)?
+            .nested
+            .entry(path.to_string())
+            .or_default()
+            .resize_with(count, InstanceAnswer::default);
+        Ok(())
+    }
+
+    /// The library's element instance `spot` belongs to.
+    fn element<'a>(&self, c: &'a Content, spot: &Spot) -> Result<&'a Element, String> {
+        let conf = configurator(c, &self.configurator)?;
+        let mut e = conf
+            .elements
+            .get(spot.element)
+            .ok_or("There is no such element")?;
+        for (path, _) in &spot.nested {
+            e = nested_elements(c, find(c, &e.typical)?)?
+                .into_iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, e)| e)
+                .ok_or_else(|| format!("{} has no instantiable element {path}", e.typical))?;
+        }
+        Ok(e)
+    }
+
+    /// The answers of instance `spot`.
+    fn instance_mut(&mut self, c: &Content, spot: &Spot) -> Result<&mut InstanceAnswer, String> {
+        let none = |name: &str, i: usize| format!("{name} has no instance {}", i + 1);
+        let name = self.element(c, spot)?.typical.clone();
+        let mut a = self
+            .elements
+            .get_mut(spot.element)
+            .and_then(|a| a.instances.get_mut(spot.instance))
+            .ok_or_else(|| none(&name, spot.instance))?;
+        for (path, i) in &spot.nested {
+            let all = a.nested.entry(path.clone()).or_default();
+            if all.is_empty() {
+                all.push(InstanceAnswer::default());
+            }
+            a = all.get_mut(*i).ok_or_else(|| none(&name, *i))?;
+        }
+        Ok(a)
+    }
+
+    /// Answers variable `name` of instance `spot` with `text`, checked against the
+    /// variable's type and selection; an empty text clears the answer.
     pub fn set_value(
         &mut self,
         c: &Content,
-        at: usize,
-        instance: usize,
+        spot: &Spot,
         name: &str,
         text: &str,
     ) -> Result<(), String> {
-        let conf = configurator(c, &self.configurator)?;
-        let e = conf.elements.get(at).ok_or("There is no such element")?;
+        let e = self.element(c, spot)?;
         let v = crate::bld_groups::asked_variables(c, e)?
             .into_iter()
             .find(|v| v.name == name)
             .ok_or_else(|| format!("{} asks no {name}", e.typical))?;
-        let values = &mut self
-            .elements
-            .get_mut(at)
-            .and_then(|a| a.instances.get_mut(instance))
-            .ok_or_else(|| format!("{} has no instance {}", e.typical, instance + 1))?
-            .values;
+        let values = &mut self.instance_mut(c, spot)?.values;
         if text.trim().is_empty() {
             values.remove(name);
             return Ok(());
@@ -136,6 +281,53 @@ impl Configuration {
         values.insert(name.to_string(), v.parse(text)?);
         Ok(())
     }
+
+    /// Ticks or unticks macro `key` of instance `spot` (BLD-023); one always generated stays.
+    pub fn include_macro(
+        &mut self,
+        c: &Content,
+        spot: &Spot,
+        key: &str,
+        on: bool,
+    ) -> Result<(), String> {
+        let t = find(c, &self.element(c, spot)?.typical)?;
+        if macro_at(c, t, key)?.status == Status::Always {
+            return Err("The macro is always generated".into());
+        }
+        let a = self.instance_mut(c, spot)?;
+        a.macros.entry(key.to_string()).or_default().include = Some(on);
+        Ok(())
+    }
+
+    /// Gives macro `key` of instance `spot` structure identifier `block` (BLD-012, BLD-023);
+    /// an empty text leaves it to the macro's rule. One the author fixed cannot be changed.
+    pub fn set_macro_structure(
+        &mut self,
+        c: &Content,
+        spot: &Spot,
+        key: &str,
+        block: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let t = find(c, &self.element(c, spot)?.typical)?;
+        if fixed_structure(macro_at(c, t, key)?, block) {
+            return Err("The identifier is fixed in the library".into());
+        }
+        let a = self.instance_mut(c, spot)?;
+        let own = &mut a.macros.entry(key.to_string()).or_default().structure;
+        if text.trim().is_empty() {
+            own.remove(block);
+        } else {
+            own.insert(block.to_string(), text.trim().to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Whether the author gave macro `m` a fixed value for structure identifier `block`.
+fn fixed_structure(m: &crate::bld_typicals::MacroElement, block: &str) -> bool {
+    matches!(&m.structure, rules::Structure::Values(v)
+        if v.get(block).is_some_and(|x| !x.trim().is_empty() && !f::is_formula(x)))
 }
 
 /// A variable as the questionnaire shows it.
@@ -149,6 +341,47 @@ pub struct Field {
     pub value: Option<Value>,
 }
 
+/// A macro as the questionnaire offers it (BLD-023).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormMacro {
+    /// Its key in [`InstanceAnswer::macros`].
+    pub key: String,
+    pub file: String,
+    /// Whether it can be ticked or unticked.
+    pub toggle: bool,
+    /// Whether it will be generated; none while the answers do not decide it yet.
+    pub included: Option<bool>,
+    /// The structure identifiers the user gave it.
+    pub structure: BTreeMap<String, String>,
+    /// The identifiers the author fixed.
+    pub fixed: Vec<String>,
+}
+
+/// One instance's sub-form (BLD-024).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormInstance {
+    pub spot: Spot,
+    pub fields: Vec<Field>,
+    pub macros: Vec<FormMacro>,
+    /// The instantiable elements inside it.
+    pub nested: Vec<FormNested>,
+}
+
+impl FormInstance {
+    /// Whether it asks nothing.
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.nested.is_empty() && !self.macros.iter().any(|m| m.toggle)
+    }
+}
+
+/// An instantiable element inside an instance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormNested {
+    pub path: String,
+    pub element: String,
+    pub instances: Vec<FormInstance>,
+}
+
 /// One configurator element in the questionnaire.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormElement {
@@ -158,8 +391,8 @@ pub struct FormElement {
     pub toggle: bool,
     pub included: bool,
     pub instantiable: bool,
-    /// One sub-form of fields per instance (BLD-024).
-    pub instances: Vec<Vec<Field>>,
+    /// One sub-form per instance (BLD-024).
+    pub instances: Vec<FormInstance>,
 }
 
 fn label(v: &Variable, lang: &str) -> String {
@@ -184,41 +417,157 @@ pub fn form(
     let scope = Scope::of_configurator(conf)?;
     let mut out = Vec::new();
     for (k, (e, a)) in conf.elements.iter().zip(&cfg.elements).enumerate() {
-        let open = crate::bld_groups::asked_variables(c, e)?;
-        let vars: Vec<Variable> = open.into_iter().cloned().collect();
-        let instances: Vec<Vec<Field>> = a
-            .instances
-            .iter()
+        let here = scope.with_index(k);
+        let instances = (0..a.instances.len())
             .map(|i| {
-                bld_vars::shown(&vars, &i.values)
-                    .into_iter()
-                    .zip(&vars)
-                    .filter(|(s, v)| *s && (v.mandatory || !mandatory_only))
-                    .map(|(_, v)| Field {
-                        name: v.name.clone(),
-                        label: label(v, lang),
-                        mandatory: v.mandatory,
-                        selection: v.selection.clone(),
-                        value: i.values.get(&v.name).cloned(),
-                    })
-                    .collect()
+                sub_form(
+                    c,
+                    e,
+                    &here,
+                    &a.instances,
+                    Spot::of(k, i),
+                    i,
+                    lang,
+                    mandatory_only,
+                )
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let toggle = matches!(e.status, Status::Dependent(_));
         let instantiable = e.instances != Instancing::Off;
-        if !toggle && !instantiable && instances.iter().all(Vec::is_empty) {
+        if !toggle && !instantiable && instances.iter().all(FormInstance::is_empty) {
             continue;
         }
         out.push(FormElement {
             index: k,
             element: e.typical.clone(),
             toggle,
-            included: included(e, a.include, &scope.with_index(k))?,
+            included: included(e, a.include, &here)?,
             instantiable,
             instances,
         });
     }
     Ok(out)
+}
+
+/// The sub-form of instance `i` of `all` of element `e`, whose container has `scope`.
+#[allow(clippy::too_many_arguments)] // one recursive step of `form`; its state in parts
+fn sub_form(
+    c: &Content,
+    e: &Element,
+    scope: &Scope,
+    all: &[InstanceAnswer],
+    spot: Spot,
+    i: usize,
+    lang: &str,
+    mandatory_only: bool,
+) -> Result<FormInstance, String> {
+    check_depth(&e.typical, spot.nested.len())?;
+    let a = &all[i];
+    let t = find(c, &e.typical)?;
+    let vars: Vec<Variable> = crate::bld_groups::asked_variables(c, e)?
+        .into_iter()
+        .cloned()
+        .collect();
+    let fields = bld_vars::shown(&vars, &a.values)
+        .into_iter()
+        .zip(&vars)
+        .filter(|(s, v)| *s && (v.mandatory || !mandatory_only))
+        .map(|(_, v)| Field {
+            name: v.name.clone(),
+            label: label(v, lang),
+            mandatory: v.mandatory,
+            selection: v.selection.clone(),
+            value: a.values.get(&v.name).cloned(),
+        })
+        .collect();
+    let here = scope.with_instance(i, all.len());
+    // While answers are missing, what depends on them is undecided, not an error.
+    let inner = values_of(t, e, &here, &a.values, "")
+        .ok()
+        .map(|v| here.inner(v));
+    let mut macros = Vec::new();
+    form_macros(c, t, inner.as_ref(), "", a, 0, &mut macros)?;
+    if mandatory_only {
+        macros.clear();
+    }
+    let one = [InstanceAnswer::default()];
+    let mut nested = Vec::new();
+    for (path, ne) in nested_elements(c, t)? {
+        let below = match a.nested.get(&path) {
+            Some(n) if !n.is_empty() => n.as_slice(),
+            _ => &one,
+        };
+        // The container's own values matter to the macros' tick marks only.
+        let container = inner.clone().unwrap_or_else(|| here.clone());
+        nested.push(FormNested {
+            instances: (0..below.len())
+                .map(|k| {
+                    let at = spot.inside(&path, k);
+                    sub_form(c, ne, &container, below, at, k, lang, mandatory_only)
+                })
+                .collect::<Result<_, _>>()?,
+            path,
+            element: ne.typical.clone(),
+        });
+    }
+    Ok(FormInstance {
+        spot,
+        fields,
+        macros,
+        nested,
+    })
+}
+
+/// Lists the macros inside `t` that belong to the instance answered by `a`.
+fn form_macros(
+    c: &Content,
+    t: &Typical,
+    scope: Option<&Scope>,
+    rel: &str,
+    a: &InstanceAnswer,
+    depth: usize,
+    out: &mut Vec<FormMacro>,
+) -> Result<(), String> {
+    check_depth(rel, depth)?;
+    for (k, m) in t.macros.iter().enumerate() {
+        let key = join(rel, k);
+        let answer = a.macros.get(&key);
+        let rule = || {
+            let here = scope?.with_index(k);
+            m.status.on(&|n| here.get(n)).ok()
+        };
+        out.push(FormMacro {
+            file: m.source.file.clone(),
+            toggle: m.status != Status::Always,
+            included: match &m.status {
+                Status::Always => Some(true),
+                _ => answer.and_then(|a| a.include).or_else(rule),
+            },
+            structure: answer.map(|a| a.structure.clone()).unwrap_or_default(),
+            fixed: match &m.structure {
+                rules::Structure::Values(v) => v
+                    .keys()
+                    .filter(|b| fixed_structure(m, b))
+                    .cloned()
+                    .collect(),
+                rules::Structure::FromMacro => Vec::new(),
+            },
+            key,
+        });
+    }
+    for (k, e) in t.elements.iter().enumerate() {
+        if e.instances != Instancing::Off {
+            continue;
+        }
+        let inner_t = find(c, &e.typical)?;
+        let inner = scope.and_then(|s| {
+            let here = s.with_index(k);
+            let v = values_of(inner_t, e, &here, &Values::new(), "").ok()?;
+            Some(here.inner(v))
+        });
+        form_macros(c, inner_t, inner.as_ref(), &join(rel, k), a, depth + 1, out)?;
+    }
+    Ok(())
 }
 
 /// A macro to insert, as the plan gives it.
@@ -321,6 +670,17 @@ impl Scope {
         s
     }
 
+    /// The scope of instance `i` of `count` of an instantiated element (BLD-017).
+    fn with_instance(&self, i: usize, count: usize) -> Scope {
+        let mut s = self.clone();
+        s.0.extend(
+            instance_values(i as u32, count as u32)
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v)),
+        );
+        s
+    }
+
     /// A configurator's scope: its own variables at their defaults (nothing asks them).
     fn of_configurator(t: &Typical) -> Result<Scope, String> {
         let mut s = Scope::default();
@@ -407,6 +767,31 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// Expands every instance of element `e`, typical `t`, in container scope `here`.
+    fn instances(
+        &mut self,
+        t: &Typical,
+        e: &Element,
+        here: &Scope,
+        path: &str,
+        all: &[InstanceAnswer],
+        depth: usize,
+    ) -> Result<(), String> {
+        for (i, a) in all.iter().enumerate() {
+            let path = if e.instances == Instancing::Off {
+                path.to_string()
+            } else {
+                format!("{path}#{}", i + 1)
+            };
+            // The bindings read the instance built-ins too: a group gives its modules their
+            // slot from the instance index (BLD-017).
+            let here = here.with_instance(i, all.len());
+            let values = values_of(t, e, &here, &a.values, &path)?;
+            self.typical(t, &here.inner(values), &path, "", a, depth)?;
+        }
+        Ok(())
+    }
+
     /// Expands typical `t` with `scope` (its variables and the built-ins), its macros keyed
     /// `path/…`, `rel` their path inside the configurator element's instance.
     fn typical(
@@ -415,19 +800,10 @@ impl Walk<'_> {
         scope: &Scope,
         path: &str,
         rel: &str,
-        answers: &BTreeMap<String, MacroAnswer>,
+        answers: &InstanceAnswer,
         depth: usize,
     ) -> Result<(), String> {
-        if depth > 64 {
-            return Err(format!("{path}: the groups nest too deep"));
-        }
-        let join = |a: &str, k: usize| {
-            if a.is_empty() {
-                k.to_string()
-            } else {
-                format!("{a}/{k}")
-            }
-        };
+        check_depth(path, depth)?;
         match t.kind {
             TypicalKind::Macro => {
                 let rows: Vec<&rules::Structure> = t.macros.iter().map(|m| &m.structure).collect();
@@ -438,7 +814,7 @@ impl Walk<'_> {
                     let vars = |n: &str| here.get(n);
                     let key = join(rel, k);
                     let at = format!("{path}/{k}");
-                    let answer = answers.get(&key);
+                    let answer = answers.macros.get(&key);
                     let on = match answer.and_then(|a| a.include) {
                         Some(a) => a,
                         None => m.status.on(&vars).map_err(|err| format!("{at}: {err}"))?,
@@ -493,12 +869,21 @@ impl Walk<'_> {
                         continue;
                     }
                     let inner_t = find(self.c, &e.typical)?;
+                    let key = join(rel, k);
+                    if e.instances != Instancing::Off {
+                        let one = [InstanceAnswer::default()];
+                        let all = match answers.nested.get(&key) {
+                            Some(n) if !n.is_empty() => n.as_slice(),
+                            _ => &one,
+                        };
+                        self.instances(inner_t, e, &here, &at, all, depth + 1)?;
+                        continue;
+                    }
+                    // An element without instances reads the built-ins of the instance it
+                    // is in.
                     let values = values_of(inner_t, e, &here, &Values::new(), &at)?;
-                    // A nested element generates once and reads the instance built-ins of
-                    // the configurator element it is in: the questionnaire instantiates the
-                    // configurator's elements only (BLD-024).
                     let inner = here.inner(values);
-                    self.typical(inner_t, &inner, &at, &join(rel, k), answers, depth + 1)?;
+                    self.typical(inner_t, &inner, &at, &key, answers, depth + 1)?;
                 }
             }
             TypicalKind::Script | TypicalKind::LayoutSpace => {
@@ -597,23 +982,7 @@ pub fn plan(c: &Content, cfg: &Configuration, ladder_logic: bool) -> Result<Plan
             continue;
         }
         let t = find(c, &e.typical)?;
-        let count = a.instances.len() as u32;
-        for (i, inst) in a.instances.iter().enumerate() {
-            let path = if e.instances == Instancing::Off {
-                e.typical.clone()
-            } else {
-                format!("{}#{}", e.typical, i + 1)
-            };
-            let values = values_of(t, e, &here, &inst.values, &path)?;
-            let mut inner = here.inner(values);
-            inner.0.extend(
-                instance_values(i as u32, count)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v)),
-            );
-            inner.0.insert(ELEMENT_INDEX.into(), Value::Int(k as i64));
-            walk.typical(t, &inner, &path, "", &inst.macros, 0)?;
-        }
+        walk.instances(t, e, &here, &e.typical, &a.instances, 0)?;
     }
     Ok(walk.plan)
 }
@@ -735,6 +1104,7 @@ mod tests {
         assert_eq!(drive.instances.len(), 4);
         assert_eq!(
             drive.instances[0]
+                .fields
                 .iter()
                 .map(|f| f.label.as_str())
                 .collect::<Vec<_>>(),
@@ -742,8 +1112,8 @@ mod tests {
         );
         // The mandatory-only filter.
         let only = super::form(&c, &cfg, "en", true).unwrap();
-        assert_eq!(only[0].instances[0][0].label, "Motor");
-        assert_eq!(only[0].instances[0].len(), 1);
+        assert_eq!(only[0].instances[0].fields[0].label, "Motor");
+        assert_eq!(only[0].instances[0].fields.len(), 1);
         // An element the author left open can be unticked; it starts as its rule says.
         assert!(form[1].toggle && !form[1].included);
         // Not instantiable: one instance only; at least one always.
@@ -752,14 +1122,17 @@ mod tests {
         cfg.set_instances(&c, 1, 2).unwrap();
         assert_eq!(cfg.elements[1].instances.len(), 2);
         // Answers are checked against the variables asked.
-        cfg.set_value(&c, 1, 1, "Motor", "M7").unwrap();
+        cfg.set_value(&c, &Spot::of(1, 1), "Motor", "M7").unwrap();
         assert_eq!(cfg.elements[1].instances[1].values["Motor"], text("M7"));
-        assert!(cfg.set_value(&c, 1, 1, "Power", "1").is_err(), "not asked");
         assert!(
-            cfg.set_value(&c, 1, 2, "Motor", "M8").is_err(),
+            cfg.set_value(&c, &Spot::of(1, 1), "Power", "1").is_err(),
+            "not asked"
+        );
+        assert!(
+            cfg.set_value(&c, &Spot::of(1, 2), "Motor", "M8").is_err(),
             "no third instance"
         );
-        cfg.set_value(&c, 1, 1, "Motor", "").unwrap();
+        cfg.set_value(&c, &Spot::of(1, 1), "Motor", "").unwrap();
         assert!(cfg.elements[1].instances[1].values.is_empty());
     }
 
@@ -890,7 +1263,8 @@ mod tests {
         let mut cfg = Configuration::new(&c, "Machine").unwrap();
         cfg.set_instances(&c, 1, 3).unwrap();
         for i in 0..3 {
-            cfg.set_value(&c, 1, i, "Motor", &format!("M{i}")).unwrap();
+            cfg.set_value(&c, &Spot::of(1, i), "Motor", &format!("M{i}"))
+                .unwrap();
         }
         let p = plan(&c, &cfg, false).unwrap();
         assert_eq!(

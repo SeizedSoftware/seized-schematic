@@ -527,14 +527,8 @@ mod tests {
 
     fn conn(a: (&str, &str), b: (&str, &str), harness: &str) -> FileConnection {
         FileConnection {
-            source: FileEnd {
-                dt: a.0.into(),
-                point: a.1.into(),
-            },
-            target: FileEnd {
-                dt: b.0.into(),
-                point: b.1.into(),
-            },
+            source: FileEnd::new(a.0, a.1),
+            target: FileEnd::new(b.0, b.1),
             wire_harness_name: harness.into(),
             ..FileConnection::default()
         }

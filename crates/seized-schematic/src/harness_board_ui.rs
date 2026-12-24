@@ -378,6 +378,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             Err(_) => return,
         },
     };
+    let mut styles = std::mem::take(&mut state.board_styles);
     let Ok(doc) = state.project_doc() else { return };
     let Some(o) = doc.get(board) else { return };
     let i = state.i18n.clone();
@@ -444,16 +445,20 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     }));
                 }
             }
-            if let Some(page) = ObjectId::parse(o.text(nb::PAGE_KEY)) {
-                egui::CollapsingHeader::new(i.tr("Properties"))
-                    .id_salt("harness_board_properties")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        crate::harness_board_props_ui::section(
-                            ui, state, doc, o, page, &mut props, &mut asks,
-                        );
-                    });
-            }
+            egui::CollapsingHeader::new(i.tr("Properties"))
+                .id_salt("harness_board_properties")
+                .default_open(true)
+                .show(ui, |ui| {
+                    crate::harness_board_props_ui::section(
+                        ui,
+                        state,
+                        doc,
+                        o,
+                        &mut props,
+                        &mut styles,
+                        &mut asks,
+                    );
+                });
             egui::CollapsingHeader::new(i.tr("Views"))
                 .id_salt("harness_board_views")
                 .show(ui, |ui| {
@@ -501,6 +506,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         });
     state.board_tree = tree;
     state.board_props = props;
+    state.board_styles = styles;
     state.board_views = views;
     state.board_print = print;
     state.board_compare = Some(compare);

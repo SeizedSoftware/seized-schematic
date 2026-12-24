@@ -61,8 +61,10 @@ fn net(dir: &std::path::Path) -> (Checked, [ObjectId; 3], [ObjectId; 2]) {
     let session = &mut s.project.as_mut().unwrap().session;
     session.commit_system("net", changes).unwrap();
     let size = (40.0, 80.0, 60.0);
-    s.place_devices_3d(surface, &[f3], (350.0, 600.0), &Default::default(), size)
-        .unwrap();
+    s.place_devices_3d(surface, &[f3], (350.0, 600.0), &Default::default(), |_| {
+        size
+    })
+    .unwrap();
     let c = s.completion();
     let doc = &s.session().unwrap().doc;
     let items = [ends[0], ends[1], f3].map(|f| {
@@ -240,10 +242,27 @@ fn connections_between_framed_devices_become_a_phase_busbar() {
     h.input_mut().events.push(egui::Event::Text("-WB1".into()));
     h.run_steps(2);
     press(&mut h, "OK");
-    let made = doc(&h)
+    let made: Vec<ObjectId> = doc(&h)
         .of_class(seized_core::function::CLASS)
-        .filter(|o| phase_busbar::is_busbar(o));
-    assert_eq!(made.count(), 1, "{}", h.state().state.status);
+        .filter(|o| phase_busbar::is_busbar(o))
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(made.len(), 1, "{}", h.state().state.status);
+    // Placed without a part, its size is asked for: as long as what it joins lies apart.
+    let reach = {
+        let busbar = doc(&h).get(made[0]).unwrap();
+        phase_busbar::reach(doc(&h), busbar, &h.state().state.completion())
+    };
+    assert!(reach > 0.0);
+    h.state_mut().state.place_generated_3d(&made).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Device dimensions").is_some());
+    let size = h.state().state.fallback_size(doc(&h), made[0]);
+    assert_eq!(size.0, reach + 20.0);
+    press(&mut h, "OK");
+    assert!(h.state().state.tools3d.running.is_some());
+    assert_eq!(h.state().state.tools3d.sizes[&made[0]].0, reach + 20.0);
+    h.state_mut().state.cancel_tool3d();
     press(&mut h, "Delete phase busbar connection");
     assert!(!phase_busbar::is_connection(doc(&h).get(k).unwrap()));
 }

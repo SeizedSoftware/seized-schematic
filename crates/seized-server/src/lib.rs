@@ -10,6 +10,7 @@ mod catalog;
 mod downloads;
 mod jobs;
 mod library;
+mod mailer;
 mod markups;
 mod models;
 mod orders;
@@ -892,6 +893,12 @@ fn shared_with(
     }))
 }
 
+/// What a request with an order's data may hold: the lists and wire routes of a large cabinet
+/// come to several megabytes of JSON, more than other requests are allowed.
+fn order_size() -> axum::extract::DefaultBodyLimit {
+    axum::extract::DefaultBodyLimit::max(64 << 20)
+}
+
 /// Removes the jobs of data directory `dir` that finished more than `days` days before `now`
 /// (seconds since 1970), with their logs and their result folders below `results` (ECC-040);
 /// how many.
@@ -952,14 +959,28 @@ fn routes(shared: AppState) -> Router {
         // Production orders (ADR-0213).
         .route(
             &format!("{API}/orders"),
-            get(orders::list).post(orders::create),
+            get(orders::list).merge(post(orders::create).layer(order_size())),
         )
-        .route(&format!("{API}/orders/series"), post(orders::series))
+        .route(
+            &format!("{API}/order-models/missing"),
+            post(orders::missing_models),
+        )
+        .route(
+            &format!("{API}/order-models/{{hash}}"),
+            get(orders::get_model).put(orders::put_model),
+        )
+        .route(
+            &format!("{API}/orders/series"),
+            post(orders::series).layer(order_size()),
+        )
         .route(&format!("{API}/orders/bulk"), post(orders::bulk))
         .route(&format!("{API}/orders/{{id}}"), get(orders::get_order))
         .route(&format!("{API}/orders/{{id}}/open"), post(orders::open))
         .route(&format!("{API}/orders/{{id}}/close"), post(orders::close))
-        .route(&format!("{API}/orders/{{id}}/update"), post(orders::update))
+        .route(
+            &format!("{API}/orders/{{id}}/update"),
+            post(orders::update).layer(order_size()),
+        )
         .route(&format!("{API}/orders/{{id}}/work"), post(orders::work))
         .route(&format!("{API}/orders/{{id}}/report"), get(orders::report))
         .route(&format!("{API}/monitoring"), get(orders::monitoring))

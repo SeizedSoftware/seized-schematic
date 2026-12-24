@@ -261,7 +261,7 @@ fn product_of(path: &str) -> Option<Product> {
         .next()?;
     match first {
         "folders" | "items" | "links" | "parts-databases" | "config-models" | "schemes"
-        | "orders" | "monitoring" | "production" => Some(Product::DataManagement),
+        | "orders" | "order-models" | "monitoring" | "production" => Some(Product::DataManagement),
         // Listing the workers is for whoever sees the jobs; the rest is a worker's own.
         "jobs" if path.contains("/jobs/workers/") => Some(Product::Worker),
         "jobs" => Some(Product::DataManagement),
@@ -867,7 +867,7 @@ mod tests {
         // What every member may ask, whatever their roles.
         const OPEN: [&str; 4] = ["accounts", "mails", "me", "teams"];
         let routes = include_str!("lib.rs");
-        for path in routes.split("(&format!(\"{API}/").skip(1) {
+        for path in routes.split("&format!(\"{API}/").skip(1) {
             let first = path.split(['/', '"']).next().unwrap();
             assert!(
                 product_of(&format!("{API}/{first}")).is_some() || OPEN.contains(&first),

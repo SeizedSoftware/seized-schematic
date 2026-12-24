@@ -1,46 +1,45 @@
 //! Configuration files of the project generator (T12.7; spec BLD-026, BLD-027): the XML and
 //! XLSX forms of a [`seized_core::bld_exchange::Exchange`].
 
-use seized_core::bld_exchange::Exchange;
+use seized_core::bld_exchange::{Block, Entries, Exchange, Instances};
 
 use crate::list_file::{Rows, xml_escape};
 
 /// The configuration in XML (BLD-027): `Configuration` naming the configurator, a
 /// `ConfigurationVariables` block, and a `TypicalInstance` per instantiable element with an
-/// `Instance` per instance.
+/// `Instance` per instance, which holds the same for the elements inside it.
 pub fn write_xml(x: &Exchange) -> String {
-    let entries = |values: &[(String, String)], indent: &str| -> String {
-        values
-            .iter()
-            .map(|(n, v)| {
-                format!(
-                    "{indent}<ConfigurationVariable name=\"{}\">{}</ConfigurationVariable>\n",
-                    xml_escape(n),
-                    xml_escape(v)
-                )
-            })
-            .collect()
-    };
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Configuration typical=\"{}\">\n  <ConfigurationVariables>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Configuration typical=\"{}\">\n",
         xml_escape(&x.configurator)
     );
-    out.push_str(&entries(&x.values, "    "));
-    out.push_str("  </ConfigurationVariables>\n");
-    for (name, instances) in &x.instances {
-        out.push_str(&format!(
-            "  <TypicalInstance name=\"{}\">\n",
-            xml_escape(name)
-        ));
-        for i in instances {
-            out.push_str("    <Instance>\n      <ConfigurationVariables>\n");
-            out.push_str(&entries(i, "        "));
-            out.push_str("      </ConfigurationVariables>\n    </Instance>\n");
-        }
-        out.push_str("  </TypicalInstance>\n");
-    }
+    write_block(&x.values, &x.instances, "  ", &mut out);
     out.push_str("</Configuration>\n");
     out
+}
+
+fn write_block(values: &Entries, instances: &[(String, Vec<Block>)], pad: &str, out: &mut String) {
+    out.push_str(&format!("{pad}<ConfigurationVariables>\n"));
+    for (n, v) in values {
+        out.push_str(&format!(
+            "{pad}  <ConfigurationVariable name=\"{}\">{}</ConfigurationVariable>\n",
+            xml_escape(n),
+            xml_escape(v)
+        ));
+    }
+    out.push_str(&format!("{pad}</ConfigurationVariables>\n"));
+    for (name, blocks) in instances {
+        out.push_str(&format!(
+            "{pad}<TypicalInstance name=\"{}\">\n",
+            xml_escape(name)
+        ));
+        for b in blocks {
+            out.push_str(&format!("{pad}  <Instance>\n"));
+            write_block(&b.values, &b.instances, &format!("{pad}    "), out);
+            out.push_str(&format!("{pad}  </Instance>\n"));
+        }
+        out.push_str(&format!("{pad}</TypicalInstance>\n"));
+    }
 }
 
 fn variables(node: roxmltree::Node<'_, '_>) -> Vec<(String, String)> {
@@ -68,53 +67,93 @@ pub fn read_xml(text: &str) -> Result<Exchange, String> {
     Ok(Exchange {
         configurator: root.attribute("typical").unwrap_or_default().to_string(),
         values: variables(root),
-        instances: root
-            .children()
-            .filter(|n| n.has_tag_name("TypicalInstance"))
-            .map(|t| {
-                (
-                    t.attribute("name").unwrap_or_default().to_string(),
-                    t.children()
-                        .filter(|n| n.has_tag_name("Instance"))
-                        .map(variables)
-                        .collect(),
-                )
-            })
-            .collect(),
+        instances: blocks(root),
     })
+}
+
+fn blocks(node: roxmltree::Node<'_, '_>) -> Instances {
+    node.children()
+        .filter(|n| n.has_tag_name("TypicalInstance"))
+        .map(|t| {
+            let instances = t.children().filter(|n| n.has_tag_name("Instance"));
+            (
+                t.attribute("name").unwrap_or_default().to_string(),
+                instances
+                    .map(|i| Block {
+                        values: variables(i),
+                        instances: blocks(i),
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 /// The configuration as the rows of a worksheet (BLD-026): A1 the configurator, then a row
 /// per variable (name, value), then per instantiable element a header row (its name and the
-/// variable names), a row per instance (its name and the values) and a blank row.
+/// variable names), a row per instance (its name and the values) and a blank row. An element
+/// inside an instance goes by its path: `Rack#2/Module` is the second rack's modules.
 pub fn to_rows(x: &Exchange) -> Rows {
     let mut rows: Rows = vec![vec![x.configurator.clone()]];
     rows.extend(x.values.iter().map(|(n, v)| vec![n.clone(), v.clone()]));
-    for (name, instances) in &x.instances {
+    block_rows(&x.instances, "", &mut rows);
+    rows
+}
+
+fn block_rows(instances: &[(String, Vec<Block>)], inside: &str, rows: &mut Rows) {
+    for (name, blocks) in instances {
+        let label = format!("{inside}{name}");
         rows.push(Vec::new());
-        let mut header = vec![name.clone()];
         let mut columns: Vec<String> = Vec::new();
-        for i in instances {
-            for (n, _) in i {
-                if !columns.contains(n) {
-                    columns.push(n.clone());
-                }
+        for (n, _) in blocks.iter().flat_map(|b| &b.values) {
+            if !columns.contains(n) {
+                columns.push(n.clone());
             }
         }
+        let mut header = vec![label.clone()];
         header.extend(columns.iter().cloned());
         rows.push(header);
-        for i in instances {
-            let mut row = vec![name.clone()];
+        for b in blocks {
+            let mut row = vec![label.clone()];
             row.extend(columns.iter().map(|c| {
-                i.iter()
+                b.values
+                    .iter()
                     .find(|(n, _)| n == c)
                     .map(|(_, v)| v.clone())
                     .unwrap_or_default()
             }));
             rows.push(row);
         }
+        for (k, b) in blocks.iter().enumerate() {
+            block_rows(&b.instances, &format!("{label}#{}/", k + 1), rows);
+        }
     }
-    rows
+}
+
+/// The instances the block labelled `label` goes to: the file's own, or those of the
+/// instance a path like `Rack#2/Module` names, of the last block with that name.
+fn block_home<'a>(
+    mut home: &'a mut Instances,
+    label: &'a str,
+) -> (Option<&'a mut Instances>, &'a str) {
+    use seized_core::bld_exchange::internal_name;
+    let mut rest = label;
+    while let Some((element, k, below)) = rest.split_once('#').and_then(|(e, r)| {
+        let (k, below) = r.split_once('/')?;
+        Some((e, k.parse::<usize>().ok()?, below))
+    }) {
+        let found = home
+            .iter_mut()
+            .rev()
+            .find(|(n, _)| internal_name(n) == internal_name(element))
+            .and_then(|(_, b)| b.get_mut(k.wrapping_sub(1)));
+        match found {
+            Some(b) => home = &mut b.instances,
+            None => return (None, below),
+        }
+        rest = below;
+    }
+    (Some(home), rest)
 }
 
 /// Reads the rows of a configuration worksheet (BLD-026). A row whose first cell names one of
@@ -145,14 +184,22 @@ pub fn from_rows(rows: &Rows, instantiable: &[String]) -> Exchange {
                 .map(|(k, c)| (c.clone(), cell(r, k + 1)))
                 .filter(|(c, _)| !c.is_empty())
                 .collect();
-            if let Some(last) = x.instances.last_mut() {
-                last.1.push(values);
+            let last = block_home(&mut x.instances, &first).0;
+            if let Some((_, blocks)) = last.and_then(|home| home.last_mut()) {
+                blocks.push(Block {
+                    values,
+                    instances: Vec::new(),
+                });
             }
             continue;
         }
-        if instantiable.iter().any(|e| e == internal_name(&first)) {
+        let element = first.rsplit_once('/').map_or(first.as_str(), |(_, e)| e);
+        let known = |n: &str| instantiable.iter().any(|e| e == internal_name(n));
+        if known(&first) || known(element) {
             let columns: Vec<String> = (1..r.len()).map(|k| cell(r, k)).collect();
-            x.instances.push((first.clone(), Vec::new()));
+            if let (Some(home), name) = block_home(&mut x.instances, &first) {
+                home.push((name.to_string(), Vec::new()));
+            }
             block = Some((first, columns));
             continue;
         }
@@ -174,6 +221,13 @@ mod tests {
             .collect()
     }
 
+    fn block(p: &[(&str, &str)]) -> Block {
+        Block {
+            values: pairs(p),
+            instances: Vec::new(),
+        }
+    }
+
     fn sample() -> Exchange {
         Exchange {
             configurator: "Line".into(),
@@ -181,8 +235,14 @@ mod tests {
             instances: vec![(
                 "Motor".into(),
                 vec![
-                    pairs(&[("Name", "M1"), ("Power", "4")]),
-                    pairs(&[("Name", "M2"), ("Power", "7")]),
+                    block(&[("Name", "M1"), ("Power", "4")]),
+                    Block {
+                        instances: vec![(
+                            "Sensor".into(),
+                            vec![block(&[("Tag", "B1")]), block(&[("Tag", "B2")])],
+                        )],
+                        ..block(&[("Name", "M2"), ("Power", "7")])
+                    },
                 ],
             )],
         }
@@ -205,7 +265,7 @@ mod tests {
         let x = sample();
         let bytes = crate::list_file::write_xlsx(&[("Configuration", to_rows(&x))]);
         let rows = crate::list_file::read_xlsx(&bytes).unwrap();
-        assert_eq!(from_rows(&rows, &["Motor".into()]), x);
+        assert_eq!(from_rows(&rows, &["Motor".into(), "Sensor".into()]), x);
         // Order is irrelevant and a header may carry display names; a blank row ends a block.
         let rows: Rows = vec![
             vec!["".into()],
@@ -216,6 +276,6 @@ mod tests {
         ];
         let x = from_rows(&rows, &["Motor".into()]);
         assert_eq!(x.instances.len(), 2, "a second block");
-        assert_eq!(x.instances[0].1, vec![pairs(&[("Name", "M1")])]);
+        assert_eq!(x.instances[0].1, vec![block(&[("Name", "M1")])]);
     }
 }

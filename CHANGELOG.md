@@ -22,4 +22,9 @@ The first release with packages.
   database at its first start and an older version cannot read it afterwards.
 * Server: tokens made for a member end when that member registers. Workers need the role "Worker", and with several
   organizations "--results" names the organization of each folder ("--results NAME=FOLDER").
+* Project generator: libraries are written in the window (variables, rules, elements, formulas), and answers go to and come
+  from spreadsheet and XML files.
+* Production guidance: wires, part models, drill holes and schematic pages, labels, wire machines, comments by mail, and a
+  package for other applications.
+* Project backups and copies contain the 3D models. Earlier test builds left them out: back up such projects again.
 * The compatibility table of operating systems and partner systems ships with the program.
