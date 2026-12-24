@@ -166,7 +166,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003 | T14.1 | 2 |
 | [x] T14.21 | Fluid power and single-line diagrams | 11 gap rows | T14.1 | 2 |
 | [x] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
-| [ ] T14.23 | Harness: the 3D workspace | HLIB-047 HLIB-040~ HPRJ-024~, 40 gap rows | T14.8 (pick service) | 3 |
+| [x] T14.23 | Harness: the 3D workspace | HLIB-047 HLIB-040~ HPRJ-024~, 40 gap rows | T14.8 (pick service) | 3 |
 | [x] T14.24 | Harness: nailboards, cable drawings and reports | 21 gap rows | T14.1 | 2 |
 | [x] T14.25 | Harness: component library | HLIB-024 HLIB-025, 23 gap rows | T14.1 | 2 |
 | [x] T14.26 | Configurator: workbench, model and forms | 32 gap rows | T14.1 | 2 |
@@ -487,7 +487,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** crates/seized-schematic/src/harness_*_ui.rs except those of T14.24 and T14.25; crates/seized-core/src/harness_*.rs except those of T14.24 and T14.25.
 
-**Gap rows.** 40, marked `Open T14.23` in section 8 of KNOWN-GAPS.
+**Gap rows.** 40, all settled (ADR-0280 to 0282, 0314).
 
 **Done when.** Every row is closed; a recorded test builds a harness with a branch, a tray and a ribbon cable through clicks. The common rules hold.
 
@@ -697,7 +697,7 @@ T14.21: CON-015 FLU-002 FLU-005..007 FLU-009 FLU-012..016 FLU-018 FLU-020..022 F
   FLU-029 FLU-031..033 FLU-035 FLU-036 FLU-038..041 FLU-043 FLU-045..049 PART-037
 T14.22: API-054 EDT-006 EDT-051 EDT-054 MAC-022 NEWS-026 NEWS-028 PRE-002 PRE-005..007 PRE-009..015
   PRE-017..032 PRE-034..052 PRE-054..056 PRE-058..060
-T14.23: HLIB-047 HLIB-040~ HPRJ-024
+T14.23: HLIB-047 HLIB-040 HPRJ-024
 T14.24: HDOC-001 HDOC-006..010 HDOC-012..015 HDOC-019 HDOC-020 HDOC-022 HDOC-023 HDOC-025..037 HDOC-039..044 HDOC-046..050
   HDOC-052..054 HDOC-056 HDOC-057 HDOC-060..062 HDOC-064 HDOC-066..075 HLIB-065 HLIB-067..069 HLIB-071
   HLIB-072

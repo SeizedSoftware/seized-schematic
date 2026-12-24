@@ -156,6 +156,13 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         return;
     }
     if state.keys_ui.recording
+        && let Some(n) = state.mouse3d.buttons.first()
+    {
+        // HLIB-047: a button stands alone, not in a sequence.
+        state.keys_ui.recorded = Some(crate::shortcut::button_name(*n));
+        state.keys_ui.first = None;
+        state.keys_ui.recording = false;
+    } else if state.keys_ui.recording
         && let Some(k) = captured_key(ctx)
     {
         state.keys_ui.recorded = Some(match state.keys_ui.first.take() {
@@ -304,6 +311,7 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                     let scope = state.actions.get(&id).map(|d| d.scope).unwrap_or_default();
                     // ECU-088: Alt+E then Alt+M.
                     if !k.contains(' ')
+                        && crate::shortcut::button(&k).is_none()
                         && ui
                             .button(i.tr("Add a second key"))
                             .on_hover_text(i.tr("The two are then pressed one after the other"))

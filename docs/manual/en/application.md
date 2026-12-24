@@ -91,6 +91,17 @@ Underlined terms are explained in the [glossary](glossary.md). Click one to see 
 
 The current assignment is listed under {table:shortcuts}.
 
+<a id="mouse3d"></a>
+### Use a 3D mouse
+
+A 3D mouse is a knob that you push and turn to move the view. The program reads it on Linux and macOS through the free driver spacenavd, which must be installed and running. There is no such driver for Windows.
+
+1. Put the mouse pointer over a 3D view, a page or a drawing. That view follows the knob, also when the pointer then goes to a command.
+2. Push the knob sideways, up or down to move the content, and away or towards you to zoom.
+3. Turn the knob to turn a 3D view. It turns about the middle of the selected objects, or of all objects when none is selected. A black dot marks this point; **Show the centre of rotation of a 3D mouse** in the settings switches it off.
+
+To give a button a command, choose {cmd:settings.keys}, find the command, click **Record shortcut** and press the button. Every command that can have a shortcut can have a button. Speed and swapped directions are set in the driver.
+
 <a id="settings"></a>
 <!-- help: Settings; Settings from an earlier version; Import settings -->
 ### Change settings

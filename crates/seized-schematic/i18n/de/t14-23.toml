@@ -1,3 +1,4 @@
+"A black dot at the point the view turns about, while a 3D mouse turns it (HLIB-047)" = "Ein schwarzer Punkt an der Stelle, um die sich die Ansicht dreht, solange eine 3D-Maus sie dreht (HLIB-047)"
 "A path keeps its two ends" = "Ein Pfad behält seine beiden Enden"
 "A prototype cable is not replaced by a library cable" = "Ein Prototypkabel wird nicht durch ein Bibliothekskabel ersetzt"
 "A rapid prototype: exported with Export rapid prototype parts" = "Ein Rapid-Prototyp: wird mit Rapid-Prototyp-Artikel exportieren exportiert"
@@ -476,6 +477,7 @@
 "Show or hide auxiliary objects, annotations and the coordinate systems of parts" = "Hilfsobjekte, Anmerkungen und die Koordinatensysteme der Teile ein- oder ausblenden"
 "Show or hide the auxiliary objects and annotations" = "Hilfsobjekte und Anmerkungen ein- oder ausblenden"
 "Show slots" = "Schlitze anzeigen"
+"Show the centre of rotation of a 3D mouse" = "Drehpunkt einer 3D-Maus anzeigen"
 "Show the grid and draw points to it" = "Das Raster zeigen und Punkte daran fangen"
 "Show the grid without drawing points to it" = "Das Raster zeigen, ohne Punkte daran zu fangen"
 "Show the selected objects of the open harness 3D document" = "Die ausgewählten Objekte des offenen 3D-Dokuments einblenden"

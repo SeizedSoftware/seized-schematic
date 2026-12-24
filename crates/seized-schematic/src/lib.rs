@@ -314,6 +314,7 @@ mod messages_ui;
 mod model_vars_ui;
 mod model_view_ui;
 mod mounting_nav;
+mod mouse3d;
 mod multi_user_ui;
 mod nav_commands;
 mod nav_list;

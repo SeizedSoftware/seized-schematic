@@ -1255,6 +1255,8 @@ pub struct AppState {
     pub local_web: Option<crate::web_config::LocalWeb>,
     /// Wakes the window for a request to one of the servers below (ADR-0223).
     pub wake: crate::listener::Wake,
+    /// The 3D mice (HLIB-047).
+    pub mouse3d: crate::mouse3d::Mouse3d,
     /// The MCP server while it runs (MCP-001, ADR-0194).
     pub mcp: Option<crate::mcp::McpServer>,
     /// Remote control (API-017, API-018, ADR-0223): the server while it runs, where it was to
@@ -1807,6 +1809,7 @@ impl AppState {
             launch: None,
             local_web: None,
             wake: Default::default(),
+            mouse3d: Default::default(),
             mcp: None,
             remote: None,
             remote_place: None,

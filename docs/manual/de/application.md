@@ -85,6 +85,17 @@ Unterstrichene Begriffe erklärt das [Glossar](glossary.md). Ein Klick zeigt die
 
 Die aktuelle Belegung steht unter {table:shortcuts}.
 
+<a id="mouse3d"></a>
+### Eine 3D-Maus verwenden
+
+Eine 3D-Maus ist ein Knopf, den Sie drücken und drehen, um die Ansicht zu bewegen. Das Programm liest sie unter Linux und macOS über den freien Treiber spacenavd, der installiert sein und laufen muss. Für Windows gibt es keinen solchen Treiber.
+
+1. Setzen Sie den Mauszeiger über eine 3D-Ansicht, eine Seite oder eine Zeichnung. Diese Ansicht folgt dem Knopf, auch wenn der Zeiger danach zu einem Befehl geht.
+2. Drücken Sie den Knopf zur Seite, nach oben oder nach unten, um den Inhalt zu verschieben, und von sich weg oder zu sich hin, um zu zoomen.
+3. Drehen Sie den Knopf, um eine 3D-Ansicht zu drehen. Sie dreht sich um die Mitte der ausgewählten Objekte oder, wenn keines ausgewählt ist, aller Objekte. Ein schwarzer Punkt zeigt diese Stelle; **Drehpunkt einer 3D-Maus anzeigen** in den Einstellungen schaltet ihn ab.
+
+Um einer Taste einen Befehl zu geben, wählen Sie {cmd:settings.keys}, suchen Sie den Befehl, klicken Sie auf **Tastenkürzel aufnehmen** und drücken Sie die Taste. Jeder Befehl, der ein Kürzel haben kann, kann eine Taste haben. Geschwindigkeit und vertauschte Richtungen stellen Sie im Treiber ein.
+
 <a id="settings"></a>
 ### Einstellungen ändern
 

@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::model3d::Quat;
+
 /// A point or direction in 3D.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Vec3 {
@@ -371,6 +373,44 @@ impl Camera {
         let (right, up, _) = self.basis();
         let (nx, ny) = self.to_screen(pivot);
         self.target = self.target + right * ((nx - x) * self.scale) - up * ((ny - y) * self.scale);
+    }
+
+    /// Turns the scene about `pivot` by the vector `turn`, whose length is the angle in
+    /// radians, about the axes to the right, up and towards the viewer (HLIB-047). Unlike
+    /// [`Camera::orbit`] it also tilts the horizon. The pivot stays where it is on the screen.
+    pub fn turn_about(&mut self, pivot: Vec3, turn: [f64; 3]) {
+        let angle = v3(turn[0], turn[1], turn[2]).length();
+        if angle == 0.0 {
+            return;
+        }
+        let (x, y) = self.to_screen(pivot);
+        let (right, up, forward) = self.basis();
+        let axis = (right * turn[0] + up * turn[1] - forward * turn[2]) * (1.0 / angle);
+        // The scene turns one way, so the camera turns the other.
+        let q = Quat::axis_angle(axis, -angle.to_degrees());
+        let (right, up, forward) = (q.rotate(right), q.rotate(up), q.rotate(forward));
+        self.look(right, forward);
+        let (nx, ny) = self.to_screen(pivot);
+        self.target = self.target + right * ((nx - x) * self.scale) - up * ((ny - y) * self.scale);
+    }
+
+    /// Sets the view's angles so that [`Camera::basis`] gives these directions.
+    fn look(&mut self, right: Vec3, forward: Vec3) {
+        // With Y up the angles are about it.
+        let own = |d: Vec3| if self.y_up { v3(d.z, d.x, d.y) } else { d };
+        let (right, forward) = (own(right), own(forward));
+        let mut view = View {
+            elevation: (-forward.z).clamp(-1.0, 1.0).asin().to_degrees(),
+            roll: 0.0,
+            ..self.view
+        };
+        // Straight from above or below any azimuth will do: the roll makes up for it.
+        if forward.x.hypot(forward.y) > 1e-9 {
+            view.azimuth = wrap((-forward.y).atan2(-forward.x).to_degrees());
+        }
+        let (level, up, _) = basis(view);
+        view.roll = wrap(right.dot(up).atan2(right.dot(level)).to_degrees());
+        self.view = view;
     }
 
     /// The screen rectangle between `a` and `b` (pixels from the centre) fills a viewport of
@@ -1221,6 +1261,47 @@ mod tests {
         let before = c;
         c.zoom_area((0.0, 0.0), (0.0, 0.0), (800.0, 400.0));
         assert_eq!(c, before);
+    }
+
+    #[test]
+    fn a_3d_mouse_turns_the_scene_about_the_screen_axes_in_place() {
+        // HLIB-047.
+        for y_up in [false, true] {
+            for start in Viewpoint::ALL {
+                let mut c = Camera {
+                    view: start.view(),
+                    y_up,
+                    ..Default::default()
+                };
+                let pivot = v3(40.0, -20.0, 10.0);
+                let (right, up, forward) = c.basis();
+                let was = c.to_screen(pivot);
+                let ends = [right, up, -forward].map(|d| pivot + d * 10.0);
+                // A quarter about the axis up: what was near the viewer goes to the right.
+                for _ in 0..90 {
+                    c.turn_about(pivot, [0.0, 1f64.to_radians(), 0.0]);
+                }
+                let at = ends.map(|p| {
+                    let (x, y) = c.to_screen(p);
+                    ((x - was.0).round(), (y - was.1).round())
+                });
+                assert_eq!(
+                    at,
+                    [(0.0, 0.0), (0.0, -10.0), (10.0, 0.0)],
+                    "{start:?} {y_up}"
+                );
+                // About the axis to the viewer, against the clock.
+                let mut c = Camera {
+                    view: start.view(),
+                    y_up,
+                    ..Default::default()
+                };
+                c.turn_about(pivot, [0.0, 0.0, 90f64.to_radians()]);
+                let (x, y) = c.to_screen(ends[0]);
+                let at = ((x - was.0).round(), (y - was.1).round());
+                assert_eq!(at, (0.0, -10.0), "{start:?} {y_up}");
+            }
+        }
     }
 
     #[test]
