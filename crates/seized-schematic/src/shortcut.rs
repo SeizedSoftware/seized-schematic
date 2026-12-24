@@ -1,6 +1,6 @@
 //! Keyboard shortcuts: parsing, canonical text and the customizable keymap (T0.8, UI-030).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use seized_core::action::{ActionDef, KeyScope};
@@ -217,28 +217,40 @@ impl Keymap {
     /// and the global ones it does not shadow, elsewhere the global ones. A key in conflict
     /// within its scope counts for none (ECA-023), and neither does a sequence whose first key
     /// is a shortcut itself.
+    ///
+    /// Asked on every frame, so it goes over the bindings once instead of once for each key.
     pub fn active(&self, in_view3d: bool) -> Vec<(String, String)> {
-        // Each key's actions, whether it is theirs whole or begins theirs.
-        let doubled = |id: &str, k: &str, scope| {
-            self.bindings.iter().any(|(other, keys)| {
-                self.scope_of(other) == scope
-                    && keys
-                        .iter()
-                        .any(|x| (other != id && x == k) || (x.len() < k.len() && clash(x, k)))
-            })
-        };
+        // Each key of a scope with whether several actions hold it, and the first keys of the
+        // sequences over the 3D view.
+        let mut held: BTreeMap<(KeyScope, &str), (&str, bool)> = BTreeMap::new();
+        let mut begun_in_view3d = BTreeSet::new();
+        for (id, keys) in &self.bindings {
+            let scope = self.scope_of(id);
+            for k in keys {
+                let (first, shared) = held.entry((scope, k)).or_insert((id, false));
+                *shared |= *first != id;
+                if let (KeyScope::View3d, Some((begin, _))) = (scope, k.split_once(' ')) {
+                    begun_in_view3d.insert(begin);
+                }
+            }
+        }
+        let is_held = |scope, k: &str| held.contains_key(&(scope, k));
+        let begins_with_held =
+            |scope, k: &str| k.split_once(' ').is_some_and(|(b, _)| is_held(scope, b));
         let mut out = Vec::new();
         for (id, keys) in &self.bindings {
             let scope = self.scope_of(id);
             for k in keys {
-                if doubled(id, k, scope) {
+                if held[&(scope, k.as_str())].1 || begins_with_held(scope, k) {
                     continue;
                 }
+                let shadowed = scope == KeyScope::Global
+                    && (is_held(KeyScope::View3d, k)
+                        || begins_with_held(KeyScope::View3d, k)
+                        || begun_in_view3d.contains(k.as_str()));
                 let counts = match scope {
                     KeyScope::View3d => in_view3d,
-                    KeyScope::Global => {
-                        !(in_view3d && !self.holders(k, KeyScope::View3d).is_empty())
-                    }
+                    KeyScope::Global => !(in_view3d && shadowed),
                 };
                 if counts {
                     out.push((id.clone(), k.clone()));
