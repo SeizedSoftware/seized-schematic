@@ -327,6 +327,9 @@ pub fn symbol(
 ) -> Vec<Object> {
     placed_window(doc, part, u, at, direction)
         .map_or_else(Vec::new, |(w, t)| drawing(doc, w, page, &t, env))
+        .into_iter()
+        .map(|(_, o)| o)
+        .collect()
 }
 
 /// What an element of a window has there only: it is placed without them.
@@ -340,13 +343,15 @@ const LIBRARY_ONLY: [&str; 7] = [
     crate::harness_symbol::STYLE_FORMULAS_KEY,
 ];
 
-fn drawing(
+/// The drawing of window `w` for page `page`, moved by `t`: each element with the one of the
+/// window it is a copy of.
+pub(crate) fn drawing(
     doc: &Document,
     w: &Object,
     page: ObjectId,
     t: &Transform,
     env: &crate::formula::Env,
-) -> Vec<Object> {
+) -> Vec<(ObjectId, Object)> {
     let layers = crate::layers::Layers::of(doc);
     let turned = |o: &mut Object, t: &Transform| {
         let Some(s) = graphics::shape_of(o).map(|s| s.transform(t)) else {
@@ -382,7 +387,7 @@ fn drawing(
             if let Some(c) = look.map(|l| l.corners()) {
                 turned(&mut copy, &Transform::rotate(180.0, c[0].mid(c[2])));
             }
-            out.push(copy);
+            out.push((o.id, copy));
         }
     }
     out
@@ -412,17 +417,15 @@ pub fn place(
     let t = Transform::rotate(turn, Point::ORIGIN);
     let corner = drawing(doc, w, page, &t, env)
         .iter()
-        .filter_map(|o| graphics::shape_of(o).map(Shape::bounds))
+        .filter_map(|(_, o)| graphics::shape_of(o).map(Shape::bounds))
         .reduce(seized_geom::Rect::union)
         .ok_or("The part's 2D window is empty")?
         .min;
-    let mut out = drawing(
-        doc,
-        w,
-        page,
-        &t.then(Transform::translate(at - corner)),
-        env,
-    );
+    let t = t.then(Transform::translate(at - corner));
+    let mut out: Vec<Object> = drawing(doc, w, page, &t, env)
+        .into_iter()
+        .map(|(_, o)| o)
+        .collect();
     for o in &mut out {
         if crate::formula::Formula::of(o).is_some()
             && let Some(v) = o.get(crate::text::CONTENT_KEY).cloned()

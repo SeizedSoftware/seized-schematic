@@ -471,7 +471,7 @@ pub fn style(s: &DisplaySet, role: &str, class_of: &str) -> Vec<(&'static str, V
         "fan" => "fan_point",
         "symbol" => "connectable_symbol",
         "spider" => "special",
-        r => r,
+        r => r.strip_suffix("_tag").unwrap_or(r),
     };
     let key = |setting: &str| format!("{kind}.{setting}");
     let has = |setting: &str| schema::def(&key(setting)).is_some();
@@ -580,14 +580,47 @@ pub fn slots<'a>(elements: impl Iterator<Item = &'a Object>) -> Vec<(ObjectId, S
 }
 
 /// The properties of an element's look that avoiding the configuration keeps.
-const STYLED: [&str; 6] = [
+const STYLED: [&str; 12] = [
     crate::format::COLOR_KEY,
     crate::format::LINE_TYPE_KEY,
     crate::graphics::LINE_THICKNESS_KEY,
     crate::text::SIZE_KEY,
     crate::text::FONT_KEY,
     crate::text::ANGLE_KEY,
+    crate::format::FILL_KEY,
+    crate::format::FILL_OWN_COLOR_KEY,
+    crate::format::FILL_COLOR_KEY,
+    crate::format::FILL_PATTERN_KEY,
+    crate::format::FILL_SCALE_KEY,
+    crate::format::FILL_ANGLE_KEY,
 ];
+
+/// The commit's derived stage (HDOC-018, HDOC-050): an element of the harness whose look was
+/// just changed by hand avoids the display configuration from now on, so Update keeps it.
+pub(crate) fn avoid_edited(doc: &Document, applied: &[Change]) -> Vec<Change> {
+    let new: std::collections::BTreeSet<ObjectId> = applied
+        .iter()
+        .filter_map(|c| match c {
+            Change::Insert(o) => Some(o.id),
+            _ => None,
+        })
+        .collect();
+    let edited: std::collections::BTreeSet<ObjectId> = applied
+        .iter()
+        .filter_map(|c| match c {
+            Change::SetProp { id, key, .. } if STYLED.contains(&&**key) => Some(*id),
+            _ => None,
+        })
+        .filter(|id| !new.contains(id))
+        .collect();
+    edited
+        .into_iter()
+        .filter_map(|id| doc.get(id))
+        .filter(|e| crate::harness_board::source_of(e).is_some())
+        .filter(|e| e.get(AVOID_KEY).and_then(Value::as_bool) != Some(true))
+        .map(|e| Change::set(e.id, AVOID_KEY, Value::Bool(true)))
+        .collect()
+}
 
 /// What avoided elements keep through Update (HDOC-018): per slot, their look
 /// and the avoid flag itself.
