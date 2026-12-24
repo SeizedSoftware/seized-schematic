@@ -23,7 +23,7 @@ mod manager;
 mod objects;
 mod schemes;
 
-pub use dialog::{Tab, Target, ViewDialog};
+pub use dialog::{Target, ViewDialog};
 pub use manager::Manager;
 pub use objects::{Objects, Purpose};
 pub use schemes::SchemesDialog;
@@ -274,19 +274,6 @@ impl AppState {
             .map(|o| mv::view_of(doc, o));
         let first = found.next()??;
         found.all(|v| v == Some(first)).then_some(first)
-    }
-
-    /// Move property text (P3D-058): `item`'s labels in view `id` moved by `delta` mm.
-    pub fn move_model_view_label(
-        &mut self,
-        id: ObjectId,
-        item: ObjectId,
-        delta: (f64, f64),
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = mv::move_label(doc, id, item, delta)?;
-        self.commit_views("Move property text", changes)?;
-        self.update_model_view(id)
     }
 
     /// The property texts of one model view the selection on `page` consists of, by item

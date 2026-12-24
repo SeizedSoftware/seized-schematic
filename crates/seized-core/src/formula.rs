@@ -73,6 +73,8 @@ pub enum Opener {
     WireSymbol,
     /// A decoration of a kind of [`crate::harness_display::DECORATED`].
     Decoration(&'static str),
+    /// A text of a 2D document's own (HDOC-020): the document.
+    Document,
 }
 
 impl Opener {
@@ -84,6 +86,7 @@ impl Opener {
                 hd::PATH_CLASS
             }
             Opener::Decoration("protection") => crate::harness_protection::CLASS,
+            Opener::Document => crate::harness_project::DOCUMENT_CLASS,
             Opener::Symbol | Opener::Decoration(_) => hd::PLACEMENT_CLASS,
         };
         [

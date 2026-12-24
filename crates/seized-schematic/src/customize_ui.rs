@@ -94,7 +94,7 @@ impl CustomizeUi {
     pub fn new(r: &RibbonUi) -> Self {
         Self {
             page: Page::Ribbon,
-            layout: r.layout.clone(),
+            layout: r.layout().clone(),
             qat: r.quick_access.clone(),
             qat_source: None,
             qat_pick: None,

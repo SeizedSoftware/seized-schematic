@@ -2239,7 +2239,8 @@ impl PropertyRegistry {
         }
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
-            PropertyDef::new(nb::UPDATED_KEY, "Last drawing update", ValueType::Int).internal(),
+            PropertyDef::new(nb::UPDATED_KEY, "Last drawing update", ValueType::DateTime)
+                .internal(),
         );
         for c in crate::graphics::ELEMENT_CLASSES {
             self.define(
@@ -2253,6 +2254,13 @@ impl PropertyRegistry {
                 (hd::HIGHLIGHTED_KEY, "Highlighted permanently"),
             ] {
                 self.define(c, PropertyDef::new(k, n, ValueType::Bool).internal());
+            }
+            // HDOC-007: a drawn object's name in the tree, and free properties.
+            for (k, n) in [
+                (hd::NAME_KEY, "Name"),
+                (crate::harness_project::FREE_KEY, "Free properties"),
+            ] {
+                self.define(c, PropertyDef::new(k, n, ValueType::Text).internal());
             }
         }
         // T10.62: a 2D document's layers and environment (ADR-0166; HDOC-006, HDOC-010).
@@ -2318,26 +2326,30 @@ impl PropertyRegistry {
                     self.define(c, PropertyDef::new(k, n, t).internal());
                 }
             }
-            self.define(
-                bb::FAN_CLASS,
-                PropertyDef::new(hd::NAME_KEY, "Name", ValueType::Text),
-            );
+            use crate::harness_board_fans as bf;
+            for c in [bf::CLASS, crate::harness_drawing_layout::USER_POINT_CLASS] {
+                self.define(c, PropertyDef::new(hd::NAME_KEY, "Name", ValueType::Text));
+            }
             for (k, n, t) in [
-                (bb::FAN_AT_KEY, "Control point", ValueType::Text),
-                (bb::FAN_MODE_KEY, "Fan mode", ValueType::Text),
-                (bb::FAN_WIRES_KEY, "Wires", ValueType::Int),
-                (bb::FAN_SPAN_KEY, "Wire span", ValueType::Dec),
-                (bb::FAN_SPACING_KEY, "Wire spacing", ValueType::Dec),
-                (bb::FAN_DIRECTION_KEY, "Direction", ValueType::Dec),
+                (bf::AT_KEY, "Control point", ValueType::Text),
+                (bf::MODE_KEY, "Fan mode", ValueType::Text),
+                (bf::SPAN_KEY, "Wire span", ValueType::Dec),
+                (bf::DIRECTION_KEY, "Direction", ValueType::Dec),
+                (bf::NOTES_KEY, "Notes", ValueType::Text),
             ] {
-                self.define(bb::FAN_CLASS, PropertyDef::new(k, n, t).internal());
+                self.define(bf::CLASS, PropertyDef::new(k, n, t).internal());
             }
         }
         // T10.65: segment editing (HDOC-038, HDOC-043, HDOC-046).
         {
             use crate::harness_board_segments as bs;
             let d = crate::harness_project::DOCUMENT_CLASS;
-            for k in [bs::ANGLES_KEY, bs::OFFSETS_KEY, bs::SHRINKS_KEY] {
+            for k in [
+                bs::ANGLES_KEY,
+                bs::OFFSETS_KEY,
+                bs::TURNS_KEY,
+                bs::SHRINKS_KEY,
+            ] {
                 self.define(d, PropertyDef::new(k, k, ValueType::Text).internal());
             }
             self.define(
@@ -2365,6 +2377,7 @@ impl PropertyRegistry {
                 (bd::SPIDER_AT_KEYS[1], "Y", ValueType::Dec),
                 (bd::SPIDER_LEG_KEY, "Leg length", ValueType::Dec),
                 (bd::SPIDER_TEXTS_KEY, "Leg texts", ValueType::Text),
+                (bd::SPIDER_ENDS_KEY, "Leg ends", ValueType::Text),
             ] {
                 self.define(bd::SPIDER_CLASS, PropertyDef::new(k, n, t).internal());
             }
@@ -2385,12 +2398,78 @@ impl PropertyRegistry {
                 }
             }
         }
+        // T14.24: what is moved by hand, points added and annotations on harness drawings
+        // (HDOC-001, HDOC-022, HDOC-030, HDOC-042).
+        {
+            use crate::harness_drawing_layout as hl;
+            for c in crate::graphics::ELEMENT_CLASSES {
+                for k in [
+                    crate::harness_board_move::MOVED_KEY,
+                    crate::harness_board_bound::SPOTS_KEY,
+                ] {
+                    self.define(c, PropertyDef::new(k, k, ValueType::Text).internal());
+                }
+            }
+            for (k, n, t) in [
+                (hl::USER_PATH_KEY, "Path", ValueType::Text),
+                (hl::USER_SEGMENT_KEY, "Segment", ValueType::Int),
+                (hl::USER_AT_KEY, "Position", ValueType::Dec),
+            ] {
+                self.define(hl::USER_POINT_CLASS, PropertyDef::new(k, n, t).internal());
+            }
+            use crate::harness_board_annotations as ba;
+            use crate::harness_board_looks as looks;
+            for (k, n, t) in [
+                (hd::NAME_KEY, "Name", ValueType::Text),
+                (looks::AREA_KEY, "Area", ValueType::Text),
+                (looks::HIGHLIGHTS_KEY, "Highlights", ValueType::Text),
+                (looks::RESTORE_KEY, "Restore highlights", ValueType::Bool),
+            ] {
+                self.define(looks::VIEW_CLASS, PropertyDef::new(k, n, t).internal());
+            }
+            for c in crate::graphics::ELEMENT_CLASSES {
+                let color = crate::harness_visibility::COLOR_KEY;
+                self.define(
+                    c,
+                    PropertyDef::new(color, "Highlight colour", ValueType::Text).internal(),
+                );
+            }
+            self.define(
+                ba::CLASS,
+                PropertyDef::new(ba::SPEC_KEY, "Annotation", ValueType::Text).internal(),
+            );
+            let d = crate::harness_project::DOCUMENT_CLASS;
+            for k in [
+                crate::harness_cable_drawing::DRAWN_KEY,
+                crate::harness_board_layers::ROTATION_MODE_KEY,
+            ] {
+                self.define(d, PropertyDef::new(k, k, ValueType::Text).internal());
+            }
+        }
         // T10.68: the raster (HDOC-034).
         {
             use crate::harness_board_raster as br;
             self.define(
                 br::CLASS,
                 PropertyDef::new(br::SPEC_KEY, "Raster", ValueType::Text).internal(),
+            );
+            // T14.24: print frames (HDOC-047).
+            use crate::harness_board_print as bp;
+            // T14.24: borders and headers of the library (HDOC-033).
+            use crate::harness_board_sheet as bsh;
+            for (k, n) in [
+                (hd::PART_KEY, "Part number"),
+                (hd::VARIANT_KEY, "Variant"),
+                (bsh::SPEC_KEY, "Place"),
+            ] {
+                self.define(
+                    bsh::CLASS,
+                    PropertyDef::new(k, n, ValueType::Text).internal(),
+                );
+            }
+            self.define(
+                bp::CLASS,
+                PropertyDef::new(bp::SPEC_KEY, "Print frame", ValueType::Text).internal(),
             );
         }
         // T10.70: display configuration sets (HDOC-011, HDOC-018).
@@ -2405,6 +2484,15 @@ impl PropertyRegistry {
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,
                 PropertyDef::new(dc::SET_KEY, "Display configuration", ValueType::Text),
+            );
+            self.define(
+                crate::harness_project::DOCUMENT_CLASS,
+                PropertyDef::new(
+                    crate::harness_board_template::LEFT_OUT_KEY,
+                    "Templates leave out",
+                    ValueType::Text,
+                )
+                .internal(),
             );
             for c in crate::graphics::ELEMENT_CLASSES {
                 self.define(
@@ -3535,6 +3623,24 @@ impl PropertyRegistry {
             ),
             (
                 crate::config_model::ASSEMBLY_CLASS,
+                crate::config_model::TIER_KEY,
+                "Reuse",
+                ValueType::Text,
+            ),
+            (
+                crate::config_action::ACTION_CLASS,
+                crate::config_action::IMAGE_KEY,
+                "Image",
+                ValueType::Text,
+            ),
+            (
+                crate::config_action::ACTION_CLASS,
+                crate::config_action::TOOLBAR_KEY,
+                "Project toolbar",
+                ValueType::Bool,
+            ),
+            (
+                crate::config_model::ASSEMBLY_CLASS,
                 crate::config_project::STATIC_KEY,
                 "Explicit variant update",
                 ValueType::Bool,
@@ -4344,6 +4450,7 @@ impl PropertyRegistry {
                 PropertyDef::new(f::PATTERN_LENGTH_KEY, "Pattern length", Coord),
                 PropertyDef::new(f::LINE_END_KEY, "Line end style", Int).choices::<LineEnd>(),
                 PropertyDef::new(f::PROJECTION_KEY, "Projection", Bool),
+                PropertyDef::new(f::NOT_PRINTED_KEY, "Not printed", Bool).internal(),
                 PropertyDef::new(f::VISIBILITY_KEY, "Visibility", Int).choices::<f::Visibility>(),
                 PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
                 PropertyDef::new(f::FILL_KEY, "Fill", Int).choices::<Fill>(),

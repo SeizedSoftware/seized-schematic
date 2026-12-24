@@ -435,6 +435,16 @@ pub enum GoTo {
     PartAssemblies,
 }
 
+/// The 3D items of the device of `id` (P3D-049), itself included. An element of a model view
+/// stands for the item it shows.
+pub fn device_items(doc: &Document, id: ObjectId, c: &DtCompletion) -> Vec<ObjectId> {
+    let item = doc.get(id).and_then(|o| crate::model_view::item_of(doc, o));
+    crate::function::device_of(doc, item.unwrap_or(id), c)
+        .into_iter()
+        .filter(|f| doc.get(*f).is_some_and(crate::placement3d::is_item))
+        .collect()
+}
+
 /// The Go to list of `id` (EDT-036): of a function, the placed functions of its device,
 /// itself included, and the report entries read from them; of an interruption point, every
 /// point of its name; of a structure box, every box of its DT (EDT-028). A report entry
@@ -518,10 +528,7 @@ pub fn go_to_list(
             .collect()
     };
     // P3D-049: the model views showing the device's 3D items.
-    let items: Vec<ObjectId> = crate::function::device_of(doc, id, c)
-        .into_iter()
-        .filter(|f| doc.get(*f).is_some_and(crate::placement3d::is_item))
-        .collect();
+    let items = device_items(doc, id, c);
     let views: Vec<&Object> = if items.is_empty() {
         Vec::new()
     } else {

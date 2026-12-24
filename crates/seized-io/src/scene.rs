@@ -172,6 +172,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
             seized_core::derived::Context::new(doc, o.settings, o.display.clone()).completion
         })
     };
+    let highlighted = seized_core::harness_board_looks::highlighted(doc, page, o.settings);
     let mut items: Vec<Item> = graphics::elements(doc, page)
         .into_iter()
         .filter(|e| faded.is_some() || !hidden.hides(doc, e))
@@ -188,8 +189,8 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
             {
                 format.background = true;
             }
-            if seized_core::harness_doc::highlighted(e) {
-                format.color = seized_core::harness_board::HIGHLIGHT_COLOR;
+            if let Some(c) = highlighted.get(&e.id) {
+                format.color = *c;
             }
             if let Some(c) = faded.filter(|_| hidden.hides(doc, e)) {
                 format.color = c;

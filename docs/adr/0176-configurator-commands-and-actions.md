@@ -88,3 +88,13 @@ channels.
   calls out to). `config.open` takes `#Page:<id>` after a name, or alone for the selection; `config.save` takes an
   optional object, which is checked and then the whole model saved (the model is one unit of work). Paths are
   absolute or relative to the model's folder.
+
+## Amendment (2026-12-24, T14.26)
+
+* **Actions are edited in the workbench**: name, image, popup path, class, visibility, selection count and the table of
+  commands, each command with its arguments. New action on a library or unit makes one.
+* **An action may stand in the project catalog's toolbar** besides the context menu. It is offered there while the
+  selection fits it.
+* **Actions run on every object marked** in a tree, within the selection count they name.
+* **Ctrl with a click opens the action instead of running it.** Alt with a click on a command of the table that the
+  model holds opens that command's editor, as a link in the properties view does (ECC-032).

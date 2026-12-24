@@ -62,7 +62,7 @@ pub const DEFAULT_BUNDLE_COLOR: &str = "Black";
 pub const DEFAULT_BUNDLE_DIAMETER: f64 = 10.0;
 
 /// The ends of a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EndSide {
     A,
     B,

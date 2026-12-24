@@ -563,6 +563,7 @@ fn table(
         })
     };
     let mut open_settings = None;
+    let mut go = None;
     egui::Grid::new("harness_report_table")
         .striped(!grouped)
         .show(ui, |ui| {
@@ -640,17 +641,27 @@ fn table(
                             t = t.strong();
                         }
                     }
-                    if ui
-                        .add(egui::Label::new(t).sense(egui::Sense::click()))
-                        .clicked()
-                        && !w.selected.remove(&k)
-                    {
+                    let cell = ui.add(egui::Label::new(t).sense(egui::Sense::click()));
+                    if cell.clicked() && !w.selected.remove(&k) {
                         w.selected.insert(k);
                     }
+                    // HDOC-041: a row leads to what it reports in its 3D document.
+                    let Some(source) = r.object else { continue };
+                    cell.context_menu(|ui| {
+                        if ui.button(i.tr("Go to source")).clicked() {
+                            go = Some(source);
+                            ui.close();
+                        }
+                    });
                 }
                 ui.end_row();
             }
         });
+    if let Some(source) = go {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.board_go_to_source(source)
+        }));
+    }
     if let Some(page) = open_settings {
         asks.push(Box::new(move |s: &mut AppState| {
             s.open_report_settings(page)

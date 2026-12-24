@@ -22,8 +22,6 @@ use crate::value::Value;
 pub const SCALE_KEY: &str = "harness_document.scale";
 /// The element states a nailboard's elements carry, as the 3D document's objects do.
 pub const STATES: [&str; 3] = [hd::HIDDEN_KEY, hd::UNSELECTABLE_KEY, hd::HIGHLIGHTED_KEY];
-/// The colour permanently highlighted elements are drawn in: magenta.
-pub const HIGHLIGHT_COLOR: u8 = 251;
 
 /// The harness 2D document owning page `page`, if any.
 pub fn document_of_page(doc: &Document, page: ObjectId) -> Option<&Object> {
@@ -90,10 +88,25 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
                 Some(o) if o.class == crate::harness_board_raster::CLASS => {
                     (97, "Raster", String::new())
                 }
+                Some(o) if o.class == crate::harness_board_sheet::CLASS => {
+                    let part = o.text(hd::PART_KEY).to_string();
+                    (94, "Borders and headers", part)
+                }
+                Some(o) if o.class == crate::harness_board_print::CLASS => {
+                    let f = crate::harness_board_print::PrintFrame::of(o);
+                    (103, "Print frames", f.name)
+                }
                 Some(o) if o.class == crate::harness_board_dims::SPIDER_CLASS => {
                     (98, "Spider diagrams", String::new())
                 }
-                Some(o) if o.class == crate::harness_board_bound::FAN_CLASS => {
+                Some(o) if o.class == crate::harness_drawing_layout::USER_POINT_CLASS => {
+                    (100, "Control points", o.text(hd::NAME_KEY).to_string())
+                }
+                Some(o) if o.class == crate::harness_board_annotations::CLASS => {
+                    let a = crate::harness_board_annotations::Annotation::of(o);
+                    (96, "Annotations", a.text)
+                }
+                Some(o) if o.class == crate::harness_board_fans::CLASS => {
                     (99, "Fan points", o.text(hd::NAME_KEY).to_string())
                 }
                 // A source gone since the last Update: its elements are still there.
@@ -106,10 +119,32 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
             elements,
         });
     }
+    // The user's own: what is bound to a point belongs to that point's harness (HDOC-040).
+    let name = |id: ObjectId| {
+        doc.get(id)
+            .map(|o| o.text(hd::NAME_KEY))
+            .unwrap_or_default()
+    };
+    let label = |e: &Object| match e.text(hd::NAME_KEY) {
+        "" => crate::graphics::kind_name(e).to_string(),
+        n => n.to_string(),
+    };
     for e in own {
-        groups.entry((102, "Drawn objects")).or_default().push(Row {
+        let harness = crate::harness_board_bound::bound_to(e).map(|s| {
+            let at = doc.get(s.id());
+            let path = at.filter(|o| o.class == crate::harness_paths::CONTROL_POINT_CLASS);
+            path.and_then(|o| doc.get(o.parent?))
+                .or(at)
+                .and_then(|o| crate::harness_groups::harness_of(doc, o))
+        });
+        let (group, label) = match harness {
+            Some(Some(h)) => ((95, "2D objects"), format!("{}: {}", name(h), label(e))),
+            Some(None) => ((95, "2D objects"), label(e)),
+            None => ((102, "Drawn objects"), label(e)),
+        };
+        groups.entry(group).or_default().push(Row {
             source: None,
-            label: e.class.clone(),
+            label,
             elements: vec![e.id],
         });
     }
@@ -120,6 +155,46 @@ pub fn tree(doc: &Document, board: &Object) -> Vec<Group> {
             Group { label, rows }
         })
         .collect()
+}
+
+/// The classes of what stands on a drawing alone: deleted by deleting what shows it.
+const OWN_CLASSES: [&str; 6] = [
+    crate::harness_board_sheet::CLASS,
+    crate::harness_board_raster::CLASS,
+    crate::harness_board_print::CLASS,
+    crate::harness_board_dims::SPIDER_CLASS,
+    crate::harness_board_annotations::CLASS,
+    crate::harness_board_fans::CLASS,
+];
+
+/// `id`, an object that stands on the drawing of `page` alone, gone with all that shows it.
+pub fn remove_own(doc: &Document, page: ObjectId, id: ObjectId) -> Vec<Change> {
+    crate::graphics::elements(doc, page)
+        .into_iter()
+        .filter(|e| source_of(e) == Some(id))
+        .map(|e| Change::Remove(e.id))
+        .chain([Change::Remove(id)])
+        .collect()
+}
+
+/// What goes besides `elements` when they are deleted from `page`: the rasters, print frames,
+/// spider diagrams, annotations and fan points they show, which Update would draw again.
+pub fn removed_with(doc: &Document, page: ObjectId, elements: &[ObjectId]) -> Vec<ObjectId> {
+    let own: BTreeSet<ObjectId> = elements
+        .iter()
+        .filter_map(|e| source_of(doc.get(*e)?))
+        .filter(|s| {
+            doc.get(*s)
+                .is_some_and(|s| OWN_CLASSES.contains(&s.class.as_str()))
+        })
+        .collect();
+    let shown = crate::graphics::elements(doc, page)
+        .into_iter()
+        .filter(|e| source_of(e).is_some_and(|s| own.contains(&s)))
+        .map(|e| e.id);
+    let mut out: BTreeSet<ObjectId> = own.iter().copied().chain(shown).collect();
+    out.retain(|x| !elements.contains(x));
+    out.into_iter().collect()
 }
 
 /// Whether every one of `elements` has state `key`.
@@ -173,8 +248,12 @@ pub fn source_target(doc: &Document, s: ObjectId) -> Option<(ObjectId, ObjectId)
 }
 
 /// The states of the elements of each source on page `page` (HDOC-050: an Update keeps
-/// them): a state is kept for a source when every one of its elements had it.
-pub fn kept_states(doc: &Document, page: ObjectId) -> BTreeMap<ObjectId, Vec<&'static str>> {
+/// them): a state is kept for a source when every one of its elements had it, and with it
+/// the colour of its highlight and the free properties given to it on the drawing.
+pub fn kept_states(
+    doc: &Document,
+    page: ObjectId,
+) -> BTreeMap<ObjectId, Vec<(&'static str, Value)>> {
     let mut by_source: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
     for e in crate::graphics::elements(doc, page) {
         if let Some(s) = source_of(e) {
@@ -184,7 +263,16 @@ pub fn kept_states(doc: &Document, page: ObjectId) -> BTreeMap<ObjectId, Vec<&'s
     by_source
         .into_iter()
         .filter_map(|(s, es)| {
-            let on: Vec<&'static str> = STATES.into_iter().filter(|k| all(doc, &es, k)).collect();
+            let mut on: Vec<(&'static str, Value)> = STATES
+                .into_iter()
+                .filter(|k| all(doc, &es, k))
+                .map(|k| (k, Value::Bool(true)))
+                .collect();
+            for key in [crate::harness_visibility::COLOR_KEY, hpj::FREE_KEY] {
+                if let Some(v) = es.iter().find_map(|e| doc.get(*e)?.get(key).cloned()) {
+                    on.push((key, v));
+                }
+            }
             (!on.is_empty()).then_some((s, on))
         })
         .collect()

@@ -57,7 +57,6 @@ fn a_comments_screenshot_is_mailed_and_instructions_and_tags_follow_their_rules(
                 target: Some(k1),
                 text: "Loose coil".into(),
                 files: vec![shot.clone()],
-                at: 5,
             },
         )
         .unwrap();

@@ -371,7 +371,7 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                 .response
                 .labelled_by(l.id);
             ui.end_row();
-            let mut flag = |ui: &mut egui::Ui, on: bool, value: &mut bool, label: &str| {
+            let flag = |ui: &mut egui::Ui, on: bool, value: &mut bool, label: &str| {
                 ui.label("");
                 ui.add_enabled(on, egui::Checkbox::new(value, i.tr(label)));
                 ui.end_row();

@@ -12,7 +12,7 @@ use crate::object::ObjectId;
 use crate::value::Value;
 
 /// How a callout looks.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Style {
     pub color: i64,
     pub line_type: i64,
@@ -27,6 +27,10 @@ pub struct Style {
     pub size: f64,
     pub text_color: i64,
     pub angle: f64,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
 }
 
 impl Style {
@@ -48,6 +52,8 @@ impl Style {
             size: s.number(&key("text_size")),
             text_color: s.color(&key("text_color")),
             angle: s.number(&key("text_angle")),
+            bold: false,
+            italic: false,
         }
     }
 
@@ -231,6 +237,8 @@ pub fn draw(page: ObjectId, at: Option<Point>, to: Point, text: &str, s: &Style)
                     (crate::text::SIZE_KEY, Value::Coord(s.size)),
                     (crate::text::FONT_KEY, Value::Int(s.font)),
                     (crate::text::ANGLE_KEY, Value::Dec(s.angle)),
+                    (crate::text::BOLD_KEY, Value::Bool(s.bold)),
+                    (crate::text::ITALIC_KEY, Value::Bool(s.italic)),
                     (f::COLOR_KEY, Value::Int(s.text_color)),
                 ],
             )
