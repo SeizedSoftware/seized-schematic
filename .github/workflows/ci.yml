@@ -169,6 +169,7 @@ jobs:
     needs: parts
     if: ${{ !inputs.os && (github.event_name == 'merge_group' && always() || github.event_name == 'pull_request' && !cancelled()) }}
     strategy:
+      fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ubuntu-latest
