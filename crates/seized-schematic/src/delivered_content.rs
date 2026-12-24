@@ -268,9 +268,16 @@ fn write_macros(
         draw(s, page, &d)?;
         let elements: Vec<_> = {
             let doc = &s.session().ok_or("no project is open")?.doc;
+            // The page's own function only keeps these circuits apart: a cable, which
+            // stores the structure it was drawn in, must take that of the page it is put on.
+            let own = seized_core::identifier::Block::FunctionDesignation.key();
             seized_core::graphics::elements(doc, page)
                 .into_iter()
                 .cloned()
+                .map(|mut o| {
+                    o.props.remove(own, 0);
+                    o
+                })
                 .collect()
         };
         let mut variant = Variant::new(c.letter);
@@ -442,6 +449,22 @@ pub(crate) fn sample_files(dir: &Path) -> Vec<PathBuf> {
             target.sample_file(sample)
         })
         .collect()
+}
+
+/// The delivered macro `name` and the sample parts in the folders of `s`, its parts database
+/// open: what a recorded agent session builds from.
+#[cfg(test)]
+pub(crate) fn deliver(s: &mut AppState, dir: &Path, name: &str) {
+    let target = Target {
+        macros: s.macros_dir.clone(),
+        templates: dir.join("templates"),
+        parts: dir.join("parts").join("Sample parts.spdb"),
+    };
+    let work = WorkFolder::new().unwrap();
+    let circuits: Vec<&Circuit> = dc::circuits().iter().filter(|c| c.name == name).collect();
+    write_macros(&mut state_in(&work.0), &work.0, &target, &circuits).unwrap();
+    create_parts(&target.parts).unwrap();
+    s.open_parts_database(&target.parts).unwrap();
 }
 
 #[cfg(test)]
