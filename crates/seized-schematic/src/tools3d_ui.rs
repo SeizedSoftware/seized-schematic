@@ -20,7 +20,7 @@ use seized_geom::view3d::{Vec3, v3};
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
-    aid_marks, box_marks, line, surface_marks,
+    aid_marks, box_marks, line, on_grid, surface_marks,
 };
 use crate::state::AppState;
 use crate::viewport3d::{Click, Mark3d, Only};
@@ -293,6 +293,9 @@ pub struct Tools3d {
     /// Extended handle logic is switched off: devices whose handle permits certain mounting
     /// points only are placed freely as well (P3D-013).
     pub free_handles: bool,
+    /// The mounting surface with grids that was clicked, and the grid to whose crossings
+    /// devices on it are kept; none to place them freely (P3D-030).
+    pub snap_on: Option<(ObjectId, Option<ObjectId>)>,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
     /// How far a handle, mounting point or base point being defined is turned about the
@@ -929,6 +932,7 @@ impl AppState {
         self.tools3d.measured = None;
         self.tools3d.measure_hidden = false;
         self.tools3d.free_handles = false;
+        self.tools3d.snap_on = None;
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -950,7 +954,7 @@ impl AppState {
     }
 
     /// What limits the next pick of the running command.
-    fn limits_3d(&self, r: &Running) -> Limits {
+    pub(crate) fn limits_3d(&self, r: &Running) -> Limits {
         let mut l = Limits::default();
         if r.command.stays_on_surface() {
             l.surface = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
@@ -1009,6 +1013,12 @@ impl AppState {
         if let Some(half) = &r.half {
             p = half.half_way(&p);
         }
+        if let (Command::Devices, Some((surface, Some(grid))), Some((s, _))) =
+            (r.command, self.tools3d.snap_on, p.surface)
+            && s == surface
+        {
+            p = on_grid(doc, doc.get(grid)?, &p, f64::INFINITY)?;
+        }
         Some(p)
     }
 
@@ -1036,12 +1046,7 @@ impl AppState {
             Some(p) => {
                 let p = self.offset_3d(&r, p);
                 r.half = None;
-                // Only while the command or the user has not settled the surface.
-                let settled = self.limits_3d(&r).surface.or(self.view3d.active_surface);
-                let picks = match settled {
-                    None => self.coinciding_3d(&p),
-                    Some(_) => vec![p],
-                };
+                let picks = self.coinciding_3d(&r, &p);
                 self.tools3d.running = Some(r);
                 if picks.len() > 1 {
                     self.tools3d.coinciding = Some(Coinciding {
@@ -1268,9 +1273,21 @@ impl AppState {
         Some((base, Target::Surface(id, at)))
     }
 
-    /// The arrangement of what is placed on `surface`: on a rail, held by its middle.
-    fn arrangement_on(&self, doc: &Document, r: &Running, surface: ObjectId) -> ar::Arrangement {
+    /// The arrangement of what is placed on `surface`: on a rail, held by its middle; by `aid`,
+    /// turned as it is.
+    fn arrangement_on(
+        &self,
+        doc: &Document,
+        r: &Running,
+        surface: ObjectId,
+        aid: Option<ObjectId>,
+    ) -> ar::Arrangement {
         let mut a = self.tools3d.arrangement;
+        if let (Some(aid), Some(s)) = (aid.and_then(|id| doc.get(id)), doc.get(surface)) {
+            let x = lg::world(doc, aid).apply_direction(v3(1.0, 0.0, 0.0));
+            let on = lg::world(doc, s).inverse().apply_direction(x);
+            a.angle += on.y.atan2(on.x).to_degrees();
+        }
         a.graphical |= self.permitted(r).is_some();
         if !a.graphical
             && doc
@@ -1311,6 +1328,7 @@ impl AppState {
                     surface: Some((surface.id, (on.x, on.y))),
                     normal,
                     snap: Some(SnapKind::Aid),
+                    aid: Some(o.id),
                     ..Pick::at(w.translation)
                 })
             })
@@ -1368,7 +1386,7 @@ impl AppState {
                     .iter()
                     .map(|d| d.function)
                     .collect();
-                let a = self.arrangement_on(doc, r, surface);
+                let a = self.arrangement_on(doc, r, surface, last.aid);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
                 self.mounting_nav
                     .selected
@@ -1590,7 +1608,7 @@ impl AppState {
                 let sizes: Vec<_> = devices.iter().map(d3::ToPlace::footprint).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
                 let boxes: Vec<(Rigid, Vec3, Vec3)> =
-                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id))
+                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id, p.aid))
                         .iter()
                         .zip(&devices)
                         .map(|(t, d)| {
@@ -2081,6 +2099,11 @@ impl AppState {
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
             r.under = listed.or(r.under);
+            if let (Some(aid), Some(s)) = (r.under.and_then(|p| p.aid), self.session())
+                && let Some(o) = s.doc.get(aid)
+            {
+                marks.extend(aid_marks(&s.doc, o, &Rigid::IDENTITY, HOVER_COLOR));
+            }
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
             if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
@@ -2726,6 +2749,34 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
 
 /// Which drilling pattern the devices the next click places use, for each part among them
 /// that has one for each way of mounting it (P3D-018).
+/// Whether the devices in hand keep to the crossings of a grid on the surface clicked last or
+/// go anywhere on it (P3D-030).
+fn grid_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let (Some((surface, chosen)), Some(s)) = (state.tools3d.snap_on, state.session()) else {
+        return;
+    };
+    let name = |grid: Option<ObjectId>| {
+        let Some(o) = grid.and_then(|id| s.doc.get(id)) else {
+            return i.tr("Mounting surface").to_string();
+        };
+        let label = i.tr("Mounting grid");
+        match o.text(lg::NAME_KEY) {
+            "" => label.to_string(),
+            name => format!("{label}: {name}"),
+        }
+    };
+    let grids = lg::grids_on(&s.doc, surface);
+    let mut picked = chosen;
+    egui::ComboBox::from_label(i.tr("Snap to"))
+        .selected_text(name(chosen))
+        .show_ui(ui, |ui| {
+            for g in std::iter::once(None).chain(grids.into_iter().map(Some)) {
+                ui.selectable_value(&mut picked, g, name(g));
+            }
+        });
+    state.tools3d.snap_on = Some((surface, picked));
+}
+
 fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     let mut choices: Vec<Vec<String>> = Vec::new();
     if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
@@ -2822,6 +2873,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add(egui::DragValue::new(v));
             }
             pattern_options(state, ui, i);
+            grid_options(state, ui, i);
         }
         Command::Length(kind) => {
             let m = &mut state.logic_ui.mechanics;
