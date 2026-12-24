@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(windows)]
+#[path = "spool_windows.rs"]
+mod windows;
+
 /// An installed printer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Printer {
@@ -26,6 +30,47 @@ pub struct DriverOption {
 /// Driver option values chosen for a job, by key.
 pub type DriverChoices = BTreeMap<String, String>;
 
+/// The paper of a print job, as a driver is set to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetPaper {
+    /// Its short and its long side (mm).
+    pub size: (f64, f64),
+    pub landscape: bool,
+}
+
+impl SheetPaper {
+    /// The paper of print frame `f`.
+    pub fn of(f: &seized_core::harness_board_print::PrintFrame) -> SheetPaper {
+        let (w, h) = f.paper;
+        SheetPaper {
+            size: (w.min(h), w.max(h)),
+            landscape: f.landscape,
+        }
+    }
+
+    /// Why `printer` cannot print on it.
+    pub fn refused_by(&self, printer: &str) -> String {
+        let (w, h) = self.size;
+        format!(
+            "The printer {printer} has no paper of {w} x {h} mm; add it in the printer's own settings"
+        )
+    }
+}
+
+/// What came of asking for the system's own dialog of a printer's properties.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum SystemDialog {
+    /// There is none: the program shows the driver's options itself.
+    None,
+    Cancelled,
+    Chosen {
+        options: DriverChoices,
+        /// The paper chosen there, if the driver tells.
+        paper: Option<SheetPaper>,
+    },
+}
+
 pub trait Spooler {
     /// The installed printers, the default first.
     fn printers(&self) -> Vec<Printer>;
@@ -43,10 +88,26 @@ pub trait Spooler {
     fn options(&self, _printer: &str) -> Vec<DriverOption> {
         Vec::new()
     }
-    /// Opens the system's own properties dialog of `printer` where there is one (Windows);
-    /// false where the program shows the driver's options itself.
-    fn system_dialog(&self, _printer: &str) -> Result<bool, String> {
-        Ok(false)
+    /// Shows the system's own properties dialog of `printer` where there is one (Windows),
+    /// set to `options` and `paper`, and waits for what is chosen there.
+    fn system_dialog(
+        &self,
+        _printer: &str,
+        _options: &DriverChoices,
+        _paper: Option<SheetPaper>,
+    ) -> Result<SystemDialog, String> {
+        Ok(SystemDialog::None)
+    }
+    /// `options` with `printer`'s driver set to `paper`, where only the driver can do that
+    /// (Windows; elsewhere the paper is one of [`Self::options`]); none if it has no such
+    /// paper.
+    fn with_paper(
+        &self,
+        _printer: &str,
+        options: &DriverChoices,
+        _paper: SheetPaper,
+    ) -> Result<Option<DriverChoices>, String> {
+        Ok(Some(options.clone()))
     }
 }
 
@@ -155,13 +216,24 @@ impl Spooler for SystemSpooler {
             .unwrap_or_default()
     }
 
-    fn system_dialog(&self, printer: &str) -> Result<bool, String> {
-        if !cfg!(windows) {
-            return Ok(false);
-        }
-        // The driver's printing preferences, as Windows shows them.
-        run(Command::new("rundll32").args(["printui.dll,PrintUIEntry", "/e", "/n", printer]))
-            .map(|_| true)
+    #[cfg(windows)]
+    fn system_dialog(
+        &self,
+        printer: &str,
+        options: &DriverChoices,
+        paper: Option<SheetPaper>,
+    ) -> Result<SystemDialog, String> {
+        windows::dialog(printer, options, paper)
+    }
+
+    #[cfg(windows)]
+    fn with_paper(
+        &self,
+        printer: &str,
+        options: &DriverChoices,
+        paper: SheetPaper,
+    ) -> Result<Option<DriverChoices>, String> {
+        windows::with_paper(printer, options, paper)
     }
 
     fn print(
@@ -172,28 +244,35 @@ impl Spooler for SystemSpooler {
         collate: bool,
         options: &DriverChoices,
     ) -> Result<(), String> {
-        if cfg!(windows) {
+        #[cfg(windows)]
+        {
             // The shell's print verb, once per copy: needs a program registered for the file.
+            let _ = collate;
             let script = format!(
                 "Start-Process -FilePath '{}' -Verb PrintTo -ArgumentList '\"{}\"' -Wait",
                 file.display().to_string().replace('\'', "''"),
                 printer.replace('\'', "''")
             );
-            for _ in 0..copies.max(1) {
-                run(Command::new("powershell").args(["-NoProfile", "-Command", &script]))?;
+            windows::printing_with(printer, options, || {
+                for _ in 0..copies.max(1) {
+                    run(Command::new("powershell").args(["-NoProfile", "-Command", &script]))?;
+                }
+                Ok(())
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = Command::new("lp");
+            cmd.args(["-d", printer, "-n", &copies.max(1).to_string()]);
+            if collate && copies > 1 {
+                cmd.args(["-o", "collate=true"]);
             }
-            return Ok(());
+            for (k, v) in options {
+                cmd.args(["-o", &format!("{k}={v}")]);
+            }
+            cmd.arg(file);
+            run(&mut cmd).map(drop)
         }
-        let mut cmd = Command::new("lp");
-        cmd.args(["-d", printer, "-n", &copies.max(1).to_string()]);
-        if collate && copies > 1 {
-            cmd.args(["-o", "collate=true"]);
-        }
-        for (k, v) in options {
-            cmd.args(["-o", &format!("{k}={v}")]);
-        }
-        cmd.arg(file);
-        run(&mut cmd).map(drop)
     }
 }
 

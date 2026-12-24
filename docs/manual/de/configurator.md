@@ -69,6 +69,8 @@ Eine Aktion stellt Befehle in ein Kontextmenü. Geben Sie im Bibliothekskatalog 
 
 Ein Formular ist ein XML-Dokument in einer Klasse. Das Fenster mit dem Formularquelltext bearbeitet es als Text oder als Baum. Es bietet die an der Schreibmarke erlaubten Elemente an und listet Fehler auf.
 
+**Zuführungsbeispiel hinzufügen** im Bibliothekskatalog fügt ein kleines Beispielmodell ein. Das Formular „Elements“ seiner Klasse Feeder enthält die üblichen Elemente, die Sie in eigene Formulare kopieren können. Für einen anderen XML-Editor nehmen Sie die Schemadatei formui.xsd aus dem Ordner des Programms.
+
 <a id="config-3d"></a>
 ### Einen Schaltschrank in 3D beschreiben
 
@@ -141,3 +143,5 @@ Der Befehlsbrowser listet alle Befehle auf, die eine Schaltfläche in einem Form
 ### Im Browser
 
 Dieselben Formulare laufen in einem Webbrowser, ohne dass das Programm installiert ist. Den Server richtet Ihr Administrator ein. Tabellen, Bäume und Bilder in einem Formular zeigt nur das Desktop-Programm.
+
+Ein Formular kann auch eine Webseite zeigen. Manche Seiten verbieten das: Benutzen Sie dann den Link unter der Seite. Unter Linux braucht das Desktop-Programm dafür WebKitGTK und eine Sitzung mit X11, sonst zeigt es nur den Link.

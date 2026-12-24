@@ -17,6 +17,8 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <!-- A web page in a configurator form may be one of the company's own network, without https. -->
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

@@ -12,6 +12,7 @@ use seized_core::harness_groups as hg;
 use seized_core::harness_nailboard::Source;
 use seized_core::harness_options as opt;
 use seized_core::harness_project::{self as hpj, DocKind};
+use seized_core::harness_report_content as content;
 use seized_core::harness_reports::{self as rep, ReportType, RowKind, Shown, Sort};
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
@@ -57,6 +58,9 @@ pub struct ReportWindow {
     pub template_file: String,
     /// External processing's output file (HDOC-051).
     pub processed_file: String,
+    /// Whether the report is out of date, worked out for a revision of the project: it takes
+    /// as long as an update.
+    outdated: Option<(u64, bool)>,
 }
 
 /// The report settings dialog: its page, and the settings as it was opened, which Defaults
@@ -183,11 +187,31 @@ impl AppState {
         if let Some(t) = &template {
             changes.extend(rep::from_template(id, t)?);
         }
-        self.harness_project_commit("Create report", changes)?;
+        self.commit_harness_report("Create report", id, changes)?;
         if w.open_after {
             self.open_report(id);
         }
         Ok(id)
+    }
+
+    /// Commits `changes` of what report `id` asks for, with the update they call for
+    /// (ADR-0159), as one step.
+    fn commit_harness_report(
+        &mut self,
+        label: &str,
+        id: ObjectId,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
+        let now = self.env.now();
+        let doc = self.project_doc()?;
+        let o = doc.get(id).ok_or("No such report")?;
+        let changes = content::changed(doc, o, changes, now);
+        self.harness_project_commit_system(label, changes)
+    }
+
+    /// Update (HDOC-054): report `id` filled again from its sources.
+    pub fn update_harness_report(&mut self, id: ObjectId) -> Result<(), String> {
+        self.commit_harness_report("Update report", id, Vec::new())
     }
 
     pub fn open_report(&mut self, id: ObjectId) {
@@ -204,6 +228,7 @@ impl AppState {
             removing: None,
             template_file: String::new(),
             processed_file: String::new(),
+            outdated: None,
         });
     }
 
@@ -211,7 +236,7 @@ impl AppState {
     pub fn set_report_setting(&mut self, id: ObjectId, key: &str, on: bool) -> Result<(), String> {
         let doc = &self.session().ok_or("No project is open")?.doc;
         let c = rep::set_setting(doc.get(id).ok_or("No such report")?, key, on);
-        self.harness_project_commit("Report settings", vec![c])
+        self.commit_harness_report("Report settings", id, vec![c])
     }
 
     /// The settings dialog of the open report (HDOC-056) on `page`.
@@ -241,7 +266,7 @@ impl AppState {
             .into_iter()
             .map(|(k, v)| Change::set(id, k, Value::Text(v)))
             .collect();
-        self.harness_project_commit("Report settings", changes)
+        self.commit_harness_report("Report settings", id, changes)
     }
 
     /// The columns of report `id` changed by `change` (HDOC-053: order, sorting, hiding).
@@ -264,7 +289,7 @@ impl AppState {
     pub fn set_report_sources(&mut self, id: ObjectId, want: &[Source]) -> Result<(), String> {
         let doc = &self.session().ok_or("No project is open")?.doc;
         let c = rep::set_sources(doc.get(id).ok_or("No such report")?, want)?;
-        self.harness_project_commit("Report source", vec![c])
+        self.commit_harness_report("Report source", id, vec![c])
     }
 
     /// Save as template (HDOC-055): report `id`'s settings to `path`.
@@ -275,7 +300,8 @@ impl AppState {
     }
 
     /// Export (HDOC-058): report `id` to `path` in the format of its extension, in its
-    /// translation language when it has one (HDOC-049).
+    /// translation language when it has one (HDOC-049). It writes the stored rows, and says
+    /// when they are out of date.
     pub fn export_report(&mut self, id: ObjectId, path: &Path) -> Result<(), String> {
         let tr = self.harness_translations()?;
         let doc = &self.session().ok_or("No project is open")?.doc;
@@ -289,7 +315,15 @@ impl AppState {
             .map(|p| self.project_path_vars().expand(p.trim()))
             .transpose()
             .map_err(|e| e.to_string())?;
-        seized_io::harness_report::write(doc, o, path, tr.as_deref(), own.as_ref().map(Path::new))
+        seized_io::harness_report::write(doc, o, path, tr.as_deref(), own.as_ref().map(Path::new))?;
+        let written = self.i18n.tr("Report written");
+        self.status = if content::outdated(doc, o) {
+            let old = self.i18n.tr("Out of date");
+            format!("{written} ({old}): {}", path.display())
+        } else {
+            format!("{written}: {}", path.display())
+        };
+        Ok(())
     }
 
     /// External report processing (HDOC-051, ADR-0170): report `id`'s processing XML in a
@@ -534,7 +568,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         return;
     };
     let header = rep::header(doc, o, tr.as_deref());
-    let rows = rep::display_rows(doc, o, tr.as_deref());
+    let rows = rep::display_rows(o, tr.as_deref());
+    let revision = doc.revision();
+    let outdated = match w.outdated {
+        Some((of, old)) if of == revision => old,
+        _ => content::outdated(doc, o),
+    };
+    w.outdated = Some((revision, outdated));
     let mut open = true;
     let mut asks: Vec<Ask> = Vec::new();
     let id = w.report;
@@ -556,6 +596,17 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         s.open_report_settings(SettingsPage::Columns)
                     }));
                 }
+                let update = ui
+                    .button(i.tr("Update"))
+                    .on_hover_text(i.tr("Fills the report again from its sources"));
+                if update.clicked() {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.update_harness_report(id)
+                    }));
+                }
+                if outdated {
+                    ui.colored_label(ui.visuals().warn_fg_color, i.tr("Out of date"));
+                }
                 if let Some(f) = rep::filter(o) {
                     ui.weak(format!("{}: {}", i.tr("Filter"), f.text()));
                 }
@@ -566,7 +617,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ui.separator();
             search(ui, &i, &rows, &mut w);
             crate::harness_board_ui::general_info(ui, &i, &fmt, o, false, &mut asks);
-            source(ui, doc, o, &i, &fmt, &mut w, &mut asks);
+            source(ui, doc, o, &i, &fmt, outdated, &mut w, &mut asks);
             files(ui, &i, id, &mut w, &mut asks);
             if !state.report_processing.is_empty() {
                 ui.horizontal(|ui| {
@@ -747,14 +798,15 @@ fn search(ui: &mut egui::Ui, i: &I18n, rows: &[rep::Row], w: &mut ReportWindow) 
 }
 
 /// The report source (HDOC-054): the type, the electrical configuration, and the harnesses
-/// with their documents. A report is worked out when it is shown, so it is up to date, as
-/// of the last change of its sources.
+/// with their documents, and whether the report's last update still holds.
+#[allow(clippy::too_many_arguments)]
 fn source(
     ui: &mut egui::Ui,
     doc: &Document,
     o: &Object,
     i: &I18n,
     fmt: &seized_core::value::DisplayFormat,
+    outdated: bool,
     w: &mut ReportWindow,
     asks: &mut Vec<Ask>,
 ) {
@@ -774,17 +826,15 @@ fn source(
             ui.label(i.tr(t.label()));
             ui.end_row();
             ui.label(i.tr("Status"));
-            ui.label(i.tr("Up to date"));
+            ui.label(i.tr(if outdated {
+                "Out of date"
+            } else {
+                "Up to date"
+            }));
             ui.end_row();
             ui.label(i.tr("Last report update"));
-            let last = covered
-                .iter()
-                .filter_map(|s| match changed(s.document)? {
-                    Value::DateTime(t) => Some(*t),
-                    _ => None,
-                })
-                .max();
-            ui.label(last.map_or(String::new(), |t| Value::DateTime(t).display(fmt)));
+            let last = o.get(content::UPDATED_KEY);
+            ui.label(last.map(|v| v.display(fmt)).unwrap_or_default());
             ui.end_row();
             let l = ui.label(i.tr("Electrical configuration"));
             let current = o.text(opt::SELECTED_KEY).to_string();
@@ -812,7 +862,7 @@ fn source(
             if chosen != current {
                 asks.push(Box::new(move |s: &mut AppState| {
                     let c = opt::select(s.project_doc()?, id, &chosen)?;
-                    s.harness_project_commit("Electrical configuration", vec![c])
+                    s.commit_harness_report("Electrical configuration", id, vec![c])
                 }));
             }
         });
@@ -905,7 +955,7 @@ fn files(ui: &mut egui::Ui, i: &I18n, id: ObjectId, w: &mut ReportWindow, asks: 
             "Export to",
             "Export",
             &mut w.file,
-            "txt, csv, xml (with its style sheet) or xlsx, by the file's extension",
+            "txt, csv, xml (with its style sheet), xls or xlsx, by the file's extension",
             AppState::export_report,
         ),
         (
@@ -1172,7 +1222,7 @@ mod tests {
             .unwrap();
         let id = s.create_report(&w).unwrap();
         let doc = &s.session().unwrap().doc;
-        let rows = rep::rows(doc, doc.get(id).unwrap());
+        let rows = rep::rows(doc.get(id).unwrap());
         // One wire, then the totals.
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].cells[3], "-X1");
@@ -1204,6 +1254,11 @@ mod tests {
             .map(|l| l.split(',').map(String::from).collect())
             .collect();
         assert_eq!(cells, from_csv);
+        // HDOC-053: the older workbook, a compound file.
+        let xls = tmp.path().join("out/wires.xls");
+        s.export_report(id, &xls).unwrap();
+        let bytes = std::fs::read(&xls).unwrap();
+        assert_eq!(bytes[..4], [0xD0, 0xCF, 0x11, 0xE0]);
         assert!(
             s.export_report(id, &tmp.path().join("out/wires.doc"))
                 .is_err()
@@ -1265,7 +1320,7 @@ mod tests {
         assert_eq!(s.harness_report.as_ref().unwrap().report, objects);
         let count = |s: &AppState| {
             let doc = &s.session().unwrap().doc;
-            rep::rows(doc, doc.get(objects).unwrap()).len()
+            rep::rows(doc.get(objects).unwrap()).len()
         };
         let plain = count(&s);
         assert_eq!(plain, 2);
@@ -1300,7 +1355,7 @@ mod tests {
         let all = s.create_report(&w).unwrap();
         let doc = &s.session().unwrap().doc;
         assert!(rep::sources(doc.get(all).unwrap()).is_empty());
-        assert_eq!(rep::rows(doc, doc.get(all).unwrap()).len(), 1);
+        assert_eq!(rep::rows(doc.get(all).unwrap()).len(), 1);
         assert!(s.set_report_sources(all, &have).is_err());
     }
 
@@ -1335,12 +1390,30 @@ mod tests {
         }
         let rows = |h: &Harness<'_, crate::actions::tests::Checked>| -> Vec<String> {
             let doc = h.state().project_doc().unwrap();
-            rep::rows(doc, doc.get(id).unwrap())
+            rep::rows(doc.get(id).unwrap())
                 .into_iter()
                 .map(|r| r.cells[0].clone())
                 .collect()
         };
         assert_eq!(rows(&h), ["WH2", "WH1"]);
+        // HDOC-054: a harness renamed in the project leaves the report as it was, and says so.
+        assert!(h.query_by_label("Out of date").is_none());
+        let doc = h.state().project_doc().unwrap();
+        let harness = rep::rows(doc.get(id).unwrap())[1].object.unwrap();
+        let rename = Change::set(harness, hpj::NAME_KEY, Value::Text("WH0".into()));
+        h.state_mut()
+            .harness_project_commit("Rename", vec![rename])
+            .unwrap();
+        h.run();
+        assert_eq!(rows(&h), ["WH2", "WH1"]);
+        assert!(h.query_by_label("Out of date").is_some());
+        let csv = tmp.path().join("old.csv");
+        h.state_mut().export_report(id, &csv).unwrap();
+        assert!(h.state().status.contains("Out of date"));
+        h.get_by_label("Update").click();
+        h.run();
+        assert_eq!(rows(&h), ["WH2", "WH0"]);
+        assert!(h.query_by_label("Out of date").is_none());
         h.get_by_label("Settings…").click();
         h.run();
         let before = shown(&h).len();

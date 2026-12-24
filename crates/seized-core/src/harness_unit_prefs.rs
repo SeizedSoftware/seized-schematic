@@ -33,7 +33,7 @@ macro_rules! row {
     };
 }
 
-const ROWS: [Row; 12] = [
+const ROWS: [Row; 13] = [
     row!(
         Length,
         "length",
@@ -55,6 +55,11 @@ const ROWS: [Row; 12] = [
     row!(Time, "time", ["s", "ms", "min", "h"]),
     row!(Capacitance, "capacitance", ["F", "mF", "µF", "nF", "pF"]),
     row!(Power, "power", ["W", "mW", "kW", "hp"]),
+    row!(
+        Resistivity,
+        "resistivity",
+        ["Ω·mm²/m", "Ω·m", "µΩ·cm", "Ω·cmil/ft"]
+    ),
 ];
 
 /// Digits after the decimal separator, trailing zeros left out.

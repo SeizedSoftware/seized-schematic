@@ -277,6 +277,15 @@ unit_groups! {
     ElectricalConductivity => "electrical_conductivity", "Electrical conductivity", [
         u("S/m", 1.0), u("MS/m", 1.0e6), u("S/cm", 100.0), u("S/in", 1000.0 / INCH_MM),
     ];
+    // Of a conductor's length and cross-section; the circular mil is the American measure of
+    // the latter.
+    Resistivity => "resistivity", "Electrical resistivity", [
+        u("Ω·mm²/m", 1.0), u("Ω·m", 1.0e6), u("µΩ·cm", 0.01),
+        u("Ω·cmil/ft", CMIL_MM2 * 1000.0 / FOOT_MM),
+    ] {
+        "Ω*mm²/m" => "Ω·mm²/m", "Ohm*mm²/m" => "Ω·mm²/m", "Ohm·mm²/m" => "Ω·mm²/m",
+        "Ω*m" => "Ω·m", "Ohm*m" => "Ω·m", "Ohm·m" => "Ω·m",
+    };
     TemperatureCoefficient => "temperature_coefficient", "Temperature coefficient", [u("1/K", 1.0)];
     // The spec's `emission` group is an emission factor (mass per energy), unlike our
     // `emission` group (an absolute CO2-equivalent mass). 1 kg/TJ = 1000 g / (1e12 / 3.6e6 kWh).

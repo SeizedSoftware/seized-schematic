@@ -59,6 +59,65 @@ fn the_server_answers_over_loopback() {
     assert!(e.contains("token"), "{e}");
 }
 
+#[test]
+#[ignore = "needs loopback sockets"]
+fn the_administration_page_is_reached_over_https() {
+    // ECA-013 AC: with a key store, the job server's pages answer over https.
+    use p12_keystore as p12;
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
+    let tmp = tempfile::tempdir().unwrap();
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let mut keys = p12::KeyStore::new();
+    let chain = p12::PrivateKeyChain::new(
+        "jobs",
+        p12::PrivateKey::from_der(&made.signing_key.serialize_der()).unwrap(),
+        [p12::Certificate::from_der(made.cert.der()).unwrap()],
+    );
+    keys.add_entry("jobs", p12::KeyStoreEntry::PrivateKeyChain(chain));
+    let store = tmp.path().join("jobs.p12");
+    std::fs::write(&store, keys.writer("geheim").write().unwrap()).unwrap();
+    let data = tmp.path().join("data");
+    seized_server::init(&data, "Acme", "a@example.com", "Ada").unwrap();
+    let options = |password: &str| seized_server::Options {
+        https: Some(seized_server::Https {
+            addr: "127.0.0.1:0".into(),
+            key_store: store.clone(),
+            password: password.into(),
+        }),
+        ..Default::default()
+    };
+    let e = seized_server::start_with(&data, "127.0.0.1:0", options("wrong"))
+        .err()
+        .unwrap();
+    assert!(e.contains("password"), "{e}");
+
+    let running = seized_server::start_with(&data, "127.0.0.1:0", options("geheim")).unwrap();
+    let port = running.https.unwrap().port();
+    // One that never says a word keeps no other waiting.
+    let _silent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let trusting = |roots: RootCerts| {
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .tls_config(TlsConfig::builder().root_certs(roots).build())
+                .build(),
+        )
+        .get(format!("https://localhost:{port}/jobs/admin"))
+        .call()
+    };
+    let own = Certificate::from_der(made.cert.der()).to_owned();
+    let page = trusting(RootCerts::new_with_certs(&[own]))
+        .unwrap()
+        .body_mut()
+        .read_to_string()
+        .unwrap();
+    assert!(page.contains("Job server"));
+    assert!(
+        trusting(RootCerts::WebPki).is_err(),
+        "not signed by a known authority"
+    );
+    drop(running);
+}
+
 /// Answers one request on a port of its own with a redirect to `to`, or just takes it; the
 /// address, and the first line of each request received.
 fn receiver(to: Option<String>) -> (String, std::sync::mpsc::Receiver<String>) {

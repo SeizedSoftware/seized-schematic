@@ -6,7 +6,8 @@
 //! (`master_…`). The processing XML holds them all, row by row, with the project's name and
 //! the export's date and time, so a processor needs nothing but the file.
 
-use crate::harness_reports::{self as rep, ReportType, Row};
+use crate::harness_report_content::Content;
+use crate::harness_reports::{self as rep, ReportType};
 use crate::object::{Document, Object};
 use crate::value::Value;
 
@@ -94,14 +95,14 @@ pub fn part_keywords(part: &Object) -> Vec<(String, String)> {
     out
 }
 
-/// Report `o`'s rows with every column of its type.
-fn all_rows(doc: &Document, o: &Object, t: ReportType) -> Vec<Row> {
+/// Report `o` with every column of its type shown.
+fn whole(o: &Object, t: ReportType) -> Object {
     let mut whole = o.clone();
     let keys: Vec<&str> = t.columns().iter().map(|c| c.key.as_ref()).collect();
     whole
         .props
         .insert_raw(rep::COLUMNS_KEY, 0, Value::Text(keys.join(",")));
-    rep::rows(doc, &whole)
+    whole
 }
 
 fn xml_text(s: &str) -> String {
@@ -121,6 +122,7 @@ pub fn processing_xml(
     time: &str,
 ) -> Result<String, String> {
     let t = rep::report_type(o).ok_or("The document is no report")?;
+    let content = Content::stored(o).ok_or(crate::harness_report_content::NEVER_UPDATED)?;
     let project = doc
         .iter()
         .find(|p| p.class == crate::props::class::PROJECT && p.parent.is_none())
@@ -134,7 +136,7 @@ pub fn processing_xml(
         xml_text(date),
         xml_text(time),
     );
-    for r in all_rows(doc, o, t) {
+    for r in rep::rows(&whole(o, t)) {
         out.push_str(&format!("  <row kind=\"{}\">", r.kind.key()));
         let mut put = |k: &str, v: &str| {
             out.push_str(&format!("<{k}>{}</{k}>", xml_text(v)));
@@ -142,10 +144,8 @@ pub fn processing_xml(
         for (c, v) in t.columns().iter().zip(&r.cells) {
             put(&c.key, v);
         }
-        if let Some(part) = crate::part_reference::stored(doc, &r.part.0, &r.part.1) {
-            for (k, v) in part_keywords(part) {
-                put(&k, &v);
-            }
+        for (k, v) in content.part_data(&r.part).into_iter().flatten() {
+            put(k, v);
         }
         out.push_str("</row>\n");
     }
@@ -304,7 +304,13 @@ mod tests {
                 Change::set(r, rep::COLUMNS_KEY, Value::Text("name".into())),
             ],
         );
-        let xml = processing_xml(&doc, doc.get(r).unwrap(), "2026-11-24", "17:05").unwrap();
+        let xml = processing_xml(
+            &doc,
+            &crate::harness_reports::tests::current(&doc, r),
+            "2026-11-24",
+            "17:05",
+        )
+        .unwrap();
         assert!(xml.contains(
             "type=\"connectable_object\" name=\"Wire list 1\" project=\"Car &amp; Co\" date=\"2026-11-24\" time=\"17:05\""
         ));

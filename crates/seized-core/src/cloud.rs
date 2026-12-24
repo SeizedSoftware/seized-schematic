@@ -702,6 +702,12 @@ pub struct DefinitionState {
     /// The reference worker of a differing definition, or the error.
     pub text: String,
     pub details: std::collections::BTreeMap<String, String>,
+    /// What the reference has where `details` differ from it; empty text for nothing.
+    #[serde(default)]
+    pub expected: std::collections::BTreeMap<String, String>,
+    /// The addresses of the details that name a place in the network.
+    #[serde(default)]
+    pub links: std::collections::BTreeMap<String, String>,
 }
 
 /// A line of the job server's log (ECC-045).
@@ -709,6 +715,13 @@ pub struct DefinitionState {
 pub struct LogLine {
     pub time: i64,
     /// `info`, `startstop`, `error`, `warning` or `detail`.
+    pub severity: String,
+    pub text: String,
+}
+
+/// A line of a job's log (ECC-045), with the severities of [`LogLine`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobLogLine {
     pub severity: String,
     pub text: String,
 }
@@ -785,6 +798,15 @@ pub enum JobState {
     Running,
     Succeeded,
     Failed,
+    /// Ended by a user (ECC-044): never run, or stopped and not queued again.
+    Cancelled,
+}
+
+impl JobState {
+    /// Whether the job is over.
+    pub fn is_over(self) -> bool {
+        !matches!(self, JobState::Queued | JobState::Running)
+    }
 }
 
 /// A job in the job list (ECS-036).
@@ -792,8 +814,9 @@ pub enum JobState {
 pub struct JobInfo {
     pub id: String,
     pub definition: String,
-    /// The definition's name with the suffix; the definition's name alone until a worker has
-    /// evaluated it.
+    /// While queued, what it came by: the file's name, a web request's
+    /// [`QUEUED_NAME`](crate::config_job::QUEUED_NAME), else the definition's name. From its
+    /// start on, the definition's name with the suffix (ECC-044).
     pub name: String,
     pub state: JobState,
     pub priority: String,
@@ -819,6 +842,9 @@ pub struct JobInfo {
     /// The files offered for download (ECS-047).
     #[serde(default)]
     pub downloads: Vec<Download>,
+    /// A free text users keep with the job (ECC-044).
+    #[serde(default)]
+    pub note: String,
     /// This job's status, `/api/v1/jobs/{id}`.
     #[serde(default)]
     pub link: String,

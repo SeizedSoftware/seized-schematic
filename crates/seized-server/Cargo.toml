@@ -28,6 +28,9 @@ sha2 = "0.11.1"
 # certificates are the system's, because a workshop's mail server often has its own authority.
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "rustls", "ring", "rustls-native-certs"] }
 uuid = { version = "1.29.0", features = ["v4"] }
+# HTTPS from a key store file (ECA-013); the same TLS as the other connections.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+p12-keystore = "0.4.3"
 # The in-process transport hands requests to the router directly (ADR-0146).
 tower = { version = "0.5.3", features = ["util"] }
 # The signed answers of OpenID Connect providers (ADR-0302).
@@ -45,5 +48,7 @@ windows-service = "0.8.1"
 seized-cloud.workspace = true
 seized-geom.workspace = true
 tempfile = "3.27.0"
+# A certificate for the HTTPS test.
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 # The pages' texts are looked for in their scripts.
 regex = "1.13.2"

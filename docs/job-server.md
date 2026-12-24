@@ -29,6 +29,9 @@ process list.
 | `--cleanup-days N` | server | Days finished jobs, their logs and result folders are kept: 1 to 99, anything else 30 |
 | `--results [ORG=]DIR` | server | A folder job results lie below, of the organization named; may be given more than once. A server with one company organization needs no name. Downloads are offered and old results removed only there. The joint process adds `--success` and `--failed` itself |
 | `--callback URL` | server | An address finished jobs' callbacks may go to, as `https://HOST[:PORT]`; may be given more than once. None are sent elsewhere |
+| `--https-addr HOST:PORT` | server | Where the server answers over HTTPS too; the plain address stays |
+| `--key-store FILE` | server | The PKCS#12 key store (`.p12`, `.pfx`) with the certificate, its chain and its private key. `job-server` takes it from the settings when it is left out |
+| `--key-store-password-file FILE` | server | A file whose first line is the key store's password; else `SEIZED_KEY_STORE_PASSWORD` in the environment |
 | `--public-alias URL` | job-server | The address users reach the server at (shown at start); behind a reverse proxy, the proxy's |
 | `--private-alias URL` | job-server | The address the joint worker connects to; else the server's own |
 | `--server URL` | worker | The job server (its private alias) |
@@ -39,12 +42,32 @@ process list.
 | `--config DIR` | worker | The configuration folder of the worker's engines, apart from the user's |
 | `--autostart` | job-server | Starts the worker in the same process |
 
+## HTTPS
+
+The certificate and its private key come from one key store file. With the usual tools:
+
+1. Make a key and a request for a certificate; the names are the ones people reach the job server under:
+   `openssl req -new -newkey rsa:3072 -nodes -keyout jobs.key -out jobs.csr -subj "/CN=jobs.example.com" -addext
+   "subjectAltName=DNS:jobs.example.com"`.
+2. Have the request (`jobs.csr`) signed by your certificate authority. It returns the certificate and its chain.
+3. Put them into a key store: `openssl pkcs12 -export -inkey jobs.key -in jobs.crt -certfile chain.crt -out
+   jobs.p12`. A store made with Java's `keytool` works too when its type is PKCS12.
+4. Start the server with `--https-addr 0.0.0.0:8443 --key-store jobs.p12` and the password in
+   `SEIZED_KEY_STORE_PASSWORD` or a file only the server's account can read. For `job-server` both can stand in the
+   settings instead, page *Job server*, *HTTPS support*; the password is stored encrypted there, so the server needs
+   the same key (`SEIZED_CONFIG_KEY`, [ADR-0183](adr/0183-data-and-media-sources.md)).
+
+Leave `--addr` at `127.0.0.1`: workers on the same computer use it, and only the encrypted address is open to others.
+A new certificate counts from the next start.
+
 ## Jobs
 
 * `seized-schematic-cli job submit feed.jmx --server URL` queues a job of the definition `feed.jmx`, which a
   registered worker must have; `job list --server URL` lists the jobs, newest first.
 * A job's name is the definition's name followed by `_yyMMdd_HHmm_ssSSS`, the time it was queued in the server's
   local time; its id is a UUID. The result folder carries the name.
+* `{"params": …}` of a request may hold `queuedName`: the name the job has while it waits. A job of a file trigger
+  has the file's name then; once it runs, each has the definition's name with the time.
 * `priority="highest|high|low"` on the definition takes a job from the queue earlier or later than the normal ones.
 * `workerMutex="name"` keeps jobs of that mutex from running at the same time on one worker (for something a worker
   owns, such as an electrical CAD adapter); `globalMutex="name"` keeps them apart on all workers (for something
@@ -66,9 +89,12 @@ folder for temporary files (`TMPDIR` on Linux and macOS, `TEMP` on Windows).
 
 * `POST /api/v1/jobs/request/feed.jmx` with a token and `{"params": {…}, "json": {…}, "callback": {"href":
   "https://…"}}` queues a job; the JSON key is the definition's `jsonAlias` when it renames it. The answer is the job
-  with its id; poll `GET /api/v1/jobs/{id}` until its state is `succeeded` or `failed`.
+  with its id; poll `GET /api/v1/jobs/{id}` until its state is `succeeded`, `failed` or
+  `cancelled`.
 * `POST /api/v1/jobs/{id}?to=highestPriority` moves a queued job to the head of the queue; `DELETE
-  /api/v1/jobs/{id}` removes a job that is not running.
+  /api/v1/jobs/{id}` removes a job that is not running. `POST /api/v1/jobs/{id}/cancel` ends a job for good (a
+  running one before its next action), `PUT /api/v1/jobs/{id}/note` with a JSON string keeps a text with it, and `GET
+  /api/v1/jobs/{id}/log` gives its log with the severity of each line.
 * A definition with a web service trigger can also be started without a token, by a URL
   (`/jobs/request/feed.jmx?customer=Acme`) or an HTML form posting to it; repeated names are merged with tabs. The
   answer is the job's progress page, `/jobs/status/{id}`.
@@ -98,16 +124,18 @@ be public, and keep the server behind the reverse proxy.
 ## Administration and monitoring
 
 * **`/jobs/admin`** shows the workers, the jobs and the log; it asks for a token once per browser session. The
-  desktop's *Job server* command opens it.
+  desktop has the same in its *Job server* panel and its perspective *Configurator Job Server*.
   * **Workers**: status (`idle`, `working`, `full`, `unavailable` once silent for four seconds), alias, running jobs
     and the definitions; a definition whose content differs from the same-named one of the first worker is yellow,
-    one that does not read is red (with its error). Expand a definition for its model, folders and status page.
-  * **Jobs**: newest first, filtered by status and text, 10 to 100 a page. A queued job moves to the head
+    one that does not read is red (with its error). Expand a definition for its model, folders, status page and
+    triggers; a value that differs is marked, and its tooltip has the expected one. Folders in the network are links.
+  * **Jobs**: newest first, filtered by status, priority, name, definition and worker, 10 to 100 a page. A queued job moves to the head
     (*Highest*), below the jobs of highest priority (*Next highest*) or to the end (*Lowest*); a running job is
-    stopped (*Stop*: it ends before its next action and starts again from its first step); a job not running is
-    deleted. The footer shows how many days finished jobs are kept.
+    stopped (*Stop*: it ends before its next action and starts again from its first step) or cancelled (*Cancel*: it
+    ends for good); a job not running is deleted. *Note* keeps a text with a job. The footer shows how many days finished jobs are kept.
   * **Logs**: newest first; information black, start and stop green, errors red, warnings orange, details grey;
-    each severity can be hidden, and *Today* or *All logs* chosen.
+    each severity can be hidden, and *Today's* or *All logs* chosen, grouped by age. *Log* of a job opens a window with
+    that job's log.
 * A worker that falls silent loses its running jobs: they are queued again and start from their first step.
 * A definition can have its own status page: `<custom><statusPage value="pages/status.html"/></custom>` before the
   actions, relative to the repository folder. In it, `{{id}}`, `{{name}}`, `{{state}}`, `{{message}}`,
@@ -121,7 +149,8 @@ be public, and keep the server behind the reverse proxy.
 
 The settings page *Job server* holds the server's address, whether the worker starts with the program, the
 definitions, repository, success and failed folders and the parallel jobs. *Start worker* and *Stop worker* start
-and stop it; the token is read from `SEIZED_TOKEN` in the environment. While the worker runs, its settings cannot be
+and stop it; the token is the one typed in the *Job server* panel, else
+`SEIZED_TOKEN` in the environment. While the worker runs, its settings cannot be
 changed: stop it first (it stops once its running jobs are done).
 
 ## Security

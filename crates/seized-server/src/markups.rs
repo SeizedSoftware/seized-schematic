@@ -50,28 +50,19 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
 /// The columns the job mails added to the outbox (T11.57, ADR-0152 amendment): the sender
 /// and the HTML body; an outbox of an older data directory gains them.
 pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
-    let have: Vec<String> = c
-        .prepare("SELECT name FROM pragma_table_info('mail_outbox')")
-        .map_err(|e| e.to_string())?
-        .query_map([], |r| r.get(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    for (col, def) in [
-        ("sender", "TEXT NOT NULL DEFAULT ''"),
-        ("body", "TEXT NOT NULL DEFAULT ''"),
-        // How often the relay refused it, and when it is tried again.
-        ("tries", "INTEGER NOT NULL DEFAULT 0"),
-        ("later", "INTEGER NOT NULL DEFAULT 0"),
-        // 'code' for one that is worth nothing when its code has run out.
-        ("kind", "TEXT NOT NULL DEFAULT ''"),
-    ] {
-        if !have.iter().any(|h| h == col) {
-            c.execute_batch(&format!("ALTER TABLE mail_outbox ADD COLUMN {col} {def}"))
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
+    crate::add_columns(
+        c,
+        "mail_outbox",
+        &[
+            ("sender", "TEXT NOT NULL DEFAULT ''"),
+            ("body", "TEXT NOT NULL DEFAULT ''"),
+            // How often the relay refused it, and when it is tried again.
+            ("tries", "INTEGER NOT NULL DEFAULT 0"),
+            ("later", "INTEGER NOT NULL DEFAULT 0"),
+            // 'code' for one that is worth nothing when its code has run out.
+            ("kind", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    )
 }
 
 /// Puts a mail into the outbox (ADR-0152): recipients comma-separated.

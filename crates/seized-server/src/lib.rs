@@ -22,6 +22,7 @@ mod revisions;
 mod schemes;
 pub mod service;
 mod storage;
+mod tls;
 mod usage;
 mod viewer;
 
@@ -36,6 +37,7 @@ pub use downloads::load_downloads;
 pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
 pub use storage::older_name;
+pub use tls::Https;
 pub use usage::reports as usage_reports;
 pub use viewer::set_tier;
 
@@ -141,6 +143,7 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     markups::upgrade(&c)?;
     c.execute_batch(jobs::SCHEMA).map_err(|e| e.to_string())?;
+    jobs::upgrade(&c)?;
     c.execute_batch(orders::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(production::SCHEMA)
         .map_err(|e| e.to_string())?;
@@ -151,6 +154,28 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     accounts::upgrade(&c)?;
     Ok(c)
+}
+
+/// Adds the `columns` (name and definition) that `table` of an older data directory lacks.
+pub(crate) fn add_columns(
+    c: &Connection,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<(), String> {
+    let have: Vec<String> = c
+        .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    for (col, def) in columns {
+        if !have.iter().any(|h| h == col) {
+            c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn new_token(
@@ -261,6 +286,8 @@ pub struct Options {
     /// Where the callbacks of finished jobs may go (ADR-0294); a request naming another place
     /// is refused. Nowhere by default: the server reaches what its callers do not.
     pub callbacks: Vec<Origin>,
+    /// Where it answers over HTTPS too (ECA-013); nowhere by default.
+    pub https: Option<Https>,
     /// The address people reach the server at (`https://…`): links in mails and the way back
     /// from sign-in providers use it, and browsers keep a sign-in over https only when it is
     /// one (ADR-0301).
@@ -284,6 +311,46 @@ pub struct Options {
 }
 
 pub use assistant::service as assistant_service;
+
+impl Https {
+    /// HTTPS as the command line sets it: on `addr` with key store `store`, whose password is
+    /// the first line of `password_file`, else in the environment ([`KEY_STORE_PASSWORD`]); none
+    /// without an address.
+    pub fn from_options(
+        addr: Option<&str>,
+        store: Option<&Path>,
+        password_file: Option<&Path>,
+    ) -> Result<Option<Https>, String> {
+        let Some(addr) = addr else {
+            return match store {
+                Some(_) => Err("--key-store needs --https-addr, where to answer".into()),
+                None => Ok(None),
+            };
+        };
+        let password = match password_file {
+            Some(f) => std::fs::read_to_string(f)
+                .map(|t| t.lines().next().unwrap_or_default().to_string())
+                .map_err(|e| format!("{}: {e}", f.display()))?,
+            None => std::env::var(KEY_STORE_PASSWORD).map_err(|_| {
+                format!(
+                    "Give the key store's password in the environment variable \
+                     {KEY_STORE_PASSWORD} or with --key-store-password-file"
+                )
+            })?,
+        };
+        Ok(Some(Https {
+            addr: addr.to_string(),
+            key_store: store
+                .ok_or("--https-addr needs a key store with the server's certificate")?
+                .to_path_buf(),
+            password,
+        }))
+    }
+}
+
+/// The environment variable with the key store's password: it does not show in the list of
+/// processes, as an option would.
+pub const KEY_STORE_PASSWORD: &str = "SEIZED_KEY_STORE_PASSWORD";
 
 /// [`Options::free_storage`] without another choice.
 pub const FREE_STORAGE: u64 = 1 << 30;
@@ -419,6 +486,7 @@ impl Default for Options {
             mail: JobMails::default(),
             results: Vec::new(),
             callbacks: Vec::new(),
+            https: None,
             url: format!("http://{DEFAULT_ADDR}"),
             open: false,
             contact: String::new(),
@@ -945,6 +1013,9 @@ fn routes(shared: AppState) -> Router {
             get(jobs::downloads),
         )
         .route(&format!("{API}/jobs/{{id}}/stop"), post(jobs::stop))
+        .route(&format!("{API}/jobs/{{id}}/cancel"), post(jobs::cancel))
+        .route(&format!("{API}/jobs/{{id}}/note"), put(jobs::set_note))
+        .route(&format!("{API}/jobs/{{id}}/log"), get(jobs::job_log))
         .route(&format!("{API}/jobs/log"), get(jobs::server_log))
         .route(
             &format!("{API}/jobs/definitions"),
@@ -1812,14 +1883,16 @@ impl seized_core::cloud::Transport for InProcess {
 /// A server running on its own thread; dropped, it shuts down.
 pub struct Running {
     pub addr: SocketAddr,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Where it answers over HTTPS.
+    pub https: Option<SocketAddr>,
+    stop: Option<tokio::sync::watch::Sender<bool>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(s) = self.stop.take() {
-            let _ = s.send(());
+            let _ = s.send(true);
         }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -1841,6 +1914,7 @@ const RELAY_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// Serves data directory `dir` on `addr` set up with `options`, cleaning up old jobs at start
 /// and every hour.
 pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, String> {
+    let https = options.https.clone();
     let relay = options.relay.clone();
     let mails = dir.to_path_buf();
     let state = shared(dir, options)?;
@@ -1861,7 +1935,20 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
         .block_on(tokio::net::TcpListener::bind(addr))
         .map_err(|e| format!("{addr}: {e}"))?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let secure = https
+        .map(|h| rt.block_on(tls::Listener::bind(&h)))
+        .transpose()?;
+    let secure_addr = match &secure {
+        Some(l) => Some(axum::serve::Listener::local_addr(l).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let stopped = move || {
+        let mut rx = rx.clone();
+        async move {
+            let _ = rx.wait_for(|s| *s).await;
+        }
+    };
     let thread = std::thread::spawn(move || {
         if let Some(relay) = relay {
             rt.spawn(async move {
@@ -1902,18 +1989,29 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
             }
         });
         rt.block_on(async move {
+            // Both know whom they speak with: the limits against guessing need it.
+            let secure = secure.map(|l| {
+                let app = app.clone().layer(axum::middleware::from_fn(tls::peer));
+                tokio::spawn(
+                    axum::serve(l, app.into_make_service_with_connect_info::<tls::Peer>())
+                        .with_graceful_shutdown(stopped())
+                        .into_future(),
+                )
+            });
             let _ = axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(async {
-                let _ = rx.await;
-            })
+            .with_graceful_shutdown(stopped())
             .await;
+            if let Some(s) = secure {
+                let _ = s.await;
+            }
         });
     });
     Ok(Running {
         addr: bound,
+        https: secure_addr,
         stop: Some(tx),
         thread: Some(thread),
     })

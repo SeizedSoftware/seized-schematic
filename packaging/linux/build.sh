@@ -57,6 +57,7 @@ Priority: optional
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $depends, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxi6, libgl1 | libvulkan1, ca-certificates
 Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, xdg-utils, fontconfig
+Suggests: libwebkit2gtk-4.1-0
 Description: $summary
  Seized Schematic, its command-line tool and its server. Runs offline, without
  activation.

@@ -2123,9 +2123,36 @@ impl PropertyRegistry {
         for (k, n) in [
             (hc::NODE_SECTION_KEY, "Cross-section"),
             (hc::NODE_TWIST_KEY, "Twist factor"),
+            (hc::NODE_BENDING_KEY, "Min. bending radius factor"),
         ] {
             self.define(hc::NODE_CLASS, PropertyDef::new(k, n, ValueType::Dec));
         }
+        for (k, n, group) in [
+            (
+                hc::NODE_RESISTIVITY_KEY,
+                "Resistivity",
+                crate::units::UnitGroup::Resistivity,
+            ),
+            (
+                hc::NODE_MAX_CURRENT_KEY,
+                "Max. current",
+                crate::units::UnitGroup::Current,
+            ),
+            (
+                hc::NODE_MAX_VOLTAGE_KEY,
+                "Max. voltage",
+                crate::units::UnitGroup::Voltage,
+            ),
+        ] {
+            self.define(
+                hc::NODE_CLASS,
+                PropertyDef::new(k, n, ValueType::Quantity(group)),
+            );
+        }
+        self.define(
+            hc::NODE_CLASS,
+            PropertyDef::new(hc::NODE_STRANDS_KEY, "Wire strands", ValueType::Int),
+        );
         for (k, n) in [
             (hc::NODE_INSULATION_KEY, "Insulation"),
             (hc::NODE_CONDUCTIVE_KEY, "Conductive"),
@@ -2304,6 +2331,7 @@ impl PropertyRegistry {
             (rep::COLUMNS_KEY, "Columns"),
             (rep::FILTER_KEY, "Filter"),
             (rep::SETTINGS_KEY, "Report settings"),
+            (crate::harness_report_content::CONTENT_KEY, "Report content"),
         ] {
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,
@@ -2313,6 +2341,15 @@ impl PropertyRegistry {
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
             PropertyDef::new(rep::HEADER_KEY, "Export header row", ValueType::Bool),
+        );
+        self.define(
+            crate::harness_project::DOCUMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_report_content::UPDATED_KEY,
+                "Last report update",
+                ValueType::DateTime,
+            )
+            .internal(),
         );
         // T10.12: nailboards (ADR-0158).
         use crate::harness_nailboard as nb;
@@ -3192,6 +3229,16 @@ impl PropertyRegistry {
                 "Wire harness name template",
                 ValueType::Text,
             ),
+        );
+        // ECA-027: which state of its template a generated project was made from.
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                "configurator_template",
+                "Configurator template",
+                ValueType::Text,
+            )
+            .internal(),
         );
         // ECA-027: which state of its template a generated project was made from.
         self.define(
@@ -6041,6 +6088,21 @@ impl PropertyRegistry {
             class::BLOCK,
             PropertyDef::new(crate::groups::BLOCK_NAME_KEY, "Block name", Text),
         );
+        // HDOC-036: the place of a free symbol on a harness drawing.
+        {
+            use crate::harness_free_symbol as fs;
+            for (key, label) in [
+                (fs::TURN_X_KEY, "Rotation X"),
+                (fs::TURN_Y_KEY, "Rotation Y"),
+                (fs::HEIGHT_KEY, "Height above the page"),
+            ] {
+                let def = PropertyDef::new(key, label, Dec).category("Position");
+                r.define(class::BLOCK, def.read_only());
+            }
+            for c in crate::graphics::ELEMENT_CLASSES {
+                r.define(c, PropertyDef::new(fs::LOOK_KEY, "Form", Text).internal());
+            }
+        }
         // ADR-0076: the plot frame editor's fields and the frame on its page.
         {
             use crate::frame_page as fr;

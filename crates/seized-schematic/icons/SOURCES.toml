@@ -653,7 +653,8 @@
 "InsertSymbol" = { kind = "tabler", from = "category" }
 "JobWorkerStart" = { kind = "tabler", from = "player-play" }
 "JobWorkerStop" = { kind = "tabler", from = "player-stop" }
-"JobServerOpen" = { kind = "tabler", from = "world" }
+"JobServerBrowser" = { kind = "tabler", from = "world" }
+"JobServerOpen" = { kind = "own", from = "two units of a rack" }
 "InformationPortal" = { kind = "tabler", from = "info-circle" }
 "FormatConnections" = { kind = "own", from = "connection + badge paint" }
 "FormatGraphics" = { kind = "own", from = "rectangle + circle + badge paint" }
