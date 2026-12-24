@@ -10,7 +10,7 @@
   const TABS = [["Properties", L("Properties")], ["Templates", L("Function templates")],
     ["Accessories", L("Accessories")], ["Drilling", L("Manufacturing")]];
   let changes = false, databases = [], open = null, parts = [], placements = [], find = "";
-  let sheet = null, tab = "Properties", editing = false;
+  let sheet = null, tab = "Properties", editing = false, saving = null;
 
   const path = () => "/parts-databases/" + open.id;
   const nameOf = (p) => (p.variant ? p.number + " (" + p.variant + ")" : p.number);
@@ -191,8 +191,7 @@
     const save = async () => {
       error.textContent = "";
       try {
-        await change([...steps, ...rows.flatMap((r) => r.editor.steps(r.id))], target);
-        await after();
+        await store([...steps, ...rows.flatMap((r) => r.editor.steps(r.id))], target);
       } catch (e) {
         error.textContent = e.message;
       }
@@ -210,6 +209,16 @@
     draw();
   }
 
+  /** Saves what was edited and shows it; `saving` lasts until both are done. */
+  async function store(steps, target) {
+    saving = change(steps, target).then(after);
+    try {
+      await saving;
+    } finally {
+      saving = null;
+    }
+  }
+
   function propertiesView(fields, target) {
     if (!editing) {
       return [Fields.show(fields), changes && h("div", { className: "actions" },
@@ -217,8 +226,7 @@
     }
     const editor = Fields.edit(fields);
     return Shell.form({}, T("Save"), async () => {
-      await change(editor.steps(""), target);
-      await after();
+      await store(editor.steps(""), target);
     }, editor.element, h("div", { className: "actions" }, button(T("Cancel"), () => { editing = false; draw(); })));
   }
 
@@ -268,6 +276,8 @@
 
   function tabButton([k, text]) {
     return h("button", { type: "button", role: "tab", "aria-selected": tab === k ? "true" : "false", onclick: async () => {
+      // What is on its way to the server is not unsaved; when it is refused, it is again.
+      await saving?.catch(() => {});
       if (editing && !(await Shell.sure(T("Leave without saving"), T("What you changed here is not saved."), T("Leave")))) return;
       editing = false;
       tab = k;
