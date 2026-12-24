@@ -239,6 +239,7 @@ mod tests {
         // P3D-046: each earmarked placement is an entry of the manual selection; the record
         // type of the parts filters the rows, not that of the header's part.
         use crate::filter::{Criterion, Filter, Operator, Row};
+        use crate::format::Choice;
         use crate::report::{ReportSettings, apply_settings};
         let root = Object::new(class::PROJECT);
         let root_id = root.id;
@@ -265,6 +266,8 @@ mod tests {
                 p3::NAME_KEY,
                 Value::Text("Panel".into()),
             ));
+            let sign = crate::mechanics3d::GROUPING_KEY;
+            c.push(Change::set(panel, sign, Value::Text("MP1".into())));
             s.commit("panel", c).unwrap();
         }
         let names: Vec<String> = headers(&s.doc).into_iter().map(|(n, _)| n).collect();
@@ -292,6 +295,9 @@ mod tests {
             kind(RecordType::Component),
         );
         let bare = Object::new(crate::function::CLASS);
+        let registry = crate::settings::SettingsRegistry::standard();
+        let own = crate::settings::Settings::new(registry);
+        let fmt = crate::value::DisplayFormat::from_settings(&own, crate::value::Lang::new("en"));
         let rows = |filter: &str| {
             let items = [Some(&part), None].map(|p| {
                 let mut r = Record::with("record", &bare);
@@ -309,7 +315,6 @@ mod tests {
                 }),
                 ..ReportSettings::default()
             };
-            let fmt = crate::value::DisplayFormat::default();
             apply_settings(items.into(), &settings, &fmt).len()
         };
         assert_eq!(rows(&RecordType::Supplemental.code().to_string()), 1);

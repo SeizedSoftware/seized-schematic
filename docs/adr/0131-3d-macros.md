@@ -29,8 +29,9 @@ Pasting a layout space copy (ADR-0129) already clones a subtree with fresh ids, 
 * **What a variant stores:**
   * Copies of the chosen items with everything below them, their logic objects included.
   * Each top-level item's placement is made relative to the handle.
-  * The handle is a point typed when saving, by default the layout space origin, with the layout space's axes.
-    Without 3D picking there is no clicked handle, so a typed point is the only honest default.
+  * The handle is a point clicked or typed when saving, projected onto the placement area of the first item. By
+    default it is the upper left corner of that item. Its X and Y axes are those of the area.
+  * A picture of the items with the handle as a cuboid, as the preview.
 * **Models travel inside the macro file**, as embedded files `models/<hash>.szm` beside the previews.
   * Placing stores them into the target project's models folder first, so hashes stay valid.
 * **Placing is cloning plus a transform.**
@@ -45,5 +46,14 @@ Pasting a layout space copy (ADR-0129) already clones a subtree with fresh ids, 
 
 * 3D macros reuse the file format, variant handling and confirmation of 2D macros, with no second storage format.
 * A macro file grows with its meshes. Equal meshes are stored once per file.
-* The handle cycling with [A], user-defined handles beyond the default, model view jumps, assembly macros and
-  placeholder objects in 3D macros are not covered; KNOWN-GAPS records them.
+* Since the 3D view picks with the mouse (ADR-0235), a macro hangs on it like a device: by one of the nine handles of
+  its bounds or by its own, and [A] goes on to the next.
+* In a macro project, one layout space is one macro. Its name, variant, description, version, source and handle are
+  properties of the layout space (`macro3d.*`), written when it is saved or generated. Further rows of its macro
+  definition generate the same content under other names.
+* An assembly is an item without a body of its own (`assembly3d`). Its items are attached below it, and it cannot hold
+  another assembly.
+* A placeholder object of a 3D macro lies in the layout space without a position in it. It binds the layout space's
+  properties where one on a page binds those of the page.
+* Macros made directly from STEP files are written without a project: the file is imported into a document that is
+  thrown away afterwards.

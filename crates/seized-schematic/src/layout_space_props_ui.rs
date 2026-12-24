@@ -151,7 +151,11 @@ pub fn dialog_ui(
             let mut full = syntax.format_blocks(set.map(|(b, v)| (*b, v.trim())));
             ui.add_enabled(false, egui::TextEdit::singleline(&mut full))
                 .labelled_by(l.id);
-            if ui.small_button("…").labelled_by(l.id).clicked() {
+            let more = ui.small_button("…");
+            if more
+                .accessible_name(i.tr("Structure identifiers"))
+                .clicked()
+            {
                 d.editing = Some(d.structure.clone());
             }
             ui.end_row();

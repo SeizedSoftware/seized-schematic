@@ -636,10 +636,10 @@ pub(crate) mod tests {
         // handle and turned twice in a second project, which gets the model.
         let tmp = tempfile::tempdir().unwrap();
         let mut s = crate::actions::tests::test_state(tmp.path());
-        s.macros_dir = tmp.path().join("macros");
         let a = tmp.path().join("a");
         std::fs::create_dir_all(&a).unwrap();
         s.create_project(&a, "A").unwrap();
+        s.macros_dir = tmp.path().join("macros");
         let space = s.new_layout_space().unwrap();
         s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
         let surface = crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0;
@@ -679,7 +679,10 @@ pub(crate) mod tests {
         // With a picture, the handle at the upper left corner on the panel's front.
         assert!(macro_file::preview(&file, 'A').is_some_and(|png| png.starts_with(b"\x89PNG")));
         let front = |p: Vec3| (p.x.round(), p.y.round(), p.z.round());
-        assert_eq!(handles.into_iter().map(front).collect::<Vec<_>>(), []);
+        assert_eq!(
+            handles.into_iter().map(front).collect::<Vec<_>>(),
+            [(0.0, 0.0, 0.0)]
+        );
         // Into project B.
         let b = tmp.path().join("b");
         std::fs::create_dir_all(&b).unwrap();
@@ -725,8 +728,8 @@ pub(crate) mod tests {
         use seized_core::placeholder::{self as ph, Data};
         let tmp = tempfile::tempdir().unwrap();
         let mut s = crate::actions::tests::test_state(tmp.path());
-        s.macros_dir = tmp.path().join("macros");
         s.create_project(tmp.path(), "M").unwrap();
+        s.macros_dir = tmp.path().join("macros");
         let kind = seized_core::macro_box::PROJECT_TYPE_SETTING;
         s.set_setting(kind, seized_core::value::Value::Text("macro".into()))
             .unwrap();

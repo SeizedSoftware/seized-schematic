@@ -731,6 +731,7 @@ fn register_commands(r: &mut ActionRegistry<AppState>) {
             "Open layout space",
             "Open the layout space the selected model view shows",
         )
+        .ui_only()
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, _| {
             let view = s.selected_model_view();

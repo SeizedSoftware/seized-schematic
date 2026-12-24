@@ -86,11 +86,11 @@ fn assemblies_and_placeholder_objects_are_entries_of_the_tree() {
             .count()
             > 0
     );
-    choose(&mut h, "MP1 Assembly", "Break up assembly");
+    choose(&mut h, "Assembly", "Break up assembly");
     assert_eq!(assembly(&h), []);
     assert!(doc(&h).get(rail).is_some());
 
-    choose(&mut h, "MP1 Mounting rail", "New placeholder object");
+    choose(&mut h, "Mounting rail", "New placeholder object");
     let ph: Vec<_> = doc(&h).of_class(seized_core::placeholder::CLASS).collect();
     assert_eq!((ph.len(), ph[0].parent), (1, Some(space)));
     let data = seized_core::placeholder::Data::of(ph[0]);
@@ -111,7 +111,8 @@ fn a_layout_space_gets_its_identifiers_and_macros_in_one_dialog() {
     let (mut h, space, _) = macro_project(tmp.path());
     h.state_mut().state.layout_space_properties(space);
     h.run_steps(4);
-    h.get_by_role_and_label(Role::Button, "…").click();
+    h.get_by_role_and_label(Role::Button, "Structure identifiers")
+        .click();
     h.run_steps(4);
     h.get_by(|n| {
         n.role() == Role::TextInput

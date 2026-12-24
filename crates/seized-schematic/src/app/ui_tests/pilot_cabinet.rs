@@ -1085,3 +1085,78 @@ fn an_order_from_the_pilot_cabinet_lists_its_rails_ducts_components_and_connecti
     sent.pages.clone_from(&data.pages);
     assert_eq!(sent, data);
 }
+
+/// Of two pictures of one size, the share of pixels whose colour clearly differs.
+fn differing(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
+    let far = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(p, q)| p.0.iter().zip(q.0).any(|(x, y)| x.abs_diff(y) > 48))
+        .count();
+    far as f64 / f64::from(a.width() * a.height())
+}
+
+#[test]
+fn the_model_views_of_the_pilot_cabinet_look_as_they_did() {
+    // T14.12: the wired cabinet and its mounting panel as model views on a page, against a
+    // picture kept with the tests. After a change on purpose, look at the new picture and
+    // bless it: SEIZED_BLESS=1 cargo test -p seized-schematic the_model_views_of_the_pilot.
+    use seized_core::model_view::{ScaleMode, Settings};
+    use seized_core::page::PageType;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = build(tmp.path());
+    build_layout(&mut h);
+    mount_and_wire(&mut h);
+    let surface = super::view3d_mouse::surface(&h, "MP1");
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    let panel = s.session().unwrap().doc.get(surface).unwrap().parent;
+    let page = s
+        .create_page("90", PageType::PanelLayout, "", "M1", "CAB")
+        .unwrap();
+    for (name, viewpoint, items, x) in [
+        ("Cabinet", Viewpoint::SouthWest, Vec::new(), 20.0),
+        ("Panel", Viewpoint::Front, vec![panel.unwrap()], 215.0),
+    ] {
+        let settings = Settings {
+            name: name.into(),
+            viewpoint,
+            items,
+            scale_mode: ScaleMode::Fit,
+            ..Settings::new(space)
+        };
+        let frame = seized_geom::Rect {
+            min: seized_geom::Point::new(x, 60.0),
+            max: seized_geom::Point::new(x + 185.0, 280.0),
+        };
+        let view = s.insert_model_view(page, frame, &settings).unwrap();
+        let drawn = seized_core::model_view::generated(&s.session().unwrap().doc, view).len();
+        assert!(drawn > 0, "{name} is empty: {}", s.status);
+    }
+    let region = seized_geom::Rect {
+        min: seized_geom::Point::new(15.0, 55.0),
+        max: seized_geom::Point::new(405.0, 285.0),
+    };
+    let (png, _) = s.page_image(page, 1200, Some(region), &[]).unwrap();
+    let now = image::load_from_memory(&png).unwrap().to_rgba8();
+    let golden = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/pilot-model-views.png"
+    );
+    if std::env::var_os("SEIZED_BLESS").is_some() {
+        now.save(golden).unwrap();
+    }
+    let want = image::open(golden).expect("bless it first").to_rgba8();
+    assert_eq!(want.dimensions(), now.dimensions());
+    // The systems' sines differ in the last digit, which can move the rim of a line.
+    let share = differing(&want, &now);
+    if share > 0.001 {
+        let seen = std::env::temp_dir().join("pilot-model-views.png");
+        now.save(&seen).unwrap();
+        panic!(
+            "{:.2} % of the picture differs from {golden}; it is now {}",
+            share * 100.0,
+            seen.display()
+        );
+    }
+}

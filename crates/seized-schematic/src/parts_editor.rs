@@ -2901,10 +2901,11 @@ pub fn part_tiles(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ids: &[Obje
                                     ui.set_min_size(size - egui::vec2(12.0, 12.0));
                                     ui.label(name);
                                     if let Some((letter, r)) = variant {
-                                        let r = r.map_or("", |r| {
-                                            seized_core::function::Representation::from_code(r)
-                                                .label()
-                                        });
+                                        let r = r
+                                            .and_then(
+                                                seized_core::function::Representation::from_code,
+                                            )
+                                            .map_or("", |r| r.label());
                                         let v = i.tr("Variant");
                                         ui.weak(format!("{v} {letter} {}", i.tr(r)));
                                     }
