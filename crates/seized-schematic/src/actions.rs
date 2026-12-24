@@ -5579,6 +5579,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::piping_tools_ui::register(&mut r);
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
+    crate::interpret3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
     crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);

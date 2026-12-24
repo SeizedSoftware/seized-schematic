@@ -707,6 +707,10 @@ fn definition_tab(ui: &mut egui::Ui, i: &I18n, d: &mut MacroBoxDialog) {
     names_table(ui, i, (&mut d.name, &mut d.description), &mut d.more_names);
 }
 
+fn name_field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).min_size(egui::vec2(200.0, 0.0))
+}
+
 /// The macro names of a box or a layout space: `first`, then the rows of `more`.
 pub(crate) fn names_table(
     ui: &mut egui::Ui,
@@ -723,13 +727,13 @@ pub(crate) fn names_table(
             ui.strong(i.tr("Macro description"));
             ui.label("");
             ui.end_row();
-            ui.text_edit_singleline(first.0);
-            ui.text_edit_singleline(first.1);
+            ui.add(name_field(first.0));
+            ui.add(name_field(first.1));
             ui.label("");
             ui.end_row();
             for (n, r) in more.iter_mut().enumerate() {
-                ui.text_edit_singleline(&mut r.name);
-                ui.text_edit_singleline(&mut r.description);
+                ui.add(name_field(&mut r.name));
+                ui.add(name_field(&mut r.description));
                 if ui.small_button(i.tr("Delete")).clicked() {
                     remove = Some(n);
                 }

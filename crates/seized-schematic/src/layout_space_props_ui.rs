@@ -132,6 +132,11 @@ impl AppState {
     }
 }
 
+/// A text field as wide as an identifier with its parts needs.
+fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).min_size(egui::vec2(280.0, 0.0))
+}
+
 /// Show the dialog; true when it closes.
 pub fn dialog_ui(
     state: &mut AppState,
@@ -144,13 +149,12 @@ pub fn dialog_ui(
         .num_columns(3)
         .show(ui, |ui| {
             let l = ui.label(i.tr("Name"));
-            ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
+            ui.add(field(&mut d.name)).labelled_by(l.id);
             ui.end_row();
             let l = ui.label(i.tr("Structure identifiers"));
             let set = d.structure.iter().filter(|(_, v)| !v.trim().is_empty());
             let mut full = syntax.format_blocks(set.map(|(b, v)| (*b, v.trim())));
-            ui.add_enabled(false, egui::TextEdit::singleline(&mut full))
-                .labelled_by(l.id);
+            ui.add_enabled(false, field(&mut full)).labelled_by(l.id);
             let more = ui.small_button("…");
             if more
                 .accessible_name(i.tr("Structure identifiers"))
@@ -160,8 +164,7 @@ pub fn dialog_ui(
             }
             ui.end_row();
             let l = ui.label(i.tr("Description"));
-            ui.text_edit_singleline(&mut d.description)
-                .labelled_by(l.id);
+            ui.add(field(&mut d.description)).labelled_by(l.id);
             ui.end_row();
         });
     if let Some(m) = &mut d.macros {
@@ -172,10 +175,11 @@ pub fn dialog_ui(
     egui::CollapsingHeader::new(i.tr("Further properties"))
         .id_salt("layout_space_properties")
         .show(ui, |ui| further(state, ui, d.id));
+    // Enter and Escape belong to the sub-dialog while it is open, also those that close it.
+    let below = d.editing.is_some() || state.identifier_picker.is_some();
     structure_dialog(state, ui, i, d);
     crate::backstage::show_error(ui, &d.error);
-    // Enter and Escape belong to the sub-dialog while it is open.
-    if d.editing.is_some() || state.identifier_picker.is_some() {
+    if below {
         return false;
     }
     match crate::app::ok_cancel(ui, i, "OK") {
@@ -211,7 +215,7 @@ fn macro_ui(ui: &mut egui::Ui, i: &I18n, m: &mut MacroData) {
                 ("Source / reference", &mut m.source_reference),
             ] {
                 let l = ui.label(i.tr(label));
-                ui.text_edit_singleline(v).labelled_by(l.id);
+                ui.add(field(v)).labelled_by(l.id);
                 ui.end_row();
             }
             ui.label(i.tr("Source project"));
@@ -273,6 +277,7 @@ fn structure_dialog(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut L
         .collapsible(false)
         .resizable(false)
         .order(egui::Order::Foreground)
+        .default_pos(ui.min_rect().min + egui::vec2(40.0, 40.0))
         .show(ui.ctx(), |ui| {
             if let Some(b) = crate::app::structure_grid(ui, i, &mut values, &syntax) {
                 state.identifier_picker = Some(crate::filter_ui::IdentifierPicker::new(b));

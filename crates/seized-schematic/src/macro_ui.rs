@@ -915,14 +915,17 @@ impl AppState {
 
     /// Extras > Define handle (MAC-013): the dialog waits while a point is picked.
     pub fn define_macro_handle(&mut self, d: SaveMacroDialog) {
-        let in_space = d.space.is_some();
-        self.macro_dialog_pending = Some(Box::new(d));
-        if !in_space {
-            self.start_tool(crate::tools::Tool::BasePoint);
-        } else if let Err(e) = self.start_tool3d(crate::tools3d_ui::Command::MacroHandle) {
+        // Starting a 3D command ends the one before, which gives a waiting dialog back.
+        if d.space.is_some()
+            && let Err(e) = self.start_tool3d(crate::tools3d_ui::Command::MacroHandle)
+        {
             self.status = e;
-            self.macro_handle_kept();
+            return;
         }
+        if d.space.is_none() {
+            self.start_tool(crate::tools::Tool::BasePoint);
+        }
+        self.macro_dialog_pending = Some(Box::new(d));
     }
 
     /// The Save as dialog that waits for a point of the 3D view returns without one.

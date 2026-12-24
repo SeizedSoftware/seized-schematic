@@ -2421,7 +2421,7 @@ pub(crate) fn structure_grid(
         for (block, value) in structure.iter_mut() {
             let sign = syntax.sign(*block);
             let l = ui.label(format!("{} ({sign})", i.tr(block.label())));
-            ui.add(egui::TextEdit::singleline(value).desired_width(200.0))
+            ui.add(egui::TextEdit::singleline(value).min_size(egui::vec2(200.0, 0.0)))
                 .labelled_by(l.id);
             if ui
                 .small_button("…")
@@ -3152,6 +3152,7 @@ impl SeizedSchematicApp {
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
         crate::step_macro_ui::window(&mut self.state, &ctx);
+        crate::interpret3d_ui::window(&mut self.state, &ctx);
         crate::filter_ui::picker(&mut self.state, &ctx);
         crate::find_ui::results_window(&mut self.state, &ctx);
         crate::table_edit_ui::window(&mut self.state, &ctx);

@@ -182,9 +182,7 @@ enum Ask {
     OpenPlaceholder(ObjectId),
     AssignValueSet(ObjectId),
     MountingList(ObjectId, bool),
-    Interpret,
     Aid(crate::routing_aids_ui::AidAsk),
-    ApplyInterpretation(ObjectId),
     ToggleClearances,
 }
 
@@ -350,7 +348,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     };
     let edit = state.can_edit();
     let macro_project = seized_core::macro_box::is_macro_project(&state.settings);
-    let results = state.interpret_results.clone();
     let open = state.view3d.layout_space;
     let mut ask: Option<Ask> = None;
     let mut hint = None;
@@ -388,33 +385,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         if let Some(a) = crate::routing_aids_ui::section(ui, &i, edit, &aids, &state.selection3d) {
             ask = Some(Ask::Aid(a));
         }
-    }
-    // P3D-034: the selected imported items interpreted from a template enclosure.
-    if open.is_some() {
-        egui::CollapsingHeader::new(i.tr("Automatic interpretation")).show(ui, |ui| {
-            if ui
-                .add_enabled(edit, egui::Button::new(i.tr("Automatic interpretation")))
-                .clicked()
-            {
-                ask = Some(Ask::Interpret);
-            }
-            for r in &results {
-                ui.horizontal(|ui| {
-                    let name = s
-                        .doc
-                        .get(r.template)
-                        .map(|o| seized_core::devices3d::label(&s.doc, o))
-                        .unwrap_or_default();
-                    ui.label(format!("{name}  {:.0} %", r.quota));
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("OK")))
-                        .clicked()
-                    {
-                        ask = Some(Ask::ApplyInterpretation(r.template));
-                    }
-                });
-            }
-        });
     }
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1055,9 +1025,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::AssignValueSet(id)) => state.ask_assign_value_set(vec![id]),
         Some(Ask::MountingList(id, on)) => state.flag_mounting_list(id, on),
-        Some(Ask::Interpret) => state.interpret_selection().map(|_| ()),
         Some(Ask::Aid(a)) => state.run_aid(a),
-        Some(Ask::ApplyInterpretation(t)) => state.apply_interpretation(t).map(|_| ()),
         Some(Ask::Copy(ids)) => state.copy_layout_spaces(&ids),
         Some(Ask::Cut(ids)) => state.cut_layout_spaces(&ids),
         Some(Ask::Paste) => state.ask_paste_layout_spaces(),

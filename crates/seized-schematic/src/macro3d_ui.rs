@@ -661,6 +661,21 @@ pub(crate) mod tests {
             let mut d = ask(&mut s);
             // The folder and the name of the last one.
             assert_eq!(d.name, if letter == 'A' { "" } else { "Rail" });
+            // Define handle: the dialog waits, and returns with the point or without one.
+            let own = d.space.as_ref().unwrap().handle;
+            s.define_macro_handle((*d).clone());
+            assert!(s.macro_dialog_pending.is_some() && s.dialog.is_none());
+            s.macro_handle_picked_3d(v3(1.0, 2.0, 3.0));
+            let Some(Dialog::SaveMacro(picked)) = s.dialog.take() else {
+                panic!("no dialog");
+            };
+            assert_eq!(picked.space.unwrap().handle, v3(1.0, 2.0, 3.0));
+            s.define_macro_handle((*d).clone());
+            s.cancel_tool3d();
+            let Some(Dialog::SaveMacro(kept)) = s.dialog.take() else {
+                panic!("no dialog");
+            };
+            assert_eq!(kept.space.unwrap().handle, own);
             d.name = "Rail".into();
             d.letter = letter;
             handles.push(d.space.as_ref().unwrap().handle);
@@ -681,7 +696,7 @@ pub(crate) mod tests {
         let front = |p: Vec3| (p.x.round(), p.y.round(), p.z.round());
         assert_eq!(
             handles.into_iter().map(front).collect::<Vec<_>>(),
-            [(0.0, 0.0, 0.0)]
+            [(100.0, 118.0, 3.0), (83.0, 250.0, 3.0)]
         );
         // Into project B.
         let b = tmp.path().join("b");

@@ -957,6 +957,7 @@ pub const EDIT: &[&str] = &[
     "view3d.group",
     "view3d.ungroup",
     "view3d.delete",
+    "view3d.interpret",
     "view3d.save_macro",
 ];
 

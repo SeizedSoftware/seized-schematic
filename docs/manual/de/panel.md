@@ -197,6 +197,18 @@ In einem Makroprojekt entsteht die Struktur eines Makros im Bauraum-Navigator:
 
 {cmd:macros.generate} schreibt die 3D-Makros aller Bauräume zusammen mit den anderen Makros. {cmd:macros.from_step} macht aus jeder STEP-Datei, die Sie wählen, ein 3D-Makro.
 
+<a id="interpret-3d"></a>
+### Einen importierten Schrank wie einen ähnlichen definieren
+
+Ein importierter Schrank ist zunächst nur eine Menge von Körpern. Ist ein ähnlicher schon definiert, können Sie dessen Definitionen übernehmen.
+
+1. Drehen Sie den Import so, wie er montiert wird. Wählen Sie seine Elemente aus.
+2. Wählen Sie {cmd:view3d.interpret}. Ohne Auswahl ziehen Sie einen Rahmen um die Elemente.
+3. Haken Sie eine oder mehrere Vorlagen an. **Projektspezifisch** zeigt die Bauräume, Schränke und Montageplatten aller offenen Projekte, **Artikelspezifisch** die Artikel mit 3D-Makro.
+4. Bei mehreren Vorlagen zeigt **Übereinstimmungen**, wie ähnlich jede ist, die ähnlichste zuerst. Wählen Sie eine und dann **OK**.
+
+Die Elemente erhalten die Funktionsdefinitionen, Namen, Farben und Transparenz der Vorlage sowie deren Montageflächen, Bezugspunkte und Montagepunkte in ihrer eigenen Größe. Ist die Vorlage ein Schrank, werden sie unter einem neuen zusammengefasst. Elemente ohne Entsprechung bleiben ausgewählt, damit Sie sie von Hand definieren.
+
 <a id="route-wires"></a>
 ### Die Drähte in 3D verlegen
 

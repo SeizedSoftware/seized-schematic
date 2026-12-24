@@ -100,7 +100,12 @@ fn assemblies_and_placeholder_objects_are_entries_of_the_tree() {
     assert!(h.state().state.dialog.is_none());
     let icons = h.query_all_by_role_and_label(Role::Image, "Placeholder object");
     assert!(icons.count() > 0);
-    choose(&mut h, "Placeholder", "Delete");
+    h.get_by_role_and_label(Role::Label, "Placeholder")
+        .click_secondary();
+    h.run_steps(4);
+    let delete = h.get_all_by_role_and_label(Role::Button, "Delete");
+    delete.last().unwrap().click();
+    h.run_steps(4);
     assert_eq!(doc(&h).of_class(seized_core::placeholder::CLASS).count(), 0);
 }
 
@@ -129,7 +134,8 @@ fn a_layout_space_gets_its_identifiers_and_macros_in_one_dialog() {
         .click();
     h.run_steps(4);
     assert!(h.state().state.dialog.is_some());
-    h.get_by_role_and_label(Role::Button, "New").click();
+    let new = h.get_all_by_role_and_label(Role::Button, "New");
+    new.last().unwrap().click();
     h.run_steps(3);
     let Some(crate::state::Dialog::LayoutSpace(d)) = &mut h.state_mut().state.dialog else {
         panic!("the dialog is closed");

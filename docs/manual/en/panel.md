@@ -188,7 +188,7 @@ The colours of the 3D view are in the settings, on the page **3D**.
 * A device whose part names a 3D macro as its **Graphical macro** is placed as the macro draws it. A part without one is shown as a box of its size.
 
 <a id="macros-3d"></a>
-<!-- help: Layout space; Structure identifiers -->
+<!-- help: #layout_space_structure; Layout space -->
 ### Save and insert 3D macros
 
 A 3D [macro](glossary.md#macro) holds items of a layout space with their models, like a window macro holds a part of a page.
@@ -205,6 +205,19 @@ In a macro project, the structure of a macro is made in the layout space navigat
 * **Properties** of a layout space holds its name, its **Structure identifiers** and the macro it becomes. Under **Macro definition**, **New** adds a further name, so that one layout space gives several macros.
 
 {cmd:macros.generate} writes the 3D macros of all layout spaces together with the other macros. {cmd:macros.from_step} makes a 3D macro of each STEP file you choose.
+
+<a id="interpret-3d"></a>
+<!-- help: #interpret3d -->
+### Define an imported enclosure like a similar one
+
+An imported enclosure is only a set of bodies. If a similar one is already defined, its definitions can be taken over.
+
+1. Turn the import so that it stands as it will be mounted. Select its items.
+2. Choose {cmd:view3d.interpret}. Without a selection you drag a frame around the items.
+3. Tick one or more templates. **Project-specific** lists the layout spaces, enclosures and panels of all open projects, **Part-specific** the parts that have a 3D macro.
+4. With several templates, **Matching results** shows how similar each one is, the most similar first. Pick one and choose **OK**.
+
+The items get the function definitions, names, colours and transparency of the template, and its mounting surfaces, handles and mounting points in their own size. If the template is an enclosure, they are put together under a new one. Items that match nothing stay selected, so that you define them by hand.
 
 <a id="route-wires"></a>
 <!-- help: panel:Wiring manager; Routing path network -->

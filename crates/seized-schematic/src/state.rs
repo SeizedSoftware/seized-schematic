@@ -999,8 +999,8 @@ pub struct AppState {
     pub layout_clipboard: Option<crate::layout_copy_ui::LayoutClipboard>,
     /// The layout space navigator's paste options (P3D-007).
     pub layout_copy_ui: crate::layout_copy_ui::LayoutCopyUi,
-    /// The matching results of Automatic interpretation (P3D-034).
-    pub interpret_results: Vec<seized_core::interpret3d::Ranked>,
+    /// The dialog of the automatic interpretation (P3D-034).
+    pub interpret: Option<crate::interpret3d_ui::InterpretDialog>,
     /// The routing aids inputs of the layout space navigator (ADR-0133).
     /// The shape of the routing aid whose properties are open.
     pub aid_properties: Option<crate::routing_aids_ui::AidProperties>,
@@ -1452,7 +1452,7 @@ impl AppState {
             edit3d_ui: Default::default(),
             layout_clipboard: None,
             layout_copy_ui: Default::default(),
-            interpret_results: Vec::new(),
+            interpret: None,
             aid_properties: None,
             busbar_ui: Default::default(),
             net_ui: Default::default(),

@@ -155,7 +155,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
 | [x] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
-| [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
+| [x] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
 | [x] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [x] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
@@ -685,7 +685,7 @@ T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FUN-015~ GED-003~
   P3D-012~ P3D-016~ P3D-017~ P3D-027..029~ P3D-031~ P3D-033~
   P3D-045~ PART-023~ PDAT-018~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
-T14.12: API-044 AUTO-045 GED-065 MFG-034 MFG-035 P3D-002 P3D-003 P3D-005 P3D-034~ P3D-044 P3D-046 P3D-049..051
+T14.12: API-044 AUTO-045 GED-065 MFG-034 MFG-035 P3D-002 P3D-003 P3D-005 P3D-034 P3D-044 P3D-046 P3D-049..051
   P3D-053 P3D-054 P3D-056..058 PAGE-045 PAGE-046 PART-017
   MFG-045~ MFG-047~
 T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
