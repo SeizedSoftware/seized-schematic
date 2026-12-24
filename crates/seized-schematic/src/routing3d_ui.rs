@@ -366,10 +366,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             AppState::delete_automatic_paths,
         ),
     ] {
-        r.register(
-            ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON),
-            move |s: &mut AppState, _| run(s).map_err(crate::actions::fail),
-        );
+        let mut def = ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON);
+        def.ui_only = id == "view.routing_paths_3d";
+        r.register(def, move |s: &mut AppState, _| {
+            run(s).map_err(crate::actions::fail)
+        });
         r.enabled_when(id, in_space);
     }
     r.enabled_when("routing3d.generate", |s| {

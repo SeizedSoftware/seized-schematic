@@ -86,10 +86,11 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Ecken, Mitten und Lochmitten werden gefangen, wenn die Maus in ihrer Nähe ist. **Am Raster fangen** fängt die Schnittpunkte eines Rasters auf der Fläche.
 * Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
 * Eine Tür vor der Platte stört nicht: Der Klick geht auf die Platte dahinter. **Direkt aktivieren** zeigt eine Fläche allein, von vorn und mit ihrem Raster.
-* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
+* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. **Montagefreiraum berücksichtigen** hält zwischen Bezugspunkt und Teil den Platz frei, den der Artikel braucht. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
 * Lässt dieser Bezugspunkt nur bestimmte Montagepunkte zu, kommt das Betriebsmittel nur auf diese, und die Ansicht markiert sie. Schalten Sie über der Ansicht **Erweiterte Bezugspunktlogik** aus, um es frei zu platzieren.
-* Liegen mehrere Montageflächen an derselben Stelle, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick eine aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie.
+* Liegen mehrere Montageflächen an derselben Stelle oder kann ein Betriebsmittel dort auch auf einen Montagepunkt, einen Basispunkt oder ein Montageraster, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick einen Eintrag aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie. Auf einem Punkt ist das Betriebsmittel so gedreht wie der Punkt. Nach **Am Montageraster fangen** kommen die nächsten Betriebsmittel ohne Frage auf die Kreuzungen des Rasters; **Fangen an** über der Ansicht ändert das.
 * Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
+* Eine Montageplatte oder ein Schrank steht frei im Bauraum. Mit **In die Schrankhierarchie einordnen** über der Ansicht hängt das Teil unter dem, auf das Sie es setzen, und beide bewegen sich zusammen. Um das später zu ändern, starten Sie {cmd:view3d.move}, schalten die Option um und setzen das Teil wieder ab.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
 
@@ -111,7 +112,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 
 | Befehl | Was er tut |
 |---|---|
-| {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
+| {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. **Um Versatz verschieben** über der Ansicht verschiebt sie ohne Klick um **Versatz X**, **Versatz Y** und **Versatz Z**. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |

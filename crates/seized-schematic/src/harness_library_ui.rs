@@ -108,6 +108,10 @@ pub struct LibraryWindow {
     pub tag: String,
     /// The parts other users of a shared library hold (HLIB-008).
     pub locked: Vec<ObjectId>,
+    /// The parts waiting for synchronization with the master data (HLIB-024).
+    pub waiting: Vec<ObjectId>,
+    /// The dialog choosing the library's master data.
+    pub master: Option<crate::library_sync_ui::MasterForm>,
     /// The import dialog and its result (HLIB-009).
     pub import: Option<crate::harness_library_view_ui::ImportDialog>,
     pub import_result: Option<seized_core::harness_library_exchange::Imported>,
@@ -151,6 +155,8 @@ impl Default for LibraryWindow {
             number_find: String::new(),
             tag: String::new(),
             locked: Vec::new(),
+            waiting: Vec::new(),
+            master: None,
             import: None,
             import_result: None,
             extras: Default::default(),
@@ -353,7 +359,7 @@ impl AppState {
         Ok(conn)
     }
 
-    fn remembered_password(&self, connection: &Path) -> String {
+    pub(crate) fn remembered_password(&self, connection: &Path) -> String {
         self.settings
             .text(REMEMBERED_SETTING)
             .lines()
@@ -426,7 +432,7 @@ impl AppState {
 
     /// Joins shared library `db` (HLIB-008): a lease in the library's users folder, held by
     /// the returned presence file while the library is open.
-    fn join_harness_library(
+    pub(crate) fn join_harness_library(
         &mut self,
         db: &mut PartsDb,
         connection: &Path,
@@ -437,29 +443,12 @@ impl AppState {
                 store::Location::File { path } => Some(path),
                 _ => None,
             })?;
-        let mut users = file.as_os_str().to_owned();
-        users.push(".users");
-        let users = PathBuf::from(users);
-        std::fs::create_dir_all(&users).ok()?;
-        let lease = seized_core::uuid::Uuid::new_v4().to_string();
-        let presence = std::fs::File::create(users.join(format!("{lease}.lock"))).ok()?;
-        presence.try_lock().ok()?;
-        let who = seized_core::command::Holder {
-            sign_in: lease.clone(),
-            name: self.editor(),
-            ..Default::default()
-        };
-        let joined = db
-            .session
-            .sink_mut::<seized_store::ProjectDb>()
-            .map(|d| d.join(&lease, &who, &users));
-        match joined {
-            Some(Ok(())) => Some(presence),
-            Some(Err(e)) => {
+        match store::join(db, &file, &self.editor()) {
+            Ok(presence) => presence,
+            Err(e) => {
                 self.report_error(format!("Shared library: {e}"));
                 None
             }
-            None => None,
         }
     }
 
@@ -520,10 +509,7 @@ impl AppState {
             hl::CATEGORIES_KEY,
             Value::Text(hl::categories_text(&cats)),
         );
-        db.session
-            .commit("New category", vec![set])
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit("New category", vec![set])
     }
 
     /// Renames category `path` to `name`, merging it into a sibling of that name (T10.1); its
@@ -545,10 +531,7 @@ impl AppState {
                 changes.push(Change::set(o.id, hl::CATEGORY_KEY, Value::Text(to.clone())));
             }
         }
-        db.session
-            .commit("Rename category", changes)
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit("Rename category", changes)
     }
 
     /// Creates harness item `t` with `data` (HPRT-002); a category typed that does not exist
@@ -597,9 +580,7 @@ impl AppState {
             other => other,
         };
         changes.push(insert);
-        db.session
-            .commit("New part", changes)
-            .map_err(|e| e.to_string())?;
+        self.library_commit("New part", changes)?;
         Ok(id)
     }
 
@@ -677,10 +658,7 @@ impl AppState {
                 value,
             }],
         };
-        db.session
-            .commit(&def.name, changes)
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit(&def.name, changes)
     }
 
     /// Wire or cable `part`'s minimum bending radius typed in mm (HLIB-028), stored as its
@@ -701,10 +679,7 @@ impl AppState {
         let db = self.harness_db()?;
         let o = db.session.doc.get(part).ok_or("No such part")?;
         let c = pn::set_bending_radius(o, factor_key, r)?;
-        db.session
-            .commit("Bending radius", vec![c])
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit("Bending radius", vec![c])
     }
 
     /// Sets wire `part`'s cross-section from `text` (HPRT-019): an area such as `2.5 mm²`, or a
@@ -728,10 +703,7 @@ impl AppState {
     ) -> Result<(), String> {
         let db = self.harness_db()?;
         let changes = f(&db.session.doc)?;
-        db.session
-            .commit(what, changes)
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit(what, changes)
     }
 
     /// The wizard's columns with the units settings' units (HLIB-016).
@@ -760,9 +732,7 @@ impl AppState {
         let db = self.harness_db()?;
         let (changes, counts) = hi::apply(&db.session.doc, db.root, &read, settings.existing)?;
         if !changes.is_empty() {
-            db.session
-                .commit("Import external data", changes)
-                .map_err(|e| e.to_string())?;
+            self.library_commit("Import external data", changes)?;
         }
         Ok(seized_store::harness_library::Imported {
             counts,
@@ -778,21 +748,13 @@ impl AppState {
         company: &str,
         number: &str,
     ) -> Result<(), String> {
-        let db = self.harness_db()?;
         let (_, c) = hp::new_external_number(part, kind, company, number);
-        db.session
-            .commit("External number", vec![c])
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit("External number", vec![c])
     }
 
     /// Removes external number row `row`.
     pub fn remove_harness_number(&mut self, row: ObjectId) -> Result<(), String> {
-        let db = self.harness_db()?;
-        db.session
-            .commit("External number", vec![Change::Remove(row)])
-            .map(drop)
-            .map_err(|e| e.to_string())
+        self.library_commit("External number", vec![Change::Remove(row)])
     }
 
     /// The parts of category `key`, by part number.

@@ -686,6 +686,8 @@ pub struct AppState {
     pub harness_library: Option<crate::harness_library_ui::OpenLibrary>,
     pub harness_window: Option<crate::harness_library_ui::LibraryWindow>,
     pub harness_dialog: Option<crate::harness_library_ui::Dialog>,
+    /// The synchronizer inside the program and the controller's window (ADR-0286).
+    pub library_sync: crate::library_sync_ui::Synchronizer,
     /// A library part's open 3D window (T10.19, ADR-0160).
     pub harness_w3d: Option<crate::harness_window3d_ui::Window3d>,
     /// A library part's 2D windows (T10.23, ADR-0160).
@@ -1142,6 +1144,10 @@ pub struct AppState {
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
+    /// Whether the client on standard input can ask its own user (ADR-0298).
+    pub mcp_stdio_elicits: bool,
+    /// The window of the connected agents is open.
+    pub mcp_sessions_open: bool,
     /// What agents changed last, and when: drawn highlighted for a while (MCP-002).
     pub agent_marks: Option<(Vec<ObjectId>, std::time::Instant)>,
     /// Agents' checkpoints and the user's review of their steps (MCP-011).
@@ -1257,6 +1263,7 @@ impl AppState {
         let config = ConfigDirs::at(projects_dir.join(".seized-config"))
             .with_documents(projects_dir.join("documents"));
         let mut s = Self::with_config(env, config);
+        s.remote_dir = Some(projects_dir.join(".seized-remote"));
         settings_store::load_file_layers(&mut s.settings, &s.config, s.env.as_ref());
         // Pin the projects folder in the (test-local) settings so applying settings can never
         // redirect a test to the real user folder.
@@ -1405,6 +1412,7 @@ impl AppState {
             harness_w3d: None,
             harness_w2d: None,
             harness_dialog: None,
+            library_sync: Default::default(),
             harness_backup: None,
             harness_structure: None,
             harness_new_project: None,
@@ -1613,6 +1621,8 @@ impl AppState {
             remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
+            mcp_stdio_elicits: false,
+            mcp_sessions_open: false,
             agent_marks: None,
             checkpoints: Vec::new(),
             agent_review: None,

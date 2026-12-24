@@ -1,6 +1,6 @@
 # ADR-0194: The MCP server
 
-**Status:** accepted (2026-12-02) · **Spec:** MCP-001 (T13.1); MCP-002 to MCP-014 build on it · **Builds on:** ADR-0041
+**Status:** accepted (2026-12-02), amended by ADR-0298 (tokens as hashes, the bridge's announcement, stdio) · **Spec:** MCP-001 (T13.1); MCP-002 to MCP-014 build on it · **Builds on:** ADR-0041
 and ADR-0092 (the action registry), ADR-0187 (the HTTP plumbing of the web configurator)
 
 ## Context

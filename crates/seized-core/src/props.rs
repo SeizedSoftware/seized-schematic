@@ -1979,6 +1979,7 @@ impl PropertyRegistry {
             (w3::SELECTABLE_KEY, "Selectable"),
             (w3::HIGHLIGHTABLE_KEY, "Highlightable"),
             (w3::VISIBLE_KEY, "Visible"),
+            (crate::harness_master::FROM_MACRO_KEY, "From the 3D macro"),
         ] {
             self.define(w3::CLASS, PropertyDef::new(k, n, ValueType::Bool));
         }
@@ -2169,6 +2170,19 @@ impl PropertyRegistry {
             crate::parts::DATABASE_CLASS,
             PropertyDef::new(lo::COLUMNS_KEY, "Visible properties", ValueType::Text).internal(),
         );
+        // T14.25: a library kept apart from the master data (ADR-0286).
+        use crate::harness_sync as sync;
+        self.define(
+            crate::parts::DATABASE_CLASS,
+            PropertyDef::new(sync::MASTER_KEY, "Master data", ValueType::Text).internal(),
+        );
+        for (k, n, t) in [
+            (sync::LIBRARY_PART_KEY, "Library part", ValueType::Text),
+            (sync::MASTER_PART_KEY, "Master data part", ValueType::Text),
+            (sync::STAMP_KEY, "Synchronized", ValueType::DateTime),
+        ] {
+            self.define(sync::RECORD_CLASS, PropertyDef::new(k, n, t).internal());
+        }
         // T10.13: reports (ADR-0159).
         use crate::harness_reports as rep;
         for (k, n) in [

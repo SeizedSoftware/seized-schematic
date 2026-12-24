@@ -438,7 +438,7 @@ pub fn properties_window(state: &mut AppState, ctx: &egui::Context) {
 
 /// The actions of route control beside those of the mouse.
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
-    use seized_core::action::ActionDef;
+    use seized_core::action::{ActionDef, Effect};
     type Run = fn(&mut AppState) -> Result<(), String>;
     let actions: [(&str, &str, &str, bool, Run); 4] = [
         (
@@ -474,8 +474,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         ),
     ];
     for (id, label, help, selection, run) in actions {
+        let def = ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON);
         r.register(
-            ActionDef::new(id, label, help).channels(crate::actions::NOT_ON_RIBBON),
+            match id {
+                "routing3d.check_bundles" => def.effect(Effect::Read),
+                _ => def.ui_only(),
+            },
             move |s: &mut AppState, _| run(s).map_err(crate::actions::fail),
         );
         r.enabled_when(id, move |s| {

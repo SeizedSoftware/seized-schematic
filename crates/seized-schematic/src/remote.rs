@@ -204,7 +204,7 @@ impl RemoteServer {
                 port,
                 pid: std::process::id(),
                 url: format!("http://{}{}", SocketAddr::new(near, port), place.base),
-                token: crate::mcp::random_token(),
+                token: crate::mcp_tokens::random_token(),
             };
             if let Some(dir) = &dir {
                 registry::announce(dir, &announced)
@@ -334,6 +334,9 @@ impl AppState {
             // First the old one goes: the new one may want its port.
             self.remote = None;
             self.remote_place = place.clone();
+            if let Err(e) = self.hash_plain_tokens() {
+                self.report_error(format!("Remote access: {e}"));
+            }
             let started = place.transpose().and_then(|p| {
                 p.map(|p| RemoteServer::start(&p, self.wake.clone(), self.remote_dir.clone()))
                     .transpose()
@@ -372,7 +375,7 @@ impl AppState {
             && self
                 .remote
                 .as_ref()
-                .is_some_and(|r| crate::mcp::same_token(&r.announced.token, token));
+                .is_some_and(|r| crate::mcp_tokens::same_token(&r.announced.token, token));
         let (client, profile) = if own {
             let profile = self.settings.text(LOCAL_PROFILE_SETTING);
             (
@@ -472,7 +475,7 @@ impl AppState {
         let offered = self
             .actions
             .get(&call.action)
-            .is_some_and(crate::mcp::offered_to_agents);
+            .is_some_and(crate::mcp_offer::offered_to_programs);
         if !offered {
             return refused(
                 "unknown_action",
@@ -522,9 +525,7 @@ impl AppState {
     /// Selects what a client names (API-017): pages in the page navigator, or objects on one
     /// page in the editor.
     fn remote_select(&mut self, s: &Selection) -> Result<(), String> {
-        use crate::dock::Tab;
         use seized_core::object::ObjectId;
-        use seized_core::props::class::PAGE;
         if !s.project.is_empty() {
             let path = self
                 .open_project_named(&s.project)
@@ -532,21 +533,45 @@ impl AppState {
             self.make_current(&path)?;
         }
         let doc = &self.session().ok_or("No project is open")?.doc;
+        let ids = s
+            .objects
+            .iter()
+            .map(|name| {
+                name.split_once('/')
+                    .and_then(|(class, id)| {
+                        doc.get(ObjectId::parse(id)?).filter(|o| o.class == class)
+                    })
+                    .map(|o| o.id)
+                    .ok_or_else(|| format!("There is no object {name}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.select_objects(&ids, s.add)
+    }
+
+    /// Selects `ids`: pages in the page navigator, or objects on one page in the editor;
+    /// `add` keeps what is selected.
+    pub(crate) fn select_objects(
+        &mut self,
+        ids: &[seized_core::object::ObjectId],
+        add: bool,
+    ) -> Result<(), String> {
+        use crate::dock::Tab;
+        use seized_core::props::class::PAGE;
+        let doc = &self.session().ok_or("No project is open")?.doc;
         // Everything is checked before anything is selected.
         let mut pages = Vec::new();
         let mut objects = Vec::new();
         let mut on = None;
-        for name in &s.objects {
-            let o = name
-                .split_once('/')
-                .and_then(|(class, id)| doc.get(ObjectId::parse(id)?).filter(|o| o.class == class))
-                .ok_or_else(|| format!("There is no object {name}"))?;
+        for id in ids {
+            let o = doc
+                .get(*id)
+                .ok_or_else(|| format!("There is no object {}", id.0))?;
             if o.class == PAGE {
                 pages.push(o.id);
                 continue;
             }
             let page = seized_core::find::page_of(doc, o)
-                .ok_or_else(|| format!("{name} is not placed on a page"))?;
+                .ok_or_else(|| format!("{} is not placed on a page", id.0))?;
             if *on.get_or_insert(page) != page {
                 return Err("The objects are on different pages".into());
             }
@@ -560,14 +585,14 @@ impl AppState {
                 self.open_page(page);
                 self.focused_tab = Some(Tab::Page(page));
                 let selection = &mut self.element_selection;
-                if !s.add || selection.page != Some(page) {
+                if !add || selection.page != Some(page) {
                     selection.ids.clear();
                 }
                 selection.page = Some(page);
                 selection.ids.extend(objects);
             }
             (None, false) => {
-                if s.add {
+                if add {
                     let mut all = self.selection();
                     all.retain(|p| !pages.contains(p));
                     all.append(&mut pages);
@@ -581,7 +606,7 @@ impl AppState {
                 self.focused_tab = Some(Tab::Pages);
             }
             (None, true) => {
-                if !s.add {
+                if !add {
                     self.element_selection.clear();
                 }
             }

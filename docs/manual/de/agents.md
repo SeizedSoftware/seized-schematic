@@ -29,7 +29,7 @@ Ein neuer Client erhält `edit`. Ein Agent kann weder seine Rechte noch die Eins
 ### Einen Agenten verbinden
 
 1. Öffnen Sie in den Einstellungen die Seite **KI-Agenten (MCP)** und schalten Sie **MCP-Server betreiben** ein.
-2. Geben Sie einen Namen für den Client ein und klicken Sie auf **Token erzeugen**. Das Token wird einmal angezeigt. Kopieren Sie es.
+2. Geben Sie einen Namen für den Client ein und klicken Sie auf **Token erzeugen**. Das Token wird einmal angezeigt. Kopieren Sie es: Die Einstellungen behalten nur einen Hash, aus dem es niemand lesen kann.
 3. Geben Sie im Agenten die Adresse aus der Statusleiste ein, zum Beispiel `http://127.0.0.1:50123/mcp`, und das Token.
 
 Viele Agenten können das Programm selbst starten. Der Befehl dafür ist `seized-schematic --mcp project.ssch`.
@@ -39,9 +39,17 @@ Um einem Client den Zugang zu entziehen, löschen Sie seine Zeile in der Liste d
 <a id="agent-request"></a>
 ### Eine Anfrage beantworten
 
-Will ein Agent viele Objekte löschen oder etwas tun, das sich nicht rückgängig machen lässt, fragt ein Fenster Sie zuerst. **Zulassen** führt es aus, **Ablehnen** antwortet dem Agenten mit einem Fehler. Ein Fenster mit Fortschrittsbalken zeigt längere Arbeiten, die Sie abbrechen können.
+Will ein Agent viele Objekte löschen, Dateien ersetzen oder das offene Projekt verlassen, fragt ein Fenster Sie zuerst. **Zulassen** führt es aus, **Ablehnen** antwortet dem Agenten mit einem Fehler. Ein Fenster mit Fortschrittsbalken zeigt längere Arbeiten, die Sie abbrechen können.
 
 **Agenten stoppen** in der Statusleiste beendet alle Sitzungen sofort.
+
+<a id="agent-sessions"></a>
+### Sehen, wer verbunden ist
+
+1. Klicken Sie in der Statusleiste auf den MCP-Eintrag.
+2. Die Liste nennt jeden verbundenen Agenten, sein Programm, sein Profil und seinen letzten Aufruf. Klicken Sie auf die Seite, um zu sehen, woran er gearbeitet hat.
+3. Schalten Sie **Folgen** ein, und das Programm öffnet die Seiten, an denen der Agent arbeitet.
+4. **Sitzung beenden** trennt einen Agenten. Soll er draußen bleiben, löschen Sie auch sein Token.
 
 <a id="agent-review"></a>
 ### Die Änderungen eines Agenten prüfen
@@ -57,4 +65,4 @@ Ein Schritt, auf dem ein späterer aufbaut, lässt sich erst nach dem späteren 
 <a id="agent-log"></a>
 ### Das Protokoll
 
-Jeder Aufruf wird in `agent-audit.jsonl` im Ordner des Projekts geschrieben: Zeit, Client, Werkzeug, Argumente und Ergebnis. Der Befehl `mcp.export_audit` schreibt es als CSV-Datei, aus einem Skript oder auf der Befehlszeile.
+Jeder Aufruf wird in `agent-audit.jsonl` im Ordner des Projekts geschrieben: Zeit, Client, Werkzeug, Argumente, Ergebnis und Rückgängig-Schritt. Der Befehl `mcp.export_audit` schreibt es als CSV-Datei, aus einem Skript oder auf der Befehlszeile.

@@ -17,6 +17,7 @@ use seized_geom::pick3d::{Body, FaceHit, Ray, SnapKind, SnapPoint};
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::state::AppState;
+use crate::tools3d_ui::{Command, Running};
 use crate::viewport3d::{Click, Dragged, Mark3d};
 use crate::wiring_commands3d_ui::Hit;
 
@@ -78,6 +79,9 @@ pub struct Pick {
     pub point: Option<ObjectId>,
     /// Which part of the item: a control point, corner, segment, elbow or axis.
     pub part: Option<usize>,
+    /// The mounting point, base point or mounting grid that takes what is placed, turned as
+    /// it is itself (P3D-018).
+    pub aid: Option<ObjectId>,
 }
 
 impl Pick {
@@ -93,12 +97,14 @@ impl Pick {
             snap: None,
             point: None,
             part: None,
+            aid: None,
         }
     }
 
     /// The point half way to `other`, picked the same way (P3D-012: Ctrl picks two points).
     pub fn half_way(&self, other: &Pick) -> Pick {
         let mut p = *other;
+        p.aid = None;
         p.at = (self.at + other.at) * 0.5;
         p.surface = match (self.surface, other.surface) {
             (Some((a, x)), Some((b, y))) if a == b => {
@@ -193,11 +199,20 @@ fn body_marks(body: &Body<ObjectId>) -> Vec<Mark3d> {
 
 /// Aid `o` as drawn when it is selected, or carried along by `t`.
 pub fn aid_marks(doc: &Document, o: &Object, t: &Rigid, color: Color32) -> Vec<Mark3d> {
+    if lg::kind(o) == Some(Kind::MountingGrid) {
+        // Its outline: a mark on every crossing would hide the panel below a fine grid.
+        let w = t.then_inner(&lg::world(doc, o));
+        let (x, y) = lg::grid_points(doc, o)
+            .into_iter()
+            .fold((0.0, 0.0), |(x, y): (f64, f64), p| (x.max(p.0), y.max(p.1)));
+        let corners = [(0.0, 0.0), (x, 0.0), (x, y), (0.0, y), (0.0, 0.0)];
+        let points = corners.map(|(x, y)| w.apply(v3(x, y, 0.0)));
+        return vec![line(points.into(), color, 3.0)];
+    }
     match e3::aid_shape(doc, o) {
         Some(e3::AidShape::Line(a, b)) => vec![line(vec![t.apply(a), t.apply(b)], color, 3.0)],
         Some(e3::AidShape::Points(points)) => points
             .into_iter()
-            .take(MAX_GRID_SNAPS)
             .map(|p| Mark3d::Point {
                 at: t.apply(p),
                 color,
@@ -206,6 +221,20 @@ pub fn aid_marks(doc: &Document, o: &Object, t: &Rigid, color: Color32) -> Vec<M
             .collect(),
         None => Vec::new(),
     }
+}
+
+/// `p` put onto the crossing of mounting grid `grid` nearest it, when within `reach`.
+pub fn on_grid(doc: &Document, grid: &Object, p: &Pick, reach: f64) -> Option<Pick> {
+    let at = lg::grid_snap(doc, grid, p.at, reach)?.translation;
+    let surface = doc.get(grid.parent?)?;
+    let on = lg::world(doc, surface).inverse().apply(at);
+    Some(Pick {
+        at,
+        surface: Some((surface.id, (on.x, on.y))),
+        snap: Some(SnapKind::Aid),
+        aid: Some(grid.id),
+        ..*p
+    })
 }
 
 /// The outline of mounting surface `surface`.
@@ -521,10 +550,54 @@ impl AppState {
         })
     }
 
-    /// `p` on each mounting surface that lies where it was picked, the one picked first
-    /// (P3D-018): where two panels meet, say.
-    pub(crate) fn coinciding_3d(&self, p: &Pick) -> Vec<Pick> {
-        let (Some(s), Some((picked, _))) = (self.session(), p.surface) else {
+    /// What can take a pick at `p` (P3D-018): for devices the mounting points, base points
+    /// and grids there, then the mounting surfaces, where two panels meet, say.
+    pub(crate) fn coinciding_3d(&self, r: &Running, p: &Pick) -> Vec<Pick> {
+        let Some(s) = self.session().filter(|_| p.aid.is_none()) else {
+            return vec![*p];
+        };
+        // Only while the command or the user has not settled the surface.
+        let settled = self.limits_3d(r).surface.or(self.view3d.active_surface);
+        let surfaces = match settled {
+            None => self.surfaces_there(&s.doc, p),
+            Some(_) => vec![*p],
+        };
+        if r.command != Command::Devices {
+            return surfaces;
+        }
+        let aids = surfaces.iter().flat_map(|q| self.aids_there(&s.doc, q));
+        aids.chain(surfaces.iter().copied()).collect()
+    }
+
+    /// The mounting points, base points and grids that can take a device put down at `p`.
+    fn aids_there(&self, doc: &Document, p: &Pick) -> Vec<Pick> {
+        let (Some(item), Some((surface, _))) = (p.item, p.surface) else {
+            return Vec::new();
+        };
+        let decided = self.tools3d.snap_on.is_some_and(|(s, _)| s == surface);
+        lg::of_item(doc, item)
+            .into_iter()
+            .filter_map(|o| match lg::kind(o)? {
+                Kind::MountingPoint | Kind::BasePoint => {
+                    let there = (lg::world(doc, o).translation - p.at).length() < 0.01;
+                    there.then_some(Pick {
+                        aid: Some(o.id),
+                        ..*p
+                    })
+                }
+                Kind::MountingGrid if o.parent == Some(surface) && !decided => {
+                    // Within the grid or half a step beside it.
+                    let (dx, dy) = lg::grid_step(o);
+                    on_grid(doc, o, p, dx.hypot(dy) / 2.0)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `p` on each mounting surface that lies where it was picked, the one picked first.
+    fn surfaces_there(&self, doc: &Document, p: &Pick) -> Vec<Pick> {
+        let Some((picked, _)) = p.surface else {
             return vec![*p];
         };
         let others = self
@@ -532,10 +605,10 @@ impl AppState {
             .picker
             .bodies
             .iter()
-            .filter_map(|b| ar::surface_at(&s.doc, b.id, p.at, p.normal))
+            .filter_map(|b| ar::surface_at(doc, b.id, p.at, p.normal))
             .filter(|o| o.id != picked)
             .map(|o| {
-                let at = lg::world(&s.doc, o).inverse().apply(p.at);
+                let at = lg::world(doc, o).inverse().apply(p.at);
                 Pick {
                     item: o.parent,
                     surface: Some((o.id, (at.x, at.y))),
@@ -545,7 +618,7 @@ impl AppState {
         std::iter::once(*p).chain(others).collect()
     }
 
-    /// The list of the mounting surfaces at the spot clicked (P3D-018): the arrow keys or a
+    /// The list of what lies at the spot clicked (P3D-018): the arrow keys or a
     /// click choose one, whose placement the view previews; Enter or a double click takes it.
     pub(crate) fn coinciding_list_3d(&mut self, ctx: &egui::Context) {
         if self.tools3d.running.is_none() {
@@ -567,7 +640,7 @@ impl AppState {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.strong(self.i18n.tr("Several mounting surfaces lie here"));
+                    ui.strong(self.i18n.tr("Several elements lie here"));
                     for (k, p) in list.picks.iter().enumerate() {
                         let name = self.surface_name_3d(p);
                         let entry = ui.selectable_label(k == list.chosen, name);
@@ -579,14 +652,35 @@ impl AppState {
                 });
             });
         if take {
-            self.tool3d_pick(list.picks[list.chosen]);
+            let p = list.picks[list.chosen];
+            if let (Some((surface, _)), Some(s)) = (p.surface, self.session())
+                && let grids = lg::grids_on(&s.doc, surface)
+                && !grids.is_empty()
+                && p.aid.is_none_or(|id| grids.contains(&id))
+            {
+                // P3D-030: kept until the command ends.
+                self.tools3d.snap_on = Some((surface, p.aid));
+            }
+            self.tool3d_pick(p);
         } else {
             self.tools3d.coinciding = Some(list);
         }
     }
 
-    /// The item and the mounting surface `p` lies on.
+    /// The mounting aid that takes `p`, else the item and the mounting surface it lies on.
     fn surface_name_3d(&self, p: &Pick) -> String {
+        let aid = p.aid.and_then(|id| self.session()?.doc.get(id));
+        if let Some(o) = aid
+            && let Some(kind) = lg::kind(o)
+        {
+            let label = match kind {
+                Kind::MountingGrid => "Snap to mounting grid",
+                _ => kind.label(),
+            };
+            let name = o.text(lg::NAME_KEY);
+            let sep = if name.is_empty() { "" } else { ": " };
+            return format!("{}{sep}{name}", self.i18n.tr(label));
+        }
         let item = p.item.map(|id| self.item_name_3d(id)).unwrap_or_default();
         let surface = p.surface.and_then(|(id, _)| self.session()?.doc.get(id));
         let name = surface.map_or("", |o| o.text(lg::NAME_KEY));
