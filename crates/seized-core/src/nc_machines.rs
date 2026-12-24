@@ -1144,7 +1144,7 @@ impl PerforexScheme {
                 Some(_) => mc::ExportKind::PerforexLc.key(),
                 None => mc::ExportKind::PerforexBc.key(),
             },
-            material: Some(material).filter(|_| self.format() == BcFormat::WindowsFrom19),
+            material: (self.format() == BcFormat::WindowsFrom19).then_some(material),
             start_distance: self.start_distance,
             exceptions: &self.exceptions,
             tools: &self.tools,

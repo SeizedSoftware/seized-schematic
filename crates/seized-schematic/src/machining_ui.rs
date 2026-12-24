@@ -561,7 +561,8 @@ impl NcExportDialog {
 
 fn layer_row(ui: &mut egui::Ui, i: &I18n, label: &str, l: &mut mc::DxfLayer) {
     ui.checkbox(&mut l.on, i.tr(label));
-    ui.add(egui::TextEdit::singleline(&mut l.layer).desired_width(110.0));
+    // A field in a table takes the width of its column unless it asks for more.
+    ui.add(egui::TextEdit::singleline(&mut l.layer).min_size(egui::vec2(180.0, 0.0)));
     ui.add(egui::DragValue::new(&mut l.color).range(1..=255));
     ui.end_row();
 }
@@ -739,7 +740,7 @@ fn perforex_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::PerforexScheme, materia
     egui::Grid::new("bc_fields").show(ui, |ui| {
         for f in nc::Field::ALL {
             ui.label(i.tr(f.name()));
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 let row = s.fields.iter().find(|r| r.field == f.code());
                 let mut properties = row.map(|r| r.properties.clone()).unwrap_or_default();
                 if properties.is_empty() {
@@ -797,9 +798,11 @@ fn tools_tab(
             "Z low 1",
             "Z low 2",
             "Pilot drill",
-            "Materials",
         ] {
             ui.strong(i.tr(h));
+        }
+        if !materials.is_empty() {
+            ui.strong(i.tr("Materials"));
         }
         ui.end_row();
         for (k, t) in tools.iter_mut().enumerate() {
@@ -825,11 +828,13 @@ fn tools_tab(
             ui.add(egui::DragValue::new(&mut t.z_low[1]));
             ui.add(egui::DragValue::new(&mut t.pilot));
             let cutter = t.kind() == nc::ToolKind::MillingCutter;
-            ui.add_enabled_ui(cutter && !materials.is_empty(), |ui| {
-                ui.push_id(("tool_materials", k), |ui| {
-                    tool_materials(ui, i, t, materials)
+            if !materials.is_empty() {
+                ui.add_enabled_ui(cutter, |ui| {
+                    ui.push_id(("tool_materials", k), |ui| {
+                        tool_materials(ui, i, t, materials)
+                    });
                 });
-            });
+            }
             if ui.small_button("-").clicked() {
                 remove = Some(k);
             }
@@ -1019,7 +1024,7 @@ fn exceptions_tab(ui: &mut egui::Ui, i: &I18n, rules: &mut Vec<nc::Exception>) {
             }
             match &mut r.to {
                 nc::Replacement::Program(name) => {
-                    ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
+                    ui.add(egui::TextEdit::singleline(name).min_size(egui::vec2(120.0, 0.0)));
                 }
                 nc::Replacement::Cutout(p) => {
                     crate::widgets::code_choice(
@@ -1160,41 +1165,47 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             su::naming_ui(ui, &i, file_names, designation, &mut out.naming, NAMED_BY);
             su::subdirectories_ui(ui, &i, out, NAMED_BY, true);
             ui.separator();
-            match &mut d.values {
-                Scheme::NcDxf(s) => {
-                    dxf_tab(ui, &i, s, true);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::DrillingTemplate(s) => {
-                    template_tab(ui, &i, s);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::PerforexBc(s) | Scheme::PerforexLc(s) => {
-                    let laser = s.laser.is_some();
-                    perforex_tab(ui, &i, s, &mut d.material);
-                    tools_tab(ui, &i, &mut s.tools, laser, &s.materials);
-                    selection_tab(ui, &i, &mut s.selection, laser);
-                    fins_tab(ui, &i, &mut s.fins, laser, !laser);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::Steinhauer(s) => {
-                    steinhauer_tab(ui, &i, s);
-                    tools_tab(ui, &i, &mut s.tools, false, &[]);
-                    selection_tab(ui, &i, &mut s.selection, false);
-                    fins_tab(ui, &i, &mut s.fins, false, false);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::CopperNc(s) => copper_nc_tab(ui, &i, s),
-                Scheme::CopperDxf(s) => {
-                    dxf_tab(ui, &i, &mut s.dxf, false);
-                    egui::Grid::new("copper_dxf_layers").show(ui, |ui| {
-                        layer_row(ui, &i, "Export bending lines", &mut s.bend_lines);
-                        layer_row(ui, &i, "Export bending extents", &mut s.bend_extents);
-                        layer_row(ui, &i, "Export bending notes", &mut s.bend_notes);
-                    });
-                }
-                Scheme::PipeBending(_) => {}
-            }
+            // The fields of a Perforex scheme are more than fit on a screen.
+            egui::ScrollArea::vertical()
+                .id_salt(d.kind.key())
+                .max_height((ui.ctx().content_rect().height() - 380.0).max(200.0))
+                .show(ui, |ui| match &mut d.values {
+                    Scheme::NcDxf(s) => {
+                        dxf_tab(ui, &i, s, true);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::DrillingTemplate(s) => {
+                        template_tab(ui, &i, s);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::PerforexBc(s) | Scheme::PerforexLc(s) => {
+                        let laser = s.laser.is_some();
+                        perforex_tab(ui, &i, s, &mut d.material);
+                        // A laser has no milling cutter to choose by material.
+                        let materials = if laser { &[][..] } else { &s.materials };
+                        tools_tab(ui, &i, &mut s.tools, laser, materials);
+                        selection_tab(ui, &i, &mut s.selection, laser);
+                        fins_tab(ui, &i, &mut s.fins, laser, !laser);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::Steinhauer(s) => {
+                        steinhauer_tab(ui, &i, s);
+                        tools_tab(ui, &i, &mut s.tools, false, &[]);
+                        selection_tab(ui, &i, &mut s.selection, false);
+                        fins_tab(ui, &i, &mut s.fins, false, false);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::CopperNc(s) => copper_nc_tab(ui, &i, s),
+                    Scheme::CopperDxf(s) => {
+                        dxf_tab(ui, &i, &mut s.dxf, false);
+                        egui::Grid::new("copper_dxf_layers").show(ui, |ui| {
+                            layer_row(ui, &i, "Export bending lines", &mut s.bend_lines);
+                            layer_row(ui, &i, "Export bending extents", &mut s.bend_extents);
+                            layer_row(ui, &i, "Export bending notes", &mut s.bend_notes);
+                        });
+                    }
+                    Scheme::PipeBending(_) => {}
+                });
             if let Err(e) = d.values.check() {
                 ui.colored_label(egui::Color32::RED, e);
             }
