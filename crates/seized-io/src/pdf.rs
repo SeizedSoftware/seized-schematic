@@ -869,6 +869,7 @@ pub fn export<R: Resources>(
                     colors: o.colors,
                     builtin: &builtin,
                     images: &mut images,
+                    opaque: o.pdfa,
                 };
                 for n in &sheet.notes {
                     s.text(&TextRun {

@@ -754,7 +754,8 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "harness.drawing_window",
             "Nailboard window",
             "Show the window of the open nailboard or cable drawing again",
-        ),
+        )
+        .ui_only(),
         |s: &mut AppState, _| {
             let page = s
                 .selected_page
