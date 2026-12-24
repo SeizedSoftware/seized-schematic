@@ -10,8 +10,8 @@ an audit of the dependencies ran nowhere.
 
 ## Decision
 
-* **A nightly workflow** (`nightly.yml`) tests all three systems when `main` has changed since the last night, through
-  the same `ci.yml` as everything else. Since the amendment below this is the second look, not the first.
+* **A nightly workflow** (`nightly.yml`) runs what is too slow for a pull request. It tested the three systems as well
+  until the last amendment below.
 * **A failing job opens an issue** assigned to the author of the commit, and its next good run closes it.
 * **Hosted runners only.** The repository is public, so anybody's pull request could run code on a machine of ours: a
   fork can name a self-hosted runner in its own copy of a workflow.
@@ -72,6 +72,10 @@ cached already. A third of the time went into compiling the workspace and a thir
   their common result. macOS stays one job, for want of machines.
 * **`main` does not repeat Linux and Windows**: its commit is the one the queue has tested. `cache.yml` runs them when
   a version or the build changed, which is when the cache has to be made anew.
+
+* **The nightly run does not test the systems any more.** The queue has tested each commit of `main` on Linux and
+  Windows, and the push tests the newest on macOS, where `retry.yml` asks again for a machine. The first scheduled run was red for one
+  reason only: its macOS job got no machine.
 
 ## Consequences
 
