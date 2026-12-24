@@ -205,6 +205,10 @@ mod tests {
         crate::command::apply_raw(&mut doc, set(r, Some("de")));
         assert_eq!(type_cells(&doc), ["Stecker", "Stecker"]);
         assert_eq!(rep::header(&doc, doc.get(r).unwrap(), Some(&tr))[3], "Typ");
+        // In XML too, where the element names stay for the programs that read it.
+        let xml = rep::to_xml(&doc, doc.get(r).unwrap(), Some(&tr));
+        assert!(xml.contains("<column>Typ</column>"), "{xml}");
+        assert!(xml.contains("<type>Stecker</type>"), "{xml}");
         assert_eq!(
             rep::rows(&doc, doc.get(r).unwrap())[0].cells[3],
             "Connector"

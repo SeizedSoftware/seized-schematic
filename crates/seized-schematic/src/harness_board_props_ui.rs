@@ -14,6 +14,7 @@ use seized_core::harness_board_tables as btab;
 use seized_core::harness_display as dc;
 use seized_core::harness_doc as hd;
 use seized_core::harness_drawing as hdr;
+use seized_core::harness_free_symbol as free_symbol;
 use seized_core::harness_nailboard as nb;
 use seized_core::harness_part_extras::{self as px, Free};
 use seized_core::harness_project as hpj;
@@ -69,6 +70,23 @@ impl AppState {
             .map(|e| px::set_free(*e, hpj::FREE_KEY, all))
             .collect::<Result<Vec<Change>, String>>()?;
         self.harness_project_commit("Free properties", changes)
+    }
+
+    /// Turns free symbol `id` about the three axes and scales it (HDOC-036).
+    pub fn pose_board_symbol(&mut self, id: ObjectId, to: free_symbol::Pose) -> Result<(), String> {
+        let changes = free_symbol::set_pose(self.project_doc()?, id, to)?;
+        self.harness_project_commit_system("Place", changes)
+    }
+
+    /// Puts free symbol `id` of `page` at `to` mm above the page (HDOC-036).
+    pub fn raise_board_symbol(
+        &mut self,
+        page: ObjectId,
+        id: ObjectId,
+        to: f64,
+    ) -> Result<(), String> {
+        let changes = free_symbol::set_height(self.project_doc()?, page, id, to)?;
+        self.harness_project_commit_system("Place", changes)
     }
 
     /// The middle of what is selected on `page`.
@@ -564,6 +582,13 @@ fn position(
             }
         }
     });
+    // HDOC-036: a free symbol lies in space, seen from above.
+    if c.source.is_none()
+        && let Some(symbol) = one_unit(doc, &c.elements).filter(|o| groups::is_group(o))
+        && btab::Spec::of(symbol).is_none()
+    {
+        symbol_place(ui, i, doc, page, symbol.id, asks);
+    }
     // What the drawing keeps through Update, for what comes from the harness.
     if let Some((turned, scale)) = kept_place(doc, c.elements[0]) {
         ui.label(format!(
@@ -572,6 +597,59 @@ fn position(
             i.tr("Scale")
         ));
     }
+}
+
+/// The height, the turn about each axis and the scale of free symbol `id` (HDOC-036).
+fn symbol_place(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    page: ObjectId,
+    id: ObjectId,
+    asks: &mut Vec<Ask>,
+) {
+    let pose = free_symbol::pose(doc, id);
+    // Digits a map of the page leaves behind the seventh are no value anybody typed.
+    let shown = |v: f64| ((v * 1e4).round() / 1e4 + 0.0).to_string();
+    let field = |ui: &mut egui::Ui, label: &str, at: f64| {
+        let l = ui.label(i.tr(label));
+        let mut text = shown(at);
+        let key = ("harness_board_symbol", label.to_owned(), id);
+        crate::widgets::kept(ui, key, &mut text, |ui, t| {
+            ui.add(egui::TextEdit::singleline(t).desired_width(50.0))
+                .labelled_by(l.id)
+        })
+        .then(|| text.trim().replace(',', ".").parse::<f64>().ok())
+        .flatten()
+    };
+    ui.horizontal(|ui| {
+        if let Some(to) = field(ui, "Z", free_symbol::height(doc, id)) {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.raise_board_symbol(page, id, to)
+            }));
+        }
+        ui.label("mm");
+        if let Some(scale) = field(ui, "Scale", pose.scale) {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.pose_board_symbol(id, free_symbol::Pose { scale, ..pose })
+            }));
+        }
+    });
+    ui.horizontal(|ui| {
+        for (k, label) in ["Rotation X", "Rotation Y", "Rotation Z"]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(to) = field(ui, label, pose.turn[k]) {
+                let mut to_pose = pose;
+                to_pose.turn[k] = to;
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.pose_board_symbol(id, to_pose)
+                }));
+            }
+        }
+        ui.label("°");
+    });
 }
 
 /// The rotation (degrees) and scale element `e` has on top of where Update draws it: a
@@ -739,6 +817,29 @@ mod tests {
         let symbol = one_unit(doc, &elements).unwrap().id;
         s.name_board_element(symbol, " Cable clip ").unwrap();
         assert_eq!(free(&s)[0].label, "Cable clip");
+
+        // It lies in space: its place is typed in the properties, and each value is one step.
+        s.select_board_elements(id, &rows[0].elements).unwrap();
+        let size = |s: &AppState| {
+            let shapes = s.selected_shapes(page);
+            let r = shapes.iter().map(seized_geom::Shape::bounds);
+            let r = r.reduce(seized_geom::Rect::union).unwrap();
+            (r.width().round(), r.height().round())
+        };
+        assert_eq!(size(&s), (50.0, 10.0));
+        let look = |s: &AppState| {
+            let doc = s.project_doc().unwrap();
+            let pose = free_symbol::pose(doc, symbol);
+            (pose, free_symbol::height(doc, symbol))
+        };
+        let (mut pose, _) = look(&s);
+        pose.turn[1] = 60.0;
+        s.pose_board_symbol(symbol, pose).unwrap();
+        assert_eq!(size(&s), (25.0, 10.0));
+        s.raise_board_symbol(page, symbol, 12.0).unwrap();
+        assert_eq!(look(&s).1, 12.0);
+        s.undo(2).unwrap();
+        assert_eq!((size(&s), look(&s).1), ((50.0, 10.0), 0.0));
     }
 
     #[test]

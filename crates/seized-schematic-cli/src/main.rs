@@ -48,7 +48,7 @@ commands:
         prints the project folder
   harness report <project> <report> --out <file> [--translation <file>]
         write harness report <report> of the harness project to <file> as txt,
-        csv, xml (its style sheet beside) or xlsx, by the file's extension (HDOC-058);
+        csv, xml (its style sheet beside), xls or xlsx, by the file's extension (HDOC-058);
         with a translation file, in the report's translation language (HDOC-049)
   generate --store <library store> --library <name> --project <project file>
       (--configuration <file.xml> | --import <file.xml or .xlsx>) [--version <n>]

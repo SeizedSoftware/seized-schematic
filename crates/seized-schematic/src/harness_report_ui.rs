@@ -905,7 +905,7 @@ fn files(ui: &mut egui::Ui, i: &I18n, id: ObjectId, w: &mut ReportWindow, asks: 
             "Export to",
             "Export",
             &mut w.file,
-            "txt, csv, xml (with its style sheet) or xlsx, by the file's extension",
+            "txt, csv, xml (with its style sheet), xls or xlsx, by the file's extension",
             AppState::export_report,
         ),
         (
@@ -1204,6 +1204,11 @@ mod tests {
             .map(|l| l.split(',').map(String::from).collect())
             .collect();
         assert_eq!(cells, from_csv);
+        // HDOC-053: the older workbook, a compound file.
+        let xls = tmp.path().join("out/wires.xls");
+        s.export_report(id, &xls).unwrap();
+        let bytes = std::fs::read(&xls).unwrap();
+        assert_eq!(bytes[..4], [0xD0, 0xCF, 0x11, 0xE0]);
         assert!(
             s.export_report(id, &tmp.path().join("out/wires.doc"))
                 .is_err()

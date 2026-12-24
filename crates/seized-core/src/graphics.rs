@@ -309,6 +309,11 @@ pub fn restack(doc: &Document, page: ObjectId, chosen: &[ObjectId], how: Restack
             v
         }
     };
+    restacked(&order)
+}
+
+/// The changes giving the elements of a page the stack `order` has them in, lowest first.
+pub fn restacked(order: &[&Object]) -> Vec<Change> {
     order
         .iter()
         .enumerate()

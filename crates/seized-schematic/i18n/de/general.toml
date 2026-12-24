@@ -7223,7 +7223,7 @@
 "Move left" = "Nach links"
 "Move right" = "Nach rechts"
 "Export to" = "Exportieren nach"
-"txt, csv, xml (with its style sheet) or xlsx, by the file's extension" = "txt, csv, xml (mit Stylesheet) oder xlsx, nach der Dateiendung"
+"txt, csv, xml (with its style sheet), xls or xlsx, by the file's extension" = "txt, csv, xml (mit Stylesheet), xls oder xlsx, nach der Dateiendung"
 "Revision counter" = "Revisionszähler"
 "Select visible properties" = "Sichtbare Eigenschaften wählen"
 "Change category" = "Kategorie ändern"

@@ -486,6 +486,29 @@ impl Shape {
         }
     }
 
+    /// The shape under any linear map: as [`Shape::transform`] gives it when `t` keeps forms,
+    /// else, where only points can be mapped, a polyline along its outline.
+    pub fn mapped(&self, t: &Transform) -> Shape {
+        match self {
+            Shape::Point { .. } | Shape::Line { .. } | Shape::Spline { .. } => self.transform(t),
+            _ if t.is_similarity() => self.transform(t),
+            Shape::Polyline {
+                points,
+                closed,
+                bulges,
+            } if bulges.iter().all(|b| *b == 0.0) => {
+                Shape::polyline(points.iter().map(|p| t.apply(*p)).collect(), *closed)
+            }
+            _ => match self.flatten(0.05).into_iter().next() {
+                Some(outline) => Shape::polyline(
+                    outline.into_iter().map(|p| t.apply(p)).collect(),
+                    self.is_closed(),
+                ),
+                None => self.transform(t),
+            },
+        }
+    }
+
     /// The shape moved, rotated, mirrored or scaled (GED-029).
     pub fn transform(&self, t: &Transform) -> Shape {
         let p = |q: &Point| t.apply(*q);

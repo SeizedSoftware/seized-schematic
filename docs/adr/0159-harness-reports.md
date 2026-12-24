@@ -38,6 +38,8 @@ reports are not pages in the harness tool; they are tables of their own.
     `userdef_`; the type's **XSLT style sheet** is written beside the file and named by an `xml-stylesheet`
     processing instruction, so a browser opens it formatted;
   * xlsx: through ADR-0061's workbook writer.
+  * xls (added with T14.24): a small writer of our own, `seized_io::xls`, for programs that read nothing newer. It
+    writes values only, in as many sheets as the format's 65536 rows ask for.
   Exports are deterministic (no dates or ids), so they are compared with golden files.
 * **Report templates** are the report's type, columns and settings stored as a settings object and applied when a
   report is created from them (later task).

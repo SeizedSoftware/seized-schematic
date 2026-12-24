@@ -871,8 +871,9 @@ fn xml_text(s: &str) -> String {
 }
 
 /// The xml export (HDOC-058): the columns' captions, then one `row` per row with one child per column named by its key,
-/// free properties prefixed `userdef_`, naming the type's style sheet.
-pub fn to_xml(doc: &Document, o: &Object) -> String {
+/// free properties prefixed `userdef_`, naming the type's style sheet. The captions and the
+/// Type column are in the report's language (HDOC-049), the keys never.
+pub fn to_xml(doc: &Document, o: &Object, tr: Option<&Translations>) -> String {
     let Some(t) = report_type(o) else {
         return String::new();
     };
@@ -884,11 +885,11 @@ pub fn to_xml(doc: &Document, o: &Object) -> String {
         xml_text(o.text(crate::harness_project::NAME_KEY))
     );
     out.push_str("  <columns>");
-    for c in &cols {
-        out.push_str(&format!("<column>{}</column>", xml_text(&c.caption)));
+    for caption in header(doc, o, tr) {
+        out.push_str(&format!("<column>{}</column>", xml_text(&caption)));
     }
     out.push_str("</columns>\n");
-    for r in rows(doc, o) {
+    for r in display_rows(doc, o, tr) {
         out.push_str(&format!("  <row kind=\"{}\">", r.kind.key()));
         for (c, v) in cols.iter().zip(&r.cells) {
             let tag = &c.key;
@@ -1261,10 +1262,10 @@ pub(crate) mod tests {
         assert_eq!(n(&rows[0].cells, "raw_length"), 400.0);
         // T10.13 AC: the exports match their golden files.
         golden("wire_list.csv", &to_csv(&doc, o, None));
-        golden("wire_list.xml", &to_xml(&doc, o));
+        golden("wire_list.xml", &to_xml(&doc, o, None));
         golden("wire_list.txt", &to_txt(&doc, o, None));
         golden("wire_list.xsl", ReportType::WireList.style_sheet());
-        assert!(to_xml(&doc, o).contains("href=\"wire_list.xsl\""));
+        assert!(to_xml(&doc, o, None).contains("href=\"wire_list.xsl\""));
     }
 
     #[test]

@@ -197,6 +197,7 @@ pub mod harness_ducts;
 pub mod harness_exchange;
 pub mod harness_exchange_prefs;
 pub mod harness_fixed_length;
+pub mod harness_free_symbol;
 pub mod harness_functions;
 pub mod harness_groups;
 pub mod harness_hub;
