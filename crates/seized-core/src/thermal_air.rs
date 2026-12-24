@@ -169,7 +169,12 @@ mod tests {
     use crate::value::Value;
 
     fn set(p: &mut crate::route3d::tests::P, id: ObjectId, key: &str, v: f64) {
-        p.s.commit("v", vec![Change::set(id, key, Value::Dec(v))])
+        let value = if key == REACH_KEY {
+            Value::Coord
+        } else {
+            Value::Dec
+        };
+        p.s.commit("v", vec![Change::set(id, key, value(v))])
             .unwrap();
     }
 

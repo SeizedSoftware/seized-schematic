@@ -421,6 +421,8 @@ mod tests {
         ];
         let (_, row) = crate::part_structure::POSITIONS.add(&s.doc, set, &values);
         s.commit_system("row", vec![row]).unwrap();
+        let main = Change::set(enc, "main_function", Value::Bool(true));
+        s.commit("main", vec![main]).unwrap();
         let mut rows = crate::part_reference::rows(&s.doc, enc);
         let mut added = crate::part_reference::Row::new("SET", "");
         added.count = 3;
