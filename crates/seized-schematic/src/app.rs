@@ -472,9 +472,11 @@ impl SeizedSchematicApp {
     /// Triggers actions whose shortcut was pressed, unless a text field has focus or a
     /// shortcut is being recorded.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // The production client covers the editors and has keys of its own (BLD-044).
         if ctx.memory(|m| m.focused().is_some())
             || self.state.dialog.is_some()
             || self.state.keys_ui.recording
+            || self.state.production_client.is_some()
         {
             self.state.key_pending = None;
             return;
@@ -2689,6 +2691,12 @@ impl eframe::App for SeizedSchematicApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.state.prop_ui.editing.start_frame();
+        // Before every screen: some of them end the frame here.
+        crate::prod_client_ui::apply_look(
+            &self.state,
+            &ctx,
+            &self.state.settings.text("user.gui.theme"),
+        );
         if std::mem::take(&mut self.start_minimized) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
@@ -3068,7 +3076,6 @@ impl eframe::App for SeizedSchematicApp {
             let mut args = args;
             self.run(&id, &mut args);
         }
-        apply_theme(&ctx, &self.state.settings.text("user.gui.theme"));
         if let Some(wait) = crate::session::remember(&mut self.state, ctx.input(|i| i.time)) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
@@ -3157,6 +3164,7 @@ mod ui_tests {
     mod preplanning_placing;
     mod preplanning_settings;
     mod preplanning_templates;
+    mod production;
     mod projects;
     mod property_model;
     mod routing3d;
