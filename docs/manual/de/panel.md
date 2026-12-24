@@ -259,6 +259,8 @@ Um eine Ansicht zu ändern, doppelklicken Sie auf ihren Rahmen. Bei ausgewählte
 
 Ein Schema für **Objektbeschriftung** oder **Auswahlschema** enthält Zeilen. Jede gilt für eine Art von 3D-Objekt, eine Funktionsdefinition oder beides. Es zählt die erste Zeile, die zu einem Objekt passt; stellen Sie die besonderen also über die allgemeinen. **Aus Bauraum** übernimmt die Texte, die der Bauraum zeigt.
 
+Ein Schema für **Automatische Bemaßung** sagt, was die Ansicht selbst bemaßt. Die Registerkarte **Elemente** nennt die Objekte, bis zu einer Hierarchieebene. Tragschienen und Sammelschienen bekommen ihre Länge. Von anderen Objekten in einer Reihe wird das erste bemaßt, und nach einer Lücke wieder das erste. Die Registerkarte **Bemaßung** legt fest, wo das Messen beginnt und auf welcher Seite die Maße stehen. **Ausbrüche bemaßen** nimmt die Ausbrüche der Montageflächen dazu. Ein Maß stimmt nur, wo die Ansicht gerade auf die Montagefläche blickt. Tut sie das nicht, sagt das Programm es: Schalten Sie dann **Blickrichtung auf Montagefläche anwenden** ein. Aktualisieren erneuert die automatischen Maße einer Ansicht und lässt Ihre stehen.
+
 {cmd:tools.model_views}, {cmd:tools.drilling_views} und {cmd:tools.copper_unfolds} listen die Ansichten jeder Art nach Bauraum auf. Dort aktualisieren und nummerieren Sie sie, frieren sie ein, löschen sie oder erzeugen Seiten aus Vorlagen. Eine eingefrorene Ansicht behält ihr Bild, was auch immer mit dem Aufbau geschieht.
 
 {cmd:edit.go_to_all_representations} an einem Gerät listet auch die Ansichten auf, die es zeigen, und hebt dort seine Linien hervor.

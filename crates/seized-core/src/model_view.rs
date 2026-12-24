@@ -13,10 +13,10 @@ use seized_geom::{Point, Rect, Shape, pt};
 use crate::arrangement::{self, Arrangement, PlacedProperty};
 use crate::command::Change;
 use crate::format::Choice;
-use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d as p3;
 use crate::value::{DisplayFormat, Lang, MlText, Value};
+use crate::view_dimensions as vd;
 use crate::view_schemes::{self, ViewSchemes};
 
 pub const CLASS: &str = "model_view";
@@ -55,10 +55,9 @@ pub const HIDDEN_KEY: &str = "model_view_hidden_items";
 /// Moved property texts (P3D-058): per item, its label block's offset in paper mm, one
 /// `item,dx,dy` per line.
 pub const MOVED_KEY: &str = "model_view_moved_labels";
-/// Automatic dimensioning (P3D-056): rails and busbars get an incremental dimension each.
-pub const AUTO_DIMENSION_KEY: &str = "model_view_automatic_dimensioning";
+/// The scheme that dimensions the view by itself (P3D-056); empty: none.
+pub const DIMENSIONING_KEY: &str = "model_view_scheme_for_automatic_dimensioning";
 /// The gap between an item and its automatic dimension line (paper mm).
-pub(crate) const DIMENSION_GAP: f64 = 8.0;
 /// Suppress generation of enclosure legend (P3D-055).
 pub const SUPPRESS_LEGEND_KEY: &str = "model_view_suppress_legend";
 /// A 2D drilling view (MFG-017, ADR-0126): the view draws its basic items' machining fields
@@ -243,7 +242,8 @@ pub struct Settings {
     /// Not updated, moved or relabelled (P3D-057).
     pub frozen: bool,
     pub suppress_legend: bool,
-    pub auto_dimension: bool,
+    /// The scheme dimensioning the view (P3D-056); empty: none.
+    pub dimensioning: String,
     pub drilling: bool,
     pub silhouettes: bool,
     pub legend_form: String,
@@ -313,7 +313,7 @@ impl Settings {
             moved: Vec::new(),
             frozen: false,
             suppress_legend: false,
-            auto_dimension: false,
+            dimensioning: String::new(),
             drilling: false,
             silhouettes: true,
             legend_form: String::new(),
@@ -362,7 +362,7 @@ impl Settings {
         p.insert_raw(MOVED_KEY, 0, Value::Text(moved.join("\n")));
         p.insert_raw(FROZEN_KEY, 0, Value::Bool(self.frozen));
         p.insert_raw(SUPPRESS_LEGEND_KEY, 0, Value::Bool(self.suppress_legend));
-        p.insert_raw(AUTO_DIMENSION_KEY, 0, Value::Bool(self.auto_dimension));
+        p.insert_raw(DIMENSIONING_KEY, 0, Value::Text(self.dimensioning.clone()));
         p.insert_raw(DRILLING_KEY, 0, Value::Bool(self.drilling));
         p.insert_raw(SILHOUETTES_KEY, 0, Value::Bool(self.silhouettes));
         p.insert_raw(LEGEND_FORM_KEY, 0, Value::Text(self.legend_form.clone()));
@@ -419,7 +419,7 @@ impl Settings {
                 .collect(),
             frozen: frozen(o),
             suppress_legend: flag(SUPPRESS_LEGEND_KEY),
-            auto_dimension: flag(AUTO_DIMENSION_KEY),
+            dimensioning: o.text(DIMENSIONING_KEY).to_string(),
             drilling: flag(DRILLING_KEY),
             silhouettes: !matches!(o.get(SILHOUETTES_KEY), Some(Value::Bool(false))),
             legend_form: o.text(LEGEND_FORM_KEY).to_string(),
@@ -935,6 +935,8 @@ pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
     format!("{s:?}").hash(&mut h);
     format!("{:?}", frame(o)).hash(&mut h);
     o.text(OFFSET_KEY).hash(&mut h);
+    let dimensioning = ctx.schemes.dimensions(&s.dimensioning);
+    format!("{dimensioning:?}").hash(&mut h);
     if s.drilling {
         crate::drilling_view::signature_text(doc, &s, ctx).hash(&mut h);
         return format!("{:016x}", h.finish());
@@ -946,6 +948,9 @@ pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
     format!("{:?}", ctx.look).hash(&mut h);
     let items = drawn(doc, &s);
     label_signature(doc, &s, &items, ctx).hash(&mut h);
+    if dimensioning.is_some_and(|d| d.cutouts) {
+        format!("{:?}", vd::cutouts(doc, &items)).hash(&mut h);
+    }
     for item in &items {
         item.id.hash(&mut h);
         item.text(p3::MODEL_KEY).hash(&mut h);
@@ -1189,69 +1194,43 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             }
         }
     }
-    // P3D-056: one incremental dimension along each rail or busbar, in orthogonal views.
-    if s.auto_dimension && s.viewpoint.is_orthogonal() {
-        for (k, item) in items.iter().enumerate() {
-            let rail = matches!(
-                m3::length_kind(item),
-                Some(
-                    m3::LengthKind::MountingRail | m3::LengthKind::CRail | m3::LengthKind::UserRail
-                )
-            ) || !item.text(crate::devices3d::BUSBAR_ROLE_KEY).is_empty();
-            if !rail {
-                continue;
-            }
-            let points: Vec<Point> = projected
-                .runs
-                .iter()
-                .filter(|r| r.tag == k)
-                .flat_map(|r| [to_paper(r.a), to_paper(r.b)])
-                .collect();
-            if points.is_empty() {
-                continue;
-            }
-            let (x0, y0, x1, y1) = points.iter().fold(
-                (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
-                |(a, b, c, d), p| (a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)),
-            );
-            // Along the item's long side, above or to the left of it.
-            let (dim_points, angle, offset) = if x1 - x0 >= y1 - y0 {
-                (vec![pt(x0, y1), pt(x1, y1)], 0.0, DIMENSION_GAP)
-            } else {
-                (vec![pt(x0, y0), pt(x0, y1)], 90.0, DIMENSION_GAP)
-            };
-            let d = dimension(page, dim_points, angle, offset, n);
-            changes.push(tag(Change::Insert(d)));
+    if let Some(scheme) = ctx.schemes.dimensions(&s.dimensioning)
+        && s.viewpoint.is_orthogonal()
+    {
+        let bounds: Vec<Option<Rect>> = (0..items.len())
+            .map(|k| {
+                let runs = projected.runs.iter().filter(|r| r.tag == k);
+                Rect::around(runs.flat_map(|r| [to_paper(r.a), to_paper(r.b)]))
+            })
+            .collect();
+        let shown = vd::Shown {
+            items: &items,
+            bounds: &bounds,
+            to_paper: &|p| {
+                let (x, y, _) = basis.project(p);
+                to_paper((x, y))
+            },
+            toward: basis.toward,
+            scale: n,
+        };
+        for d in vd::dimensions(doc, scheme, &shown) {
+            changes.push(tag(Change::Insert(vd::element(page, d, n))));
         }
     }
     changes.push(done);
     Ok(changes)
 }
 
-/// An incremental dimension on `page` through `points` of a drawing at 1:`n` (P3D-056).
-pub(crate) fn dimension(
-    page: ObjectId,
-    points: Vec<Point>,
-    angle: f64,
-    offset: f64,
-    n: f64,
-) -> Object {
-    let mut d = Object::new(crate::props::class::DIMENSION);
-    d.parent = Some(page);
-    let shape = Shape::Dimension(seized_geom::Dim {
-        kind: seized_geom::DimKind::Linear,
-        chain: seized_geom::Chain::Incremental,
-        points,
-        angle,
-        offset,
-        radius: 0.0,
-        value_at: None,
-    });
-    d.props
-        .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(shape));
-    d.props
-        .insert_raw(crate::dimension::VALUE_FACTOR_KEY, 0, Value::Dec(n));
-    d
+/// Whether view `o` leaves items without their dimensions because it does not face their
+/// mounting surface (P3D-056); [`vd::MISSED`] says so.
+pub fn undimensioned(doc: &Document, o: &Object, schemes: &ViewSchemes) -> bool {
+    let Some(s) = Settings::of(o).filter(|s| Kind::of(s) == Kind::ModelView) else {
+        return false;
+    };
+    schemes.dimensions(&s.dimensioning).is_some_and(|scheme| {
+        s.viewpoint.is_orthogonal()
+            && vd::misses(doc, scheme, &drawn(doc, &s), basis(doc, &s).toward)
+    })
 }
 
 /// The texts labelling `item` by arrangement `a` about `origin` on `page`, turned by
@@ -1544,6 +1523,7 @@ mod tests {
     use super::testing::{is_outdated, updated, with};
     use super::*;
     use crate::command::Session;
+    use crate::mechanics3d as m3;
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::Quat;
     use seized_geom::view3d::v3;
@@ -1841,6 +1821,90 @@ mod tests {
     }
 
     #[test]
+    fn cut_outs_are_dimensioned_and_a_tilted_panel_tells_that_it_is_not() {
+        // P3D-056: from the panel's corner to the middle of its cut-outs.
+        use crate::drilling::{self as dr, Cutout, DrillType, Subtype};
+        let (mut s, page, space, panel) = project();
+        let surface = crate::logic3d::of_item(&s.doc, panel)
+            .into_iter()
+            .find(|o| crate::logic3d::kind(o) == Some(crate::logic3d::Kind::MountingSurface))
+            .unwrap()
+            .clone();
+        for x in [100.0, 250.0] {
+            let c = Cutout {
+                kind: DrillType::Rectangle,
+                subtype: Subtype::Square,
+                at: (x, 300.0),
+                angle: 0.0,
+                dimensions: [40.0, 20.0, 0.0],
+                outline: String::new(),
+                always: false,
+            };
+            let o = dr::insert(&s.doc, &surface, &c).unwrap();
+            s.commit("cut", vec![Change::Insert(o)]).unwrap();
+        }
+        let mut schemes = ViewSchemes::default();
+        let value = vd::Dimensioning {
+            from: vd::Start::Surface,
+            cutouts: true,
+            ..vd::Dimensioning::default()
+        };
+        view_schemes::predefine(&mut schemes.dimensioning, "Cut-outs", value);
+        let mut set_ = Settings::new(space);
+        set_.viewpoint = Viewpoint::Top;
+        set_.dimensioning = "Cut-outs".into();
+        let (view, c) = new(&s.doc, page, frame(), &set_);
+        s.commit("view", vec![c]).unwrap();
+        let update_with = |s: &mut Session| {
+            let c = testing::with(|c| {
+                let own = Context {
+                    schemes: &schemes,
+                    ..*c
+                };
+                update(&s.doc, view, &own).unwrap()
+            });
+            s.commit("update", c).unwrap();
+        };
+        update_with(&mut s);
+        let chains = |s: &Session| -> Vec<Vec<f64>> {
+            let mut all = Vec::new();
+            for o in generated(&s.doc, view) {
+                let Some(Shape::Dimension(d)) = crate::graphics::shape_of(o) else {
+                    continue;
+                };
+                let Some(Value::Dec(n)) = o.get(crate::dimension::VALUE_FACTOR_KEY) else {
+                    panic!("a factor");
+                };
+                let at = |p: &Point| if d.angle == 0.0 { p.x } else { p.y };
+                let from = at(&d.points[0]);
+                let far = d.points[1..].iter();
+                all.push(far.map(|p| ((at(p) - from) * n).round()).collect());
+            }
+            all
+        };
+        assert_eq!(chains(&s), [vec![100.0, 250.0], vec![300.0]]);
+        assert!(!undimensioned(&s.doc, s.doc.get(view).unwrap(), &schemes));
+
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let tilted = Rigid {
+            translation: v3(0.0, 0.0, 0.0),
+            rotation: Quat::from_axes(v3(1.0, 0.0, 0.0), v3(0.0, half, half), v3(0.0, -half, half)),
+        };
+        s.commit("tilt", p3::set_placement(panel, &tilted)).unwrap();
+        update_with(&mut s);
+        assert!(chains(&s).is_empty());
+        assert!(undimensioned(&s.doc, s.doc.get(view).unwrap(), &schemes));
+        // The remedy: seen straight on.
+        set_.align = true;
+        set_.items = vec![panel];
+        let c = set(&s.doc, view, &set_).unwrap();
+        s.commit("align", c).unwrap();
+        assert!(!undimensioned(&s.doc, s.doc.get(view).unwrap(), &schemes));
+        update_with(&mut s);
+        assert_eq!(chains(&s).len(), 2);
+    }
+
+    #[test]
     fn numbering_from_one_with_three_digits_after_a_deletion() {
         // P3D-053 AC.
         let (mut s, page, space, _) = project();
@@ -1974,7 +2038,7 @@ mod tests {
         }
         let mut set_ = Settings::new(space);
         set_.viewpoint = Viewpoint::Top;
-        set_.auto_dimension = true;
+        set_.dimensioning = view_schemes::DEFAULT.into();
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
         let regen = |s: &mut Session| {

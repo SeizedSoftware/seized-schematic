@@ -1,9 +1,10 @@
-//! The scheme dialogs of model views (P3D-057): what labels the items of a view, and which
-//! items it selects by itself.
+//! The scheme dialogs of model views (P3D-056, P3D-057): what labels the items of a view, which
+//! items it selects by itself and what it dimensions.
 
 use eframe::egui;
 use seized_core::numbering::{Schemes, write_schemes};
 use seized_core::value::Value;
+use seized_core::view_dimensions::{self as vd, Corner, Dimensioning, Row, Start};
 use seized_core::view_schemes::{self as vs, Items, LabelRow, Labeling, Selection};
 
 use crate::function_definitions_ui::{Answer, DefinitionsDialog, dialog_ui};
@@ -19,6 +20,8 @@ pub struct SchemesDialog {
     name: String,
     description: String,
     row: Option<usize>,
+    /// A dimensioning scheme's Items tab instead of its Dimensioning tab.
+    items_tab: bool,
     /// The row whose function definition is being chosen.
     choosing: Option<(usize, DefinitionsDialog)>,
     error: Option<String>,
@@ -28,6 +31,7 @@ pub struct SchemesDialog {
 pub enum Of {
     Labeling(Schemes<Labeling>),
     Selection(Schemes<Selection>),
+    Dimensioning(Schemes<Dimensioning>),
 }
 
 impl SchemesDialog {
@@ -35,6 +39,7 @@ impl SchemesDialog {
         let known = match &schemes {
             Of::Labeling(s) => s.contains_key(current),
             Of::Selection(s) => s.contains_key(current),
+            Of::Dimensioning(s) => s.contains_key(current),
         };
         SchemesDialog {
             scheme: Some(if known { current } else { vs::DEFAULT }.to_string()),
@@ -42,6 +47,7 @@ impl SchemesDialog {
             name: String::new(),
             description: String::new(),
             row: None,
+            items_tab: false,
             choosing: None,
             error: None,
         }
@@ -58,10 +64,15 @@ impl SchemesDialog {
         )
     }
 
+    pub fn dimensioning(state: &AppState, current: &str) -> SchemesDialog {
+        Self::new(Of::Dimensioning(vd::schemes(&state.settings)), current)
+    }
+
     pub fn title(&self) -> &'static str {
         match self.schemes {
             Of::Labeling(_) => "Item labeling",
             Of::Selection(_) => "Item selection scheme",
+            Of::Dimensioning(_) => "Automatic dimensioning",
         }
     }
 }
@@ -71,6 +82,7 @@ impl AppState {
         let (setting, text) = match &d.schemes {
             Of::Labeling(s) => (vs::LABELING_SETTING, write_schemes(s)),
             Of::Selection(s) => (vs::SELECTION_SETTING, write_schemes(s)),
+            Of::Dimensioning(s) => (vd::SETTING, write_schemes(s)),
         };
         self.set_setting(setting, Value::Text(text))
     }
@@ -312,6 +324,108 @@ fn selection_rows(ui: &mut egui::Ui, i: &I18n, d: &mut SchemesDialog) {
     );
 }
 
+/// A labelled row of `ui`'s grid that chooses one of `all`.
+fn choice<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    label: &str,
+    all: &[(T, &str)],
+    value: &mut T,
+) {
+    let l = ui.label(i.tr(label));
+    let shown = all.iter().find(|(v, _)| v == value).map_or("", |(_, n)| *n);
+    egui::ComboBox::from_id_salt(("view_scheme_choice", label))
+        .selected_text(i.tr(shown))
+        .show_ui(ui, |ui| {
+            for (v, name) in all {
+                ui.selectable_value(value, *v, i.tr(name));
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    ui.end_row();
+}
+
+fn millimetres(ui: &mut egui::Ui, i: &I18n, label: &str, value: &mut f64) -> egui::Response {
+    let l = ui.label(i.tr(label));
+    let drag = egui::DragValue::new(value).speed(0.5).suffix(" mm");
+    let r = ui.add(drag.range(0.0..=500.0)).labelled_by(l.id);
+    ui.end_row();
+    r
+}
+
+fn dimensioning_tabs(ui: &mut egui::Ui, i: &I18n, d: &mut SchemesDialog) {
+    let SchemesDialog {
+        schemes: Of::Dimensioning(all),
+        scheme: Some(scheme),
+        row,
+        items_tab,
+        choosing,
+        ..
+    } = d
+    else {
+        return;
+    };
+    let Some(s) = all.get_mut(scheme).map(|s| &mut s.value) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        for (items, label) in [(false, "Dimensioning"), (true, "Items")] {
+            ui.selectable_value(items_tab, items, i.tr(label));
+        }
+    });
+    let corners = Corner::ALL.map(|c| (c, c.label()));
+    if *items_tab {
+        rows_toolbar(ui, i, &mut s.rows, row);
+        let titles = [
+            "",
+            "Items to be dimensioned",
+            "Up to hierarchy level",
+            "Measuring point at the item",
+        ];
+        grid(ui, i, &titles, &mut s.rows, row, |ui, k, r: &mut Row| {
+            ui.horizontal(|ui| {
+                if items_cell(ui, i, k, &mut r.items) {
+                    *choosing = choose(k, &r.items.definition);
+                }
+            });
+            let level = egui::DragValue::new(&mut r.level).range(0..=50);
+            let all_levels = i.tr("All").to_string();
+            let level = level.custom_formatter(move |v, _| match v as u32 {
+                0 => all_levels.clone(),
+                n => n.to_string(),
+            });
+            let b = ui.add(level);
+            let name = format!("{} {}", i.tr("Up to hierarchy level"), k + 1);
+            crate::widgets::name_control(b, &name);
+            egui::ComboBox::from_id_salt(("view_scheme_corner", k))
+                .selected_text(i.tr(r.corner.label()))
+                .show_ui(ui, |ui| {
+                    for (c, name) in corners {
+                        ui.selectable_value(&mut r.corner, c, i.tr(name));
+                    }
+                });
+        });
+        return;
+    }
+    egui::Grid::new("view_scheme_dimensioning").show(ui, |ui| {
+        let starts = Start::ALL.map(|s| (s, s.label()));
+        choice(ui, i, "First measuring point", &starts, &mut s.from);
+        choice(ui, i, "Its corner", &corners, &mut s.corner);
+        let sides = [(true, "Above the items"), (false, "Below the items")];
+        choice(ui, i, "Horizontal dimensions", &sides, &mut s.above);
+        let sides = [(true, "Left of the items"), (false, "Right of the items")];
+        choice(ui, i, "Vertical dimensions", &sides, &mut s.left);
+        millimetres(ui, i, "Distance of the dimension line", &mut s.distance);
+        millimetres(ui, i, "Length of further help lines", &mut s.help)
+            .on_hover_text(i.tr("0: as far as the item"));
+        ui.label("");
+        ui.checkbox(&mut s.cutouts, i.tr("Dimension cut-outs"))
+            .on_hover_text(i.tr("2D drilling views and copper unfolds always do"));
+        ui.end_row();
+    });
+}
+
 /// `rows` as a grid with the headings `titles`, numbered to select them.
 pub(super) fn grid<T>(
     ui: &mut egui::Ui,
@@ -352,22 +466,25 @@ pub fn ui(
     match &mut d.schemes {
         Of::Labeling(all) => toolbar(state, ui, i, &[vs::DEFAULT, vs::FROM_SPACE], all, bar),
         Of::Selection(all) => toolbar(state, ui, i, &[vs::DEFAULT], all, bar),
+        Of::Dimensioning(all) => toolbar(state, ui, i, &[vs::DEFAULT], all, bar),
     }
     ui.separator();
-    if matches!(d.schemes, Of::Labeling(_)) {
-        let named: Vec<(String, String)> = state
-            .session()
-            .map(|s| {
-                let subject = seized_core::model_view::arrangement_subject();
-                seized_core::project_arrangements::for_symbol(&s.doc, &subject)
-                    .into_iter()
-                    .map(|n| (n.name.clone(), n.label(&state.lang)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        label_rows(ui, i, &named, d);
-    } else {
-        selection_rows(ui, i, d);
+    match d.schemes {
+        Of::Labeling(_) => {
+            let named: Vec<(String, String)> = state
+                .session()
+                .map(|s| {
+                    let subject = seized_core::model_view::arrangement_subject();
+                    seized_core::project_arrangements::for_symbol(&s.doc, &subject)
+                        .into_iter()
+                        .map(|n| (n.name.clone(), n.label(&state.lang)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            label_rows(ui, i, &named, d);
+        }
+        Of::Selection(_) => selection_rows(ui, i, d),
+        Of::Dimensioning(_) => dimensioning_tabs(ui, i, d),
     }
     if let Some((k, key)) = definition_window(state, ui.ctx(), i, &mut d.choosing) {
         let scheme = d.scheme.clone().unwrap_or_default();
@@ -377,6 +494,10 @@ pub fn ui(
                 .and_then(|s| s.value.rows.get_mut(k))
                 .map(|r| &mut r.items),
             Of::Selection(all) => all.get_mut(&scheme).and_then(|s| s.value.rows.get_mut(k)),
+            Of::Dimensioning(all) => all
+                .get_mut(&scheme)
+                .and_then(|s| s.value.rows.get_mut(k))
+                .map(|r| &mut r.items),
         };
         if let Some(items) = items {
             items.definition = key;

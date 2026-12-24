@@ -743,6 +743,15 @@ impl SettingsRegistry {
                 "Which properties label the items of a model view, by function definition",
             ),
             def(
+                crate::view_dimensions::SETTING,
+                Layer::Project,
+                "Reports/Model views",
+                Text,
+                t(""),
+                "Automatic dimensioning schemes",
+                "What a model view dimensions by itself, and where the dimensions stand",
+            ),
+            def(
                 crate::view_schemes::SELECTION_SETTING,
                 Layer::Project,
                 "Reports/Model views",

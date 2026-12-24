@@ -272,6 +272,8 @@ To change a view, double-click its frame. With a view selected, these commands h
 
 A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a kind of 3D object, a function definition, or both. The first row that fits an object counts, so put the special ones above the general ones. **From layout space** takes the texts the layout space shows.
 
+A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours.
+
 {cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
 
 {cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.

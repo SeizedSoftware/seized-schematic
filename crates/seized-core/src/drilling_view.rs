@@ -13,6 +13,7 @@ use crate::model_view::{self as mv, Settings};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d as p3;
 use crate::value::Value;
+use crate::view_dimensions as vd;
 
 /// The cut-out legend report type (MFG-018, RPT-016).
 pub const CUT_OUT_LEGEND: &str = "cut_out_legend";
@@ -208,24 +209,21 @@ pub fn generate(
                 );
             }
         }
-        if s.auto_dimension {
-            // Along the lower and the left edge of the field: where its cut-outs lie.
-            let places = |of: fn(&dr::Cutout) -> f64, end: f64| {
-                let own = f.features.iter().map(|x| of(&x.cutout));
-                let mut v: Vec<f64> = own.chain([0.0, end]).collect();
-                v.sort_by(f64::total_cmp);
-                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-                v
+        if let Some(scheme) = ctx.schemes.dimensions(&s.dimensioning) {
+            let on_paper = |r: Rect| {
+                let corners = [(r.min.x, r.min.y), (r.max.x, r.max.y)];
+                let [a, b] = corners.map(|(x, y)| to_paper(x, y));
+                Rect::from_corners(a, b)
             };
-            let quarter = f64::from(s.rotation % 4) * 90.0;
-            let below = places(|c| c.at.0, w).into_iter().map(|x| to_paper(x, 0.0));
-            let left_of = places(|c| c.at.1, h).into_iter().map(|y| to_paper(0.0, y));
-            for (points, angle, gap) in [
-                (below.collect(), quarter, -mv::DIMENSION_GAP),
-                (left_of.collect(), quarter + 90.0, mv::DIMENSION_GAP),
-            ] {
-                let d = mv::dimension(page, points, angle, gap, n);
-                changes.push(tag(Change::Insert(d)));
+            let field = on_paper(Rect::from_corners(pt(0.0, 0.0), pt(w, h)));
+            let places = f.features.iter().map(|x| x.cutout.at);
+            let places = places.map(|(x, y)| to_paper(x, y));
+            let items: Vec<_> = mc::mounted(doc, f, ctx.models)
+                .into_iter()
+                .map(|(o, r)| (o, on_paper(r)))
+                .collect();
+            for d in vd::of_field(doc, scheme, field, places, &items, n) {
+                changes.push(tag(Change::Insert(vd::element(page, d, n))));
             }
         }
         for feature in &f.features {
@@ -507,7 +505,7 @@ mod tests {
         let window = |name: &str| (name == "Window").then(|| outline.clone());
         let mut set = Settings::new(space);
         set.drilling = true;
-        set.auto_dimension = true;
+        set.dimensioning = crate::view_schemes::DEFAULT.into();
         set.edge_width = 0.5;
         let frame = Rect {
             min: pt(0.0, 0.0),
@@ -531,7 +529,8 @@ mod tests {
             };
             let all = of(&set, from);
             let dimensions = all.iter().filter(|o| o.class == class::DIMENSION);
-            assert_eq!(dimensions.count(), 2);
+            // Two of the field, one along the rail.
+            assert_eq!(dimensions.count(), 3);
             let bulged = |o: &&Object| {
                 matches!(crate::graphics::shape_of(o), Some(Shape::Polyline { bulges, .. })
                 if bulges.iter().any(|b| *b != 0.0))

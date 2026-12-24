@@ -255,6 +255,29 @@ fn a_views_schemes_are_edited_from_its_dialog() {
 }
 
 #[test]
+fn a_dimensioning_scheme_is_edited_and_its_misses_are_told() {
+    // P3D-056.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _, _) = prepared(tmp.path());
+    draw(&mut h, "insert.model_view");
+    click(&mut h, "Automatic dimensioning…");
+    click(&mut h, "Dimension cut-outs");
+    click(&mut h, "Items");
+    h.get_by_label("Up to hierarchy level 1");
+    click(&mut h, "New");
+    click(&mut h, "OK");
+    assert_eq!(dialog(&mut h).settings.dimensioning, "Default");
+    let all = seized_core::view_dimensions::schemes(&h.state().state.settings);
+    let scheme = &all["Default"].value;
+    assert!(scheme.cutouts);
+    assert_eq!(scheme.rows.len(), 3);
+    // The panel lies on its back: from the front its rail is seen from the side.
+    click(&mut h, "OK");
+    let told = seized_core::view_dimensions::MISSED;
+    assert_eq!(h.state().state.status, told);
+}
+
+#[test]
 fn drilling_views_and_unfolds_have_fields_of_their_own() {
     // MFG-017, MFG-030.
     let tmp = tempfile::tempdir().unwrap();

@@ -9,6 +9,7 @@ use seized_core::layers;
 use seized_core::model_view::{self as mv, Kind, ScaleMode, Settings, Style};
 use seized_core::object::{Object, ObjectId};
 use seized_core::value::Value;
+use seized_core::view_dimensions;
 use seized_core::view_schemes;
 use seized_geom::view3d::Viewpoint;
 use seized_geom::{Rect, Shape, pt};
@@ -161,14 +162,6 @@ impl AppState {
                 }
                 self.commit_views("Insert model view", vec![insert])?;
                 self.update_model_view(id)?;
-                let doc = &self.session().ok_or("no project is open")?.doc;
-                if Kind::of(&settings) == Kind::DrillingView
-                    && seized_core::drilling_view::fields(doc, &settings).is_empty()
-                {
-                    let told =
-                        "The drilling view is empty: nothing is drilled or cut out in its items";
-                    self.status = self.i18n.tr(told).to_string();
-                }
                 Ok(id)
             }
             Target::Existing(id) => {
@@ -368,6 +361,9 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
     let selection: Vec<String> = view_schemes::selection_schemes(&state.settings)
         .into_keys()
         .collect();
+    let dimensioning: Vec<String> = view_dimensions::schemes(&state.settings)
+        .into_keys()
+        .collect();
     egui::Grid::new("model_view_props")
         .num_columns(2)
         .show(ui, |ui| {
@@ -400,7 +396,11 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                     "Do not automatically rotate texts from layout space",
                 );
             }
-            flag(ui, true, &mut s.auto_dimension, "Automatic dimensioning");
+            let label = "Automatic dimensioning";
+            if scheme_field(ui, i, label, &dimensioning, "Off", &mut s.dimensioning) {
+                open_schemes = Some(SchemesDialog::dimensioning(state, &s.dimensioning));
+            }
+            ui.end_row();
             if kind == Kind::ModelView {
                 if scheme_field(
                     ui,
@@ -624,6 +624,7 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ViewDialog)
                 match s.schemes {
                     Of::Labeling(_) => d.settings.labeling = chosen,
                     Of::Selection(_) => d.settings.selection = chosen,
+                    Of::Dimensioning(_) => d.settings.dimensioning = chosen,
                 }
             }
         }

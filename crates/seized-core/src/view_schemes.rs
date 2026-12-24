@@ -9,6 +9,7 @@ use crate::format::Choice;
 use crate::numbering::{Schemes, read_schemes};
 use crate::object::{Document, Object};
 use crate::settings::Settings;
+use crate::view_dimensions::Dimensioning;
 
 pub const LABELING_SETTING: &str = "project.model_view.labeling_schemes";
 pub const SELECTION_SETTING: &str = "project.model_view.selection_schemes";
@@ -98,9 +99,10 @@ pub struct Labeling {
 pub struct ViewSchemes {
     pub labeling: Schemes<Labeling>,
     pub selection: Schemes<Selection>,
+    pub dimensioning: Schemes<Dimensioning>,
 }
 
-fn predefine<T>(all: &mut Schemes<T>, name: &str, value: T) {
+pub(crate) fn predefine<T>(all: &mut Schemes<T>, name: &str, value: T) {
     all.entry(name.into())
         .or_insert_with(|| crate::numbering::Scheme {
             description: String::new(),
@@ -131,7 +133,13 @@ impl ViewSchemes {
         ViewSchemes {
             labeling: labeling_schemes(settings),
             selection: selection_schemes(settings),
+            dimensioning: crate::view_dimensions::schemes(settings),
         }
+    }
+
+    /// The dimensioning scheme `name`; none for no dimensions.
+    pub fn dimensions(&self, name: &str) -> Option<&Dimensioning> {
+        self.dimensioning.get(name).map(|s| &s.value)
     }
 
     /// Whether scheme `scheme` labels item `o` from its layout space.

@@ -107,7 +107,24 @@ impl AppState {
             let doc = &self.session().ok_or("no project is open")?.doc;
             self.with_view_context(|c| mv::update(doc, id, c))?
         };
-        self.commit_views("Update model view", changes)
+        self.commit_views("Update model view", changes)?;
+        if let Some(told) = self.missing_in_view(id) {
+            self.status = self.i18n.tr(told).to_string();
+        }
+        Ok(())
+    }
+
+    /// Why view `id` shows less than was asked of it.
+    fn missing_in_view(&self, id: ObjectId) -> Option<&'static str> {
+        let doc = &self.session()?.doc;
+        let o = doc.get(id)?;
+        if seized_core::drilling_view::is(o)
+            && seized_core::drilling_view::fields(doc, &Settings::of(o)?).is_empty()
+        {
+            return Some("The drilling view is empty: nothing is drilled or cut out in its items");
+        }
+        mv::undimensioned(doc, o, &ViewSchemes::of(&self.settings))
+            .then_some(seized_core::view_dimensions::MISSED)
     }
 
     /// The views of `page` that no longer show their layout space (P3D-052), by name.

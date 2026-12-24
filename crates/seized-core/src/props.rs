@@ -744,9 +744,9 @@ impl PropertyRegistry {
                     ValueType::Bool,
                 ),
                 (
-                    mv::AUTO_DIMENSION_KEY,
+                    mv::DIMENSIONING_KEY,
                     "Automatic dimensioning",
-                    ValueType::Bool,
+                    ValueType::Text,
                 ),
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),

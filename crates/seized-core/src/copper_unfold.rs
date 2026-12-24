@@ -7,12 +7,13 @@ use seized_geom::{Point, Rect, Shape, pt};
 use crate::bending;
 use crate::command::Change;
 use crate::copper as cu;
-use crate::drilling::{Cutout, DrillType};
+use crate::drilling::DrillType;
 use crate::format::Choice;
 use crate::machining as mc;
 use crate::model_view::{self as mv, Settings};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::{MlText, Value};
+use crate::view_dimensions as vd;
 
 /// On a generated element: which part of the unfold it is (`outline`, `line`, `arrow`,
 /// `extent`, `note`, `cutout`, `label`, `dimension`).
@@ -264,32 +265,16 @@ pub fn generate(
         for c in mv::label(doc, s, item, (page, pt(at.x, at.y + NOTE), 0.0), ctx) {
             tag(c, "label");
         }
-        if s.auto_dimension {
-            // Along the lower edge the ends, the bending lines and the cut-outs, along the
-            // left one the cut-outs.
-            let places = |inner: Vec<f64>, end: f64| {
-                let mut v = inner;
-                v.extend([0.0, end]);
-                v.sort_by(f64::total_cmp);
-                v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-                v
-            };
-            let holes = |of: fn(&Cutout) -> f64| -> Vec<f64> {
-                let shown = u.cutouts.iter().filter(|_| show.pattern);
-                shown.map(|f| of(&f.cutout)).collect()
-            };
-            let mut along = holes(|c| c.at.0);
-            along.extend(u.bends.iter().map(|b| b.at));
-            let along = places(along, u.length);
-            let below = along.into_iter().map(|x| to_paper(x, 0.0)).collect();
-            let across = places(holes(|c| c.at.1), u.width);
-            let left_of = across.into_iter().map(|y| to_paper(0.0, y)).collect();
-            for (points, angle, gap) in [
-                (below, quarter, -mv::DIMENSION_GAP),
-                (left_of, quarter + 90.0, mv::DIMENSION_GAP),
-            ] {
-                let d = mv::dimension(page, points, angle, gap, n);
-                tag(Change::Insert(d), "dimension");
+        if let Some(scheme) = ctx.schemes.dimensions(&s.dimensioning) {
+            // Its ends, bending lines and cut-outs.
+            let holes = u.cutouts.iter().filter(|_| show.pattern);
+            let places = holes
+                .map(|f| f.cutout.at)
+                .chain(u.bends.iter().map(|b| (b.at, 0.0)))
+                .map(|(x, y)| to_paper(x, y));
+            let field = Rect::from_corners(to_paper(0.0, 0.0), to_paper(u.length, u.width));
+            for d in vd::of_field(doc, scheme, field, places, &[], n) {
+                tag(Change::Insert(vd::element(page, d, n)), "dimension");
             }
         }
         bottom -= GAP;
