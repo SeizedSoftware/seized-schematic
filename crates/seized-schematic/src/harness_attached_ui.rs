@@ -10,7 +10,8 @@ use seized_core::harness_attached::{self as at, Kind, Logged, Mode, Options};
 use seized_core::harness_doc as hd;
 use seized_core::harness_paths::EndSide;
 use seized_core::harness_pins as pn;
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, Object, ObjectId};
+use seized_core::parts::NUMBER_KEY;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
@@ -95,6 +96,18 @@ impl AppState {
         self.harness_project_commit("Wire terminal", vec![c])
     }
 
+    /// Crimp applicator `number` for the placed terminal `terminal` (HPRT-034).
+    pub fn choose_harness_applicator(
+        &mut self,
+        terminal: ObjectId,
+        number: &str,
+    ) -> Result<(), String> {
+        let doc = self.project_doc()?;
+        let t = doc.get(terminal).ok_or("No such terminal")?;
+        let c = at::choose_applicator(doc, t, number)?;
+        self.harness_project_commit("Crimp applicator", vec![c])
+    }
+
     /// Switch visualisation (HWS-018).
     pub fn switch_harness_visualisation(&mut self, id: ObjectId) -> Result<(), String> {
         let document = self.required_harness_document()?;
@@ -160,6 +173,34 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     if open {
         state.harness_auto_place = Some(w);
     }
+}
+
+/// The crimp applicator of placed terminal `t`, chosen from its part's list (HPRT-034).
+fn applicator_row(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    t: &Object,
+    asks: &mut Vec<Ask>,
+) {
+    let offered = at::applicators(doc, t);
+    let Some(now) = at::applicator(doc, t) else {
+        return;
+    };
+    let (id, now) = (t.id, now.text(NUMBER_KEY));
+    egui::ComboBox::new(("harness_applicator", id), i.tr("Crimp applicator"))
+        .selected_text(now)
+        .show_ui(ui, |ui| {
+            for a in offered {
+                let number = a.text(NUMBER_KEY);
+                if ui.selectable_label(number == now, number).clicked() && number != now {
+                    let number = number.to_string();
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.choose_harness_applicator(id, &number)
+                    }));
+                }
+            }
+        });
 }
 
 /// The document panel's Attached parts section (HWS-014 … HWS-016, HWS-018).
@@ -239,6 +280,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }
                 });
             }
+            // A terminal standing free, or an attached one shown as an object.
+            applicator_row(ui, i, doc, o, asks);
             // What is attached here, with Switch visualisation.
             for a in at::all(doc, document).into_iter().filter(|a| {
                 [at::PLACEMENT_KEY, at::WIRE_KEY]
@@ -254,6 +297,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                         }));
                     }
                 });
+                applicator_row(ui, i, doc, a, asks);
             }
         });
 }
@@ -261,6 +305,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::tests::{Checked, test_state};
+    use egui_kittest::{Harness, kittest::Queryable as _};
 
     #[test]
     fn the_wizard_starts_adding_terminals_seals_and_plugs() {
@@ -268,5 +314,168 @@ mod tests {
         assert_eq!(w.options.mode, Mode::Add);
         assert!(w.options.terminals && w.options.seals && w.options.plugs);
         assert!(!w.options.replace && !w.options.one_terminal);
+    }
+
+    /// The three sections of the 3D document's panel for what is attached to the selection.
+    fn sections(s: Checked) -> Harness<'static, Checked> {
+        let mut h = Harness::builder().with_size([600.0, 900.0]).build_ui_state(
+            |ui: &mut egui::Ui, s: &mut Checked| {
+                let i = s.i18n.clone();
+                let mut asks: Vec<Ask> = Vec::new();
+                crate::harness_connections_ui::section(s, ui, &i, &mut asks);
+                crate::harness_accessories_ui::section(s, ui, &i, &mut asks);
+                section(s, ui, &i, &mut asks);
+                for a in asks {
+                    a(s).unwrap();
+                }
+            },
+            s,
+        );
+        h.run();
+        h
+    }
+
+    fn click(h: &mut Harness<'_, Checked>, label: &str) {
+        h.get_by_label(label).click();
+        h.run();
+    }
+
+    #[test]
+    fn labels_applicators_and_shields_are_worked_with_in_the_panel() {
+        use seized_core::harness_cable as hc;
+        use seized_core::harness_library::{self as hl, ItemType};
+        use seized_core::harness_project as hpj;
+        use seized_core::value::Value;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_harness_project(
+            &tmp.path().join("work"),
+            "Car",
+            &["A".to_string()],
+            None,
+            hpj::Flavour::Harness,
+        )
+        .unwrap();
+        s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+        // Parts for the project: a connector, a shielded cable, a label, and a terminal two
+        // applicators suit.
+        let mut lib = Document::new();
+        let mut add = |parent: Option<ObjectId>, class: &str, props: &[(&str, Value)]| {
+            let mut o = Object::new(class);
+            o.parent = parent;
+            for (k, v) in props {
+                o.props.insert_raw(k, 0, v.clone());
+            }
+            let id = o.id;
+            lib.insert(o);
+            id
+        };
+        let text = |t: &str| Value::Text(t.into());
+        let mut part = |number: &str, t: ItemType, key: &str, value: &str| {
+            let props = [
+                (NUMBER_KEY, text(number)),
+                (hl::TYPE_KEY, text(t.key())),
+                (key, text(value)),
+            ];
+            add(None, seized_core::parts::CLASS, &props)
+        };
+        let name_of = seized_core::harness_special::LABEL_TEXT_KEY;
+        part("L", ItemType::Label, name_of, "Cable $NAME$");
+        part("T", ItemType::WireTerminal, hc::APPLICATORS_KEY, "A1\nA2");
+        for a in ["A1", "A2"] {
+            part(a, ItemType::CrimpApplicator, hc::TOOL_OPTIONS_KEY, a);
+        }
+        let connector = part("C", ItemType::Connector, "part.note", "");
+        let cable = part("CAB", ItemType::Cable, "part.note", "");
+        let group = add(
+            Some(connector),
+            pn::PIN_CLASS,
+            &[(pn::PIN_KIND_KEY, text("grouped"))],
+        );
+        add(
+            Some(group),
+            pn::PIN_CLASS,
+            &[(pn::DESIGNATION_KEY, text("7"))],
+        );
+        let node = |kind: hc::Node, name: &str| {
+            [
+                (hc::NODE_KIND_KEY, text(kind.key())),
+                (hc::NODE_NAME_KEY, text(name)),
+                (hc::NODE_CONDUCTIVE_KEY, Value::Bool(true)),
+            ]
+        };
+        let jacket = add(
+            Some(cable),
+            hc::NODE_CLASS,
+            &node(hc::Node::Insulator, "Jacket"),
+        );
+        let shield = add(
+            Some(jacket),
+            hc::NODE_CLASS,
+            &node(hc::Node::Shield, "Braid"),
+        );
+        add(Some(shield), hc::NODE_CLASS, &node(hc::Node::Wire, "a"));
+        let wanted = ["L", "T", "C", "CAB"].map(|n| (n.to_string(), String::new()));
+        let doc = s.project_doc().unwrap();
+        let stored = seized_core::part_reference::store_parts(doc, &lib, &wanted).unwrap();
+        s.harness_project_commit("parts", stored).unwrap();
+        let doc = s.project_doc().unwrap();
+        let v = hpj::variants(doc)[0].id;
+        let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
+        s.open_harness_document(ws).unwrap();
+        let at = [300.0, 0.0, 0.0];
+        let (x1, c) = hd::new_placement(ws, "C", "", ItemType::Connector, "X1", at);
+        s.harness_project_commit("connector", vec![c]).unwrap();
+        s.start_harness_path(seized_core::harness_paths::PathKind::Cable)
+            .unwrap();
+        s.harness_drawing.as_mut().unwrap().part = ("CAB".into(), String::new());
+        s.harness_path_point([0.0; 3]).unwrap();
+        s.harness_path_point(at).unwrap();
+        let cable = s.finish_harness_path(None).unwrap();
+        let (_, group, _) = s.harness_attach_targets()[0].clone();
+        s.attach_harness_cable(cable, EndSide::B, x1, group)
+            .unwrap();
+        let doc = s.project_doc().unwrap();
+        let path = |name: &str| {
+            seized_core::harness_cable_place::content(doc, ws, cable)
+                .into_iter()
+                .find(|o| o.text(hd::NAME_KEY) == name)
+                .unwrap()
+                .id
+        };
+        let (braid, wire) = (path("Braid"), path("a"));
+        let (terminal, c) = at::place_terminal_on_end(doc, ws, wire, EndSide::B, "T", "").unwrap();
+        let label = seized_core::part_reference::stored(doc, "L", "").unwrap();
+        let (label, placed) = seized_core::harness_ties::place(doc, ws, label, wire, 50.0).unwrap();
+        s.harness_project_commit("terminal", vec![c]).unwrap();
+        s.harness_project_commit("label", placed).unwrap();
+
+        // HPRT-021: the shield's end goes onto a pin and off it again.
+        s.selection3d = vec![braid];
+        let mut h = sections(s);
+        click(&mut h, "Shield ends");
+        let waiting =
+            |h: &Harness<'_, Checked>| h.state().harness_connections(x1).unwrap().unconnected.len();
+        assert_eq!(waiting(&h), 2);
+        click(&mut h, "Connect");
+        click(&mut h, "7");
+        assert_eq!(waiting(&h), 1);
+        click(&mut h, "Disconnect");
+        assert_eq!(waiting(&h), 2);
+        // HPRT-034: another applicator for the terminal on the wire.
+        h.state_mut().selection3d = vec![wire];
+        h.run();
+        click(&mut h, "Attached parts");
+        click(&mut h, "Crimp applicator");
+        click(&mut h, "A2");
+        let doc = h.state().project_doc().unwrap();
+        let chosen = at::applicator(doc, doc.get(terminal).unwrap()).unwrap();
+        assert_eq!(chosen.text(NUMBER_KEY), "A2");
+        // HPRT-032: the label says what it reads there.
+        h.state_mut().selection3d = vec![label];
+        h.run();
+        click(&mut h, "Ties, labels and accessories");
+        h.get_by_label("Cable a");
+        h.get_by_label("Object name");
     }
 }

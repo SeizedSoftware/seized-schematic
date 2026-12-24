@@ -250,7 +250,8 @@ pub fn project_part(project: &Document, code: &str, template: &str) -> Result<Ve
 /// Copies of parts `wanted` of `central` under parts store `store_id` of `target`, with all
 /// a placed part needs without `central`: function templates, harness pins, numbers, 3D and
 /// 2D windows, accessories and positions, the connection point and drilling patterns, the
-/// materials and hatches they name, and the part property definitions (under `root`). Parts the store already holds are skipped.
+/// materials and hatches they name, a wire terminal's crimp applicators, and the part property
+/// definitions (under `root`). Parts the store already holds are skipped.
 pub fn copy_parts_into(
     target: &Document,
     root: ObjectId,
@@ -275,7 +276,15 @@ pub fn copy_parts_into(
         })
     };
     let drilling = crate::drilling::REFS;
-    for (number, variant) in wanted {
+    // HPRT-034: a wire terminal's crimp applicators, to choose from where it is placed; those
+    // of a held terminal included.
+    let applicators: Vec<(String, String)> = wanted
+        .iter()
+        .filter_map(|(n, v)| parts::find(central, n, v))
+        .flat_map(|t| crate::harness_cable::applicators(central, t))
+        .map(|a| (Part(a).number().to_string(), Part(a).variant().to_string()))
+        .collect();
+    for (number, variant) in wanted.iter().chain(&applicators) {
         if done.contains(&(number.clone(), variant.clone())) {
             continue;
         }

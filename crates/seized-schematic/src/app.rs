@@ -3119,6 +3119,7 @@ mod ui_tests {
     mod configurator;
     mod exchange_files;
     mod export3d;
+    mod harness_connector;
     mod harness_library;
     mod harness_window2d;
     mod harness_window3d;

@@ -6,12 +6,14 @@
 use std::sync::Arc;
 
 use seized_geom::model3d::{Model, Rigid};
+use seized_geom::primitives::Placement;
 use seized_geom::view3d::{Mesh, Vec3, v3};
 
 use crate::command::Change;
 use crate::export3d::{ModelNode, Solid};
 use crate::harness_doc as hd;
 use crate::harness_library::ItemType;
+use crate::harness_window3d::Body;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -78,13 +80,14 @@ pub fn allow_cutting(o: &Object) -> bool {
 
 /// What placement `o` draws in `color` (ADR-0160, ADR-0161): an imported model's parts,
 /// scaled and with their transparency; a library part's 3D window bodies with its main
-/// handle at the placement; or a box. Each mesh comes with the object it picks as.
-pub fn placement_meshes(
+/// handle at the placement; or a box. Each body is picked as the placement, or
+/// as its part of an imported model.
+pub fn placement_bodies(
     project: &Document,
     o: &Object,
     color: [f32; 4],
     load: &Loader,
-) -> Vec<(ObjectId, Mesh)> {
+) -> Vec<Body> {
     let [x, y, z] = hd::position(o);
     let at = v3(x, y, z);
     if is_imported(o) {
@@ -98,10 +101,17 @@ pub fn placement_meshes(
                 let alpha = 1.0 - dec(p, TRANSPARENCY_KEY).map_or(base, |t| t.clamp(0.0, 1.0));
                 let mut mesh = m.to_mesh(&Rigid::IDENTITY, color);
                 mesh.color[3] = alpha as f32;
-                for q in &mut mesh.positions {
-                    *q = *q * s + at;
-                }
-                Some((p.id, mesh))
+                let frame = Placement {
+                    t: at,
+                    scale: s,
+                    ..Placement::default()
+                };
+                Some(Body {
+                    id: p.id,
+                    look: p.id,
+                    frame,
+                    mesh: frame.mesh(&mesh),
+                })
             })
             .collect();
     }
@@ -109,48 +119,38 @@ pub fn placement_meshes(
         crate::part_reference::stored(project, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
     {
         let (origin, _) = crate::harness_part_logic::main_handle(project, part.id);
-        let bodies = crate::harness_window_exchange::solids(project, part.id);
+        let shift = Placement {
+            t: at - origin,
+            ..Placement::default()
+        };
+        let bodies = crate::harness_window_exchange::solid_bodies(project, part.id, color);
         if !bodies.is_empty() {
             return bodies
                 .into_iter()
-                .map(|b| {
-                    let positions = b.positions.iter().map(|q| *q - origin + at).collect();
-                    (
-                        o.id,
-                        Mesh {
-                            positions,
-                            triangles: b.triangles,
-                            color,
-                            vertex_colors: Vec::new(),
-                        },
-                    )
+                .map(|b| Body {
+                    id: o.id,
+                    ..b.placed(&shift)
                 })
                 .collect();
         }
     }
     let h = DEFAULT_SIZE / 2.0;
-    vec![(
-        o.id,
-        Mesh::cuboid(at - v3(h, h, h), at + v3(h, h, h), color),
-    )]
+    vec![Body {
+        id: o.id,
+        look: o.id,
+        frame: Placement {
+            t: at,
+            ..Placement::default()
+        },
+        mesh: Mesh::cuboid(at - v3(h, h, h), at + v3(h, h, h), color),
+    }]
 }
 
 /// The box around what placement `o` draws, for picking and snapping.
 pub fn bounds(project: &Document, o: &Object, load: &Loader) -> (Vec3, Vec3) {
-    let ms = placement_meshes(project, o, [1.0; 4], load);
-    let mut b: Option<(Vec3, Vec3)> = None;
-    for (_, m) in &ms {
-        if let Some((lo, hi)) = m.bounds() {
-            b = Some(match b {
-                None => (lo, hi),
-                Some((a, c)) => (
-                    v3(a.x.min(lo.x), a.y.min(lo.y), a.z.min(lo.z)),
-                    v3(c.x.max(hi.x), c.y.max(hi.y), c.z.max(hi.z)),
-                ),
-            });
-        }
-    }
-    b.unwrap_or_else(|| {
+    let bodies = placement_bodies(project, o, [1.0; 4], load);
+    let ends = bodies.iter().filter_map(|b| b.mesh.bounds());
+    seized_geom::drawn::around(ends.flat_map(|(lo, hi)| [lo, hi])).unwrap_or_else(|| {
         let [x, y, z] = hd::position(o);
         (v3(x, y, z), v3(x, y, z))
     })
@@ -168,16 +168,16 @@ pub fn solids(
         .children(document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS && !hd::hidden(o) && exportable(o, not_exported))
         .flat_map(|o| {
-            placement_meshes(project, o, [1.0; 4], load)
+            placement_bodies(project, o, [1.0; 4], load)
                 .into_iter()
-                .map(move |(_, m)| Solid {
+                .map(move |b| Solid {
                     item: Some(o.id),
                     name: o.text(hd::NAME_KEY).to_string(),
                     device_tag: String::new(),
                     part: o.text(hd::PART_KEY).to_string(),
                     enclosure: false,
-                    positions: m.positions,
-                    triangles: m.triangles,
+                    positions: b.mesh.positions,
+                    triangles: b.mesh.triangles,
                 })
         })
         .collect()
@@ -309,9 +309,9 @@ mod tests {
         let model = Arc::new(part_models(&node).remove(0));
         let load: &Loader = &|h| (h == "h1").then(|| model.clone());
         let o = doc.get(m).unwrap();
-        let ms = placement_meshes(&doc, o, [1.0; 4], load);
+        let ms = placement_bodies(&doc, o, [1.0; 4], load);
         assert_eq!(ms.len(), 1);
-        assert!((ms[0].1.color[3] - 0.25).abs() < 1e-6);
+        assert!((ms[0].mesh.color[3] - 0.25).abs() < 1e-6);
         assert!(allow_cutting(o));
         let (lo, _) = bounds(&doc, o, load);
         assert_eq!(lo, v3(100.0, 0.0, 0.0));

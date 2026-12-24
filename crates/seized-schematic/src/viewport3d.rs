@@ -225,7 +225,7 @@ pub enum Highlight {
 pub type ItemKey = (String, [u64; 7], Highlight);
 
 /// The key of mesh `m` drawn as-is (no stored model behind it): its positions' hash, its
-/// triangle count and its colour, so the scene is rebuilt when any of them changes.
+/// triangle count, its colour and its material, so the scene is rebuilt when any of them changes.
 pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -235,6 +235,9 @@ pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     m.color.map(f32::to_bits).hash(&mut h);
     for c in &m.vertex_colors {
         c.map(f32::to_bits).hash(&mut h);
+    }
+    if let Some(s) = &m.surface {
+        s.hash_into(&mut h);
     }
     (
         tag.to_string(),

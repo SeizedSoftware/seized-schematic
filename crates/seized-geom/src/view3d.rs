@@ -521,7 +521,7 @@ pub fn quarter_turn(view: View, roll: i32, tilt: i32, turn: i32) -> View {
 }
 
 /// A triangle mesh in world coordinates (ADR-0118): what a viewport draws, one colour per
-/// mesh or, where a material's texture was baked in (ADR-0164), one per vertex.
+/// mesh or one per vertex, or a material taking light by itself.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mesh {
     pub positions: Vec<Vec3>,
@@ -531,6 +531,9 @@ pub struct Mesh {
     pub color: [f32; 4],
     /// Per vertex, aligned with `positions`; empty: every vertex is `color`.
     pub vertex_colors: Vec<[f32; 4]>,
+    /// The material (ADR-0287) its faces are drawn in; `color` then gives the alpha, and
+    /// the colour where materials are not drawn.
+    pub surface: Option<crate::texture::Surface>,
 }
 
 impl Mesh {
@@ -545,6 +548,7 @@ impl Mesh {
             triangles: Vec::new(),
             color: self.color,
             vertex_colors: Vec::new(),
+            surface: self.surface.clone(),
         };
         for t in &self.triangles {
             let corners: Vec<(Vec3, [f32; 4])> = t
