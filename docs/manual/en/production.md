@@ -37,7 +37,7 @@ A production order is a copy of the data the workshop needs: rails and ducts, co
 <a id="author"></a>
 ### Maintain a generator library
 
-**Authoring** needs the role of a designer.
+**Authoring** needs the role of a designer. In an organization on a server, that is the role for the service Configurator: with the role User you generate from published libraries.
 
 1. Choose a kind of object on the left, for example **Libraries**, **Macro Typicals** or **Configurators**.
 2. Enter a name and click **Create**. **Rename**, **Duplicate** and **Delete** work on the selected object.

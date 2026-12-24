@@ -156,7 +156,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
-| [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
+| [x] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [x] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
 | [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
@@ -173,7 +173,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
 | [x] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
 | [x] T14.29 | AI agents: remaining tools and views | 11 gap rows | T14.1 | 2 |
-| [ ] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
+| [x] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
 | [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 10 gap rows | T14.30 | 4 |
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
@@ -347,7 +347,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** `seized-schematic`: drilling3d_ui, drilling_frame_ui, outline_ui, copper_ui, machining_ui, thermal_ui; `seized-core`: drilling, drilling_frame, drilling_view, outline, copper, copper_unfold, bending, bending_export, machining, nc_machines, thermal, enclosure_weight; `seized-io`: nc_machines, nc_import, bending_files, drill_template.
 
-**Gap rows.** 10, marked `Open T14.13` in section 8 of KNOWN-GAPS.
+**Gap rows.** 10, all settled.
 
 **Done when.** Every row is closed; the exports of the pilot cabinet are golden files. The common rules hold.
 
@@ -681,14 +681,13 @@ T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 
   ECA-052~
 T14.6: UI-004 UI-005
 T14.7: PRJ-004
-T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~
-  P3D-002..003~ P3D-012~ P3D-014..017~ P3D-027..029~ P3D-031..033~
-  P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
+T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FUN-015~ GED-003~
+  P3D-002..003~ P3D-012~ P3D-016~ P3D-017~ P3D-027..029~ P3D-031~ P3D-033~
+  P3D-045~ PART-023~ PDAT-018~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
 T14.12: API-044 AUTO-045 GED-065 MFG-034 MFG-035 P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051 P3D-053
   P3D-054 P3D-056..058 PAGE-045 PAGE-046 PART-017~
   MFG-045~ MFG-047~
-T14.13: GED-050~
 T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~

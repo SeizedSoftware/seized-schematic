@@ -211,7 +211,7 @@ pub fn update_from_part(
 }
 
 /// The wall thickness of generated enclosures (mm).
-const WALL: f64 = 2.0;
+pub(crate) const WALL: f64 = 2.0;
 /// How far a generated enclosure's mounting panel stays off its walls (mm).
 const PANEL_MARGIN: f64 = 25.0;
 /// A generated mounting panel's thickness (mm).
@@ -222,6 +222,8 @@ pub const ENCLOSURE_DEFINITION: &str = "mechanics/enclosure_system/enclosure/enc
 /// An enclosure's outer size `w,d,h` in its coordinates (X width, Y depth, Z up): its box for
 /// collisions and for what lies inside it (MFG-045).
 pub const ENCLOSURE_SIZE_KEY: &str = "enclosure3d_size";
+/// The width, thickness and height of a door built into an enclosure.
+pub const DOOR_SIZE_KEY: &str = "door3d_size";
 pub const BODY_DEFINITION: &str = "mechanics/enclosure_system/enclosure/body/body";
 pub const DOOR_DEFINITION: &str = "mechanics/system_accessories/housings/door/door";
 pub const WALL_PANEL_DEFINITION: &str = "mechanics/system_accessories/housings/panel/panel";
@@ -358,6 +360,55 @@ pub enum EnclosureType {
     Component,
 }
 
+/// A door or mounting panel built into an enclosure: its width, height and thickness, and
+/// where it is in the enclosure. A door's frame is at its lower left with X to the right and Z
+/// up, its thickness lying before it; a mounting panel's is that of its back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leaf {
+    pub size: (f64, f64, f64),
+    pub at: Rigid,
+}
+
+/// What an enclosure is built with. Without doors it gets one over its whole front, without
+/// mounting panels one on its rear wall.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Fittings {
+    pub doors: Vec<Leaf>,
+    pub panels: Vec<Leaf>,
+}
+
+/// An enclosure as it is built: the changes that insert it, and its items. The doors are
+/// items of their own in a component-type enclosure only.
+pub struct Built {
+    pub enclosure: ObjectId,
+    pub doors: Vec<ObjectId>,
+    pub panels: Vec<ObjectId>,
+    pub changes: Vec<Change>,
+}
+
+/// The width, height and thickness a generated mounting panel has on a wall `w` × `h`.
+pub(crate) fn panel_on_wall(w: f64, h: f64) -> (f64, f64, f64) {
+    let margins = 2.0 * PANEL_MARGIN;
+    (w - margins, h - margins, PANEL_THICKNESS)
+}
+
+/// The mounting panel an enclosure of `size` (width, depth, height) gets on its rear wall, its
+/// front facing the door.
+pub fn rear_panel((w, d, h): (f64, f64, f64)) -> Result<Leaf, String> {
+    if w <= 2.0 * PANEL_MARGIN || h <= 2.0 * PANEL_MARGIN || d <= 2.0 * WALL + PANEL_THICKNESS {
+        return Err("The enclosure is too small for a mounting panel".into());
+    }
+    Ok(Leaf {
+        size: panel_on_wall(w, h),
+        at: Rigid::from_frame(
+            v3(PANEL_MARGIN, d - WALL, PANEL_MARGIN),
+            v3(1.0, 0.0, 0.0),
+            v3(0.0, 0.0, 1.0),
+            v3(0.0, -1.0, 0.0),
+        ),
+    })
+}
+
 /// An enclosure `w` wide, `d` deep and `h` high (P3D-014) in layout space `space` at `t`
 /// (its base's front left; X right, Y to the rear, Z up), signed S<n>, with a mounting panel
 /// on its rear wall. Returns the enclosure item and the mounting panel.
@@ -365,13 +416,40 @@ pub fn enclosure(
     doc: &Document,
     space: ObjectId,
     t: &Rigid,
-    (w, d, h): (f64, f64, f64),
+    size: (f64, f64, f64),
     kind: EnclosureType,
     store: &mut Store<'_>,
 ) -> Result<(ObjectId, ObjectId, Vec<Change>), String> {
-    if w <= 2.0 * PANEL_MARGIN || h <= 2.0 * PANEL_MARGIN || d <= 2.0 * WALL + PANEL_THICKNESS {
-        return Err("The enclosure is too small for a mounting panel".into());
-    }
+    let b = enclosure_with(doc, space, t, size, kind, &Fittings::default(), store)?;
+    Ok((b.enclosure, b.panels[0], b.changes))
+}
+
+/// [`enclosure`] with doors and mounting panels of its own.
+pub fn enclosure_with(
+    doc: &Document,
+    space: ObjectId,
+    t: &Rigid,
+    (w, d, h): (f64, f64, f64),
+    kind: EnclosureType,
+    fittings: &Fittings,
+    store: &mut Store<'_>,
+) -> Result<Built, String> {
+    let rear;
+    let panels = if fittings.panels.is_empty() {
+        rear = [rear_panel((w, d, h))?];
+        &rear[..]
+    } else {
+        &fittings.panels
+    };
+    let whole_front = [Leaf {
+        size: (w, h, WALL),
+        at: Rigid::IDENTITY,
+    }];
+    let doors = if fittings.doors.is_empty() {
+        &whole_front[..]
+    } else {
+        &fittings.doors
+    };
     // Walls: rear, left, right, bottom, top; the door closes the front.
     let walls = [
         (v3(0.0, d - WALL, 0.0), v3(w, d, h)),
@@ -384,9 +462,13 @@ pub fn enclosure(
     for (lo, hi) in walls {
         body.append(&Model::cuboid(lo, hi));
     }
-    let door = Model::cuboid(v3(0.0, -WALL, 0.0), v3(w, 0.0, h));
+    let door_model = |l: &Leaf| {
+        let (w, h, thickness) = l.size;
+        Model::cuboid(v3(0.0, -thickness, 0.0), v3(w, 0.0, h))
+    };
     let sign = next_sign(doc, &[], "S");
     let mut changes = Vec::new();
+    let mut door_ids = Vec::new();
     let base_area = |id: ObjectId| {
         // The placement area under the base, Z down.
         lg::placement_area(
@@ -399,7 +481,9 @@ pub fn enclosure(
     let enclosure_id = match kind {
         EnclosureType::Body => {
             let mut whole = body.clone();
-            whole.append(&door);
+            for l in doors {
+                whole.append(&door_model(l).transformed(&l.at));
+            }
             let mut o = item(space, "Enclosure", &whole, t, ENCLOSURE_DEFINITION, store)?;
             o.props.insert_raw(GROUPING_KEY, 0, Value::Text(sign));
             o.props
@@ -417,37 +501,31 @@ pub fn enclosure(
             let id = o.id;
             changes.push(Change::Insert(o));
             changes.push(Change::Insert(base_area(id)));
-            for (name, m, definition) in [
-                ("Body", &body, BODY_DEFINITION),
-                ("Door", &door, DOOR_DEFINITION),
-            ] {
-                let c = item(id, name, m, &Rigid::IDENTITY, definition, store)?;
+            let c = item(id, "Body", &body, &Rigid::IDENTITY, BODY_DEFINITION, store)?;
+            changes.push(Change::Insert(c));
+            for l in doors {
+                let mut c = item(id, "Door", &door_model(l), &l.at, DOOR_DEFINITION, store)?;
+                let (w, h, thickness) = l.size;
+                let size = Value::Text(format!("{w},{thickness},{h}"));
+                c.props.insert_raw(DOOR_SIZE_KEY, 0, size);
+                door_ids.push(c.id);
                 changes.push(Change::Insert(c));
             }
             id
         }
     };
-    // The mounting panel stands on the rear wall's inside, its front facing the door.
-    let panel_frame = Rigid::from_frame(
-        v3(PANEL_MARGIN, d - WALL, PANEL_MARGIN),
-        v3(1.0, 0.0, 0.0),
-        v3(0.0, 0.0, 1.0),
-        v3(0.0, -1.0, 0.0),
-    );
-    let (panel, panel_changes) = mounting_panel(
-        doc,
-        &changes,
-        enclosure_id,
-        &panel_frame,
-        (
-            w - 2.0 * PANEL_MARGIN,
-            h - 2.0 * PANEL_MARGIN,
-            PANEL_THICKNESS,
-        ),
-        store,
-    )?;
-    changes.extend(panel_changes);
-    Ok((enclosure_id, panel, changes))
+    let mut panel_ids = Vec::new();
+    for l in panels {
+        let (panel, c) = mounting_panel(doc, &changes, enclosure_id, &l.at, l.size, store)?;
+        panel_ids.push(panel);
+        changes.extend(c);
+    }
+    Ok(Built {
+        enclosure: enclosure_id,
+        doors: door_ids,
+        panels: panel_ids,
+        changes,
+    })
 }
 
 /// The mounting surfaces that `door`, the door of an [`enclosure`], still lacks (ECM-055,
@@ -461,20 +539,23 @@ pub fn door_surfaces(doc: &Document, door: &Object) -> Vec<Change> {
     if door.text(crate::function::DEFINITION_KEY) != DOOR_DEFINITION || has_surfaces {
         return Vec::new();
     }
-    let size: Vec<f64> = door
-        .parent
-        .and_then(|e| doc.get(e))
-        .map(|e| e.text(ENCLOSURE_SIZE_KEY))
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|n| n.parse().ok())
-        .collect();
-    let &[w, _, h] = size.as_slice() else {
-        return Vec::new();
+    let numbers = |s: &str| -> Vec<f64> { s.split(',').filter_map(|n| n.parse().ok()).collect() };
+    let own = numbers(door.text(DOOR_SIZE_KEY));
+    let (w, thickness, h) = match own.as_slice() {
+        &[w, thickness, h] => (w, thickness, h),
+        // Built before doors had a size of their own: over the whole front.
+        _ => {
+            let e = door.parent.and_then(|e| doc.get(e));
+            let size = numbers(e.map(|e| e.text(ENCLOSURE_SIZE_KEY)).unwrap_or_default());
+            let &[w, _, h] = size.as_slice() else {
+                return Vec::new();
+            };
+            (w, WALL, h)
+        }
     };
     let outline = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
     let up = v3(0.0, 0.0, 1.0);
-    let outside = face(v3(0.0, -WALL, 0.0), v3(1.0, 0.0, 0.0), up);
+    let outside = face(v3(0.0, -thickness, 0.0), v3(1.0, 0.0, 0.0), up);
     let inside = face(v3(w, 0.0, 0.0), v3(-1.0, 0.0, 0.0), up);
     [("Outside", outside), ("Inside", inside)]
         .map(|(name, at)| Change::Insert(lg::mounting_surface(door.id, name, &at, &outline)))
@@ -569,6 +650,20 @@ pub fn outlined_item(
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let section = Section::Drawn(Box::new(Profile::new(outline)?));
     section_item(surface, kind, &section, points, handle, store)
+}
+
+/// A mounting rail of profile `profile` that lies `length` long at `frame` on item `parent`:
+/// one its part brings along (FDEF-087).
+pub(crate) fn fitted_rail(
+    parent: ObjectId,
+    (width, height): (f64, f64),
+    length: f64,
+    frame: &Rigid,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let section = Section::Box(width, height);
+    let kind = LengthKind::MountingRail;
+    build_length_item(parent, kind, &section, None, length, frame, store).map(|(_, c)| c)
 }
 
 fn section_item(
@@ -837,7 +932,7 @@ fn dec(o: &Object, key: &str) -> f64 {
 }
 
 /// Adopt length (P3D-016, method 2): a new item like `existing`, as long, moved `offset`
-/// across it (parallel only).
+/// across it (parallel only), of the same part.
 pub fn adopt_length(
     doc: &Document,
     existing: &Object,
@@ -847,7 +942,7 @@ pub fn adopt_length(
     let kind = length_kind(existing).ok_or("Pick a placed length-variable item")?;
     let parent = existing.parent.ok_or("The item is not placed")?;
     let frame = p3::placement(existing).then_inner(&at(0.0, offset, 0.0));
-    build_length_item(
+    let (id, mut changes) = build_length_item(
         parent,
         kind,
         &Section::of(existing)?,
@@ -855,7 +950,30 @@ pub fn adopt_length(
         dec(existing, LENGTH_KEY),
         &frame,
         store,
-    )
+    )?;
+    let rows = crate::part_reference::rows(doc, existing.id);
+    if !rows.is_empty() {
+        if let Some(Change::Insert(o)) = changes.first_mut() {
+            let main = Value::Bool(true);
+            o.props.insert_raw(crate::function::MAIN_KEY, 0, main);
+        }
+        changes.extend(crate::part_reference::new_references(id, &rows)?);
+    }
+    Ok((id, changes))
+}
+
+/// How far across length-variable item `a` a copy of it lies in the middle between it and
+/// `b` (P3D-016, method 3): their centre lines count.
+pub fn half_way(doc: &Document, a: &Object, b: &Object) -> Result<f64, String> {
+    let placed = |o: &Object| length_kind(o).map(|_| (p3::world(doc, o), profile_of(o).0 / 2.0));
+    let pick = "Pick a placed length-variable item";
+    let ((ta, ma), (tb, mb)) = (placed(a).ok_or(pick)?, placed(b).ok_or(pick)?);
+    let along = tb.apply_direction(v3(1.0, 0.0, 0.0));
+    let on_a = ta.inverse().apply(tb.apply(v3(0.0, mb, 0.0)));
+    if ta.apply_direction(v3(1.0, 0.0, 0.0)).cross(along).length() > 1e-6 || on_a.z.abs() > 1e-6 {
+        return Err("The two items are not parallel on one surface".into());
+    }
+    Ok((on_a.y - ma) / 2.0)
 }
 
 /// What a multiple placement's distance is measured between (P3D-013).

@@ -284,7 +284,17 @@ pub fn copy_parts_into(
         .flat_map(|t| crate::harness_cable::applicators(central, t))
         .map(|a| (Part(a).number().to_string(), Part(a).variant().to_string()))
         .collect();
-    for (number, variant) in wanted.iter().chain(&applicators) {
+    // FDEF-087: the parts of a busbar adapter's rails, whose profile they say.
+    use crate::part_structure::{KEEP_OUT_AREAS, RAIL_KEYS, RAILS};
+    let rails: Vec<(String, String)> = wanted
+        .iter()
+        .filter_map(|(n, v)| parts::find(central, n, v))
+        .flat_map(|p| RAILS.of(central, p.id))
+        .map(|r| [3, 4].map(|k| r.text(RAIL_KEYS[k].0).to_string()))
+        .filter(|[n, v]| parts::find(central, n, v).is_some())
+        .map(<(String, String)>::from)
+        .collect();
+    for (number, variant) in wanted.iter().chain(&applicators).chain(&rails) {
         if done.contains(&(number.clone(), variant.clone())) {
             continue;
         }
@@ -298,6 +308,13 @@ pub fn copy_parts_into(
             {
                 patterns.extend(crate::part_data::pattern_names(central, part));
                 out.extend(copies(drilling, part.id, held.id));
+            }
+            for rows in [RAILS, KEEP_OUT_AREAS] {
+                if rows.of(target, held.id).is_empty()
+                    && let Some(part) = parts::find(central, number, variant)
+                {
+                    out.extend(copies(rows, part.id, held.id));
+                }
             }
             continue;
         }
@@ -367,6 +384,8 @@ pub fn copy_parts_into(
             crate::part_structure::ACCESSORIES,
             crate::part_structure::POSITIONS,
             drilling,
+            RAILS,
+            KEEP_OUT_AREAS,
         ] {
             out.extend(copies(rows, part.id, copy_id));
         }

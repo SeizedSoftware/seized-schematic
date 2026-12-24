@@ -77,6 +77,8 @@ pub enum FileKind {
     TextTable,
     /// A CSV file.
     Csv,
+    /// The network tool's settings (SYS-016).
+    Json,
     /// A nailboard's or cable drawing's template (HDOC-009).
     HarnessTemplate,
     /// A window, symbol or page macro (MAC-001, ADR-0086).
@@ -170,6 +172,7 @@ impl FileKind {
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
             FileKind::TextTable => ("Text file", &["txt", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
+            FileKind::Json => ("JSON", &["json"]),
             FileKind::HarnessTemplate => ("Drawing template", &["json"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
             FileKind::ModelExchange => (

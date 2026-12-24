@@ -479,6 +479,19 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
+            PropertyDef::new(m3::DOOR_SIZE_KEY, "Door size", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::catalogue3d::EQUIPMENT_KEY,
+                "Part of the enclosure's equipment",
+                ValueType::Bool,
+            )
+            .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
             PropertyDef::new(
                 crate::exchange3d::MISPLACED_KEY,
                 "Incorrectly placed",

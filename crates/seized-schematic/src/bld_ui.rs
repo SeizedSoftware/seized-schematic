@@ -9,6 +9,7 @@ use seized_core::bld::{Pick, Role};
 use seized_core::bld_plan::{Configuration, LayoutStep, MacroStep, Plan, Spot};
 use seized_core::bld_rules::{Footprint, Placement, place};
 use seized_core::bld_typicals::{MacroKind, MacroRef};
+use seized_core::cloud_accounts::{Product, ProductRole};
 use seized_core::command::Change;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -60,9 +61,15 @@ impl AppState {
         Ok(MacroRef::of(&name, kind, &loaded))
     }
 
-    /// The generator role of the signed-in user (BLD-002), from the rights.
+    /// The generator role of the user (BLD-002), from the rights; who is only a User in the
+    /// organization they are signed in to is no Designer here (CLD-026).
     pub fn generator_role(&self) -> Option<Role> {
-        Role::of(|r| self.may(r))
+        let role = Role::of(|r| self.may(r))?;
+        let online = self.services.info.as_ref();
+        match online.and_then(|i| i.role(Product::Typicals)) {
+            Some(ProductRole::User) => Some(Role::User),
+            _ => Some(role),
+        }
     }
 
     /// Library `library` of store `store` and the version `version` names: its number, or

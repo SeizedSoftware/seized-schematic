@@ -305,13 +305,15 @@ pub fn place_devices_at(
             let o = p3::new_item(parent, name, &hash, &frame, definition);
             let id = o.id;
             let logic = device_logic(id, d.size);
-            (
-                id,
-                std::iter::once(o)
-                    .chain(logic)
-                    .map(Change::Insert)
-                    .collect(),
-            )
+            let mut placed: Vec<Change> = std::iter::once(o)
+                .chain(logic)
+                .map(Change::Insert)
+                .collect();
+            if let Some(part) = p3::part_of(doc, f) {
+                let equipment = crate::catalogue3d::fit(doc, part, &placed, d.size, store)?;
+                placed.extend(equipment);
+            }
+            (id, placed)
         };
         for c in &mut placed {
             let Change::Insert(o) = c else { continue };

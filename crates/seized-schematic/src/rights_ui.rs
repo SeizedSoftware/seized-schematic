@@ -837,7 +837,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
     // ADR-0117: every action passes the signed-in user's rights.
     r.set_guard(|s: &AppState, def, channel| {
         s.rights.is_all()
-            || def.id == rights::SIGN_IN_ACTION
+            || rights::SIGN_IN_ACTIONS.contains(&def.id)
             || s.rights.allows(&rights::required(def, channel))
     });
 }

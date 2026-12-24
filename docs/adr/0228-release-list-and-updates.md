@@ -39,3 +39,5 @@ from its own server (CLD-014), without the program ever needing the internet (SY
 
 The downloads page is opened with the account; an access token still does
 ([ADR-0303](0303-pages-in-the-browser.md)). It lists the files for the system chosen in the person's settings first.
+
+The update check goes through the network settings ([ADR-0322](0322-the-program-and-the-online-services.md)) too.

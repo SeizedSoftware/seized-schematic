@@ -22,7 +22,7 @@ serde_json = "1.0.154"
 # HTML form requests to job definitions (ECS-043).
 serde_urlencoded = "0.7.1"
 # Job completion callbacks (ECS-046).
-ureq = "3.5.2"
+ureq = { version = "3.5.2", features = ["json"] }
 sha2 = "0.11.1"
 # Mail through the mail server of the production settings (BLD-050, ADR-0296): the
 # certificates are the system's, because a workshop's mail server often has its own authority.

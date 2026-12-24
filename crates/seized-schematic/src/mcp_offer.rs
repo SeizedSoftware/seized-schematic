@@ -124,7 +124,7 @@ view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.lef
 view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
 view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
 view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors view3d.only_mounting_panels
-view3d.panel view3d.parallel_line view3d.place_devices view3d.placement_area view3d.rear
+view3d.panel view3d.parallel_line view3d.place_centred view3d.place_devices view3d.placement_area view3d.rear
 view3d.restricted_area view3d.right view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
 view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8

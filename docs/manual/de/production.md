@@ -36,7 +36,7 @@ Ein Fertigungsauftrag ist eine Kopie der Daten, die die Werkstatt braucht: Schie
 <a id="author"></a>
 ### Eine Generatorbibliothek pflegen
 
-Für **Erstellung** brauchen Sie die Rolle eines Konstrukteurs.
+Für **Erstellung** brauchen Sie die Rolle eines Konstrukteurs. In einer Organisation auf einem Server ist das die Rolle für den Dienst Konfigurator: Mit der Rolle Benutzer generieren Sie aus veröffentlichten Bibliotheken.
 
 1. Wählen Sie links eine Art von Objekt, zum Beispiel **Bibliotheken**, **Makro-Typicals** oder **Konfiguratoren**.
 2. Geben Sie einen Namen ein und klicken Sie auf **Erstellen**. **Umbenennen**, **Vervielfältigen** und **Löschen** gelten für das gewählte Objekt.

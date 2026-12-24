@@ -527,6 +527,23 @@ fn a_directorys_word_is_no_proof_of_an_address() {
 }
 
 #[test]
+fn the_browsers_account_is_taken_without_asking_when_wanted() {
+    // SYS-016: the option for single sign-on.
+    let p = Provider::new(ProviderKind::OpenId);
+    let s = p.server(true);
+    let asks = |single: bool, purpose: &str| {
+        let ask = json!({"provider": "corp", "purpose": purpose, "single": single});
+        let answer = s.browser().ok("POST", "/identity/external", ask);
+        answer["url"]
+            .as_str()
+            .unwrap()
+            .contains("prompt=select_account")
+    };
+    assert!(asks(false, "SignIn"));
+    assert!(!asks(true, "SignIn"));
+}
+
+#[test]
 fn a_linked_account_confirms_changes_and_can_be_the_only_one() {
     // CLD-010: a native account beside it, unlinking, deleting the native account.
     let p = Provider::new(ProviderKind::Entra);
