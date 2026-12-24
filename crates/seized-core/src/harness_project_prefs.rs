@@ -350,6 +350,22 @@ pub fn defs() -> Vec<SettingDef> {
             "For new 3D documents; the larger of the two tolerances holds (HDOC-069)",
         ),
         def(
+            crate::harness_fixed_length::SNAP_SETTING,
+            SPACE,
+            Bool,
+            Value::Bool(true),
+            "Snap to fixed lengths",
+            "For lengths fixed from now on: what is dragged stops where the length is exactly the required one",
+        ),
+        def(
+            crate::harness_fixed_length::ANNOTATION_SETTING,
+            SPACE,
+            Bool,
+            Value::Bool(true),
+            "Show fixed lengths while dragging",
+            "The length and the required length of every fixed length that the motion changes",
+        ),
+        def(
             ANNOTATED_SETTING,
             SPACE,
             Choice(&ANNOTATED),

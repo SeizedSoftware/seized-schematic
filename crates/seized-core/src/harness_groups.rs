@@ -69,6 +69,16 @@ pub fn create(
     document: ObjectId,
     name: Option<&str>,
 ) -> Result<(ObjectId, Change), String> {
+    crate::harness_project::groups_by_hand(doc, document)?;
+    named(doc, document, name)
+}
+
+/// A harness named `name`, or by the next free name.
+fn named(
+    doc: &Document,
+    document: ObjectId,
+    name: Option<&str>,
+) -> Result<(ObjectId, Change), String> {
     let taken: Vec<&str> = harnesses(doc, document)
         .iter()
         .map(|h| h.text(hd::NAME_KEY))
@@ -103,7 +113,7 @@ pub fn ensure(doc: &Document, document: ObjectId, name: &str) -> (ObjectId, Vec<
     {
         Some(h) => (h.id, Vec::new()),
         None => {
-            let (id, c) = create(doc, document, Some(name)).expect("a free name");
+            let (id, c) = named(doc, document, Some(name)).expect("a free name");
             (id, vec![c])
         }
     }

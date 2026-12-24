@@ -173,6 +173,24 @@ impl AppState {
         let Some((from, number, variant)) = self.harness_placing() else {
             return false;
         };
+        // A part that only ever goes on something is attached.
+        let attached = self
+            .harness_part_source(from)
+            .ok()
+            .and_then(|d| parts::find(d, &number, &variant))
+            .and_then(seized_core::harness_library::item_type)
+            .is_some_and(crate::harness_attach_ui::only_attached);
+        if attached && self.view3d.clicked.is_some() {
+            self.selection3d.clear();
+            if let Err(e) = self.start_harness_attach(crate::harness_attach_ui::Way::Own) {
+                self.view3d.clicked = None;
+                if let Some(n) = &mut self.harness_navigator {
+                    n.message = Some(e);
+                }
+                return true;
+            }
+            return self.take_harness_attach_click();
+        }
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };

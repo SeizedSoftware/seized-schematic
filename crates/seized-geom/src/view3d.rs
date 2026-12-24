@@ -584,6 +584,28 @@ pub fn frames(polyline: &[Vec3]) -> Vec<(Vec3, Vec3)> {
         .collect()
 }
 
+/// To the right and up at each point of `polyline`, seen along it, kept upright by `up`.
+pub fn uprights(polyline: &[Vec3], up: Vec3) -> Vec<(Vec3, Vec3)> {
+    let up = up.normalized();
+    (0..polyline.len())
+        .map(|k| {
+            let next = polyline[(k + 1).min(polyline.len() - 1)];
+            let t = (next - polyline[k.saturating_sub(1)]).normalized();
+            let mut side = t.cross(up);
+            if side.length() < 1e-9 {
+                // Running along up (a vertical stretch): any side across it.
+                side = t.cross(if t.z.abs() < 0.9 {
+                    v3(0.0, 0.0, 1.0)
+                } else {
+                    v3(1.0, 0.0, 0.0)
+                });
+            }
+            let side = side.normalized();
+            (side, side.cross(t).normalized())
+        })
+        .collect()
+}
+
 impl Mesh {
     /// The part of the mesh on the near side of a cutting plane (HPRJ-069): where
     /// `normal · p <= offset`. Triangles across the plane are cut along it; vertex colours
@@ -765,20 +787,8 @@ impl Mesh {
         if n < 2 || up.length() < 1e-9 {
             return m;
         }
-        for k in 0..n {
-            let t = (polyline[(k + 1).min(n - 1)] - polyline[k.saturating_sub(1)]).normalized();
-            let mut side = t.cross(up);
-            if side.length() < 1e-9 {
-                // Running along up (a vertical stretch): any side across it.
-                side = t.cross(if t.z.abs() < 0.9 {
-                    v3(0.0, 0.0, 1.0)
-                } else {
-                    v3(1.0, 0.0, 0.0)
-                });
-            }
-            let side = side.normalized() * (width / 2.0);
-            let lift = side.cross(t).normalized() * height;
-            let p = polyline[k];
+        for (p, (side, lift)) in polyline.iter().zip(uprights(polyline, up)) {
+            let (p, side, lift) = (*p, side * (width / 2.0), lift * height);
             // Bottom left, bottom right, top right, top left, seen along the tangent.
             m.positions
                 .extend([p - side, p + side, p + side + lift, p - side + lift]);

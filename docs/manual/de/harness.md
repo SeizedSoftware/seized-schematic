@@ -37,6 +37,12 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 * {cmd:harness.project_from_schematic} legt eines mit den Daten des offenen Schaltplans an.
 * {cmd:harness.project_structure} zeigt Varianten und Dokumente. Das Kontextmenü fügt sie hinzu, kopiert und revidiert sie. Projektdateien wie Datenblätter lassen sich dort ebenfalls anhängen.
 
+Für Maschinenverkabelung wählen Sie im Assistenten **Kabelkonfektion (Maschinenverkabelung in Kabelräumen)**. Ein solches Projekt hat Kabelräume statt Arbeitsräumen und Arbeitstischen:
+
+1. Importieren Sie die Maschine als 3D-Modell.
+2. Holen Sie Teile, Kabel, Kabeleinheiten und Kabelbäume mit {cmd:harness.hub} oder über **Importieren** im Dokumentbereich. In einem Kabelraum werden Einheiten und Kabelbäume nicht von Hand angelegt.
+3. Verlegen Sie die Kabel und sehen Sie in der Aufgabenliste nach Biegeradien, fehlenden Anbauteilen und Widersprüchen.
+
 <a id="hub"></a>
 ### Schaltplandaten übernehmen
 
@@ -61,16 +67,60 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 * Beim Platzieren eines Teils dreht R das Teil, und G hält es an seinem nächsten Punkt.
 * Die rechte Taste beendet, was Sie zeichnen. Sonst öffnet sie die Befehle des Objekts unter ihr.
 
+Um ein Kabel zu platzieren, wählen Sie **Kabel platzieren** und sein Teil und zeichnen es dann. Endet es im Freien, folgen seine Ebenen: Mäntel, verseilte Gruppen und Drähte.
+
+1. Das Fenster nennt die Ebene und das Ende, das an der Reihe ist. Klicken Sie Punkte für seinen Weg an und dann den Pin, zu dem es geht.
+2. Die rechte Taste beendet es an seinem letzten Punkt. Ohne Punkt bleibt es dort, wo die Ebene um es herum endet.
+3. Drähte an einem gruppierten Pin ordnen Sie dessen Pins in dem Fenster zu, das sich am Ende öffnet.
+
+Ein Flachbandkabel geht nur an gruppierte Flachbandpins. Unter **Organisatoren** lässt sich jeder seiner Punkte falten oder gibt einen Abzweig mit den Drähten ab, die Sie wählen.
+
+Die **Baumansicht** des Dokumentfensters listet jedes Objekt unter dem auf, wozu es gehört. Ein Steckverbinder enthält seine Pins, ein Pin die Drähte daran, ein Draht seine beiden Enden. Die Tasten + und - öffnen und schließen die gewählte Zeile, * und / alle. Beim Zeichnen eines Drahts klicken Sie einen Pin im Baum an, um ihn zu benutzen. Das Kontextmenü einer Zeile enthält ihre Befehle, zum Beispiel **Draht aktivieren** oder **Schirm anschließen**.
+
 Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es hat Abschnitte für Kabelbinder und Etiketten, Schutzschläuche, Optionen, Maße und Aufgaben. Dichtungen, Blindstopfen und Kontakte setzen Sie mit **Anbauteile automatisch platzieren** für alle Pins auf einmal.
 
 * Ein Kontakt bringt die Crimpapplikatoren seines Teils mit. Wählen Sie einen davon unter **Anbauteile**; Berichte und Drahtlisten zeigen ihn.
 * Ein Etikett zeigt seinen Text und den Wert jeder Variablen unter **Kabelbinder, Etiketten und Zubehör**.
 * Die Enden eines leitfähigen Schirms haben **Verbinden** und **Trennen** unter **Schirmenden**, sobald sein Kabel an einem Steckverbinder hängt.
 
+<a id="harness-attach"></a>
+### Teile anbringen und Schutz verlegen
+
+Wählen Sie zuerst das Teil im Teilenavigator.
+
+1. {cmd:harness.attach}: Klicken Sie in der Ansicht oder im Baum an, woran das Teil kommt. Eine Einzeladerabdichtung kommt an einen Pin mit Draht, ein Blindstopfen an einen Pin ohne. Eine Aderendhülse oder ein Kontakt kommt an ein Drahtende oder einen Pin, ein Kabelbinder oder Etikett auf einen Pfad. Jedes andere Teil wird Zubehör des angeklickten Objekts.
+2. Bei einem gruppierten Pin werden Sie nach dem Pin gefragt.
+3. Klicken Sie die nächste Stelle an, oder beenden Sie mit Esc.
+
+Ein vorher ausgewähltes Objekt nimmt das Teil sofort. {cmd:harness.attach_graphical} gibt einem Kontakt oder Zubehör seine Geometrie. {cmd:harness.attach_accessory} bringt jedes Teil nur für Listen und Berichte an.
+
+Kabelbinder und Etiketten behalten ihren Abstand entlang des Pfads, wenn sich der Pfad ändert. **Kabelbinder wiederholen** verteilt sie gleichmäßig, auf einem Oberflächenschutz über das, was dieser umhüllt.
+
+{cmd:harness.place_protection} verlegt ein Band, einen Schlauch oder ein Geflecht über die Bündel zwischen den angeklickten Punkten. Punkte im Freien ergeben ein eigenes Bündel. Mit **Verlängern und verkürzen** unter **Oberflächenschutz** umhüllt jeder Klick ein benachbartes Bündel oder legt es wieder frei.
+
+<a id="harness-trays"></a>
+### Kabelrinnen und Kabelkanäle platzieren
+
+1. {cmd:harness.place_cable_tray} oder {cmd:harness.place_cable_duct}, dann Breite und Höhe einstellen. Für einen Kabelkanal wählen Sie ein Teil, oder Sie lassen das Teil leer und erhalten einen Prototyp.
+2. Klicken Sie die Punkte an. Auf einer Fläche begonnen, zeigt die offene Seite von dieser Fläche weg.
+3. **Winkel** hält das nächste Segment in einem Winkel. **Vertikal** lässt eine Rinne steigen; zurück in **Horizontal** bringt der erste Punkt sie wieder in die Waagerechte.
+
+Eine Rinne, die auf einer anderen beginnt oder endet, wird mit ihr verbunden. Ziehen Sie das gemeinsame Ende, folgen alle. In einen Kanal mit Stegen gehen Drähte am nächsten Schlitz, in einen geschlossenen an den Enden. Halten Sie den Mauszeiger über eine Rinne oder einen Kanal, um die Länge des Segments zu sehen.
+
+<a id="harness-points"></a>
+### Bündel verbinden, teilen und mit Schlaufen versehen
+
+* {cmd:harness.merge_points}: Klicken Sie an, was verschoben wird, dann das Ziel. Ein Punkt eines Bündels auf einem anderen Bündel ergibt dort einen Abzweig. Ebenso verbinden Sie ein Bündel mit einem Clip, einem Führungsteil oder einem Bauteil. Verbundenes bleibt zusammen, wenn sich eines davon bewegt.
+* {cmd:harness.merge_bundles}: Klicken Sie auf den Punkt, an dem sich zwei Bündel treffen. Ein Bündel bleibt übrig.
+* {cmd:harness.split}: Klicken Sie ein Bündel oder eine Kabelrinne dort an, wo geteilt wird.
+* {cmd:harness.place_loop}: Klicken Sie an, wo ein Pfad Mehrlänge speichert. Durchmesser, Windungen oder die Länge stellen Sie unter **Organisatoren** ein.
+
+Jeder Befehl läuft weiter, bis Sie Esc drücken. Clips und Bauteile können Sie auch im Baum anklicken.
+
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen
 
-Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bündel und Kabelkanäle, und klicken Sie auf **Alle automatisch verlegen**. **Manuell verlegen** nimmt die Abschnitte, die Sie anklicken. Der Durchmesser jedes Bündels ergibt sich aus den Drähten darin.
+Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bündel und Kabelkanäle, und klicken Sie auf **Alle automatisch verlegen**. **Manuell verlegen** nimmt die Abschnitte, die Sie anklicken, auch für einen Oberflächenschutz. **Pfadsegment routen** führt einen Pfad durch ein weiteres Segment; klicken Sie zuerst den Pfad selbst an, um den Abschnitt zu wählen. Der Durchmesser jedes Bündels ergibt sich aus den Drähten darin.
 
 <a id="nailboard"></a>
 ### Ein Nagelbrett anlegen

@@ -256,7 +256,8 @@ mod tests {
         let (g, cs) =
             crate::harness_accessories::attach_graphical(&doc, document, x, &tag).unwrap();
         apply_raw(&mut doc, cs);
-        let (n, c) = crate::harness_accessories::attach(&doc, document, x, "TAG", "", "1").unwrap();
+        let (n, c) =
+            crate::harness_accessories::attach(&doc, document, (x, None), "TAG", "", "1").unwrap();
         apply_raw(&mut doc, vec![c]);
         // The parent moves it along.
         let cs =

@@ -47,6 +47,37 @@ impl AppState {
         self.harness_project_commit(if stretch { "Stretch" } else { "Shrink" }, cs)
     }
 
+    /// While a protection is stretched and shrunk, a click on a bundle puts it onto that
+    /// bundle or takes it off it (HPRJ-084). `true` when the click was taken.
+    pub(crate) fn take_harness_reshape_click(&mut self) -> bool {
+        let Some(id) = self.harness_reshape else {
+            return false;
+        };
+        let Some(c) = self.view3d.clicked.take() else {
+            return false;
+        };
+        let under = self.harness_objects_under(&c);
+        let r = self.project_doc().and_then(|doc| {
+            // The protection lies round the bundle and is met before it.
+            let bundle = under
+                .iter()
+                .find(|b| {
+                    doc.get(**b)
+                        .is_some_and(|o| o.text(hd::PATH_KIND_KEY) == "bundle")
+                })
+                .ok_or("Click a bundle")?;
+            let o = doc.get(id).ok_or("Choose a surface protection")?;
+            Ok((*bundle, !pr::bundles(o).contains(bundle)))
+        });
+        let r = r.and_then(|(b, stretch)| self.reshape_harness_protection(id, b, stretch));
+        // Shrunk off its last bundle it is gone.
+        if self.project_doc().is_ok_and(|d| d.get(id).is_none()) {
+            self.harness_reshape = None;
+        }
+        self.harness_report(r);
+        true
+    }
+
     /// Non-graphical shrink tubing (the navigator's part) on placed part `host` (HWS-030).
     pub fn attach_harness_shrink(&mut self, host: ObjectId, s: Shrink) -> Result<(), String> {
         let document = self.required_harness_document()?;
@@ -70,8 +101,7 @@ pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<(Obj
             let Some(b) = doc.get(s.organizer) else {
                 continue;
             };
-            let pts = hpa::points(doc, b);
-            let (Some(a), Some(c)) = (pts.get(s.index), pts.get(s.index + 1)) else {
+            let Some(line) = seized_core::harness_course::segment(doc, b, s.index) else {
                 continue;
             };
             let r = b
@@ -80,7 +110,7 @@ pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<(Obj
                 .unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
                 / 2.0
                 + 1.0;
-            let mut m = Mesh::tube(&[a.at, c.at], r, 10, PROTECTION_COLOR);
+            let mut m = Mesh::tube(&line, r, 10, PROTECTION_COLOR);
             let _ = painter.paint(&mut m, p, &Default::default())
                 || part.is_some_and(|o| painter.paint(&mut m, o, &Default::default()));
             out.push((p.id, m));
@@ -106,6 +136,37 @@ pub fn section(
     };
     let id = o.id;
     let bundle = o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "bundle";
+    if o.class == pr::CLASS {
+        egui::CollapsingHeader::new(i.tr("Surface protections"))
+            .id_salt(("harness_protections", id))
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(o.text(pr::PART_KEY));
+                for b in pr::bundles(o).iter().filter_map(|b| doc.get(*b)) {
+                    ui.label(format!("- {}", b.text(hd::NAME_KEY)));
+                }
+                crate::harness_organizers_ui::fixed_length(
+                    state.harness_snaps_lengths(),
+                    ui,
+                    i,
+                    doc,
+                    o,
+                    asks,
+                );
+                let on = state.harness_reshape == Some(id);
+                let r = ui
+                    .selectable_label(on, i.tr("Stretch and shrink"))
+                    .on_hover_text(i.tr("Click bundles beside it to cover them, or its first or last bundle to uncover it"));
+                if r.clicked() {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.harness_clicks_anew();
+                        s.harness_reshape = (!on).then_some(id);
+                        Ok(())
+                    }));
+                }
+            });
+        return;
+    }
     if !bundle && o.class != hd::PLACEMENT_CLASS {
         return;
     }

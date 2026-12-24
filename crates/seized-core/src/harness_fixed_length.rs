@@ -7,6 +7,7 @@
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_paths as hpa;
+use crate::harness_protection as pr;
 use crate::harness_routing as hr;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -29,6 +30,35 @@ pub struct Fixed {
     pub required: f64,
     pub tolerance: f64,
     pub snap: bool,
+}
+
+/// Snapping of a length fixed from now on, and whether its annotation is shown while something
+/// is dragged (HPRJ-074's length calculation settings).
+pub const SNAP_SETTING: &str = "project.harness.fixed_length.snap";
+pub const ANNOTATION_SETTING: &str = "project.harness.fixed_length.annotation";
+
+/// The objects of `document` that can have a fixed length: its paths and the protections over
+/// its bundles.
+fn measured(doc: &Document, document: ObjectId) -> impl Iterator<Item = &Object> {
+    doc.children(document).filter(|o| can(o))
+}
+
+/// Whether `o` can have a fixed length.
+pub fn can(o: &Object) -> bool {
+    o.class == hd::PATH_CLASS || o.class == pr::CLASS
+}
+
+/// `o`'s Length, before it is rounded: only that changes smoothly with a motion.
+fn exact(doc: &Document, o: &Object) -> f64 {
+    match o.class == pr::CLASS {
+        true => crate::harness_report_cells::protection_length(doc, o).unwrap_or(0.0),
+        false => hr::exact_length(doc, o),
+    }
+}
+
+/// `o`'s Length as reports give it.
+pub fn length(doc: &Document, o: &Object) -> f64 {
+    crate::harness_reports::rounded(doc, exact(doc, o))
 }
 
 fn dec(o: &Object, key: &str) -> Option<f64> {
@@ -92,18 +122,22 @@ pub fn set(
 /// the tasks list's Fixed length check); none without a fixed length.
 pub fn within(doc: &Document, o: &Object) -> Option<bool> {
     let f = fixed(doc, o)?;
-    Some((hr::length(doc, o) - f.required).abs() <= f.tolerance + 1e-9)
+    Some((length(doc, o) - f.required).abs() <= f.tolerance + 1e-9)
+}
+
+/// What `o` is called: a protection has no name of its own but its part's number.
+fn label(o: &Object) -> &str {
+    match o.class == pr::CLASS {
+        true => o.text(pr::PART_KEY),
+        false => o.text(hd::NAME_KEY),
+    }
 }
 
 /// The annotation shown for path `o` while editing (HPRJ-074): its name, its Length and, of
 /// a fixed one, the required length.
 pub fn annotation(doc: &Document, o: &Object) -> String {
     let required = fixed(doc, o).map_or(String::new(), |f| format!(" / {:.1}", f.required));
-    format!(
-        "{}: {:.1}{required} mm",
-        o.text(hd::NAME_KEY),
-        hr::length(doc, o)
-    )
+    format!("{}: {:.1}{required} mm", label(o), length(doc, o))
 }
 
 /// `doc` with `changes` applied: how the document would be.
@@ -121,30 +155,30 @@ pub fn snap(
     document: ObjectId,
     by: &dyn Fn(f64) -> Result<Vec<Change>, String>,
 ) -> f64 {
-    for p in doc.children(document).filter(|o| o.class == hd::PATH_CLASS) {
+    for p in measured(doc, document) {
         let Some(f) = fixed(doc, p).filter(|f| f.snap) else {
             continue;
         };
-        let length = |t: f64| {
+        let at = |t: f64| {
             by(t)
                 .ok()
                 .map(|cs| with(doc, &cs))
-                .and_then(|d| d.get(p.id).map(|o| hr::length(&d, o)))
+                .and_then(|d| d.get(p.id).map(|o| exact(&d, o)))
         };
-        let Some(at_one) = length(1.0) else { continue };
+        let Some(at_one) = at(1.0) else { continue };
         if (at_one - f.required).abs() > f.tolerance {
             continue;
         }
         // The secant method from the motion as asked: the length changes smoothly with it.
         let (mut t0, mut l0) = (1.0, at_one);
-        let Some(l1) = length(0.9) else { continue };
+        let Some(l1) = at(0.9) else { continue };
         let (mut t1, mut l1) = (0.9, l1);
         for _ in 0..12 {
             if (l1 - l0).abs() < 1e-12 {
                 break;
             }
             let t = t1 + (f.required - l1) * (t1 - t0) / (l1 - l0);
-            let Some(l) = length(t) else { break };
+            let Some(l) = at(t) else { break };
             (t0, l0, t1, l1) = (t1, l1, t, l);
             if (l - f.required).abs() < 1e-6 {
                 return t;
@@ -157,9 +191,8 @@ pub fn snap(
 /// The annotations of the fixed-length paths `changes` would make longer or shorter, with
 /// whether each stays within its tolerance (HPRJ-074: shown while something is dragged).
 pub fn live(doc: &Document, document: ObjectId, changes: &[Change]) -> Vec<(String, bool)> {
-    let paths: Vec<&Object> = doc
-        .children(document)
-        .filter(|o| o.class == hd::PATH_CLASS && fixed(doc, o).is_some())
+    let paths: Vec<&Object> = measured(doc, document)
+        .filter(|o| fixed(doc, o).is_some())
         .collect();
     if paths.is_empty() {
         return Vec::new();
@@ -169,7 +202,7 @@ pub fn live(doc: &Document, document: ObjectId, changes: &[Change]) -> Vec<(Stri
         .into_iter()
         .filter_map(|p| {
             let o = after.get(p.id)?;
-            let changed = (hr::length(&after, o) - hr::length(doc, p)).abs() > 1e-9;
+            let changed = (length(&after, o) - length(doc, p)).abs() > 1e-9;
             changed.then(|| Some((annotation(&after, o), within(&after, o)?)))?
         })
         .collect()
@@ -191,8 +224,8 @@ pub fn blocked(doc: &Document, document: ObjectId, cp: ObjectId, to: [f64; 3]) -
         .filter(|o| hr::routed(o).iter().any(|s| s.organizer == organizer))
         .find_map(|o| {
             let f = fixed(doc, o)?;
-            let before = hr::length(doc, o);
-            let now = hr::length(&after, after.get(o.id)?);
+            let before = length(doc, o);
+            let now = length(&after, after.get(o.id)?);
             (now > before && now > f.required + f.tolerance).then(|| {
                 format!(
                     "{} reaches its fixed length ({:.1} mm); hold Alt to move anyway",
@@ -301,6 +334,43 @@ mod tests {
         apply_raw(&mut doc, cs);
         assert_eq!(fixed(&doc, doc.get(w).unwrap()).unwrap().tolerance, 3.0);
         assert!(set(doc.get(w).unwrap(), Some(0.0), true, None).is_err());
+    }
+
+    #[test]
+    fn a_protection_has_a_fixed_length_and_lengths_are_rounded() {
+        let (mut doc, document, _, w) = fixture();
+        let mut d = Draft::new(PathKind::Bundle, Interpolation::Spline);
+        d.start = Some(End::Free([0.0; 3]));
+        let (b, cs) = hpa::finish(&doc, document, &d, End::Free([98.0, 0.0, 0.0]), None).unwrap();
+        apply_raw(&mut doc, cs);
+        let mut wrap = Object::new(pr::CLASS);
+        wrap.parent = Some(document);
+        wrap.props
+            .insert_raw(pr::PART_KEY, 0, Value::Text("WRAP".into()));
+        let id = wrap.id;
+        doc.insert(wrap);
+        let over = Segment {
+            organizer: b,
+            index: 0,
+        };
+        let cs = pr::lay(&doc, id, &[over]).unwrap();
+        apply_raw(&mut doc, cs);
+        let cs = set(doc.get(id).unwrap(), Some(100.0), true, Some(1.0)).unwrap();
+        apply_raw(&mut doc, cs);
+        let at = |doc: &Document| within(doc, doc.get(id).unwrap());
+        assert_eq!(at(&doc), Some(false));
+        let root = doc
+            .of_class(crate::props::class::PROJECT)
+            .next()
+            .unwrap()
+            .id;
+        let step = Change::set(root, crate::harness_reports::ROUNDING_KEY, Value::Dec(25.0));
+        apply_raw(&mut doc, vec![step]);
+        assert_eq!(at(&doc), Some(true));
+        let said = annotation(&doc, doc.get(id).unwrap());
+        assert_eq!(said, "WRAP: 100.0 / 100.0 mm");
+        assert_eq!(hr::length(&doc, doc.get(w).unwrap()), 300.0);
+        assert_eq!(hr::exact_length(&doc, doc.get(w).unwrap()), 290.0);
     }
 
     #[test]

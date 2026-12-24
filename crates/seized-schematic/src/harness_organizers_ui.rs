@@ -1,14 +1,13 @@
 //! Organizer edits in the document panel (T10.42; spec HPRJ-074, HPRJ-076, HPRJ-077,
 //! HPRJ-082): the selected path's fixed length with its annotation, Split bundle at one of
-//! the selected bundle's control points, Merge bundles and Merge control points for two
-//! selected organizers, loops on a selected path's control points; and the shared points and
+//! the selected bundle's control points, loops on a selected path's control points; and the shared points and
 //! loops drawn in the 3D view.
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_fixed_length as fl;
 use seized_core::harness_loops as lp;
-use seized_core::harness_organizers::{self as ho, PointRef};
+use seized_core::harness_organizers as ho;
 use seized_core::harness_path_parts as pp;
 use seized_core::harness_paths as hpa;
 use seized_core::object::ObjectId;
@@ -23,7 +22,7 @@ const LOOP_DIAMETER: f64 = 20.0;
 const LOOP_COLOR: [f32; 4] = [0.2, 0.45, 0.8, 1.0];
 
 impl AppState {
-    fn harness_organizer_commit(
+    pub(crate) fn harness_organizer_commit(
         &mut self,
         what: &str,
         f: impl FnOnce(
@@ -72,26 +71,22 @@ impl AppState {
         Ok(id)
     }
 
-    /// Merge bundles (HPRJ-076): `b` into `a`.
-    pub fn merge_harness_bundles(&mut self, a: ObjectId, b: ObjectId) -> Result<(), String> {
-        self.harness_organizer_commit("Merge bundles", |doc, d| ho::merge(doc, d, a, b))?;
-        self.selection3d = vec![a];
-        Ok(())
-    }
-
-    /// Merge control points (HPRJ-077): `from` onto `to`.
-    pub fn merge_harness_points(&mut self, from: PointRef, to: PointRef) -> Result<(), String> {
-        self.harness_organizer_commit("Merge control points", |doc, d| {
-            ho::merge_points(doc, d, from, to)
-        })
-    }
-
     /// Loop (HPRJ-082) on control point `cp`: one turn of the default diameter.
     pub fn add_harness_loop(&mut self, cp: ObjectId) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
         let (id, c) = lp::add(self.project_doc()?, document, cp, LOOP_DIAMETER, 1)?;
         self.harness_project_commit("Loop", vec![c])?;
         Ok(id)
+    }
+
+    /// Whether a length fixed from now on snaps, as the project's settings say.
+    pub(crate) fn harness_snaps_lengths(&self) -> bool {
+        self.settings.bool(fl::SNAP_SETTING)
+    }
+
+    /// Whether the lengths that a motion changes are shown.
+    pub(crate) fn harness_shows_lengths(&self) -> bool {
+        self.settings.bool(fl::ANNOTATION_SETTING)
     }
 
     /// Path `id`'s fixed length (HPRJ-074): `required` (none: no fixed length), snapping,
@@ -139,23 +134,6 @@ impl AppState {
         self.harness_project_commit("Remove special component", cs)
     }
 
-    /// Merge control points with a clip (HWS-010): `cp` onto `clip`'s clip point, or with
-    /// `clip_moves` the clip onto `cp`.
-    pub fn merge_harness_clip(
-        &mut self,
-        cp: ObjectId,
-        clip: ObjectId,
-        clip_moves: bool,
-    ) -> Result<(), String> {
-        self.harness_organizer_commit("Merge with clip", |doc, d| {
-            if clip_moves {
-                pp::clip_onto_point(doc, d, clip, cp)
-            } else {
-                pp::point_onto_clip(doc, cp, clip)
-            }
-        })
-    }
-
     /// A ribbon cable control point's fold (HWS-005).
     pub fn set_harness_fold(
         &mut self,
@@ -172,7 +150,7 @@ impl AppState {
         &mut self,
         ribbon: ObjectId,
         point: ObjectId,
-        wires: usize,
+        wires: &[ObjectId],
     ) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
         let (id, cs) = seized_core::harness_ribbon::branch(
@@ -184,6 +162,8 @@ impl AppState {
         )?;
         self.harness_project_commit("Branch", cs)?;
         self.selection3d = vec![id];
+        // The branch is drawn on from there, then what is left of the cable.
+        self.connect_harness_levels(ribbon)?;
         Ok(id)
     }
 
@@ -253,7 +233,8 @@ fn mm(t: &str) -> Result<Option<f64>, String> {
 
 /// Path `o`'s fixed length (HPRJ-074): Fixed length, Required length, Snap and Customized
 /// tolerance, and the annotation of its Length against the required one.
-fn fixed_length(
+pub(crate) fn fixed_length(
+    snaps: bool,
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
     doc: &seized_core::object::Document,
@@ -268,7 +249,7 @@ fn fixed_length(
             (
                 f.is_some(),
                 f.map(|f| f.required.to_string()).unwrap_or_default(),
-                f.is_some_and(|f| f.snap),
+                f.map_or(snaps, |f| f.snap),
                 o.get(fl::TOLERANCE_KEY)
                     .and_then(Value::as_dec)
                     .map(|t| t.to_string())
@@ -315,7 +296,9 @@ fn fixed_length(
 
 /// The organizers section (HPRJ-074, HPRJ-076, HPRJ-077, HPRJ-082).
 pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks: &mut Vec<Ask>) {
-    let Ok(doc) = state.project_doc() else { return };
+    let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
+        return;
+    };
     let paths: Vec<&seized_core::object::Object> = state
         .selection3d
         .iter()
@@ -333,15 +316,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             let is_bundle = matches!(o.text(hd::PATH_KIND_KEY), "bundle" | "tray");
             let ribbon = seized_core::harness_ribbon::is_ribbon(doc, o);
             // HWS-010: a clip among the selection.
-            let clip = state
-                .selection3d
-                .iter()
-                .filter_map(|id| doc.get(*id))
-                .find(|p| {
-                    p.class == hd::PLACEMENT_CLASS
-                        && hd::item_type(p) == Some(seized_core::harness_library::ItemType::Clip)
-                })
-                .map(|p| p.id);
             // HWS-008: the offset of a special component placed from a point.
             let salt = egui::Id::unique(("harness_special_offset", id));
             let (mut forward, mut distance): (bool, f64) =
@@ -357,7 +331,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             });
             ui.data_mut(|x| x.insert_temp(salt, (forward, distance)));
             let offset = Some((forward, distance));
-            fixed_length(ui, i, doc, o, asks);
+            fixed_length(state.harness_snaps_lengths(), ui, i, doc, o, asks);
             // Each control point: Split (bundles) and Loop.
             for (k, c) in hpa::control_points(doc, id).iter().enumerate() {
                 let cp = c.id;
@@ -384,19 +358,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             s.place_harness_special(cp, off).map(drop)
                         }));
                     }
-                    // HWS-010: with a clip selected too.
-                    if let Some(clip) = clip {
-                        if ui.button(i.tr("Onto clip")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                s.merge_harness_clip(cp, clip, false)
-                            }));
-                        }
-                        if ui.button(i.tr("Clip here")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                s.merge_harness_clip(cp, clip, true)
-                            }));
-                        }
-                    }
                     // HWS-005: a ribbon cable's fold and branches.
                     if ribbon {
                         use seized_core::harness_ribbon::Fold;
@@ -415,13 +376,37 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             .response
                             .accessible_name(i.tr("Fold"));
                         let salt = egui::Id::unique(("harness_branch_wires", cp));
-                        let mut n: usize = ui.data_mut(|x| x.get_temp(salt)).unwrap_or(1);
-                        ui.add(egui::DragValue::new(&mut n).range(1..=64))
-                            .on_hover_text(i.tr("Wires in branch"));
-                        ui.data_mut(|x| x.insert_temp(salt, n));
+                        let wires = seized_core::harness_ribbon::unbranched(doc, document, id);
+                        let most = wires.len().saturating_sub(1);
+                        let mut taken: Vec<ObjectId> = ui
+                            .data_mut(|x| x.get_temp(salt))
+                            .unwrap_or_else(|| wires.last().copied().into_iter().collect());
+                        taken.retain(|w| wires.contains(w));
+                        // The slider takes from the last wire on, the list any of them.
+                        let mut n = taken.len().min(most);
+                        let slider = egui::Slider::new(&mut n, 1.min(most)..=most);
+                        if ui
+                            .add_enabled(most > 0, slider.text(i.tr("Wires in branch")))
+                            .changed()
+                        {
+                            taken = wires[wires.len() - n..].to_vec();
+                        }
+                        ui.menu_button(i.tr("Choose wires"), |ui| {
+                            for w in &wires {
+                                let mut on = taken.contains(w);
+                                let name = doc.get(*w).map_or("", |o| o.text(hd::NAME_KEY));
+                                if ui.checkbox(&mut on, name).clicked() {
+                                    taken.retain(|t| t != w);
+                                    if on {
+                                        taken.push(*w);
+                                    }
+                                }
+                            }
+                        });
+                        ui.data_mut(|x| x.insert_temp(salt, taken.clone()));
                         if ui.button(i.tr("Branch")).clicked() {
                             asks.push(Box::new(move |s: &mut AppState| {
-                                s.branch_harness_ribbon(id, cp, n).map(drop)
+                                s.branch_harness_ribbon(id, cp, &taken).map(drop)
                             }));
                         }
                     }
@@ -446,11 +431,19 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             .suffix(" mm"),
                     );
                     ui.add(egui::DragValue::new(&mut n).range(1..=100));
-                    ui.label(format!(
-                        "{} {:.1} mm",
-                        i.tr("Length"),
-                        l.get(lp::LENGTH_KEY).and_then(Value::as_dec).unwrap_or(0.0)
-                    ));
+                    let l0 = l.get(lp::LENGTH_KEY).and_then(Value::as_dec).unwrap_or(0.0);
+                    let mut length = l0;
+                    ui.label(i.tr("Length"));
+                    let field = egui::DragValue::new(&mut length)
+                        .range(0.1..=100_000.0)
+                        .suffix(" mm");
+                    if ui.add(field).changed() && length != l0 {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            let l = s.project_doc()?.get(lid).ok_or("No such loop")?;
+                            let c = lp::set_length(l, length)?;
+                            s.harness_project_commit("Loop", vec![c])
+                        }));
+                    }
                     if (d, n) != (d0, n0) && ui.button(i.tr("Set")).clicked() {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.set_harness_loop(lid, d, n)
@@ -458,38 +451,6 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }
                 });
                 ui.data_mut(|x| x.insert_temp(salt, (d, n)));
-            }
-            // Two organizers: Merge bundles, and a point of the first onto one of the
-            // second.
-            if let [a, b, ..] = paths.as_slice() {
-                let (a, b) = (a.id, b.id);
-                if ui.button(i.tr("Merge bundles")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.merge_harness_bundles(a, b)
-                    }));
-                }
-                let salt = egui::Id::unique(("harness_merge_points", a, b));
-                let (mut from, mut to): (usize, usize) =
-                    ui.data_mut(|x| x.get_temp(salt)).unwrap_or((0, 0));
-                let count = |id: ObjectId| doc.get(id).map_or(0, |o| hpa::points(doc, o).len());
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Merge control points"));
-                    ui.add(egui::DragValue::new(&mut from).range(0..=count(a).saturating_sub(1)));
-                    ui.label(">");
-                    ui.add(egui::DragValue::new(&mut to).range(0..=count(b).saturating_sub(1)));
-                    if ui.button(i.tr("Merge")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.merge_harness_points(
-                                PointRef {
-                                    path: a,
-                                    index: from,
-                                },
-                                PointRef { path: b, index: to },
-                            )
-                        }));
-                    }
-                });
-                ui.data_mut(|x| x.insert_temp(salt, (from, to)));
             }
         });
 }
@@ -530,7 +491,8 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         assert_eq!(ho::shared_points(doc, ws).len(), 1);
         assert_eq!(shared_marks(doc, ws).count(), 1);
-        s.merge_harness_bundles(b, n).unwrap();
+        s.harness_organizer_commit("Merge bundles", |doc, d| ho::merge(doc, d, b, n))
+            .unwrap();
         let doc = &s.session().unwrap().doc;
         assert!(doc.get(n).is_none());
         assert_eq!(hpa::points(doc, doc.get(b).unwrap()).len(), 3);

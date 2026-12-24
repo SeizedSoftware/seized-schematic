@@ -124,14 +124,16 @@ pub(crate) fn wire_cavities(ctx: &Context) -> Vec<Found> {
 
 /// Fixed length (HWS-039): a path with a fixed length applied off it beyond its tolerance.
 pub(crate) fn fixed_lengths(ctx: &Context) -> Vec<Found> {
-    objects(ctx, hd::PATH_CLASS)
+    [hd::PATH_CLASS, crate::harness_protection::CLASS]
+        .into_iter()
+        .flat_map(|class| objects(ctx, class))
         .filter(|o| crate::harness_fixed_length::within(ctx.doc, o) == Some(false))
         .filter_map(|o| {
             let f = crate::harness_fixed_length::fixed(ctx.doc, o)?;
             Some(found(
                 o,
                 &[
-                    fmt(crate::harness_routing::length(ctx.doc, o)),
+                    fmt(crate::harness_fixed_length::length(ctx.doc, o)),
                     fmt(f.required),
                 ],
             ))
