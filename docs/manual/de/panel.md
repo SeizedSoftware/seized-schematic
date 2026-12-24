@@ -144,6 +144,8 @@ Um zu tauschen, was auf zwei Montageflächen steht, wählen Sie {cmd:view3d.exch
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 
+**Transparenz (%)** in den Eigenschaften eines Teils lässt erkennen, was dahinter liegt. Bei 100 % wird das Teil nicht gezeichnet. **Montagefreiräume** im Kontextmenü des Bauraum-Navigators zeigt den Platz, den Artikel frei brauchen, als durchscheinende Körper, und die Kollisionsprüfung hält ihn frei.
+
 Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 
 <a id="models-3d"></a>

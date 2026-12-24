@@ -150,6 +150,8 @@ To exchange what stands on two mounting surfaces, choose {cmd:view3d.exchange_su
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 
+**Transparency (%)** in the properties of an item lets you see what is behind it. At 100 % the item is not drawn. **Mounting clearances** in the context menu of the layout space navigator shows the free space that parts need as see-through bodies, and the collision check keeps it free.
+
 The colours of the 3D view are in the settings, on the page **3D**.
 
 <a id="models-3d"></a>
