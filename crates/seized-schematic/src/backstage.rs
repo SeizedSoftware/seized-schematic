@@ -840,7 +840,7 @@ impl SeizedSchematicApp {
     }
 }
 
-const REPOSITORY_URL: &str = "https://github.com/SeizedSoftware/seized-schematic";
+pub(crate) const REPOSITORY_URL: &str = "https://github.com/SeizedSoftware/seized-schematic";
 const ISSUES_URL: &str = "https://github.com/SeizedSoftware/seized-schematic/issues";
 
 /// A labelled single-line text field (the label is the field's accessible name).

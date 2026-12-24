@@ -1,9 +1,10 @@
 //! Order data of a project file or a project backup (T12.11, ADR-0213; spec BLD-029): the
 //! project read with its own settings, so device tags show as in the project.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use seized_core::prod_order::{self, OrderData};
+use seized_core::prod_order::OrderData;
+use seized_core::prod_project;
 
 use crate::ProjectDb;
 use crate::project_file::{self, FixedEnv};
@@ -22,12 +23,12 @@ pub fn of_project(project: &Path) -> Result<OrderData, String> {
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(prod_order::from_project(&doc, &completion, &name))
+    Ok(prod_project::from_project(&doc, &completion, &name))
 }
 
 /// The order data of project backup `backup`, restored into the empty folder `scratch` and
-/// read there (BLD-029: an order from a project archive).
-pub fn of_backup(backup: &Path, scratch: &Path) -> Result<OrderData, String> {
+/// read there (BLD-029: an order from a project archive), with the folder its 3D models are in.
+pub fn of_backup(backup: &Path, scratch: &Path) -> Result<(OrderData, PathBuf), String> {
     let info = crate::backup::read_info(backup).map_err(|e| e.to_string())?;
     let env = FixedEnv {
         user: "orders".into(),
@@ -37,5 +38,5 @@ pub fn of_backup(backup: &Path, scratch: &Path) -> Result<OrderData, String> {
         .map_err(|e| e.to_string())?;
     let path = p.path.clone();
     drop(p);
-    of_project(&path)
+    Ok((of_project(&path)?, crate::models::models_dir(&path)))
 }

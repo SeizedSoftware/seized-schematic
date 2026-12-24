@@ -188,6 +188,18 @@ Channels: menus, command line, scripts.
 | `LANGUAGE` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `DESTINATION` | The file | no |  |  |
 
+## `ExportProductionPackage`
+
+Export production package: Write the archive for an assembly guidance application: layout spaces with their placements and 3D graphics, pages and routed connections
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `FILENAME` | The archive to write | no |  |  |
+| `INSTALLATIONSPACENAME` | The layout space; further ones as INSTALLATIONSPACENAME1, 2, … Empty exports all | yes |  |  |
+| `STRUCTURE` | The structure identifiers of the layout space | yes |  |  |
+
 ## `ExportRibbon`
 
 Export ribbon: Write the ribbon customization to a file
@@ -3378,6 +3390,12 @@ Design space…: Export layout spaces as one STEP file per part with an XML plac
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `file.export_production_package`
+
+Production package…: Export layout spaces, pages and routed connections for an assembly guidance application
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `file.export_production_planning`
 
 Production planning…: Export the enclosure machining of the selected layout spaces as AutomationML
@@ -4525,6 +4543,17 @@ Channels: menus, command line, scripts.
 Unite: Merge the selected items of a layout space into one item; only undo straight afterwards separates them
 
 Channels: menus, command line, scripts.
+
+## `macros.delete_variant`
+
+Delete a macro variant: Delete one variant from a macro file; its other variants and placed macros stay
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `File` | The macro file; relative ones below the macro folder | no |  |  |
+| `Variant` | The variant's letter | no |  |  |
 
 ## `macros.from_dxf`
 

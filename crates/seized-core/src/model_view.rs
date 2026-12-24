@@ -81,7 +81,7 @@ pub const ITEM_KEY: &str = "model_view_item";
 pub const LINE_COLOR_SETTING: &str = "project.graphics.model_view_line_color";
 pub const HIDDEN_COLOR_SETTING: &str = "project.graphics.model_view_hidden_line_color";
 
-/// How generated lines look (GED-048): colours as 0xRRGGBB.
+/// How generated lines look (GED-048): colours of the palette, the nearest to those set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub line: i64,
@@ -91,8 +91,8 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
-            line: 0x000000,
-            hidden: 0x808080,
+            line: i64::from(crate::color::INK),
+            hidden: i64::from(crate::color::nearest_index([0x80; 3])),
         }
     }
 }
@@ -101,7 +101,11 @@ impl Look {
     /// From the project settings' `#rrggbb` texts; unreadable ones keep the default.
     pub fn of(settings: &crate::settings::Settings) -> Look {
         let hex = |k: &str, d: i64| {
-            i64::from_str_radix(settings.text(k).trim().trim_start_matches('#'), 16).unwrap_or(d)
+            let text = settings.text(k);
+            u32::from_str_radix(text.trim().trim_start_matches('#'), 16).map_or(d, |v| {
+                let [_, r, g, b] = v.to_be_bytes();
+                i64::from(crate::color::nearest_index([r, g, b]))
+            })
         };
         let d = Look::default();
         Look {
@@ -1093,7 +1097,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             );
             if let Change::Insert(o) = &mut c {
                 // Flat light: a grey from the facing cosine.
-                let g = (90.0 + 150.0 * f.light).round().clamp(0.0, 255.0) as i64;
+                let g = (90.0 + 150.0 * f.light).round().clamp(0.0, 255.0) as u8;
                 o.props.insert_raw(
                     crate::format::FILL_KEY,
                     0,
@@ -1104,7 +1108,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
                 o.props.insert_raw(
                     crate::format::FILL_COLOR_KEY,
                     0,
-                    Value::Int((g << 16) | (g << 8) | g),
+                    Value::Int(i64::from(crate::color::nearest_index([g; 3]))),
                 );
                 o.props.insert_raw(
                     crate::format::LINE_TYPE_KEY,
@@ -1588,6 +1592,18 @@ mod tests {
     }
 
     #[test]
+    fn colours_are_those_of_the_palette() {
+        // GED-048: hidden lines and shades can be told from the paper.
+        use crate::color::{BACKGROUND, INK, rgb};
+        let d = Look::default();
+        assert_eq!(d.line, i64::from(INK));
+        let hidden = u8::try_from(d.hidden).unwrap();
+        assert_ne!(hidden, BACKGROUND);
+        let [r, g, b] = rgb(hidden, crate::color::Background::White);
+        assert!(r == g && g == b && (100..=160).contains(&r), "{r} {g} {b}");
+    }
+
+    #[test]
     fn a_front_view_is_generated_scaled_and_updated_after_a_deletion() {
         // P3D-050 (insert, automatic scale) and P3D-052 AC.
         let (mut s, page, space, panel) = project();
@@ -1764,9 +1780,9 @@ mod tests {
                 .filter(|o| o.class == class::TEXT)
                 .all(|t| t.get(crate::text::ANGLE_KEY) == Some(&Value::Dec(0.0)))
         );
-        // Wire frame from the front: the panel's back edges show as well.
+        // Wire frame seen from a corner: the panel's back edges show as well.
         let mut wire = Settings::new(space);
-        wire.viewpoint = Viewpoint::Front;
+        wire.viewpoint = Viewpoint::SouthWest;
         wire.style = Style::WireFrame;
         let (w2, c) = new(&s.doc, page, frame(), &wire);
         s.commit("view", vec![c]).unwrap();

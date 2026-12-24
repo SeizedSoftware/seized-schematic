@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use seized_core::bld::{Pick, Role};
-use seized_core::bld_plan::{Configuration, LayoutStep, MacroStep, Plan};
+use seized_core::bld_plan::{Configuration, LayoutStep, MacroStep, Plan, Spot};
 use seized_core::bld_rules::{Footprint, Placement, place};
 use seized_core::bld_typicals::{MacroKind, MacroRef};
 use seized_core::command::Change;
@@ -32,6 +32,17 @@ fn extent(it: &seized_io::scene::Item) -> Rect {
         Point::new(t.at.x - w, t.at.y - h),
         Point::new(t.at.x + w, t.at.y + h),
     )
+}
+
+/// A device a mounting rail takes (BLD-014).
+struct OnRail {
+    /// The position of its category among those assigned to the rail.
+    category: usize,
+    tag: String,
+    function: ObjectId,
+    size: (f64, f64, f64),
+    /// What its part keeps free to its left and right, when that counts.
+    clearances: (f64, f64),
 }
 
 impl AppState {
@@ -98,36 +109,7 @@ impl AppState {
             .generator_role()
             .ok_or("You may not use the project generator")?;
         let (_, content) = lib.open(pick, role)?;
-        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let ext = file
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let x = match ext.as_str() {
-            "xml" => seized_io::bld_files::read_xml(&String::from_utf8_lossy(&bytes))?,
-            "xlsx" => {
-                let rows = seized_io::list_file::read_xlsx(&bytes)?;
-                let name = rows
-                    .first()
-                    .and_then(|r| r.first())
-                    .map(|c| c.trim().to_string())
-                    .unwrap_or_default();
-                let instantiable: Vec<String> = content
-                    .typicals
-                    .iter()
-                    .find(|t| t.name == name)
-                    .map(|t| {
-                        t.elements
-                            .iter()
-                            .filter(|e| e.instances != seized_core::bld_typicals::Instancing::Off)
-                            .map(|e| e.typical.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                seized_io::bld_files::from_rows(&rows, &instantiable)
-            }
-            _ => return Err(format!("{}: give an .xml or .xlsx file", file.display())),
-        };
+        let x = read_configuration(content, None, file)?;
         if x.configurator.trim().is_empty() {
             return Err(format!("{} names no configurator", file.display()));
         }
@@ -197,9 +179,6 @@ impl AppState {
         for step in &plan.steps {
             let file = self.macros_dir.join(&step.file);
             let at = |e: String| format!("{}: {e}", step.path);
-            if step.ladder.is_some() {
-                messages.push(format!("{}: ladder numbers are not applied yet", step.path));
-            }
             if step.kind == MacroKind::Page {
                 let pages = self.generate_macro_pages(step, &file).map_err(at)?;
                 page = pages.last().copied().or(page);
@@ -229,9 +208,10 @@ impl AppState {
 
     /// Makes layout space step `l` (BLD-014): its 3D layout macro's items in a new layout
     /// space, then on each mounting rail the main functions of the definitions assigned to it,
-    /// ordered by device tag, from the rail's start at the offset, the terminal strips of
-    /// different device tags the spacing apart; each a box of its part's dimensions. The
-    /// messages name the devices left out.
+    /// in the order of the assignment, then by device tag, from the rail's start at the
+    /// offset, the terminal strips of different device tags the spacing apart, with the
+    /// parts' mounting clearances between them when they count; each as its part's 3D macro
+    /// draws it, else a box of its part's dimensions. The messages name the devices left out.
     fn generate_layout(&mut self, l: &LayoutStep) -> Result<Vec<String>, String> {
         use seized_core::{function, logic3d as lg, mechanics3d as m3, placement3d as p3};
         let file = self.macros_dir.join(&l.file);
@@ -295,46 +275,57 @@ impl AppState {
                     Some(Value::Int(w)) => *w as f64,
                     _ => 0.0,
                 };
-                let mut devices: Vec<(String, ObjectId, (f64, f64, f64))> = Vec::new();
+                let mut devices: Vec<OnRail> = Vec::new();
                 for o in doc.of_class(function::CLASS) {
                     let f = function::Function(o);
-                    if !f.is_main() || !a.takes(o.text(function::DEFINITION_KEY)) {
+                    let Some(category) = a.position_of(o.text(function::DEFINITION_KEY)) else {
+                        continue;
+                    };
+                    if !f.is_main() {
                         continue;
                     }
                     let tag = f.device_tag(&syntax);
                     match seized_core::devices3d::part_dimensions(doc, o.id) {
-                        Some(size) => devices.push((tag, o.id, size)),
+                        Some(size) => devices.push(OnRail {
+                            category,
+                            tag,
+                            function: o.id,
+                            size,
+                            clearances: l
+                                .clearance
+                                .then(|| seized_core::collision3d::clearances(doc, o))
+                                .flatten()
+                                .map_or((0.0, 0.0), |[left, right, ..]| (left, right)),
+                        }),
                         None => messages.push(format!(
                             "{}: {tag} has no part with outer dimensions and is not placed",
                             l.path
                         )),
                     }
                 }
-                devices.sort_by(|x, y| x.0.cmp(&y.0));
+                devices.sort_by(|x, y| (x.category, &x.tag).cmp(&(y.category, &y.tag)));
                 (surface, along.x.abs() >= along.y.abs(), profile, devices)
             };
             let mut x = if horizontal { l.x_offset } else { l.y_offset };
-            let mut k = 0;
-            while k < devices.len() {
-                let tag = devices[k].0.clone();
-                let run: Vec<&(String, ObjectId, (f64, f64, f64))> =
-                    devices[k..].iter().take_while(|d| d.0 == tag).collect();
-                let ids: Vec<ObjectId> = run.iter().map(|d| d.1).collect();
-                // A part's 3D macro can be drawn larger than the part's dimensions say.
-                let bodies = self.device_bodies(&ids);
-                let sizes = run.iter().map(|d| bodies.get(&d.1).map_or(d.2, |b| b.size));
-                let (width, height) =
-                    sizes.fold((0.0, 0.0), |(w, h): (f64, f64), s| (w + s.0, h.max(s.1)));
-                // The run centred across the rail.
+            let ids: Vec<ObjectId> = devices.iter().map(|d| d.function).collect();
+            // A part's 3D macro can be drawn larger than the part's dimensions say.
+            let bodies = self.device_bodies(&ids);
+            let mut before: Option<&str> = None;
+            for d in &devices {
+                if before.is_some_and(|b| b != d.tag) {
+                    x += l.spacing;
+                }
+                before = Some(&d.tag);
+                let (width, height, _) = bodies.get(&d.function).map_or(d.size, |b| b.size);
+                // Centred across the rail.
                 self.place_devices_3d(
                     surface,
-                    &ids,
-                    (x, (profile - height) / 2.0),
+                    &[d.function],
+                    (x + d.clearances.0, (profile - height) / 2.0),
                     &Default::default(),
                     |_| (0.0, 0.0, 0.0),
                 )?;
-                x += width + l.spacing;
-                k += run.len();
+                x += d.clearances.0 + width + d.clearances.1;
             }
         }
         Ok(messages)
@@ -390,7 +381,17 @@ impl AppState {
             .into_iter()
             .chain([(step.placement, fp)])
             .collect();
-        let placed = *place(&rows)?.last().expect("one row per macro");
+        let mut placed = *place(&rows)?.last().expect("one row per macro");
+        // BLD-012: a ladder number is the numbered line of the page's plot frame the macro's
+        // handle stands on.
+        if let Some(line) = &step.ladder {
+            let doc = self.project_doc()?;
+            let o = doc.get(page).ok_or("the page is gone")?;
+            let y = seized_core::plot_frame::row_middle(doc, o, line).ok_or_else(|| {
+                format!("the page's plot frame has no line {line} for the ladder number")
+            })?;
+            placed = placed.moved_to(Point::new(placed.at.x, y));
+        }
         let d = Point::new(placed.at.x - fp.at.x, placed.at.y - fp.at.y);
         if d.x.abs() > 1e-9 || d.y.abs() > 1e-9 {
             self.move_elements(&ids, d)?;
@@ -471,10 +472,40 @@ impl AppState {
     }
 }
 
+/// Reads configuration file `file`, XML or XLSX (BLD-026, BLD-027), for `configurator`, or
+/// the one the file names.
+pub fn read_configuration(
+    content: &seized_core::bld::Content,
+    configurator: Option<&str>,
+    file: &Path,
+) -> Result<seized_core::bld_exchange::Exchange, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "xml" => seized_io::bld_files::read_xml(&String::from_utf8_lossy(&bytes)),
+        "xlsx" => {
+            let rows = seized_io::list_file::read_xlsx(&bytes)?;
+            let named = rows
+                .first()
+                .and_then(|r| r.first())
+                .map(|c| c.trim().to_string())
+                .unwrap_or_default();
+            let instantiable =
+                seized_core::bld_exchange::instantiable(content, configurator.unwrap_or(&named));
+            Ok(seized_io::bld_files::from_rows(&rows, &instantiable))
+        }
+        _ => Err(format!("{}: give an .xml or .xlsx file", file.display())),
+    }
+}
+
 /// The configuration of configurator `name` that JSON `answers` gives (BLD-023): an object
 /// keyed by element (its typical's name, or its position from 0), each `true` or `false` to
 /// include or exclude it, an object of variable → value for its one instance, or an array of
-/// such objects, one per instance (BLD-024).
+/// such objects, one per instance (BLD-024). An instantiable element inside an instance is
+/// given the same way beside the variables.
 pub fn configuration_from_json(
     c: &seized_core::bld::Content,
     name: &str,
@@ -498,34 +529,74 @@ pub fn configuration_from_json(
                 .position(|e| &e.typical == key)
                 .ok_or_else(|| format!("{name} has no element {key}"))?,
         };
-        let instances: Vec<&serde_json::Map<String, serde_json::Value>> = match a {
-            serde_json::Value::Bool(b) => {
-                cfg.elements[at].include = Some(*b);
-                continue;
-            }
-            serde_json::Value::Object(o) => vec![o],
-            serde_json::Value::Array(xs) => xs
-                .iter()
-                .map(|x| {
-                    x.as_object()
-                        .ok_or(format!("{key}: an instance is an object"))
-                })
-                .collect::<Result<_, _>>()?,
-            _ => return Err(format!("{key}: give true, false, an object or an array")),
-        };
+        if let serde_json::Value::Bool(b) = a {
+            cfg.elements[at].include = Some(*b);
+            continue;
+        }
+        let instances = json_instances(key, a)?;
         cfg.set_instances(c, at, instances.len())?;
         for (i, values) in instances.into_iter().enumerate() {
-            for (var, v) in values {
-                let text = match v {
-                    serde_json::Value::String(t) => t.clone(),
-                    other => other.to_string(),
-                };
-                cfg.set_value(c, at, i, var, &text)
-                    .map_err(|e| format!("{key}: {e}"))?;
-            }
+            answer_from_json(
+                c,
+                &mut cfg,
+                &Spot::of(at, i),
+                &conf.elements[at].typical,
+                values,
+            )
+            .map_err(|e| format!("{key}: {e}"))?;
         }
     }
     Ok(cfg)
+}
+
+type JsonObject = serde_json::Map<String, serde_json::Value>;
+
+/// The instances JSON `a` gives element `key`: an object for its one, or an array of them.
+fn json_instances<'a>(key: &str, a: &'a serde_json::Value) -> Result<Vec<&'a JsonObject>, String> {
+    match a {
+        serde_json::Value::Object(o) => Ok(vec![o]),
+        serde_json::Value::Array(xs) => xs
+            .iter()
+            .map(|x| {
+                x.as_object()
+                    .ok_or(format!("{key}: an instance is an object"))
+            })
+            .collect(),
+        _ => Err(format!("{key}: give true, false, an object or an array")),
+    }
+}
+
+/// Answers instance `spot` of an element of `typical` with `values`: a variable's value, or
+/// the instances of an instantiable element inside it, by its typical's name.
+fn answer_from_json(
+    c: &seized_core::bld::Content,
+    cfg: &mut Configuration,
+    spot: &Spot,
+    typical: &str,
+    values: &JsonObject,
+) -> Result<(), String> {
+    let inside = match c.typicals.iter().find(|t| t.name == typical) {
+        Some(t) => seized_core::bld_plan::nested_elements(c, t)?,
+        None => Vec::new(),
+    };
+    for (key, v) in values {
+        let nested = inside.iter().find(|(_, e)| &e.typical == key);
+        if let Some((path, _)) = nested.filter(|_| v.is_object() || v.is_array()) {
+            let instances = json_instances(key, v)?;
+            cfg.set_nested(c, spot, path, instances.len())?;
+            for (i, values) in instances.into_iter().enumerate() {
+                answer_from_json(c, cfg, &spot.inside(path, i), key, values)
+                    .map_err(|e| format!("{key} {}: {e}", i + 1))?;
+            }
+            continue;
+        }
+        let text = match v {
+            serde_json::Value::String(t) => t.clone(),
+            other => other.to_string(),
+        };
+        cfg.set_value(c, spot, key, &text)?;
+    }
+    Ok(())
 }
 
 /// The Store and Library parameters of a generator action.
@@ -801,20 +872,21 @@ impl AppState {
         store: &Path,
         library: &str,
     ) -> Result<Vec<String>, String> {
-        self.edit_generator_library(store, library, |c| {
-            Ok(seized_core::bld_typicals::sync_macros(c, &|m| {
-                self.generator_macro(&self.macros_dir.join(&m.file), m.variant)
-            }))
+        self.edit_generator_library(store, library, |l| {
+            Ok(seized_core::bld_typicals::sync_macros(
+                &mut l.editing,
+                &|m| self.generator_macro(&self.macros_dir.join(&m.file), m.variant),
+                &|m| self.generator_layout(&self.macros_dir.join(&m.file), m.variant),
+            ))
         })
     }
 
-    /// Edits the editing version of library `library` in store `store` with `edit`;
-    /// Designers only.
+    /// Edits library `library` in store `store` with `edit`; Designers only.
     pub(crate) fn edit_generator_library<T>(
         &self,
         store: &Path,
         library: &str,
-        edit: impl FnOnce(&mut seized_core::bld::Content) -> Result<T, String>,
+        edit: impl FnOnce(&mut seized_core::bld::Library) -> Result<T, String>,
     ) -> Result<T, String> {
         seized_core::bld::require_designer(self.generator_role())?;
         let mut st =
@@ -823,9 +895,21 @@ impl AppState {
             .load(library)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("There is no library {library}"))?;
-        let out = edit(&mut lib.editing)?;
+        let out = edit(&mut lib)?;
         st.save(library, &lib).map_err(|e| e.to_string())?;
         Ok(out)
+    }
+
+    /// The generator's reference to variant `variant` of 3D macro file `file`, with what of a
+    /// layout it holds (BLD-014).
+    fn generator_layout(
+        &self,
+        file: &Path,
+        variant: char,
+    ) -> Result<(MacroRef, seized_core::bld_layout::LayoutContent), String> {
+        let loaded = seized_store::macro_file::load(file, variant)?;
+        let holds = seized_core::bld_layout::LayoutContent::of(&loaded.objects);
+        Ok((self.generator_macro(file, variant)?, holds))
     }
 
     /// Adds or replaces the 3D layout macro of Layout Space Typical `typical` (BLD-014):
@@ -839,11 +923,9 @@ impl AppState {
         file: &Path,
         variant: char,
     ) -> Result<(), String> {
-        let loaded = seized_store::macro_file::load(file, variant)?;
-        let content = seized_core::bld_layout::LayoutContent::of(&loaded.objects);
-        let source = self.generator_macro(file, variant)?;
-        self.edit_generator_library(store, library, |c| {
-            seized_core::bld_layout::set_layout_macro(c, typical, source, &content)
+        let (source, content) = self.generator_layout(file, variant)?;
+        self.edit_generator_library(store, library, |l| {
+            seized_core::bld_layout::set_layout_macro(&mut l.editing, typical, source, &content)
         })
     }
 
@@ -870,8 +952,8 @@ impl AppState {
             .unwrap_or(file)
             .to_string_lossy()
             .replace('\\', "/");
-        self.edit_generator_library(store, library, |c| {
-            seized_core::bld_layout::set_script(c, typical, &name)
+        self.edit_generator_library(store, library, |l| {
+            seized_core::bld_layout::set_script(&mut l.editing, typical, &name)
         })
     }
 
@@ -910,8 +992,8 @@ impl AppState {
         variant: char,
     ) -> Result<(), String> {
         let source = self.generator_macro(file, variant)?;
-        self.edit_generator_library(store, library, |c| {
-            seized_core::bld_typicals::add_macro(c, typical, source).map(drop)
+        self.edit_generator_library(store, library, |l| {
+            seized_core::bld_typicals::add_macro(&mut l.editing, typical, source).map(drop)
         })
     }
 }

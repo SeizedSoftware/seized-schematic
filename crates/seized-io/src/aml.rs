@@ -117,6 +117,70 @@ pub fn machining(project: &str, enclosures: &[Enclosure<'_>], now: i64) -> Strin
     out
 }
 
+/// The library of the classes of a package's placement files.
+const PLACEMENTS: &str = "SeizedSchematicPlacements";
+
+/// The AutomationML document of the items placed in layout space `space` of project
+/// `project` (MFG-020), written at `now`: an element per item with its standard `Frame`
+/// (metres, and degrees about the fixed axes X, then Y, then Z) in the layout space.
+pub fn placements(
+    project: &str,
+    space: &str,
+    items: &[seized_core::production_package::Placement],
+    now: i64,
+) -> String {
+    let mut out = opening(project, None, now);
+    out.push_str(&format!("  <InstanceHierarchy Name=\"{}\">\n", esc(space)));
+    for p in items {
+        out.push_str(&format!(
+            "    <InternalElement Name=\"{}\" ID=\"{}\" RefBaseSystemUnitPath=\"{PLACEMENTS}/Placement\">\n",
+            esc(&p.name),
+            p.id
+        ));
+        for (name, value) in [
+            ("DeviceTag", &p.device_tag),
+            ("PartNumber", &p.part),
+            ("FunctionDefinition", &p.definition),
+        ] {
+            if !value.is_empty() {
+                out.push_str(&format!(
+                    "      <Attribute Name=\"{name}\" AttributeDataType=\"xs:string\"><Value>{}</Value></Attribute>\n",
+                    esc(value)
+                ));
+            }
+        }
+        if p.length > 0.0 {
+            out.push_str(&format!(
+                "      <Attribute Name=\"Length\" AttributeDataType=\"xs:double\" Unit=\"mm\"><Value>{}</Value></Attribute>\n",
+                n(p.length)
+            ));
+        }
+        let t = p.at.translation;
+        let [rx, ry, rz] = p.at.rotation.to_xyz();
+        out.push_str("      <Attribute Name=\"Frame\">\n");
+        for (name, unit, v) in [
+            ("x", "m", t.x / 1000.0),
+            ("y", "m", t.y / 1000.0),
+            ("z", "m", t.z / 1000.0),
+            ("rx", "deg", rx),
+            ("ry", "deg", ry),
+            ("rz", "deg", rz),
+        ] {
+            // Millionths: a micrometre, and no "-0".
+            let v = (v * 1e6).round() / 1e6 + 0.0;
+            out.push_str(&format!(
+                "        <Attribute Name=\"{name}\" AttributeDataType=\"xs:double\" Unit=\"{unit}\"><Value>{v}</Value></Attribute>\n"
+            ));
+        }
+        out.push_str("      </Attribute>\n    </InternalElement>\n");
+    }
+    out.push_str(&format!(
+        "  </InstanceHierarchy>\n  <SystemUnitClassLib Name=\"{PLACEMENTS}\">\n    \
+         <SystemUnitClass Name=\"Placement\"/>\n  </SystemUnitClassLib>\n</CAEXFile>\n"
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

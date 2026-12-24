@@ -21,6 +21,9 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY, organization TEXT NOT NULL REFERENCES organizations(id),
     name TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS order_models (
+    organization TEXT NOT NULL REFERENCES organizations(id), sha256 TEXT NOT NULL,
+    sent INTEGER NOT NULL, PRIMARY KEY (organization, sha256));
 ";
 
 fn bad(what: impl Into<String>) -> ApiError {
@@ -104,6 +107,7 @@ fn insert(
         modifications: Vec::new(),
         steps: Default::default(),
         locks: Default::default(),
+        groups: Default::default(),
         history: Vec::new(),
         instructions: Vec::new(),
         comments: Vec::new(),
@@ -140,17 +144,166 @@ async fn data_of(s: &AppState, h: &HeaderMap, source: OrderSource) -> Result<Ord
                 .dir
                 .join("orders-incoming")
                 .join(uuid::Uuid::new_v4().to_string());
-            tokio::task::spawn_blocking(move || {
+            let dir = s.dir.clone();
+            let (data, kept) = tokio::task::spawn_blocking(move || {
                 std::fs::create_dir_all(&scratch).map_err(internal)?;
-                let data = seized_store::orders::of_backup(&blob, &scratch)
-                    .map_err(|e| bad(format!("The project cannot be read: {e}")));
+                let read = seized_store::orders::of_backup(&blob, &scratch)
+                    .map_err(|e| bad(format!("The project cannot be read: {e}")))
+                    .and_then(|(data, models)| {
+                        let kept = keep_models(&dir, &data, &models)?;
+                        Ok((data, kept))
+                    });
                 let _ = std::fs::remove_dir_all(&scratch);
-                data
+                read
             })
             .await
-            .map_err(internal)?
+            .map_err(internal)??;
+            with(s.clone(), h.clone(), move |c, who| {
+                kept.iter().try_for_each(|sha| own_model(c, &who, sha))
+            })
+            .await?;
+            Ok(data)
         }
     }
+}
+
+/// Copies the 3D models `data` names from the folder `models` of the project it was read from
+/// into the server's files; the hashes copied. A model the project lost is left out: its box is
+/// drawn instead.
+fn keep_models(
+    dir: &std::path::Path,
+    data: &OrderData,
+    models: &std::path::Path,
+) -> Result<Vec<String>, ApiError> {
+    let mut kept = Vec::new();
+    for hash in data.models() {
+        let Some(file) = seized_store::models::file_in(models, hash).filter(|f| f.is_file()) else {
+            continue;
+        };
+        let incoming = crate::storage::Incoming::new(dir)?;
+        std::fs::copy(file, &incoming.path).map_err(internal)?;
+        let (sha, _) = crate::storage::hash_file(&incoming.path)?;
+        if sha == hash {
+            incoming.store(dir, &sha)?;
+            kept.push(sha);
+        }
+    }
+    Ok(kept)
+}
+
+/// Notes that the caller's organization has model `sha`.
+fn own_model(c: &Connection, who: &Caller, sha: &str) -> Result<(), ApiError> {
+    c.execute(
+        "INSERT INTO order_models (organization, sha256, sent) VALUES (?1, ?2, ?3)
+         ON CONFLICT (organization, sha256) DO UPDATE SET sent = ?3",
+        params![who.organization, sha, now()],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
+/// Seconds a model nobody draws is kept: its order may still be on its way.
+const MODEL_KEPT: i64 = 24 * 3600;
+
+/// Drops the models of the caller's organization that none of its orders draws any more.
+pub(crate) fn drop_models(
+    c: &Connection,
+    dir: &std::path::Path,
+    who: &Caller,
+) -> Result<(), ApiError> {
+    let unused = c
+        .prepare(
+            "SELECT sha256 FROM order_models m WHERE organization = ?1 AND sent < ?2 AND NOT EXISTS
+             (SELECT 1 FROM orders o WHERE o.organization = ?1 AND instr(o.body, m.sha256) > 0)",
+        )
+        .map_err(internal)?
+        .query_map(params![who.organization, now() - MODEL_KEPT], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for sha in unused {
+        c.execute(
+            "DELETE FROM order_models WHERE organization = ?1 AND sha256 = ?2",
+            params![who.organization, sha],
+        )
+        .map_err(internal)?;
+        crate::storage::collect(c, dir, &sha)?;
+    }
+    Ok(())
+}
+
+/// `POST /order-models/missing`: which of the 3D models `hashes` the organization has not
+/// sent yet, so that a further order of the same parts sends nothing twice.
+pub(crate) async fn missing_models(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    axum::Json(hashes): axum::Json<Vec<String>>,
+) -> Result<axum::Json<Vec<String>>, ApiError> {
+    with(s, h, move |c, who| {
+        may_manage(&who)?;
+        let mut out = Vec::new();
+        for hash in hashes {
+            if !has_model(c, &who, &hash)? {
+                out.push(hash);
+            }
+        }
+        Ok(axum::Json(out))
+    })
+    .await
+}
+
+fn has_model(c: &Connection, who: &Caller, hash: &str) -> Result<bool, ApiError> {
+    c.query_row(
+        "SELECT COUNT(*) > 0 FROM order_models WHERE organization = ?1 AND sha256 = ?2",
+        params![who.organization, hash],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+/// `PUT /order-models/{hash}`: a 3D model an order's layout draws (BLD-042), stored by its
+/// content.
+pub(crate) async fn put_model(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(hash): UrlPath<String>,
+    body: axum::body::Body,
+) -> Result<StatusCode, ApiError> {
+    with(s.clone(), h.clone(), |_, who| may_manage(&who)).await?;
+    let (incoming, sha, _) = crate::storage::receive(&s.dir, &h, body, s.max_upload).await?;
+    if sha != hash {
+        return Err(bad("The model is not the one its name says"));
+    }
+    let dir = s.dir.clone();
+    with(s, h, move |c, who| {
+        may_manage(&who)?;
+        incoming.store(&dir, &sha)?;
+        own_model(c, &who, &sha)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+/// `GET /order-models/{hash}`.
+pub(crate) async fn get_model(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(hash): UrlPath<String>,
+) -> Result<axum::response::Response, ApiError> {
+    let dir = s.dir.clone();
+    let (file, size) = with(s, h, move |c, who| {
+        may_work(&who)?;
+        if !has_model(c, &who, &hash)? {
+            return Err(ApiError(StatusCode::NOT_FOUND, "No such model".into()));
+        }
+        let f = std::fs::File::open(crate::storage::blob(&dir, &hash)).map_err(internal)?;
+        let size = f.metadata().map_err(internal)?.len();
+        Ok((f, size))
+    })
+    .await?;
+    Ok(crate::storage::send_blob(file, size, "model", false))
 }
 
 /// `GET /orders`: the overview (BLD-028).
@@ -289,6 +442,7 @@ pub(crate) async fn bulk(
     h: HeaderMap,
     axum::Json(b): axum::Json<BulkRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         may_manage(&who)?;
         if b.ids.is_empty() {
@@ -338,6 +492,7 @@ pub(crate) async fn bulk(
             }
         }
         tx.commit().map_err(internal)?;
+        drop_models(c, &dir, &who)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -363,6 +518,7 @@ pub(crate) async fn update(
     })
     .await?;
     let data = data_of(&s, &h, u.source).await?;
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let mut o = load(c, &who, &id)?;
         let sum = o.update(&data).map_err(conflict)?;
@@ -371,6 +527,7 @@ pub(crate) async fn update(
         }
         o.edited = now();
         save(c, &o)?;
+        drop_models(c, &dir, &who)?;
         Ok(axum::Json(sum))
     })
     .await
@@ -544,14 +701,15 @@ pub(crate) async fn tags(
 }
 
 /// `POST /orders/{id}/comments/mail`: comments `indexes` mailed with their files (BLD-033),
-/// through the outbox the operator relays; refused without a configured mail server.
+/// through the mail server of the settings, so that the sender learns at once when it does not
+/// take the mail.
 pub(crate) async fn mail_comments(
     State(s): State<AppState>,
     h: HeaderMap,
     UrlPath(id): UrlPath<String>,
     axum::Json(r): axum::Json<seized_core::prod_notes::MailComments>,
 ) -> Result<StatusCode, ApiError> {
-    with(s, h, move |c, who| {
+    let (server, mail) = with(s, h, move |c, who| {
         may_work(&who)?;
         let o = load(c, &who, &id)?;
         let settings = crate::production::settings_of(c, &who.organization)?;
@@ -561,19 +719,15 @@ pub(crate) async fn mail_comments(
         let to = seized_core::mail::recipients(&r.to);
         let mail = seized_core::prod_notes::comment_mail(&o, &r.indexes, &settings.mail.from, &to)
             .map_err(bad)?;
-        crate::markups::queue_mail_with(
-            c,
-            &who.organization,
-            &mail.from,
-            &mail.to.join(", "),
-            &mail.subject,
-            &mail.html,
-            &mail.files,
-        )
-        .map_err(internal)?;
-        Ok(StatusCode::NO_CONTENT)
+        Ok((settings.mail, mail))
     })
-    .await
+    .await?;
+    // Beside the database: a slow mail server must not hold up the workshop.
+    tokio::task::spawn_blocking(move || crate::mailer::send(&server, &mail))
+        .await
+        .map_err(internal)?
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The time range of the monitoring, seconds since 1970; the last week by default.

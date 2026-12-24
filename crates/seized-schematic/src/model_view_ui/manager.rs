@@ -449,12 +449,12 @@ fn values(state: &AppState, ui: &mut egui::Ui, i: &I18n, o: &Object, ask: &mut O
             let mut all = vec![
                 ("View name", s.name.clone()),
                 ("Description", s.description.clone()),
-                ("Viewpoint", i.tr(s.viewpoint.label()).to_string()),
                 ("Scale", scale),
             ];
             all.push(("Item labeling", named(&s.labeling, "Off")));
             if kind == Kind::ModelView {
                 all.extend([
+                    ("Viewpoint", i.tr(s.viewpoint.label()).to_string()),
                     ("Style", i.tr(s.style.label()).to_string()),
                     ("Selection scheme", named(&s.selection, "User-defined")),
                 ]);
@@ -546,19 +546,19 @@ fn template_fields(ui: &mut egui::Ui, i: &I18n, t: &mut Template, labeling: &[St
     ui.text_edit_singleline(&mut t.description)
         .labelled_by(l.id);
     ui.end_row();
-    let l = ui.label(i.tr("Viewpoint"));
-    let shown = Viewpoint::from_code(&t.viewpoint).unwrap_or(Viewpoint::Front);
-    egui::ComboBox::from_id_salt("mv_template_viewpoint")
-        .selected_text(i.tr(shown.label()))
-        .show_ui(ui, |ui| {
-            for v in Viewpoint::ALL {
-                ui.selectable_value(&mut t.viewpoint, v.code().to_string(), i.tr(v.label()));
-            }
-        })
-        .response
-        .labelled_by(l.id);
-    ui.end_row();
     if t.kind == Kind::ModelView {
+        let l = ui.label(i.tr("Viewpoint"));
+        let shown = Viewpoint::from_code(&t.viewpoint).unwrap_or(Viewpoint::Front);
+        egui::ComboBox::from_id_salt("mv_template_viewpoint")
+            .selected_text(i.tr(shown.label()))
+            .show_ui(ui, |ui| {
+                for v in Viewpoint::ALL {
+                    ui.selectable_value(&mut t.viewpoint, v.code().to_string(), i.tr(v.label()));
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        ui.end_row();
         let l = ui.label(i.tr("Style"));
         let shown = Style::from_code(t.style).unwrap_or(Style::HiddenLines);
         egui::ComboBox::from_id_salt("mv_template_style")

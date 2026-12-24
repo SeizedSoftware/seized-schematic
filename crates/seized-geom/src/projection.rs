@@ -320,6 +320,10 @@ pub fn project(instances: &[Instance<'_>], basis: &Basis, cell: f64) -> Projecte
             let pa = basis.project(i.transform.apply(a));
             let pb = basis.project(i.transform.apply(b));
             let len = ((pb.0 - pa.0).powi(2) + (pb.1 - pa.1).powi(2)).sqrt();
+            // An edge seen end-on is a point.
+            if len < 1e-6 {
+                continue;
+            }
             let n = ((len / step).ceil() as usize).max(1);
             let at = |s: f64| {
                 (
@@ -361,6 +365,14 @@ pub fn project(instances: &[Instance<'_>], basis: &Basis, cell: f64) -> Projecte
             });
         }
     }
+    // Edges of one item that lie behind each other are one line, visible if any is.
+    let key = |r: &Run| {
+        let [a, b] = [r.a, r.b].map(|p| [p.0, p.1].map(|v| (v * 1e4).round() as i64));
+        (r.tag, a.min(b), a.max(b))
+    };
+    runs.sort_by_key(|r| !r.visible);
+    let mut seen = std::collections::HashSet::new();
+    runs.retain(|r| seen.insert(key(r)));
     Projected {
         runs,
         facets,
@@ -451,6 +463,8 @@ mod tests {
             .map(|r| ((r.b.0 - r.a.0).powi(2) + (r.b.1 - r.a.1).powi(2)).sqrt())
             .sum();
         assert!(visible >= 400.0 - 1.0, "{visible}");
+        // The rear edges behind the front ones are not drawn again, nor those seen end-on.
+        assert_eq!(p.runs.iter().filter(|r| r.tag == 0).count(), 4);
         // Only front-facing triangles: the front face's two.
         assert_eq!(p.facets.iter().filter(|f| f.tag == 0).count(), 2);
     }

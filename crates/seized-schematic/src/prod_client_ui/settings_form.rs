@@ -105,6 +105,8 @@ pub(super) fn show(state: &mut AppState, ui: &mut egui::Ui, result: &mut Result<
             }
         });
         field(ui, &i, "Help URL", &mut s.help_url);
+        field(ui, &i, "Parts portal URL", &mut s.parts_url);
+        ui.weak(i.tr("{part} stands for the part number"));
         ui.horizontal(|ui| secret(ui, &i, "New access code", &mut new_code));
         limit(
             ui,
@@ -487,7 +489,7 @@ fn button_schemes(ui: &mut egui::Ui, i: &I18n, s: &mut Schemes) {
             .map(|b| &b.name)
             .collect();
         let name = new_name(&taken);
-        let (actions, more) = s.button_scheme(step, None, &Workflow::default());
+        let (actions, more) = s.button_scheme(step, None, &Workflow::default(), |_| false);
         s.buttons.push(ButtonScheme {
             step,
             name,

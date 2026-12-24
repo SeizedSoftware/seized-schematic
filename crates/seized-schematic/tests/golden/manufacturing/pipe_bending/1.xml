@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Seized Schematic pipe-bending export (layout of ADR-0141) -->
+<Pipe software="Seized Schematic VERSION" project="Pilot" name="Pipe 1">
+  <Points>
+    <Point x="0" y="0" z="500"/>
+    <Point x="200" y="0" z="500"/>
+    <Point x="200" y="0" z="900"/>
+  </Points>
+  <Elbows>
+    <Elbow point="2" radius="0"/>
+  </Elbows>
+</Pipe>

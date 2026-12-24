@@ -3052,6 +3052,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::thermal_ui::window(&mut self.state, &ctx);
         crate::thermal_ui::power_window(&mut self.state, &ctx);
         crate::thermal_ui::production_window(&mut self.state, &ctx);
+        crate::production_package_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::window(&mut self.state, &ctx);
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);
         crate::cloud_ui::window(&mut self.state, &ctx);
@@ -3185,6 +3186,7 @@ mod ui_tests {
     mod configurator;
     mod exchange_files;
     mod export3d;
+    mod generator;
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_library;

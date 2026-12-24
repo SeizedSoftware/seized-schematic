@@ -778,6 +778,18 @@ pub fn column_at(doc: &Document, page: &Object, x: f64) -> String {
         .unwrap_or_default()
 }
 
+/// The height (mm on the page) of the middle of the row named `line` of page `page`'s plot
+/// frame: the line a ladder number means (BLD-012). None when the frame has no such row.
+pub fn row_middle(doc: &Document, page: &Object, line: &str) -> Option<f64> {
+    let p = crate::page::PageRef(page);
+    let rows = of(doc, page).row_designations();
+    let k = rows.iter().position(|r| r == line.trim())?;
+    let (_, h) = p.sheet_mm(doc);
+    let m = crate::coords::FRAME_MARGIN_MM * p.scale();
+    let height = (h - 2.0 * m) / rows.len() as f64;
+    Some(h - m - (k as f64 + 0.5) * height)
+}
+
 /// The designation of the row of page `page`'s plot frame holding height `y` (EDT-001); empty
 /// outside the frame or when its rows are not numbered.
 pub fn row_at(doc: &Document, page: &Object, y: f64) -> String {

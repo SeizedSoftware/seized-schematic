@@ -30,6 +30,12 @@ know which 3D item it shows, so nothing led from a device to its drawing.
 * **Settings live where the property catalogue puts them.** The keys are those of PRPB-025, so the property tables, reports
   and scripts read them.
 
+* **Drilling views and copper unfolds label items too** (MFG-017, MFG-030), with the same schemes and moved texts. An
+  unfold takes only busbars and copper bundles, and needs at least one. Fields without effect on a kind are not shown.
+* **Colours are the palette's.** An element's colour is an index (ADR-0008), so the project's line colours and the
+  shades of a shaded view are the nearest palette colours. Stored as RGB they were drawn white on white.
+* **Edges of one item behind each other are one line**, and an edge seen end-on is none.
+
 ## Consequences
 
 * The description is one text, not one per language: PRPB-025, a core requirement, gives it the type text, while P3D-050

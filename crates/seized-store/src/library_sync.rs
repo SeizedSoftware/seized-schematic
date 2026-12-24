@@ -18,6 +18,7 @@ use seized_core::object::{Object, ObjectId};
 use seized_core::value::Value;
 use serde::{Deserialize, Serialize};
 
+use crate::file_lock::FileLock;
 use crate::harness_library::{self as hl, Connection, Gate, Location};
 use crate::parts_store::{Format, PartsDb};
 use crate::sql_server;
@@ -250,7 +251,7 @@ pub fn lock_file(path: &Path) -> PathBuf {
 /// The right to synchronize a library.
 enum Held {
     /// The system frees the lock with the process.
-    File { _lock: std::fs::File },
+    File { _lock: FileLock },
     Lease {
         server: sql_server::Server,
         holder: String,
@@ -282,10 +283,9 @@ impl Held {
                     .write(true)
                     .open(&file)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
-                Ok(lock
-                    .try_lock()
-                    .is_ok()
-                    .then_some(Held::File { _lock: lock }))
+                Ok(FileLock::exclusive(lock)
+                    .ok()
+                    .map(|lock| Held::File { _lock: lock }))
             }
             (_, Some(server)) => {
                 let holder = uuid::Uuid::new_v4().simple().to_string();
@@ -431,7 +431,7 @@ struct Linked {
     /// [`crate::ProjectDb::data_version`] when it was read; none on a server.
     version: Option<i64>,
     /// Held while the library is joined (HLIB-008).
-    _presence: Option<std::fs::File>,
+    _presence: Option<FileLock>,
     master: Master,
     /// Whether the last pass left something that waits.
     again: bool,
@@ -634,10 +634,7 @@ fn what(task: &Task) -> Option<What> {
 }
 
 /// Opens the library of `c` to write to it beside its users.
-fn open_library(
-    c: &Connection,
-    remembered: &str,
-) -> Result<(PartsDb, Option<std::fs::File>), String> {
+fn open_library(c: &Connection, remembered: &str) -> Result<(PartsDb, Option<FileLock>), String> {
     let mut db = match hl::open_library(c, "", remembered, false)? {
         Ok(o) => o.db,
         Err(Gate::Password) => {

@@ -161,6 +161,14 @@ impl AppState {
                 }
                 self.commit_views("Insert model view", vec![insert])?;
                 self.update_model_view(id)?;
+                let doc = &self.session().ok_or("no project is open")?.doc;
+                if Kind::of(&settings) == Kind::DrillingView
+                    && seized_core::drilling_view::fields(doc, &settings).is_empty()
+                {
+                    let told =
+                        "The drilling view is empty: nothing is drilled or cut out in its items";
+                    self.status = self.i18n.tr(told).to_string();
+                }
                 Ok(id)
             }
             Target::Existing(id) => {
@@ -286,12 +294,10 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
             if crate::widgets::name_control(b, i.tr("3D object selection")).clicked() {
                 open_objects = Some(Purpose::Basic);
             }
-            if ui
-                .add_enabled(
-                    !s.frozen && kind == Kind::ModelView,
-                    egui::Button::new(i.tr("Toggle visibility…")),
-                )
-                .clicked()
+            if kind == Kind::ModelView
+                && ui
+                    .add_enabled(!s.frozen, egui::Button::new(i.tr("Toggle visibility…")))
+                    .clicked()
             {
                 open_objects = Some(Purpose::Visibility);
             }
@@ -304,18 +310,19 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
             ui.add(egui::Label::new(text).truncate());
         });
         ui.end_row();
-        let l = ui.label(i.tr("Viewpoint"));
-        egui::ComboBox::from_id_salt("mv_viewpoint")
-            .selected_text(i.tr(s.viewpoint.label()))
-            .show_ui(ui, |ui| {
-                for v in Viewpoint::ALL {
-                    ui.selectable_value(&mut s.viewpoint, v, i.tr(v.label()));
-                }
-            })
-            .response
-            .labelled_by(l.id);
-        ui.end_row();
+        // The others look at their surface, or at the copper laid flat.
         if kind == Kind::ModelView {
+            let l = ui.label(i.tr("Viewpoint"));
+            egui::ComboBox::from_id_salt("mv_viewpoint")
+                .selected_text(i.tr(s.viewpoint.label()))
+                .show_ui(ui, |ui| {
+                    for v in Viewpoint::ALL {
+                        ui.selectable_value(&mut s.viewpoint, v, i.tr(v.label()));
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            ui.end_row();
             let l = ui.label(i.tr("Style"));
             egui::ComboBox::from_id_salt("mv_style")
                 .selected_text(i.tr(s.style.label()))
@@ -407,7 +414,6 @@ fn view_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ViewDialog) {
                 }
                 ui.end_row();
             }
-            // The others look at their surface, or at the copper laid flat, anyway.
             if kind == Kind::ModelView {
                 flag(
                     ui,

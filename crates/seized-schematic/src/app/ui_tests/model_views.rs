@@ -266,6 +266,8 @@ fn drilling_views_and_unfolds_have_fields_of_their_own() {
     click(&mut h, "OK");
     let (_, s) = view(&h, "1");
     assert!(!s.silhouettes);
+    // Nothing is drilled yet: the empty frame is explained.
+    assert!(h.state().state.status.contains("nothing is drilled"));
 
     draw(&mut h, "insert.copper_unfold");
     click(&mut h, "OK");

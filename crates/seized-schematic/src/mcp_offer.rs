@@ -57,7 +57,7 @@ harness.project_wizard harness.report_create harness.translation_editor help.abo
 help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
 insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
 insert.connection_definition_point insert.container insert.container_box
-insert.container_connection_point insert.copper_busbar insert.device_box insert.device_box_polygon
+insert.container_connection_point insert.device_box insert.device_box_polygon
 insert.diagonal_connection insert.direction_arrow insert.distributed_terminal
 insert.double_junction insert.drilling_pattern_frame insert.drilling_pattern_frame_polygon
 insert.form_area_conditional insert.form_area_data insert.form_area_data_footer
@@ -112,7 +112,7 @@ view.external_targets view.form_paths view.forward view.further_navigators view.
 view.hide_placeholders view.increment view.insertion_points view.invisible view.layers
 view.minimize_ribbon view.mounting_aids view.navigator view.net_tracking view.next_panel
 view.potential_tracking view.power_density_3d
-view.airflow_3d view.cooled_area_3d view.airflow_area_3d view.preview view.properties
+view.preview view.properties
 view.properties_as_numbers view.relative_input view.reset_layout view.rotated_placements
 view.routing_network_3d view.signal_tracking view.synchronize_selection view.system_messages
 view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_window
@@ -178,7 +178,7 @@ master.update_project page.count_per_property page.update_paths preparemacros re
 routing3d.delete_automatic routing3d.delete_routes routing3d.direction_automatic
 routing3d.direction_down routing3d.direction_left routing3d.direction_right routing3d.direction_up
 routing3d.generate routing3d.route synchronize tools.cables_to_manual
-tools.delete_automatic_cables tools.enclosure_weight tools.power_dissipation
+tools.delete_automatic_cables tools.enclosure_weight
 tools.power_distribution_check tools.project_reports topology.route view3d.align_horizontal
 view3d.align_on_grid view3d.align_vertical view3d.delete view3d.group view3d.line_up_bottom
 view3d.line_up_left view3d.line_up_right view3d.line_up_top view3d.rotate_90

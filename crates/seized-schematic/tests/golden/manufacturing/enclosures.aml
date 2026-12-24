@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CAEXFile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="CAEX_ClassModel_V2.15.xsd" FileName="Pilot.aml" SchemaVersion="2.15">
+  <AdditionalInformation>
+    <WriterHeader>
+      <WriterName>Seized Schematic</WriterName>
+      <WriterID>SeizedSchematic</WriterID>
+      <WriterVendor>Seized Software</WriterVendor>
+      <WriterVendorURL>https://seizedsoftware.com</WriterVendorURL>
+      <WriterVersion>VERSION</WriterVersion>
+      <WriterRelease>VERSION</WriterRelease>
+      <WriterProjectTitle>Pilot</WriterProjectTitle>
+    </WriterHeader>
+  </AdditionalInformation>
+  <AdditionalInformation AutomationMLVersion="2.0"/>
+  <InstanceHierarchy Name="Pilot">
+    <InternalElement Name="S1 Enclosure" RefBaseSystemUnitPath="SeizedSchematicMachining/Enclosure">
+      <InternalElement Name="MP1 Mounting panel" RefBaseSystemUnitPath="SeizedSchematicMachining/MachinedItem">
+        <Attribute Name="Width" Unit="mm"><Value>750</Value></Attribute>
+        <Attribute Name="Height" Unit="mm"><Value>950</Value></Attribute>
+        <InternalElement Name="Cutout1" RefBaseSystemUnitPath="SeizedSchematicMachining/Drill hole">
+          <Attribute Name="X" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+        <InternalElement Name="Cutout2" RefBaseSystemUnitPath="SeizedSchematicMachining/Threaded hole">
+          <Attribute Name="X" Unit="mm"><Value>160</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+        <InternalElement Name="Cutout3" RefBaseSystemUnitPath="SeizedSchematicMachining/Rectangle">
+          <Attribute Name="X" Unit="mm"><Value>220</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+        <InternalElement Name="Cutout4" RefBaseSystemUnitPath="SeizedSchematicMachining/Slotted hole">
+          <Attribute Name="X" Unit="mm"><Value>280</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+        <InternalElement Name="Cutout5" RefBaseSystemUnitPath="SeizedSchematicMachining/Hexagon">
+          <Attribute Name="X" Unit="mm"><Value>340</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+        <InternalElement Name="Cutout6" RefBaseSystemUnitPath="SeizedSchematicMachining/Octagon">
+          <Attribute Name="X" Unit="mm"><Value>400</Value></Attribute>
+          <Attribute Name="Y" Unit="mm"><Value>100</Value></Attribute>
+          <Attribute Name="Angle" Unit="deg"><Value>0</Value></Attribute>
+          <Attribute Name="Dimension1" Unit="mm"><Value>30</Value></Attribute>
+          <Attribute Name="Dimension2" Unit="mm"><Value>20</Value></Attribute>
+          <Attribute Name="Dimension3" Unit="mm"><Value>5</Value></Attribute>
+        </InternalElement>
+      </InternalElement>
+    </InternalElement>
+  </InstanceHierarchy>
+  <SystemUnitClassLib Name="SeizedSchematicMachining">
+    <SystemUnitClass Name="Enclosure"/>
+    <SystemUnitClass Name="MachinedItem"/>
+    <SystemUnitClass Name="Drill hole"/>
+    <SystemUnitClass Name="Threaded hole"/>
+    <SystemUnitClass Name="Rectangle"/>
+    <SystemUnitClass Name="Slotted hole"/>
+    <SystemUnitClass Name="Hexagon"/>
+    <SystemUnitClass Name="Octagon"/>
+    <SystemUnitClass Name="User-defined outline"/>
+  </SystemUnitClassLib>
+</CAEXFile>

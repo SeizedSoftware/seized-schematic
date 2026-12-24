@@ -413,9 +413,6 @@ pub struct OutboxMail {
     /// The HTML body (job mails, T11.57); empty for the subject-only notifications.
     #[serde(default)]
     pub body: String,
-    /// Attachments held in the outbox (a mailed comment's files, BLD-033).
-    #[serde(default)]
-    pub attachments: Vec<crate::mail::MailFile>,
 }
 
 /// What a click on the navigation cube names (CLD-082): a face, an edge or a corner, by the

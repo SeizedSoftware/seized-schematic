@@ -7,8 +7,9 @@
 
 use eframe::egui;
 use seized_core::prod_order::{Box3d, BoxKind, WorkStep};
-use seized_geom::view3d::{Mesh, v3};
+use seized_geom::view3d::v3;
 
+use crate::prod_scene::box_color;
 use crate::state::AppState;
 use crate::viewport3d::{Mark3d, Viewport3d};
 
@@ -37,6 +38,14 @@ pub struct ProductionView3d {
     pub focused: Option<([f64; 3], [f64; 3])>,
     /// The item it was focused for.
     focused_item: Option<(WorkStep, usize)>,
+    /// The 3D models of the parts, as they come from the server.
+    pub models: crate::prod_scene::OrderModels,
+    /// The drill holes and cut-outs show (BLD-042).
+    pub holes: bool,
+    /// The selected wire is drawn red when it is black or grey (BLD-042).
+    pub dark_wires: bool,
+    /// When the animation along the selected connection began (BLD-037).
+    pub animated: Option<f64>,
     /// The view is being rotated (a drag over it), for the reduced rotation (BLD-044).
     pub rotating: bool,
 }
@@ -64,6 +73,10 @@ impl Default for ProductionView3d {
             space: None,
             focused: None,
             focused_item: None,
+            models: Default::default(),
+            holes: false,
+            dark_wires: true,
+            animated: None,
             rotating: false,
         }
     }
@@ -97,67 +110,6 @@ impl Background {
     }
 }
 
-const SELECTED: [f32; 4] = [1.0, 0.8, 0.0, 1.0];
-
-/// The twelve edges of box `min`..`max` as thin bars, opaque (BLD-044: the lines drawn while
-/// a reduced rotation turns the view).
-fn edges(min: [f64; 3], max: [f64; 3], color: [f32; 4]) -> Vec<Mesh> {
-    let t = 0.5;
-    let color = [color[0], color[1], color[2], 1.0];
-    let mut out = Vec::with_capacity(12);
-    for axis in 0..3 {
-        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
-        for pa in [min[a], max[a]] {
-            for pb in [min[b], max[b]] {
-                let mut lo = [0.0; 3];
-                let mut hi = [0.0; 3];
-                lo[axis] = min[axis];
-                hi[axis] = max[axis];
-                lo[a] = pa - t;
-                hi[a] = pa + t;
-                lo[b] = pb - t;
-                hi[b] = pb + t;
-                out.push(Mesh::cuboid(
-                    v3(lo[0], lo[1], lo[2]),
-                    v3(hi[0], hi[1], hi[2]),
-                    color,
-                ));
-            }
-        }
-    }
-    out
-}
-
-/// The colour of a box of `kind` at transparency `level` (BLD-042), selected or not.
-pub fn box_color(kind: BoxKind, level: u8, selected: bool) -> [f32; 4] {
-    if selected {
-        return SELECTED;
-    }
-    let (rgb, alpha): ([f32; 3], f32) = match (kind, level) {
-        (BoxKind::Enclosure, _) => ([0.75, 0.75, 0.78], 0.15),
-        (BoxKind::Duct, 1) => ([0.55, 0.55, 0.6], 0.3),
-        (BoxKind::Panel, 2) => ([0.85, 0.85, 0.8], 0.25),
-        (BoxKind::Panel, _) => ([0.85, 0.85, 0.8], 1.0),
-        (BoxKind::Rail | BoxKind::Duct | BoxKind::Device, 2) => ([0.6, 0.6, 0.65], 0.25),
-        (BoxKind::Rail, 3) => ([0.2, 0.5, 0.9], 0.5),
-        (BoxKind::Duct, 3) => ([0.3, 0.7, 0.3], 0.5),
-        (BoxKind::Device, 3) => ([0.9, 0.4, 0.2], 0.5),
-        (BoxKind::Rail, _) => ([0.6, 0.6, 0.65], 1.0),
-        (BoxKind::Duct, _) => ([0.55, 0.55, 0.6], 1.0),
-        (BoxKind::Device, _) => ([0.35, 0.35, 0.4], 1.0),
-    };
-    [rgb[0], rgb[1], rgb[2], alpha]
-}
-
-/// How deep and how high the boxes reach.
-fn heights(boxes: &[&Box3d]) -> (f64, f64) {
-    boxes
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
-            (a.min(x.min[2]), b.max(x.max[2]))
-        })
-}
-
 impl ProductionView3d {
     /// Whether the view alone fills the client.
     pub fn covers(&self) -> bool {
@@ -176,9 +128,10 @@ impl AppState {
     /// The 3D view as it stands, as a picture for a comment (BLD-033).
     pub fn production_picture(&self) -> Result<seized_core::mail::MailFile, String> {
         let v = &self.production3d.viewport;
+        let (meshes, models) = self.production_scene();
         let img = seized_io::raster3d::render(
-            &self.production_scene(),
-            &[],
+            &meshes,
+            &models,
             &v.camera,
             v.size_px,
             v.background
@@ -197,7 +150,7 @@ impl AppState {
             .as_ref()
             .and_then(|v| v.step.zip(v.selected))?;
         let boxes = self.production_boxes();
-        let b = boxes.iter().find(|b| b.item == Some(selected))?;
+        let b = self.production_box(selected.0, selected.1)?;
         let area = |p: &Box3d| (p.max[0] - p.min[0]) * (p.max[1] - p.min[1]);
         let panel = boxes
             .iter()
@@ -248,68 +201,6 @@ impl AppState {
         out
     }
 
-    /// The boxes of the open order's layout space the 3D view shows.
-    pub fn production_boxes(&self) -> Vec<&Box3d> {
-        let Some(v) = &self.production else {
-            return Vec::new();
-        };
-        let first = v.order.data.layout.first().map(|b| b.space.clone());
-        let space = self.production3d.space.clone().or(first);
-        v.order
-            .data
-            .layout
-            .iter()
-            .filter(|b| Some(&b.space) == space.as_ref())
-            .collect()
-    }
-
-    /// The scene of the production 3D view (BLD-042): each box in its level's colour, the
-    /// selected item highlighted, everything above the clipping height cut away.
-    pub fn production_scene(&self) -> Vec<Mesh> {
-        let selected = self
-            .production
-            .as_ref()
-            .and_then(|v| v.step.zip(v.selected));
-        let marked = |b: &Box3d| {
-            b.item == selected && selected.is_some()
-                || self.production.as_ref().is_some_and(|v| {
-                    b.item
-                        .is_some_and(|(s, k)| Some(s) == v.step && v.marked.contains(&k))
-                })
-        };
-        let boxes = self.production_boxes();
-        let (zmin, zmax) = heights(&boxes);
-        let cut = zmax - self.production3d.clip.clamp(0.0, 1.0) * (zmax - zmin);
-        // BLD-044: reduced rotation draws each box's edges only while the view rotates.
-        let lines = self
-            .production_client
-            .as_ref()
-            .is_some_and(|p| p.user.lines_only(self.production3d.rotating));
-        boxes
-            .iter()
-            .flat_map(|b| {
-                let color = box_color(b.kind, self.production3d.level, marked(b));
-                if lines {
-                    edges(b.min, b.max, color)
-                } else {
-                    vec![Mesh::cuboid(
-                        v3(b.min[0], b.min[1], b.min[2]),
-                        v3(b.max[0], b.max[1], b.max[2]),
-                        color,
-                    )]
-                }
-            })
-            .map(|mesh| {
-                if self.production3d.clip > 0.0 {
-                    mesh.clipped(v3(0.0, 0.0, 1.0), cut)
-                } else {
-                    mesh
-                }
-            })
-            .filter(|m| !m.triangles.is_empty())
-            .collect()
-    }
-
     /// Focuses the view on the selected item (BLD-042), unless the section is pinned; the
     /// zoom is kept when it is pinned.
     pub fn production_focus(&mut self) {
@@ -321,11 +212,22 @@ impl AppState {
             return;
         }
         self.production3d.focused_item = selected;
-        let found = self
-            .production_boxes()
-            .into_iter()
-            .find(|b| b.item.is_some() && b.item == selected)
-            .map(|b| (b.min, b.max));
+        let found = match self.production_wire() {
+            // BLD-037: a connection with its whole way.
+            Some(w) => self
+                .production_way(w)
+                .iter()
+                .map(|p| ([p.x, p.y, p.z], [p.x, p.y, p.z]))
+                .reduce(|(lo, hi), (p, _)| {
+                    (
+                        std::array::from_fn(|k| f64::min(lo[k], p[k])),
+                        std::array::from_fn(|k| f64::max(hi[k], p[k])),
+                    )
+                }),
+            None => selected
+                .and_then(|(s, k)| self.production_box(s, k))
+                .map(|b| (b.min, b.max)),
+        };
         let Some((lo, hi)) = found else {
             return;
         };
@@ -443,6 +345,8 @@ fn more_controls(state: &mut AppState, ui: &mut egui::Ui, undock: bool) {
     ui.toggle_value(&mut v.pin_zoom, i.tr("Pin zoom"));
     ui.toggle_value(&mut v.pin_section, i.tr("Pin section"));
     ui.toggle_value(&mut v.dimensions, i.tr("Dimensions"));
+    ui.toggle_value(&mut v.holes, i.tr("Drill holes"));
+    ui.toggle_value(&mut v.dark_wires, i.tr("Dark wires red"));
     if ui.small_button(i.tr("Background")).clicked() {
         v.background = v.background.next();
     }
@@ -461,20 +365,20 @@ fn more_controls(state: &mut AppState, ui: &mut egui::Ui, undock: bool) {
 fn view(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
     state.production_focus();
-    let meshes = state.production_scene();
-    let keys: Vec<_> = meshes
-        .iter()
-        .enumerate()
-        .map(|(k, m)| crate::viewport3d::mesh_key(&format!("production{k}"), m))
-        .collect();
-    if !state.production3d.viewport.shows(&keys) {
-        state
-            .production3d
-            .viewport
-            .set_items(keys, meshes, Vec::new());
+    state.production_models(ui.ctx());
+    let key = state.production_scene_key();
+    if !state.production3d.viewport.shows(&key) {
+        let (meshes, models) = state.production_scene();
+        state.production3d.viewport.set_items(key, meshes, models);
     }
     state.production3d.viewport.background = state.production3d.background.colours();
-    state.production3d.viewport.overlay = state.production_dimensions();
+    let now = ui.input(|i| i.time);
+    let mut marks = state.production_dimensions();
+    marks.extend(state.production_connection_marks(now));
+    state.production3d.viewport.overlay = marks;
+    if state.production3d.animated.is_some() && state.production_wire().is_some() {
+        ui.ctx().request_repaint();
+    }
     controls(state, ui);
     if state
         .production_client
@@ -669,7 +573,10 @@ mod tests {
         );
         assert_eq!(box_color(BoxKind::Rail, 1, false)[3], 1.0);
         assert_eq!(box_color(BoxKind::Device, 3, false)[3], 0.5);
-        assert_eq!(box_color(BoxKind::Device, 2, true), SELECTED);
+        assert_eq!(
+            box_color(BoxKind::Device, 2, true),
+            crate::prod_scene::SELECTED
+        );
     }
 
     #[test]
@@ -693,6 +600,7 @@ mod tests {
             min: [x, 0.0, 0.0],
             max: [x + 500.0, 35.0, 7.5],
             item,
+            model: None,
         };
         data.layout = vec![
             b(BoxKind::Panel, "MP1", 0.0, None),
@@ -732,16 +640,17 @@ mod tests {
             s.production3d.focused,
             Some(([600.0, 0.0, 0.0], [1100.0, 35.0, 7.5]))
         );
-        assert_eq!(s.production_scene().len(), 3);
+        assert_eq!(s.production_scene().0.len(), 3);
         // The selected box is highlighted; level 2 shows the panel transparent.
         s.production3d.level = 2;
-        let scene = s.production_scene();
+        let (scene, _) = s.production_scene();
         assert!(scene[0].color[3] < 1.0);
-        assert_eq!(scene[2].color, SELECTED);
+        assert_eq!(scene[2].color, crate::prod_scene::SELECTED);
         // Clipping cuts the tops away; a pinned section keeps the focus.
         s.production3d.clip = 0.5;
         assert!(
             s.production_scene()
+                .0
                 .iter()
                 .all(|m| m.positions.iter().all(|p| p.z <= 3.75 + 1e-9))
         );
@@ -778,11 +687,13 @@ mod tests {
             min: [0.0, 0.0, 0.0],
             max: [500.0, 500.0, 2.0],
             item: None,
+            model: None,
         }];
         let order = Order {
             id: "o".into(),
             name: "Cabinet 1".into(),
             workplaces: vec![],
+            groups: Default::default(),
             created: 0,
             edited: 0,
             in_use_by: None,
@@ -801,10 +712,10 @@ mod tests {
         };
         s.production = Some(crate::prod_order_ui::ProductionView::new(order, None, None));
         s.production3d.rotating = true;
-        assert_eq!(s.production_scene().len(), 1, "full rotation");
+        assert_eq!(s.production_scene().0.len(), 1, "full rotation");
         s.production_client.as_mut().unwrap().user.reduced_rotation = true;
-        assert_eq!(s.production_scene().len(), 12, "lines while rotating");
+        assert_eq!(s.production_scene().0.len(), 12, "lines while rotating");
         s.production3d.rotating = false;
-        assert_eq!(s.production_scene().len(), 1);
+        assert_eq!(s.production_scene().0.len(), 1);
     }
 }

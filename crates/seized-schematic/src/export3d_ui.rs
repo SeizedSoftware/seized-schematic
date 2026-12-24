@@ -18,17 +18,17 @@ use crate::i18n::I18n;
 use crate::import3d_ui::Target;
 use crate::state::AppState;
 
-/// A file an export made: its path and its text.
-pub type Written = (PathBuf, String);
+/// A file an export made: its path and its content.
+pub type Written = (PathBuf, Vec<u8>);
 
 /// Writes `files`, creating their directories: their paths.
 pub fn write_all(files: Vec<Written>) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
-    for (path, text) in files {
+    for (path, content) in files {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))?;
         out.push(path);
     }
     Ok(out)
@@ -223,8 +223,8 @@ impl AppState {
             }
             let mut out = Vec::new();
             for (path, (text, side)) in paths.into_iter().zip(texts) {
-                out.extend(side.map(|wri| (path.with_extension("wri"), wri)));
-                out.push((path, text));
+                out.extend(side.map(|wri| (path.with_extension("wri"), wri.into_bytes())));
+                out.push((path, text.into_bytes()));
             }
             Ok(out)
         })?
@@ -262,7 +262,7 @@ impl AppState {
                     seized_core::design_space::export(c, *space, scheme, zero, &mut outline);
                 for p in &parts {
                     let text = ex_io::step(&p.name, &p.solids, &p.curves, scheme.step.version);
-                    out.push((dir.join(&p.file), text));
+                    out.push((dir.join(&p.file), text.into_bytes()));
                 }
                 let text = ex_io::design_space_xml(
                     space_name(c.doc, *space)?,
@@ -270,7 +270,10 @@ impl AppState {
                     scheme.mounting_data,
                     scheme.nc_data,
                 );
-                out.push((dir.join(xml.file_name().unwrap_or_default()), text));
+                out.push((
+                    dir.join(xml.file_name().unwrap_or_default()),
+                    text.into_bytes(),
+                ));
             }
             Ok(out)
         })?

@@ -59,7 +59,6 @@ pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
     for (col, def) in [
         ("sender", "TEXT NOT NULL DEFAULT ''"),
         ("body", "TEXT NOT NULL DEFAULT ''"),
-        ("attachments", "TEXT NOT NULL DEFAULT '[]'"),
     ] {
         if !have.iter().any(|h| h == col) {
             c.execute_batch(&format!("ALTER TABLE mail_outbox ADD COLUMN {col} {def}"))
@@ -78,24 +77,10 @@ pub(crate) fn queue_mail(
     subject: &str,
     body: &str,
 ) -> Result<(), String> {
-    queue_mail_with(c, org, from, to, subject, body, &[])
-}
-
-/// [`queue_mail`] with attachments held in the outbox (BLD-033: a comment's files).
-pub(crate) fn queue_mail_with(
-    c: &Connection,
-    org: &str,
-    from: &str,
-    to: &str,
-    subject: &str,
-    body: &str,
-    files: &[seized_core::mail::MailFile],
-) -> Result<(), String> {
-    let files = serde_json::to_string(files).map_err(|e| e.to_string())?;
     c.execute(
-        "INSERT INTO mail_outbox (organization, recipient, subject, created, sender, body,
-         attachments) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![org, to, subject, crate::now(), from, body, files],
+        "INSERT INTO mail_outbox (organization, recipient, subject, created, sender, body)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![org, to, subject, crate::now(), from, body],
     )
     .map(drop)
     .map_err(|e| e.to_string())
@@ -1097,7 +1082,7 @@ pub(crate) async fn put_settings(
 fn outbox(c: &Connection, org: Option<&str>) -> Result<Vec<OutboxMail>, ApiError> {
     let mut q = c
         .prepare(
-            "SELECT id, recipient, subject, created, sender, body, attachments FROM mail_outbox
+            "SELECT id, recipient, subject, created, sender, body FROM mail_outbox
              WHERE sent = 0 AND (?1 IS NULL OR organization = ?1) ORDER BY id",
         )
         .map_err(internal)?;
@@ -1109,7 +1094,6 @@ fn outbox(c: &Connection, org: Option<&str>) -> Result<Vec<OutboxMail>, ApiError
             created: r.get(3)?,
             from: r.get(4)?,
             body: r.get(5)?,
-            attachments: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
         })
     })
     .map_err(internal)?
@@ -1161,7 +1145,6 @@ pub fn relay_mails(
             } else {
                 m.body.clone()
             },
-            files: m.attachments.clone(),
             ..Default::default()
         };
         let date = seized_core::mail::rfc2822(m.created);
