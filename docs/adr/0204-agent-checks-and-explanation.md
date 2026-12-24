@@ -1,7 +1,7 @@
 # ADR-0204: Checks and explanation for agents
 
 **Status:** accepted (2026-12-02) · **Spec:** MCP-007 (T13.9) · **Builds on:** ADR-0070 (the check rules), ADR-0203
-(checkpoints)
+(checkpoints) · **Amended by:** ADR-0300 (fixes, positions, more explained)
 
 ## Context
 
@@ -16,7 +16,7 @@ those are the user's list, which an agent's runs must not overwrite.
   pages of the changed objects then and now); `numbers` narrows it to some message numbers among those the scheme runs.
   The messages are read from the run's changes and **nothing is committed**: the user's stored messages stay as they
   were, and the tool needs only the `read` profile. Each message carries its number, category, text, the rule's help
-  as its `fix`, the object, the device tag, the page, the position and **related objects**.
+  as its `advice`, the object, the device tag, the page, the position and **related objects**.
 * **Findings name the other objects involved** (`Finding::related`, stored on messages as `check.related`): the
   duplicate device tag (015001) names every other main function carrying the tag, so the message names both devices.
   Other rules leave it empty until they need it.
@@ -36,4 +36,4 @@ those are the user's list, which an agent's runs must not overwrite.
 ## Consequences
 
 * An agent can check exactly what it changed since a checkpoint and point at both sides of a conflict.
-* Numbering, formula syntax, form UI documents and model validation are not explained or checked by these tools yet.
+* Numbering, formula syntax, form UI documents and model validation came with ADR-0300.

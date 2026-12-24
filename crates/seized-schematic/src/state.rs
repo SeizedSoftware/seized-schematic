@@ -958,12 +958,14 @@ pub struct AppState {
     /// The routing aids inputs of the layout space navigator (ADR-0133).
     /// The shape of the routing aid whose properties are open.
     pub aid_properties: Option<crate::routing_aids_ui::AidProperties>,
-    /// T8.19: phase busbars, net optimisation and bundling.
-    pub wiring_tools: crate::wiring_tools3d_ui::WiringToolsUi,
+    /// The dialogs of phase busbars, net optimisation and bundling (T14.10).
+    pub busbar_ui: crate::busbar3d_ui::BusbarUi,
+    pub net_ui: crate::net3d_ui::NetUi,
+    pub bundling_ui: crate::bundling3d_ui::BundlingUi,
     /// T8.23: the cut-out dialog's values (P3D-019).
     pub cutout_ui: crate::drilling3d_ui::CutoutUi,
     /// T8.21: wire fabrication machine settings.
-    pub machine_ui: crate::wirefab_machine_ui::MachineUi,
+    pub wirefab_ui: crate::wirefab_ui::WirefabUi,
     pub models3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::model3d::Model>>,
     /// Those a 3D view has drawn, made ready for it (ADR-0245).
     pub drawn3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::drawn::Drawn>>,
@@ -1152,6 +1154,10 @@ pub struct AppState {
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
+    /// The client on standard input, while it is served.
+    pub(crate) mcp_pipe: Option<std::rc::Rc<std::cell::RefCell<crate::mcp_progress::Pipe>>>,
+    /// What long operations report their steps to (MCP-012).
+    pub progress: crate::mcp_progress::Progress,
     /// Whether the client on standard input can ask its own user (ADR-0298).
     pub mcp_stdio_elicits: bool,
     /// The window of the connected agents is open.
@@ -1160,6 +1166,8 @@ pub struct AppState {
     pub agent_marks: Option<(Vec<ObjectId>, std::time::Instant)>,
     /// Agents' checkpoints and the user's review of their steps (MCP-011).
     pub checkpoints: Vec<crate::mcp_review::Checkpoint>,
+    /// What the user decided about agents' steps, by project and step.
+    pub agent_decisions: BTreeMap<(PathBuf, u64), crate::mcp_review::Decision>,
     pub agent_review: Option<crate::mcp_review::Review>,
     /// Agents' subscriptions and the notifications they are owed (MCP-009).
     pub mcp_subscribers: crate::mcp_live::Subscribers,
@@ -1393,9 +1401,11 @@ impl AppState {
             macro3d_ui: Default::default(),
             interpret_results: Vec::new(),
             aid_properties: None,
-            wiring_tools: Default::default(),
+            busbar_ui: Default::default(),
+            net_ui: Default::default(),
+            bundling_ui: Default::default(),
             cutout_ui: Default::default(),
-            machine_ui: Default::default(),
+            wirefab_ui: Default::default(),
             net_point: None,
             segment_import: None,
             list_import: None,
@@ -1633,10 +1643,13 @@ impl AppState {
             remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
+            mcp_pipe: None,
+            progress: Default::default(),
             mcp_stdio_elicits: false,
             mcp_sessions_open: false,
             agent_marks: None,
             checkpoints: Vec::new(),
+            agent_decisions: Default::default(),
             agent_review: None,
             mcp_subscribers: Default::default(),
             paths_prompt: false,
@@ -3198,6 +3211,7 @@ impl AppState {
             self.recent.opened(&p.path, p.mode, self.env.now(), max);
         }
         self.project = Some(p);
+        self.load_checkpoints();
         if remember {
             self.save_recent();
         }

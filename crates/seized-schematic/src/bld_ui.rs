@@ -16,6 +16,24 @@ use seized_geom::{Point, Rect};
 
 use crate::state::AppState;
 
+/// The mm a drawn item covers; a text's estimated from its lines and size, either side of its
+/// insertion point: what is generated must not depend on the fonts of the machine.
+fn extent(it: &seized_io::scene::Item) -> Rect {
+    let b = it.shape.bounds();
+    let Some(t) = &it.text else {
+        return b;
+    };
+    let chars = t.lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
+    let (w, h) = (
+        chars * t.size * 0.7,
+        t.lines.len().max(1) as f64 * t.size * 1.5,
+    );
+    Rect::from_corners(
+        Point::new(t.at.x - w, t.at.y - h),
+        Point::new(t.at.x + w, t.at.y + h),
+    )
+}
+
 impl AppState {
     /// The generator's reference to variant `variant` of macro file `path` (BLD-009), named
     /// relative to the macro folder when it lies inside it, with its placeholders.
@@ -404,7 +422,7 @@ impl AppState {
             .iter()
             .flat_map(|p| &p.content.items)
             .filter(|it| all.contains(&it.id))
-            .map(crate::mcp_view::extent)
+            .map(extent)
             .reduce(|a, b| {
                 Rect::from_corners(
                     Point::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),

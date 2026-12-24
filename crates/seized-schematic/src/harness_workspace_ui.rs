@@ -133,6 +133,7 @@ impl AppState {
         // HPRJ-065, HPRJ-079: hidden, ghosted, highlighted, selected or plain.
         let looks = self.harness_looks(document);
         let Some(s) = self.session() else { return };
+        let painter = crate::style_ui::Painter::new(&s.doc);
         // HPRJ-069: the placements' meshes, those allowing it cut once all are known (the
         // sliders span the whole scene).
         let mut placed_meshes: Vec<(bool, seized_geom::view3d::Mesh)> = Vec::new();
@@ -147,24 +148,19 @@ impl AppState {
             };
             // ADR-0160, ADR-0161: the part's window or the imported model, else a box.
             let drawn =
-                seized_core::harness_doc_exchange::placement_meshes(&s.doc, o, color, &|h| {
+                seized_core::harness_doc_exchange::placement_bodies(&s.doc, o, color, &|h| {
                     self.model_by_hash(h)
                 });
-            // ADR-0164: an unselected placement in its material: its own or assigned one,
-            // else each body's from the part's 3D window.
-            let placed = (color == ITEM_COLOR)
-                .then(|| seized_core::harness_style::material_of(&s.doc, o))
-                .flatten();
-            for (id, mut m) in drawn {
-                let body = (color == ITEM_COLOR)
-                    .then(|| {
-                        s.doc
-                            .get(id)
-                            .and_then(|b| seized_core::harness_style::material_of(&s.doc, b))
-                    })
-                    .flatten();
-                if let Some(mat) = placed.as_ref().or(body.as_ref()) {
-                    crate::style_ui::paint(&mut m, mat);
+            // HPRJ-075: a placement in no other colour shows its own or assigned material,
+            // else each body's from the part's 3D window or the imported model.
+            let plain = color == ITEM_COLOR;
+            for b in drawn {
+                let mut m = b.mesh;
+                if plain
+                    && !painter.paint(&mut m, o, &b.frame)
+                    && let Some(look) = s.doc.get(b.look)
+                {
+                    painter.paint(&mut m, look, &b.frame);
                 }
                 placed_meshes.push((seized_core::harness_doc_exchange::allow_cutting(o), m));
             }
@@ -236,7 +232,7 @@ impl AppState {
             meshes.push(m);
         }
         // HWS-028: the surface protections over their bundles.
-        for m in crate::harness_protection_ui::meshes(&s.doc, document) {
+        for m in crate::harness_protection_ui::meshes(&s.doc, document, &painter) {
             key.push(crate::viewport3d::mesh_key("harness_protections", &m));
             meshes.push(m);
         }
@@ -255,12 +251,14 @@ impl AppState {
             meshes.push(m);
         }
         // T10.8: the paths as tubes of their diameters.
-        for (bits, m) in crate::harness_draw_ui::path_meshes(&s.doc, document, &looks) {
-            key.push((
-                "harness_path".to_string(),
-                bits,
-                crate::viewport3d::Highlight::None,
-            ));
+        for (id, mut m) in crate::harness_draw_ui::path_meshes(&s.doc, document, &looks) {
+            // HPRJ-075: a bundle, cable or wire in its material.
+            if let Some(o) = s.doc.get(id)
+                && looks.of(o) == crate::harness_visibility_ui::Look::Normal
+            {
+                painter.paint(&mut m, o, &Default::default());
+            }
+            key.push(crate::viewport3d::mesh_key("harness_path", &m));
             meshes.push(m);
         }
         if !self.view3d.shows(&key) {
@@ -469,7 +467,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_organizers_ui::section(state, ui, &i, &mut asks);
             crate::harness_accessories_ui::section(state, ui, &i, &mut asks);
             crate::harness_attached_ui::section(state, ui, &i, &mut asks);
-            crate::harness_protection_ui::section(state, ui, &i, &mut asks);
+            crate::harness_protection_ui::section(state, ui, &i, &mut p.styles, &mut asks);
             crate::harness_trays_ui::section(state, ui, &i, &mut asks);
             crate::harness_cable_units_ui::section(state, ui, &i, &mut asks);
             crate::harness_boxes_ui::section(state, ui, &i, &mut asks);
@@ -498,7 +496,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     egui::Grid::new(("harness_bom_grid", document))
                         .striped(true)
                         .show(ui, |ui| {
-                            for h in ["Part number", "Variant", "Quantity"] {
+                            for h in ["Part number", "Variant", "Quantity", "Length (mm)"] {
                                 ui.strong(i.tr(h));
                             }
                             ui.end_row();
@@ -508,6 +506,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                 ui.label(&l.number);
                                 ui.label(&l.variant);
                                 ui.label(l.quantity.to_string());
+                                ui.label(l.length.map(|v| format!("{v:.1}")).unwrap_or_default());
                                 ui.end_row();
                             }
                         });
@@ -520,24 +519,31 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             if let Some(t) = crate::harness_visibility_ui::tooltip(state) {
                 ui.label(t);
             }
-            // HPRJ-075: the selected placement's material, edited as its own copy.
+            // HPRJ-075: the selected placement's or path's styles, edited as its own copies.
             if let Some(o) = state
                 .selection3d
                 .first()
                 .and_then(|id| doc.get(*id))
-                .filter(|o| o.class == hd::PLACEMENT_CLASS)
+                .filter(|o| [hd::PLACEMENT_CLASS, hd::PATH_CLASS].contains(&o.class.as_str()))
             {
-                crate::style_ui::material_row(
-                    ui,
-                    &i,
-                    doc,
-                    o,
-                    Some(&mut p.styles),
-                    &mut asks,
-                    crate::style_ui::commit_project,
-                );
-                crate::style_ui::editor(ui, &i, &mut p.styles, &mut asks);
+                use seized_core::harness_style as st;
+                // HLIB-039: a path is hatched in the drawings made from the document.
+                let path = o.class == hd::PATH_CLASS;
+                for class in [st::MATERIAL_CLASS, st::HATCH_CLASS] {
+                    if path || class == st::MATERIAL_CLASS {
+                        let edit = Some(&mut p.styles);
+                        let home = crate::style_ui::Home::Project;
+                        crate::style_ui::style_row(ui, &i, state, home, o, class, edit, &mut asks);
+                    }
+                }
             }
+            crate::style_ui::editor(
+                ui,
+                &i,
+                crate::style_ui::Home::Project,
+                &mut p.styles,
+                &mut asks,
+            );
             ui.separator();
             match p.tab {
                 Tab::GeneralInfo => {

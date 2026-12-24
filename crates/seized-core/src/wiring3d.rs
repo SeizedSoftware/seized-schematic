@@ -112,6 +112,13 @@ pub fn wire_part<'d>(doc: &'d Document, k: &Object) -> Option<&'d Object> {
     pr::stored(doc, r.text(pr::NUMBER_KEY), r.text(pr::VARIANT_KEY))
 }
 
+/// The number of the part pressed onto `end` of connection `k` (RTE-004); empty for none.
+pub fn pressed_on(doc: &Document, k: ObjectId, end: End) -> String {
+    let parts = pr::references(doc, k);
+    let part = parts.iter().find(|r| allocated(r) == end.allocation());
+    part.map_or(String::new(), |r| r.text(pr::NUMBER_KEY).to_string())
+}
+
 /// The termination part of pattern point `p` for cross-section `cs` (RTE-004): its part
 /// number, or from a `cross-section=part;…` list the one for `cs`.
 pub fn termination_part(p: &Object, cs: Option<f64>) -> Option<String> {

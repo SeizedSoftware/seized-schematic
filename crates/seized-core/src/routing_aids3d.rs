@@ -273,6 +273,68 @@ pub fn curve_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
 
 // --- Cuboid aids: ranges, cut-outs, clamps -------------------------------------------------
 
+/// The way from the middle of a side of cuboid `c` to what lies beside it, in the layout space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gap {
+    pub from: Vec3,
+    pub to: Vec3,
+}
+
+impl Gap {
+    pub fn length(&self) -> f64 {
+        (self.to - self.from).length()
+    }
+}
+
+/// How far the left, right, lower and upper side of cut-out `c` are from their neighbours
+/// (RTE-017): the nearest of the boxes with corners `boxes` beside the side, else the edge of
+/// the one it lies in, the panel.
+pub fn gaps(c: &Cuboid, boxes: &[[Vec3; 8]]) -> Vec<Gap> {
+    let bounds = |corners: &[Vec3; 8], along: fn(&Vec3) -> f64| {
+        let v = corners.iter().map(|p| along(&c.local(*p)));
+        v.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
+    };
+    let boxes: Vec<[(f64, f64); 2]> = boxes
+        .iter()
+        .map(|b| [bounds(b, |p| p.x), bounds(b, |p| p.y)])
+        .collect();
+    let size = [c.size.x, c.size.y];
+    let mut out = Vec::new();
+    for (k, side) in [(0, 0.0), (0, size[0]), (1, 0.0), (1, size[1])] {
+        let sign = if side > 0.0 { 1.0 } else { -1.0 };
+        let beside = boxes.iter().filter_map(|b| {
+            let across = b[1 - k];
+            let near = if sign > 0.0 { b[k].0 } else { b[k].1 };
+            let gap = (near - side) * sign;
+            let level = across.0 < size[1 - k] && across.1 > 0.0;
+            (level && gap >= 0.0).then_some(gap)
+        });
+        let around = boxes.iter().filter_map(|b| {
+            let holds = |j: usize| b[j].0 <= 0.0 && b[j].1 >= size[j];
+            let edge = if sign > 0.0 { b[k].1 } else { b[k].0 };
+            (holds(0) && holds(1)).then_some((edge - side) * sign)
+        });
+        let nearest = beside.reduce(f64::min).or(around.reduce(f64::min));
+        let Some(gap) = nearest.filter(|g| *g > 1e-6) else {
+            continue;
+        };
+        let at = |along: f64| {
+            let middle = size[1 - k] / 2.0;
+            let (x, y) = if k == 0 {
+                (along, middle)
+            } else {
+                (middle, along)
+            };
+            c.frame.apply(v3(x, y, c.size.z))
+        };
+        out.push(Gap {
+            from: at(side),
+            to: at(side + sign * gap),
+        });
+    }
+    out
+}
+
 /// A cuboid aid: frame and size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cuboid {
@@ -466,7 +528,7 @@ pub fn clamp(space: ObjectId, c: &Cuboid) -> Result<Object, String> {
 
 /// Whether `o` lies in layout space `space`: directly, or below an item of it (a comb's
 /// cut-out).
-fn in_space(doc: &Document, o: &Object, space: ObjectId) -> bool {
+pub(crate) fn in_space(doc: &Document, o: &Object, space: ObjectId) -> bool {
     let mut at = o.parent;
     let mut depth = 0;
     while let Some(p) = at.filter(|_| depth < 256) {
@@ -485,7 +547,7 @@ pub fn cuboid_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
         .chain(doc.of_class(ACCESSORY_CLASS))
         .filter(|o| in_space(doc, o, space))
         .filter_map(|o| {
-            let c = Cuboid::of(o)?;
+            let c = cuboid_of(doc, o)?;
             let (a, b) = match o.class.as_str() {
                 CUTOUT_CLASS => c.through(),
                 ACCESSORY_CLASS if o.text(ACCESSORY_KIND_KEY) == "clamp" => c.along(),
@@ -511,61 +573,70 @@ pub fn paths(doc: &Document, space: ObjectId) -> Vec<Path> {
     out
 }
 
-/// A wiring comb (RTE-011) from `start` to `end` on mounting surface `surface`: the rail, and
-/// below it a wiring cut-out through its whole length, leading connections from the front to
-/// the rear: the profile's width and height, or the width and depth its comb outline
-/// defines (`cutout`, MD-057). Its id and the changes.
-pub fn wiring_comb(
-    doc: &Document,
-    surface: &Object,
-    profile: (f64, f64),
-    cutout: Option<(f64, f64)>,
-    points: ((f64, f64), (f64, f64)),
-    store: &mut crate::mechanics3d::Store<'_>,
-) -> Result<(ObjectId, Vec<Change>), String> {
-    use crate::mechanics3d as m3;
-    let (comb, mut changes) = m3::length_item(
-        surface,
-        m3::LengthKind::WiringComb,
-        profile,
-        points,
-        m3::LengthHandle::Center,
-        store,
-    )?;
-    let item = changes
-        .iter()
-        .find_map(|c| match c {
-            Change::Insert(o) if o.id == comb => Some(o.clone()),
-            _ => None,
-        })
-        .ok_or("the comb was not created")?;
-    let parent = item
-        .parent
-        .and_then(|p| doc.get(p))
-        .map(|p| crate::placement3d::world(doc, p))
-        .unwrap_or(Rigid::IDENTITY);
-    let (width, depth) = cutout.unwrap_or(profile);
-    let size = v3(dec(&item, m3::LENGTH_KEY).unwrap_or(0.0), width, depth);
-    let mut cut = cuboid_object(
-        CUTOUT_CLASS,
-        comb,
-        &Cuboid {
-            frame: parent.then_inner(&crate::placement3d::placement(&item)),
-            size,
+/// The cut-out of a wiring comb on its front surface `front` (RTE-011), `length` long: how far
+/// from the side of the comb it starts, its width and its depth from the front, `height` above
+/// the comb's back. Its frame is in the comb's coordinates, so that it moves with it.
+pub(crate) fn comb_cutout(
+    front: ObjectId,
+    height: f64,
+    length: f64,
+    (start, width, depth): (f64, f64, f64),
+) -> Result<Object, String> {
+    let c = Cuboid {
+        frame: Rigid {
+            translation: v3(0.0, start, height - depth),
+            rotation: seized_geom::model3d::Quat::IDENTITY,
         },
-    )?;
-    cut.parent = Some(comb);
-    changes.push(Change::Insert(cut));
-    Ok((comb, changes))
+        size: v3(length, width, depth),
+    };
+    cuboid_object(CUTOUT_CLASS, front, &c)
 }
 
-/// The changes keeping comb `comb`'s cut-outs as long as the comb when its length becomes
-/// `length` (MD-057: dragged to length, the cut-out follows).
-pub fn comb_length(doc: &Document, comb: ObjectId, length: f64) -> Vec<Change> {
-    doc.children(comb)
-        .filter(|o| o.class == CUTOUT_CLASS)
-        .map(|o| Change::set(o.id, SIZE_KEYS[0], Value::Dec(length)))
+/// The cut-outs of wiring comb `comb`.
+pub(crate) fn cutouts_of(doc: &Document, comb: ObjectId) -> Vec<ObjectId> {
+    let below = doc.subtree(comb).into_iter();
+    below
+        .filter(|id| doc.get(*id).is_some_and(|o| o.class == CUTOUT_CLASS))
         .collect()
+}
+
+/// The first cut-out of wiring comb `comb` as [`crate::outline::Comb`] has it.
+pub(crate) fn comb_cutout_of(doc: &Document, comb: ObjectId) -> Option<(f64, f64, f64)> {
+    let cut = Cuboid::of(doc.get(*cutouts_of(doc, comb).first()?)?)?;
+    Some((cut.frame.translation.y, cut.size.y, cut.size.z))
+}
+
+/// Where cuboid aid `o` lies in its layout space: a comb's cut-out goes with the comb.
+pub fn cuboid_of(doc: &Document, o: &Object) -> Option<Cuboid> {
+    let mut c = Cuboid::of(o)?;
+    c.frame = crate::placement3d::carrier(doc, o).then_inner(&c.frame);
+    Some(c)
+}
+
+/// The routing aids of layout space `space`: those in it and the cut-outs of its combs.
+pub fn aids_in(doc: &Document, space: ObjectId) -> Vec<&Object> {
+    let combs = doc
+        .of_class(CUTOUT_CLASS)
+        .filter(|o| o.parent != Some(space) && in_space(doc, o, space));
+    let own = doc.children(space).filter(|o| is_aid(o));
+    own.chain(combs).collect()
+}
+
+/// The device tags of the cut-outs that `changes` place (RTE-011).
+pub fn tag_cutouts(
+    doc: &Document,
+    changes: &[Change],
+    c: &crate::device_tag::Completion,
+) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for change in changes {
+        if let Change::Insert(o) = change
+            && o.class == CUTOUT_CLASS
+        {
+            out.extend(own_device(doc, o.id, "wiring_cut_out", c)?.1);
+        }
+    }
+    Ok(out)
 }
 
 // --- Checks (ADR-0133) ------------------------------------------------------------------------
@@ -608,11 +679,14 @@ pub fn range_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::check::I
                 };
                 let b = Obb::new(&crate::placement3d::world(doc, item), lo, hi);
                 if b.overlaps(&range) && ctx.in_scope(item) {
-                    out.push(crate::check::Issue::new(
-                        item.id,
-                        crate::check::numbers::RANGE_INTRUSION,
-                        [crate::devices3d::label(doc, item), rid.to_string()],
-                    ));
+                    out.push(
+                        crate::check::Issue::new(
+                            item.id,
+                            crate::check::numbers::RANGE_INTRUSION,
+                            [crate::devices3d::label(doc, item), rid.to_string()],
+                        )
+                        .with([rid]),
+                    );
                 }
             }
         }
@@ -839,29 +913,28 @@ pub fn is_aid(o: &Object) -> bool {
 }
 
 /// The function definition of an accessory of kind `kind` (RTE-007).
-pub fn device_definition(kind: &str) -> Option<&'static str> {
-    let name = match kind {
+fn device_definition(kind: &str) -> &'static str {
+    match kind {
         "clamp" => "cable_hose_fastening",
         "tie" => "cable_hose_tie",
         _ => "cable_hose_protection",
-    };
-    crate::function_definitions::library()
+    }
+}
+
+/// A function of the definition named `definition` below `parent`, with the next free tag U1,
+/// U2 and so on.
+fn own_device(
+    doc: &Document,
+    parent: ObjectId,
+    definition: &str,
+    c: &crate::device_tag::Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let definition = crate::function_definitions::library()
         .definitions
         .iter()
         .map(|d| d.key.as_str())
-        .find(|k| k.rsplit('/').next() == Some(name))
-}
-
-/// The device of accessory `o` with part `number` and variant (RTE-007): its reports list the
-/// part. It belongs to the accessory, and gets the next free tag U1, U2 and so on.
-pub fn device_of(
-    doc: &Document,
-    o: &Object,
-    (number, variant): &(String, String),
-    c: &crate::device_tag::Completion,
-) -> Result<Vec<Change>, String> {
-    let definition =
-        device_definition(o.text(ACCESSORY_KIND_KEY)).ok_or("No definition for the accessory")?;
+        .find(|k| k.rsplit('/').next() == Some(definition))
+        .ok_or("No definition for the routing aid")?;
     let key = crate::identifier::Block::Device.key();
     let taken: std::collections::BTreeSet<&str> = doc
         .of_class(crate::function::CLASS)
@@ -872,10 +945,34 @@ pub fn device_of(
         .find(|t| !taken.contains(t.as_str()))
         .unwrap_or_default();
     let tag = [(crate::identifier::Block::Device, tag)];
-    let (id, mut out) = crate::function::create(doc, o.id, definition, &tag, c)?;
+    crate::function::create(doc, parent, definition, &tag, c)
+}
+
+/// The device of an accessory of kind `kind` with part `number` and variant (RTE-007): its
+/// reports list the part. It belongs to `parent`: the accessory, or the project for a clamp
+/// drawn by its part's 3D macro, which is an item like any other.
+pub fn device_of(
+    doc: &Document,
+    parent: ObjectId,
+    kind: &str,
+    (number, variant): &(String, String),
+    c: &crate::device_tag::Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let (id, mut out) = own_device(doc, parent, device_definition(kind), c)?;
     let row = crate::part_reference::Row::new(number, variant);
     out.extend(crate::part_reference::new_references(id, &[row])?);
-    Ok(out)
+    Ok((id, out))
+}
+
+/// The device tag of routing aid `o`, when it is a device.
+pub fn tag_of<'d>(doc: &'d Document, o: &Object) -> Option<&'d str> {
+    let mut functions = doc
+        .children(o.id)
+        .filter(|f| f.class == crate::function::CLASS);
+    let tag = functions
+        .next()?
+        .text(crate::identifier::Block::Device.key());
+    (!tag.is_empty()).then_some(tag)
 }
 
 /// A tie's or protection's bundle (RTE-007): its diameter √(Σ dᵢ²) over the connections
@@ -1063,5 +1160,28 @@ mod tests {
             assert!((p[1].gradient.length() - 100.0).abs() < 1e-9);
         }
         assert_eq!(next_gradient(&p, 1), v3(0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_cut_out_shows_how_far_its_neighbours_are() {
+        // RTE-017: the nearest neighbour of each side, else the panel's edge.
+        let c = Cuboid {
+            frame: crate::edit3d::shift(v3(100.0, 100.0, 0.0)),
+            size: v3(50.0, 20.0, 2.0),
+        };
+        let cube = |lo: (f64, f64), hi: (f64, f64)| {
+            std::array::from_fn(|k| {
+                let of = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
+                v3(of(1, lo.0, hi.0), of(2, lo.1, hi.1), of(4, 0.0, 10.0))
+            })
+        };
+        let boxes = [
+            cube((0.0, 0.0), (400.0, 300.0)),
+            cube((200.0, 90.0), (220.0, 130.0)),
+            cube((180.0, 200.0), (190.0, 210.0)),
+        ];
+        let got: Vec<f64> = gaps(&c, &boxes).iter().map(Gap::length).collect();
+        assert_eq!(got, [100.0, 50.0, 100.0, 180.0]);
+        assert_eq!(gaps(&c, &boxes)[1].from, v3(150.0, 110.0, 2.0));
     }
 }

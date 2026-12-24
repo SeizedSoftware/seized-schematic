@@ -422,11 +422,17 @@ fn a_pipe_gets_a_bend_pulled_out_of_a_segment() {
     assert_eq!(run(&h).elbows(), elbows + 4, "{}", status(&h));
     assert!(length(&h, k) > before);
     command(&mut h, "Routes", "Change bend radius");
-    option(&mut h, "Bend radius", 15.0);
     let elbow = run(&h).points[2];
     click(&mut h, elbow);
+    h.state_mut().state.tool3d_type("15").unwrap();
     escape(&mut h);
     assert_eq!(run(&h).radii[1], 15.0, "{}", status(&h));
+    command(&mut h, "Routes", "Change elbow angle");
+    option(&mut h, "Angle", 60.0);
+    click(&mut h, elbow);
+    escape(&mut h);
+    let angle = run(&h).angle(1).unwrap();
+    assert!((angle - 60.0).abs() < 0.1, "{angle} {}", status(&h));
     command(&mut h, "Routes", "Delete bending position");
     let elbow = run(&h).points[2];
     click(&mut h, elbow);
@@ -471,4 +477,61 @@ fn the_views_show_where_wires_may_run_and_how_full_it_is() {
     let models = &h.state().state.view3d.scene.models;
     let clear = models.iter().filter(|m| (m.color[3] - 0.2).abs() < 1e-3);
     assert_eq!(clear.count(), 1, "{}", status(&h));
+}
+
+#[test]
+fn a_clamp_drawn_by_its_parts_macro_guides_wires() {
+    // RTE-007: the 3D macro holds the clamp and the path through it.
+    use seized_core::{part_macro as pm, parts};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let [a, b] = [(100.0, 210.0), (180.0, 210.0)].map(|at| front(&h, panel, at));
+    let s = &mut h.state_mut().state;
+    let rail = seized_core::mechanics3d::LengthKind::MountingRail;
+    let ends = ((100.0, 200.0), (180.0, 200.0));
+    let body = s.place_length_item(panel, rail, (35.0, 7.5), ends).unwrap();
+    let path = s.add_routing_path(a, b).unwrap();
+    let file = tmp.path().join("macros").join("Clamp.sschlm");
+    s.macro3d_ui.file = file.display().to_string();
+    s.save_3d_macro(&[body, path], a).unwrap();
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    let db = s.parts.as_mut().unwrap();
+    let (part, made) = parts::new_part(&db.session.doc, db.root, "CL", "").unwrap();
+    let drawn = Value::Text(file.display().to_string());
+    let changes = vec![made, Change::set(part, pm::GRAPHICAL_KEY, drawn)];
+    db.session.commit("p", changes).unwrap();
+    s.take_accessory_part(("CL".into(), String::new()));
+    let counts = |h: &Checked| {
+        let of = |class: &str| doc(h).of_class(class).count();
+        (of(seized_core::function::CLASS), of(r3::PATH_CLASS))
+    };
+    let before = counts(&h);
+
+    command(&mut h, "Routing aids", "Clamp");
+    click_on(&mut h, panel, (500.0, 700.0));
+    escape(&mut h);
+    // The device, its item in the layout space, and the path.
+    assert_eq!(counts(&h), (before.0 + 2, before.1 + 1), "{}", status(&h));
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let paths = r3::manual_paths(doc(&h), space);
+    let through = paths.iter().find(|p| p.source != path).unwrap();
+    let at = front(&h, panel, (500.0, 700.0));
+    assert!((through.a - at).length() < 100.0, "{:?} {at:?}", through.a);
+    assert!((through.b - through.a).length() > 79.0);
+}
+
+#[test]
+fn a_ducts_filter_is_set_in_its_properties() {
+    // RTE-018: in the Part placement (3D) tab.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, duct, _) = wired(tmp.path());
+    h.state_mut().state.layout_space_properties(duct);
+    h.run_steps(3);
+    h.get_by_label("Filter active").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
+    let path = object(&h, duct);
+    let off = path.get(route3d::FILTER_OFF_KEY);
+    assert_eq!(off, Some(&Value::Bool(true)), "{}", status(&h));
 }

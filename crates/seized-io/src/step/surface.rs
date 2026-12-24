@@ -1,5 +1,5 @@
 //! The surfaces of STEP geometry (ISO 10303-42): evaluated, projected onto and measured for
-//! their curvature (ADR-0244). Everything is in mm and radians.
+//! their curvature (ADR-0241). Everything is in mm and radians.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 

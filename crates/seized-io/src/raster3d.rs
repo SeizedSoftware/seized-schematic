@@ -1,23 +1,36 @@
 //! A 3D view as an image without a graphics card (T10.82; spec HPRJ-050): the scene's
-//! meshes and part models through the view's orthographic camera into a depth buffer, shaded
-//! towards the viewer, with their edges and what shows through transparent parts
+//! meshes and part models through the view's orthographic camera into a depth buffer, lit and in
+//! their materials as in the 3D view (ADR-0287), with their edges and what shows through transparent parts
 //! (ADR-0245), over the view's background gradient. What the export needs is the picture the
 //! view shows, not the renderer's speed, and a CPU raster gives the same image on every
 //! computer and in tests.
 
 use image::{Rgba, RgbaImage};
 use seized_geom::drawn::{Placed, mesh_normals};
+use seized_geom::texture::{Surface, brightness, headlight};
 use seized_geom::view3d::{Camera, Mesh, Vec3, basis};
 
-/// A corner on the screen: x, y and depth, and its shaded colour.
+/// A corner on the screen: x, y and depth, its shaded colour, and for a material where it lies
+/// and its normal.
 #[derive(Clone, Copy)]
 struct Corner {
     at: (f64, f64, f64),
     color: [f32; 4],
+    place: Vec3,
+    normal: Vec3,
+}
+
+/// A material under the light of the view.
+struct Lit<'a> {
+    surface: &'a Surface,
+    alpha: f32,
+    light: Vec3,
+    forward: Vec3,
 }
 
 /// A part of the scene on the screen.
-struct Part {
+struct Part<'a> {
+    material: Option<Lit<'a>>,
     transparent: bool,
     /// The centre's depth: transparent parts are drawn from back to front.
     depth: f64,
@@ -55,12 +68,14 @@ pub fn render(
         let (sx, sy) = camera.to_screen(p);
         (cx + sx, cy + sy, (p - camera.target).dot(forward))
     };
+    let light = headlight(camera.view);
     let corner = |p: Vec3, n: Vec3, c: [f32; 4]| {
-        // Lit from the viewer: faces turned towards the view are brightest.
-        let light = (0.35 + 0.65 * n.dot(forward).abs()) as f32;
+        let k = brightness(n, light);
         Corner {
             at: on_screen(p),
-            color: [c[0] * light, c[1] * light, c[2] * light, c[3]],
+            color: [c[0] * k, c[1] * k, c[2] * k, c[3]],
+            place: p,
+            normal: n,
         }
     };
     let depth_of = |b: Option<(Vec3, Vec3)>| {
@@ -72,6 +87,12 @@ pub fn render(
     for m in meshes {
         let color = |i: u32| *m.vertex_colors.get(i as usize).unwrap_or(&m.color);
         parts.push(Part {
+            material: m.surface.as_ref().map(|surface| Lit {
+                surface,
+                alpha: m.color[3],
+                light,
+                forward,
+            }),
             transparent: m.color[3] < 1.0 || m.vertex_colors.iter().any(|c| c[3] < 1.0),
             depth: depth_of(m.bounds()),
             triangles: m
@@ -99,11 +120,14 @@ pub fn render(
                     [w[0], w[1]].map(|q| Corner {
                         at: on_screen(p.at.apply(q)),
                         color,
+                        place: q,
+                        normal: forward,
                     })
                 }));
             }
         }
         parts.push(Part {
+            material: None,
             transparent: p.transparent(),
             depth: depth_of(p.bounds()),
             triangles: p
@@ -135,7 +159,9 @@ pub fn render(
     parts.sort_by(|a, b| (a.transparent.cmp(&b.transparent)).then(b.depth.total_cmp(&a.depth)));
     let split = parts.partition_point(|p| !p.transparent);
     for p in &parts[..split] {
-        p.triangles.iter().for_each(|t| picture.triangle(t, true));
+        p.triangles
+            .iter()
+            .for_each(|t| picture.triangle(t, p.material.as_ref(), true));
     }
     for p in &parts[..split] {
         p.edges.iter().for_each(|e| picture.line(e));
@@ -144,10 +170,10 @@ pub fn render(
         // The sides facing away first: they are behind the ones facing the viewer.
         let away = |t: &[Corner; 3]| area(t[0].at, t[1].at, t[2].at.0, t[2].at.1) > 0.0;
         for t in p.triangles.iter().filter(|t| away(t)) {
-            picture.triangle(t, false);
+            picture.triangle(t, p.material.as_ref(), false);
         }
         for t in p.triangles.iter().filter(|t| !away(t)) {
-            picture.triangle(t, false);
+            picture.triangle(t, p.material.as_ref(), false);
         }
         p.edges.iter().for_each(|e| picture.line(e));
     }
@@ -191,7 +217,7 @@ impl Picture {
         );
     }
 
-    fn triangle(&mut self, t: &[Corner; 3], write_depth: bool) {
+    fn triangle(&mut self, t: &[Corner; 3], material: Option<&Lit>, write_depth: bool) {
         let v = t.map(|c| c.at);
         let whole = area(v[0], v[1], v[2].0, v[2].1);
         if whole.abs() < 1e-12 {
@@ -219,9 +245,22 @@ impl Picture {
                     continue;
                 }
                 let z = w[0] * v[0].2 + w[1] * v[1].2 + w[2] * v[2].2;
-                let c = std::array::from_fn(|k| {
-                    (0..3).map(|i| t[i].color[k] * w[i] as f32).sum::<f32>()
-                });
+                // What is hidden needs no colour, and a material's costs the most.
+                if z >= self.depth[(y as u32 * self.img.width() + x as u32) as usize] {
+                    continue;
+                }
+                let blend =
+                    |f: fn(&Corner) -> Vec3| f(&t[0]) * w[0] + f(&t[1]) * w[1] + f(&t[2]) * w[2];
+                let c = match material {
+                    Some(m) => {
+                        let n = blend(|c| c.normal).normalized();
+                        let [r, g, b] = m.surface.lit(blend(|c| c.place), n, m.light, m.forward);
+                        [r, g, b, m.alpha]
+                    }
+                    None => std::array::from_fn(|k| {
+                        (0..3).map(|i| t[i].color[k] * w[i] as f32).sum::<f32>()
+                    }),
+                };
                 self.put(x as u32, y as u32, z, c, write_depth);
             }
         }
@@ -281,6 +320,7 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             color,
             vertex_colors: Vec::new(),
+            surface: None,
         };
         let red = square(5.0, [1.0, 0.0, 0.0, 1.0]);
         let blue = square(-5.0, [0.0, 0.0, 1.0, 1.0]);

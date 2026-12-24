@@ -1,17 +1,20 @@
 //! The style library's materials and hatches (T10.29, ADR-0164; spec HLIB-038, HLIB-039,
 //! HPRJ-075, HDOC-045): the Style library panel (Create, Edit, Copy, Delete), the material
 //! and hatch editors with their previews, the material row of a selected object with Reset,
-//! and materials painted onto meshes (colour, transparency, a diffuse map baked in).
+//! and materials painted onto meshes (ADR-0287).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use eframe::egui;
 use seized_core::command::Change;
 use seized_core::harness_style::{self as st, Hatch, HatchLine, MapKind, Material, Outline};
 use seized_core::object::{Document, Object, ObjectId};
-use seized_geom::texture::Image;
+use seized_geom::primitives::Placement;
+use seized_geom::texture::{Image, Relief, Surface};
 use seized_geom::view3d::Mesh;
 
 use crate::harness_library_ui::Ask;
@@ -19,22 +22,26 @@ use crate::state::AppState;
 use crate::widgets::text_field;
 
 thread_local! {
-    /// Decoded texture images by their embedded data's hash: decoding each frame would be
-    /// slow, and a texture's data never changes under its hash.
-    static IMAGES: RefCell<HashMap<u64, Option<Rc<Image>>>> = RefCell::new(HashMap::new());
+    /// Decoded texture images by their file's hash, so one image is on the graphics card
+    /// once, however many materials show it.
+    static IMAGES: RefCell<HashMap<u64, Option<Arc<Image>>>> = RefCell::new(HashMap::new());
+    /// Materials ready to be drawn, by their stored definition's hash.
+    static LOOKS: RefCell<HashMap<u64, Option<Painted>>> = RefCell::new(HashMap::new());
 }
 
-fn decoded(bytes: &[u8]) -> Option<Rc<Image>> {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    let key = h.finish();
+fn hash(v: &(impl Hash + ?Sized)) -> u64 {
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+fn decoded(bytes: &[u8]) -> Option<Arc<Image>> {
     IMAGES.with(|c| {
         c.borrow_mut()
-            .entry(key)
+            .entry(hash(bytes))
             .or_insert_with(|| {
                 let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-                Some(Rc::new(Image {
+                Some(Arc::new(Image {
                     width: img.width(),
                     height: img.height(),
                     pixels: img.pixels().map(|p| p.0).collect(),
@@ -44,17 +51,90 @@ fn decoded(bytes: &[u8]) -> Option<Rc<Image>> {
     })
 }
 
-/// Mesh `m` drawn in material `mat` (ADR-0164): its colour and transparency, its diffuse
-/// map baked into the vertices.
-pub fn paint(m: &mut Mesh, mat: &Material) {
-    m.color = mat.color();
-    if let Some(img) = mat.diffuse_image().and_then(|b| decoded(&b)) {
-        seized_geom::texture::bake(m, &img);
+/// A material ready to be drawn.
+#[derive(Debug, Clone)]
+struct Painted {
+    color: [f32; 4],
+    surface: Surface,
+}
+
+impl Painted {
+    fn new(m: &Material) -> Painted {
+        let image = |name: &str| m.texture(name).and_then(|b| decoded(&b));
+        Painted {
+            color: m.color(),
+            surface: Surface {
+                diffuse: m.diffuse,
+                ambient: m.ambient,
+                emissive: m.emissive,
+                specular: m.specular,
+                exponent: m.exponent as f32,
+                image: m.diffuse_map.as_deref().and_then(image),
+                relief: m.second_map.as_ref().and_then(|(kind, name)| {
+                    let i = image(name)?;
+                    Some(match kind {
+                        MapKind::Normal => Relief::Normal(i),
+                        MapKind::Reflection => Relief::Reflection(i),
+                    })
+                }),
+                frame: Placement::default(),
+            },
+        }
+    }
+}
+
+/// Paints meshes in the materials of `doc`'s objects while a scene is put together. A
+/// definition holds its images, so each is looked at once for a scene, not once for every
+/// body that shows it.
+pub struct Painter<'a> {
+    doc: &'a Document,
+    seen: RefCell<HashMap<*const str, Option<Painted>>>,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(doc: &'a Document) -> Painter<'a> {
+        Painter {
+            doc,
+            seen: RefCell::default(),
+        }
+    }
+
+    /// Draws `m` in the material of `o` (ADR-0287) and says whether it has one. The images
+    /// stay where they are in the coordinates that `frame` places; a see-through body stays
+    /// at least so.
+    pub fn paint(&self, m: &mut Mesh, o: &Object, frame: &Placement) -> bool {
+        let Some(text) = st::material_text(self.doc, o) else {
+            return false;
+        };
+        let look = self
+            .seen
+            .borrow_mut()
+            .entry(std::ptr::from_ref(text))
+            .or_insert_with(|| {
+                LOOKS.with(|l| {
+                    l.borrow_mut()
+                        .entry(hash(text))
+                        .or_insert_with(|| {
+                            let m: Material = serde_json::from_str(text).ok()?;
+                            Some(Painted::new(&m))
+                        })
+                        .clone()
+                })
+            })
+            .clone();
+        let Some(p) = look else { return false };
+        let alpha = m.color[3] * p.color[3];
+        m.color = [p.color[0], p.color[1], p.color[2], alpha];
+        m.surface = Some(Surface {
+            frame: frame.inverse(),
+            ..p.surface
+        });
+        true
     }
 }
 
 /// What the style editor is editing.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub enum Editing {
     #[default]
     Nothing,
@@ -63,7 +143,6 @@ pub enum Editing {
         target: Target,
         name: String,
         material: Material,
-        texture_file: String,
     },
     Hatch {
         target: Target,
@@ -81,11 +160,75 @@ pub enum Target {
     Own(ObjectId),
 }
 
-/// The Style library panel's state.
-#[derive(Debug, Default)]
+/// The styles of a window: the list of the Style library, and the editor.
+#[derive(Default)]
 pub struct StylePanel {
     pub editing: Editing,
+    /// The style chosen in the list.
+    pub selected: Option<ObjectId>,
     pub message: Option<String>,
+    /// The edited material on a ball, as long as it stays as it is.
+    preview: Option<(Material, egui::TextureHandle)>,
+}
+
+impl std::fmt::Debug for StylePanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A picture on the graphics card has nothing to print.
+        f.debug_struct("StylePanel")
+            .field("editing", &self.editing)
+            .field("selected", &self.selected)
+            .field("message", &self.message)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whose objects styles are assigned to and edited in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    /// The open library's parts and their windows.
+    Library,
+    /// The project's documents (HPRJ-075, HDOC-045).
+    Project,
+}
+
+impl Home {
+    fn doc(self, s: &AppState) -> Option<&Document> {
+        match self {
+            Home::Library => s.library_doc().ok(),
+            Home::Project => s.project_doc().ok(),
+        }
+    }
+
+    /// The styles of the window in front.
+    fn panel(self, s: &mut AppState) -> Option<&mut StylePanel> {
+        match self {
+            Home::Library => s.harness_window.as_mut().map(|w| &mut w.styles),
+            Home::Project => s.harness_panel.as_mut().map(|p| &mut p.styles),
+        }
+    }
+
+    pub fn commit(self, s: &mut AppState, changes: Vec<Change>) -> Result<(), String> {
+        match self {
+            Home::Library => s.library_commit("Assign style", changes),
+            Home::Project => s.harness_project_commit("Assign style", changes),
+        }
+    }
+
+    /// The names of the styles of class `class` to choose from: a project offers the open
+    /// library's beside its own.
+    fn styles(self, s: &AppState, class: &str) -> Vec<String> {
+        let library = s.library_doc().ok();
+        let mut names: Vec<String> = self
+            .doc(s)
+            .into_iter()
+            .chain(library)
+            .flat_map(|d| st::styles(d, class))
+            .map(|o| o.text(st::NAME_KEY).to_string())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
 }
 
 impl AppState {
@@ -138,13 +281,64 @@ impl AppState {
             Target::Library(id) => self.library_commit("Edit style", vec![st::save(id, def)]),
             Target::Own(id) => {
                 let c = own(id, def)?;
-                commit_project(self, vec![c])
+                Home::Project.commit(self, vec![c])
             }
         }
     }
 }
 
-/// The Style library panel (HLIB-038, HLIB-039): its materials and hatches with Edit, Copy
+impl AppState {
+    /// Assigns style `name` of class `class` to object `id` of `home`; one a project lacks
+    /// is brought from the library, whose own is not changed by editing it here.
+    pub fn assign_style(
+        &mut self,
+        home: Home,
+        id: ObjectId,
+        class: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let doc = home.doc(self).ok_or("No project")?;
+        let o = doc.get(id).ok_or("No such object")?;
+        let mut cs = st::assign(o, class, name);
+        if home == Home::Project
+            && let Ok(library) = self.library_doc()
+        {
+            cs.extend(st::bring(doc, library, class, name));
+        }
+        home.commit(self, cs)
+    }
+
+    /// Browse at a material's textures (HLIB-038): the chosen image is embedded in the
+    /// material being edited, in place of one of the same name.
+    fn browse_texture(&mut self, home: Home) -> Result<(), String> {
+        let Some(path) = self
+            .picker
+            .open_file(&self.projects_dir, crate::picker::FileKind::Image)
+        else {
+            return Ok(());
+        };
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // What the program cannot draw is refused here, not found out in the scene.
+        decoded(&bytes).ok_or_else(|| {
+            let why = self.i18n.tr("The image cannot be read");
+            format!("{}: {why}", path.display())
+        })?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(Editing::Material { material, .. }) = home.panel(self).map(|p| &mut p.editing) {
+            material.textures.retain(|t| t.name != name);
+            material.textures.push(st::Texture {
+                name,
+                data: seized_core::base64::encode(&bytes),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The Style library page (HLIB-038, HLIB-039): its materials and hatches with Edit, Copy
 /// and Delete, Create, and the open editor.
 pub fn library_panel(
     ui: &mut egui::Ui,
@@ -153,55 +347,79 @@ pub fn library_panel(
     p: &mut StylePanel,
     asks: &mut Vec<Ask>,
 ) {
-    egui::CollapsingHeader::new(i.tr("Style library"))
-        .id_salt("style_library")
-        .show(ui, |ui| {
-            for (class, label) in [
-                (st::MATERIAL_CLASS, "Materials"),
-                (st::HATCH_CLASS, "Hatches"),
-            ] {
-                ui.strong(i.tr(label));
-                for o in st::styles(doc, class) {
-                    let id = o.id;
-                    ui.horizontal(|ui| {
-                        ui.label(o.text(st::NAME_KEY));
-                        if ui.small_button(i.tr("Edit")).clicked() {
-                            p.editing = editing_for(o, Target::Library(id));
-                        }
-                        if ui.small_button(i.tr("Copy")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                let (_, c) = st::copy(s.library_doc()?, id)?;
-                                s.library_commit("Copy style", vec![c])
-                            }));
-                        }
-                        if ui.small_button(i.tr("Delete")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                s.library_commit("Delete style", vec![Change::Remove(id)])
-                            }));
-                        }
-                    });
-                }
-            }
+    for (class, label) in [
+        (st::MATERIAL_CLASS, "Materials"),
+        (st::HATCH_CLASS, "Hatches"),
+    ] {
+        ui.strong(i.tr(label));
+        for o in st::styles(doc, class) {
             ui.horizontal(|ui| {
-                ui.label(i.tr("Create"));
-                if ui.button(i.tr("Material")).clicked() {
-                    p.editing = Editing::Material {
-                        target: Target::New,
-                        name: String::new(),
-                        material: Material::default(),
-                        texture_file: String::new(),
-                    };
+                let name = o.text(st::NAME_KEY);
+                let r = ui.selectable_label(p.selected == Some(o.id), name);
+                if r.clicked() {
+                    p.selected = Some(o.id);
+                    r.request_focus();
                 }
-                if ui.button(i.tr("Hatch")).clicked() {
-                    p.editing = Editing::Hatch {
-                        target: Target::New,
-                        name: String::new(),
-                        hatch: Hatch::default(),
-                    };
+                let del = r.has_focus()
+                    && p.selected == Some(o.id)
+                    && ui.input(|k| k.key_pressed(egui::Key::Delete));
+                if r.double_clicked() {
+                    p.editing = editing_for(o, Target::Library(o.id));
+                }
+                commands(ui, i, o, p, asks);
+                r.context_menu(|ui| commands(ui, i, o, p, asks));
+                if del {
+                    asks.push(delete(o.id));
                 }
             });
-            editor(ui, i, p, asks);
-        });
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Create"));
+        if ui.button(i.tr("Material")).clicked() {
+            p.editing = Editing::Material {
+                target: Target::New,
+                name: String::new(),
+                material: Material::default(),
+            };
+        }
+        if ui.button(i.tr("Hatch")).clicked() {
+            p.editing = Editing::Hatch {
+                target: Target::New,
+                name: String::new(),
+                hatch: Hatch::default(),
+            };
+        }
+    });
+    editor(ui, i, Home::Library, p, asks);
+}
+
+fn delete(id: ObjectId) -> Ask {
+    Box::new(move |s: &mut AppState| s.library_commit("Delete style", vec![Change::Remove(id)]))
+}
+
+/// Edit, Copy and Delete of style `o` of the library, beside its name and in its context
+/// menu, which closes by itself at a click.
+fn commands(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    o: &Object,
+    p: &mut StylePanel,
+    asks: &mut Vec<Ask>,
+) {
+    let id = o.id;
+    if ui.small_button(i.tr("Edit")).clicked() {
+        p.editing = editing_for(o, Target::Library(id));
+    }
+    if ui.small_button(i.tr("Copy")).clicked() {
+        asks.push(Box::new(move |s: &mut AppState| {
+            let (_, c) = st::copy(s.library_doc()?, id)?;
+            s.library_commit("Copy style", vec![c])
+        }));
+    }
+    if ui.small_button(i.tr("Delete")).clicked() {
+        asks.push(delete(id));
+    }
 }
 
 /// The editor of style object `o` (a library style or its copy to give a document object).
@@ -212,7 +430,6 @@ pub fn editing_for(o: &Object, target: Target) -> Editing {
             target,
             name,
             material: st::material(o).unwrap_or_default(),
-            texture_file: String::new(),
         }
     } else {
         Editing::Hatch {
@@ -224,14 +441,20 @@ pub fn editing_for(o: &Object, target: Target) -> Editing {
 }
 
 fn rgb(ui: &mut egui::Ui, label: &str, c: &mut [f32; 3]) {
-    ui.label(label);
-    ui.color_edit_button_rgb(c);
+    let l = ui.label(label).id;
+    ui.color_edit_button_rgb(c).labelled_by(l);
     ui.end_row();
 }
 
 /// The open editor (HLIB-038, HLIB-039, HPRJ-075, HDOC-045): its fields, live preview and
 /// OK / Cancel.
-pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks: &mut Vec<Ask>) {
+pub fn editor(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    home: Home,
+    p: &mut StylePanel,
+    asks: &mut Vec<Ask>,
+) {
     let mut done = None;
     match &mut p.editing {
         Editing::Nothing => return,
@@ -239,23 +462,25 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
             target,
             name,
             material: m,
-            texture_file,
         } => {
             ui.separator();
             ui.strong(i.tr("Material"));
             egui::Grid::new("material_editor").show(ui, |ui| {
-                ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
+                let l = ui.label(i.tr("Name")).id;
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0))
+                    .labelled_by(l);
                 ui.end_row();
                 rgb(ui, i.tr("Diffuse color"), &mut m.diffuse);
                 rgb(ui, i.tr("Ambient color"), &mut m.ambient);
                 rgb(ui, i.tr("Emissive color"), &mut m.emissive);
                 rgb(ui, i.tr("Specular color"), &mut m.specular);
-                ui.label(i.tr("Specular exponent"));
-                ui.add(egui::DragValue::new(&mut m.exponent).range(0.0..=128.0));
+                let l = ui.label(i.tr("Specular exponent")).id;
+                ui.add(egui::DragValue::new(&mut m.exponent).range(0.0..=128.0))
+                    .labelled_by(l);
                 ui.end_row();
-                ui.label(i.tr("Transparency"));
-                ui.add(egui::Slider::new(&mut m.transparency, 0.0..=1.0));
+                let l = ui.label(i.tr("Transparency")).id;
+                ui.add(egui::Slider::new(&mut m.transparency, 0.0..=1.0))
+                    .labelled_by(l);
                 ui.end_row();
             });
             ui.label(i.tr("Textures"));
@@ -277,25 +502,18 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                     m.second_map = None;
                 }
             }
-            ui.horizontal(|ui| {
-                ui.add(text_field(texture_file, 160.0));
-                if ui.button(i.tr("Browse")).clicked() {
-                    let path = std::path::PathBuf::from(texture_file.trim());
-                    match std::fs::read(&path) {
-                        Ok(bytes) => m.textures.push(st::Texture {
-                            name: path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                            data: seized_core::base64::encode(&bytes),
-                        }),
-                        Err(e) => p.message = Some(format!("{}: {e}", path.display())),
+            if ui.button(i.tr("Browse…")).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    let done = s.browse_texture(home);
+                    if let Some(p) = home.panel(s) {
+                        p.message = done.err();
                     }
-                }
-            });
+                    Ok(())
+                }));
+            }
             let names: Vec<String> = m.textures.iter().map(|t| t.name.clone()).collect();
             ui.horizontal(|ui| {
-                ui.label(i.tr("Diffuse map"));
+                let l = ui.label(i.tr("Diffuse map")).id;
                 egui::ComboBox::from_id_salt("diffuse_map")
                     .selected_text(m.diffuse_map.clone().unwrap_or_default())
                     .show_ui(ui, |ui| {
@@ -303,14 +521,16 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                         for n in &names {
                             ui.selectable_value(&mut m.diffuse_map, Some(n.clone()), n);
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(l);
             });
             ui.horizontal(|ui| {
                 for (kind, label) in [
                     (MapKind::Normal, "Normal map"),
                     (MapKind::Reflection, "Reflection map"),
                 ] {
-                    ui.label(i.tr(label));
+                    let l = ui.label(i.tr(label)).id;
                     let current = m
                         .second_map
                         .as_ref()
@@ -335,32 +555,12 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                                     m.second_map = Some((kind, n.clone()));
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(l);
                 }
             });
-            // The live preview: the colour as drawn, over a checker so transparency shows.
-            let (r, painter) = ui.allocate_painter(egui::vec2(120.0, 40.0), egui::Sense::hover());
-            let rect = r.rect;
-            for k in 0..6 {
-                let x = rect.left() + rect.width() * k as f32 / 6.0;
-                let cell = egui::Rect::from_min_size(
-                    egui::pos2(x, rect.top()),
-                    egui::vec2(rect.width() / 6.0, rect.height()),
-                );
-                let g = if k % 2 == 0 { 200 } else { 120 };
-                painter.rect_filled(cell, 0.0, egui::Color32::from_gray(g));
-            }
-            let [cr, cg, cb, ca] = m.color();
-            painter.rect_filled(
-                rect,
-                4.0,
-                egui::Color32::from_rgba_unmultiplied(
-                    (cr * 255.0) as u8,
-                    (cg * 255.0) as u8,
-                    (cb * 255.0) as u8,
-                    (ca * 255.0) as u8,
-                ),
-            );
+            ball(ui, i, m, &mut p.preview);
         }
         Editing::Hatch {
             target,
@@ -370,8 +570,9 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
             ui.separator();
             ui.strong(i.tr("Hatch"));
             ui.horizontal(|ui| {
-                ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
+                let l = ui.label(i.tr("Name")).id;
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0))
+                    .labelled_by(l);
             });
             let mut on = h.outline.is_some();
             if ui.checkbox(&mut on, i.tr("Outline")).changed() {
@@ -393,7 +594,9 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                             for s in st::OutlineShape::ALL {
                                 ui.selectable_value(&mut o.shape, s, i.tr(s.label()));
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Outline"));
                     for (label, v) in [
                         ("Distance", &mut o.distance),
                         ("Width", &mut o.width),
@@ -401,8 +604,9 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                         ("Thickness", &mut o.thickness),
                         ("Offset", &mut o.offset),
                     ] {
-                        ui.label(i.tr(label));
-                        ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=1000.0));
+                        let l = ui.label(i.tr(label)).id;
+                        ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=1000.0))
+                            .labelled_by(l);
                     }
                     ui.checkbox(&mut o.baseline, i.tr("Baseline"));
                 });
@@ -425,8 +629,9 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                             ("Thickness", &mut l.thickness, 0.0, 10.0),
                             ("Offset", &mut l.offset, -1000.0, 1000.0),
                         ] {
-                            ui.label(i.tr(label));
-                            ui.add(egui::DragValue::new(v).speed(0.1).range(lo..=hi));
+                            let l = ui.label(i.tr(label)).id;
+                            ui.add(egui::DragValue::new(v).speed(0.1).range(lo..=hi))
+                                .labelled_by(l);
                         }
                     });
                 }
@@ -471,45 +676,87 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
     }
     match done {
         Some(true) => {
-            let editing = std::mem::take(&mut p.editing);
-            asks.push(Box::new(move |s: &mut AppState| s.save_style(&editing)));
+            let editing = p.editing.clone();
+            asks.push(Box::new(move |s: &mut AppState| {
+                // What cannot be saved stays in the editor, with the reason.
+                let done = s.save_style(&editing);
+                let Some(p) = home.panel(s) else { return done };
+                if done.is_ok() {
+                    p.editing = Editing::Nothing;
+                }
+                p.message = done.err();
+                Ok(())
+            }));
         }
-        Some(false) => p.editing = Editing::Nothing,
+        Some(false) => {
+            p.editing = Editing::Nothing;
+            p.message = None;
+        }
         None => {}
     }
 }
 
-/// The material row of object `o` (HLIB-038, HPRJ-075): the material it shows, chosen among
-/// `doc`'s styles, Edit (its own copy, in documents: `edit` holds the editor) and Reset.
-/// `commit` applies the changes to the document `o` lives in.
-pub fn material_row(
+/// The live preview of a material (HLIB-038): a ball in it, over a checker so that
+/// transparency shows.
+fn ball(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
-    doc: &Document,
+    m: &Material,
+    drawn: &mut Option<(Material, egui::TextureHandle)>,
+) {
+    const SIZE: u32 = 96;
+    if drawn.as_ref().is_none_or(|(of, _)| of != m) {
+        let look = Painted::new(m);
+        let img = look.surface.ball(SIZE, look.color[3]);
+        let size = [SIZE as usize; 2];
+        let img = egui::ColorImage::from_rgba_unmultiplied(size, img.pixels.as_flattened());
+        let t = ui
+            .ctx()
+            .load_texture("material_preview", img, egui::TextureOptions::LINEAR);
+        *drawn = Some((m.clone(), t));
+    }
+    let Some((_, t)) = drawn else { return };
+    let (r, painter) = ui.allocate_painter(egui::Vec2::splat(SIZE as f32), egui::Sense::hover());
+    let cell = r.rect.width() / 6.0;
+    for k in 0..36 {
+        let (x, y) = (k % 6, k / 6);
+        let at = r.rect.min + egui::vec2(x as f32, y as f32) * cell;
+        let g = if (x + y) % 2 == 0 { 200 } else { 120 };
+        let square = egui::Rect::from_min_size(at, egui::Vec2::splat(cell));
+        painter.rect_filled(square, 0.0, egui::Color32::from_gray(g));
+    }
+    let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    painter.image(t.id(), r.rect, whole, egui::Color32::WHITE);
+    r.on_hover_text(i.tr("Preview"));
+}
+
+/// The row of the material or hatch (`class`) of object `o` of `home` (HLIB-038, HLIB-039,
+/// HPRJ-075): the style chosen by its name, Edit (an own copy, where `edit` holds the
+/// editor) and Reset.
+#[allow(clippy::too_many_arguments)]
+pub fn style_row(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    state: &AppState,
+    home: Home,
     o: &Object,
+    class: &'static str,
     edit: Option<&mut StylePanel>,
     asks: &mut Vec<Ask>,
-    commit: fn(&mut AppState, Vec<Change>) -> Result<(), String>,
 ) {
     let id = o.id;
-    let current = if o.get(st::OWN_MATERIAL_KEY).is_some() {
-        i.tr("(own)").to_string()
-    } else {
-        o.text(st::MATERIAL_KEY).to_string()
-    };
+    let hatch = class == st::HATCH_CLASS;
+    let (name, own) = st::assigned(o, class);
+    let current = if own { i.tr("(own)") } else { name };
     ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Material")).id;
-        egui::ComboBox::from_id_salt(("material_row", id))
+        let l = ui.label(i.tr(if hatch { "Hatch" } else { "Material" })).id;
+        egui::ComboBox::from_id_salt(("style_row", class, id))
             .selected_text(current)
             .show_ui(ui, |ui| {
-                for m in st::styles(doc, st::MATERIAL_CLASS) {
-                    let name = m.text(st::NAME_KEY).to_string();
-                    if ui
-                        .selectable_label(o.text(st::MATERIAL_KEY) == name, &name)
-                        .clicked()
-                    {
+                for n in home.styles(state, class) {
+                    if ui.selectable_label(!own && name == n, &n).clicked() {
                         asks.push(Box::new(move |s: &mut AppState| {
-                            commit(s, vec![st::assign_material(id, &name)])
+                            s.assign_style(home, id, class, &n)
                         }));
                     }
                 }
@@ -517,28 +764,27 @@ pub fn material_row(
             .response
             .labelled_by(l);
         if let Some(panel) = edit
+            && let Some(doc) = home.doc(state)
             && ui.small_button(i.tr("Edit")).clicked()
         {
-            panel.editing = Editing::Material {
-                target: Target::Own(id),
-                name: String::new(),
-                material: st::material_of(doc, o).unwrap_or_default(),
-                texture_file: String::new(),
+            let target = Target::Own(id);
+            panel.editing = if hatch {
+                Editing::Hatch {
+                    target,
+                    name: name.to_string(),
+                    hatch: st::hatch_of(doc, o).unwrap_or_default(),
+                }
+            } else {
+                Editing::Material {
+                    target,
+                    name: name.to_string(),
+                    material: st::material_of(doc, o).unwrap_or_default(),
+                }
             };
         }
-        let reset = st::reset_material(o);
+        let reset = st::reset(o, class);
         if !reset.is_empty() && ui.small_button(i.tr("Reset")).clicked() {
-            asks.push(Box::new(move |s: &mut AppState| commit(s, reset)));
+            asks.push(Box::new(move |s: &mut AppState| home.commit(s, reset)));
         }
     });
-}
-
-/// Commits `changes` to the open project (a document object's material).
-pub fn commit_project(s: &mut AppState, changes: Vec<Change>) -> Result<(), String> {
-    s.harness_project_commit("Material", changes)
-}
-
-/// Commits `changes` to the open library (a 3D window object's material).
-pub fn commit_library(s: &mut AppState, changes: Vec<Change>) -> Result<(), String> {
-    s.library_commit("Material", changes)
 }

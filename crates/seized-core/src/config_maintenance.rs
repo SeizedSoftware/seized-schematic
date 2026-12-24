@@ -112,10 +112,17 @@ pub struct Problem {
     pub id: ObjectId,
     pub severity: Severity,
     pub text: String,
+    /// Where in which of its texts: the property, and the 1-based line and column.
+    pub at: Option<(&'static str, u32, u32)>,
 }
 
 fn problem(id: ObjectId, severity: Severity, text: String) -> Problem {
-    Problem { id, severity, text }
+    Problem {
+        id,
+        severity,
+        text,
+        at: None,
+    }
 }
 
 fn names(o: &Object, r: &Reference) -> Vec<String> {
@@ -332,12 +339,15 @@ pub fn validate(doc: &Document) -> Vec<Problem> {
             {
                 continue;
             }
-            if let Err(e) = crate::config_formula::parse(f) {
-                out.push(problem(
-                    o.id,
-                    Severity::Error,
-                    format!("{}: {e}", cm::absolute_name(doc, o.id)),
-                ));
+            if let Err(e) = crate::config_formula::parse_at(f) {
+                out.push(Problem {
+                    at: Some((key, e.line, e.column)),
+                    ..problem(
+                        o.id,
+                        Severity::Error,
+                        format!("{}: {}", cm::absolute_name(doc, o.id), e.message),
+                    )
+                });
             }
         }
     }

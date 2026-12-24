@@ -554,6 +554,11 @@ Templates may also use `$project$`, `$date$` and `$time$` anywhere.
 | `position_x` | Position X |
 | `position_y` | Position Y |
 | `position_z` | Position Z |
+| `crimp_applicator` | Crimp applicator |
+| `crimp_applicator_variant` | Crimp applicator variant |
+| `crimp_applicator_id` | Crimp applicator ID |
+| `crimp_force` | Crimp force |
+| `tool_options` | Tool options |
 | `capacity` | Capacity |
 | `rated_current` | Rated current |
 | `resistance` | Resistance |

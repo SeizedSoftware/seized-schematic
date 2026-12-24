@@ -219,6 +219,9 @@ pub struct ComponentDialog {
     pub harness: Option<crate::harness_nav::HarnessEdit>,
     /// A 3D placement's connection points (P3D-035); none for others.
     pub points3d: Option<crate::connection_points3d_ui::PointsTab>,
+    /// Which connections a wire duct lets in (RTE-018); none for what wires do not run
+    /// along.
+    pub filter3d: Option<crate::topology_tabs::FilterEdit>,
     /// The configure-properties window, open.
     pub configure: Option<ConfigureDialog>,
     /// The Display tab (DEV-053); none without a symbol.
@@ -322,6 +325,8 @@ impl AppState {
             topology: crate::topology_tabs::TopologyEdit::of(self, o),
             harness: crate::harness_nav::HarnessEdit::of(self, o),
             points3d: self.points_tab(o),
+            filter3d: seized_core::route3d::is_path(o)
+                .then(|| crate::topology_tabs::FilterEdit::of(self, Some(o))),
             configure: None,
             display: self.component_display(o),
             layer: o
@@ -543,6 +548,7 @@ impl AppState {
                 ));
             }
         }
+        changes = seized_core::cable::carry_connections(&s.doc, changes);
         // FUN-006: one designation and description per connection point; DEV-036: those
         // past the first component's points go to the components adopting its DT.
         let followers = chain(&s.doc, o, &self.completion().inheritance);
@@ -682,6 +688,9 @@ impl AppState {
         // CAB-075: a definition's name, engraving text and mounting site.
         if let Some(h) = &d.harness {
             changes.extend(h.changes(self, o)?);
+        }
+        if let Some(filter) = &d.filter3d {
+            changes.extend(filter.changes(o));
         }
         if let Some(t) = &d.points3d {
             changes.extend(self.point_table_changes(o, t)?);
@@ -2178,6 +2187,11 @@ pub fn dialog_ui(
                     definition_row(state, ui, i, d, symbol.as_ref());
                 });
             crate::devices3d_ui::placement_tab(state, ui, i, d);
+            if let Some(filter) = &mut d.filter3d {
+                ui.separator();
+                ui.label(i.tr("Connection filter"));
+                filter.ui(ui, i);
+            }
         }
         Tab::Function => {
             egui::Grid::new("component_function")

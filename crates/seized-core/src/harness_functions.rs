@@ -592,8 +592,60 @@ impl Sheet {
         Ok(())
     }
 
+    /// The contact or coil index of a relay's function and of its pins is one property
+    /// (HPRT-013): `value` for the function `id` is or belongs to.
+    pub fn set_index(&mut self, id: ObjectId, value: &str) {
+        let mut k = self.template(id).ok();
+        if let Some(p) = self.pins.iter_mut().find(|p| p.id == id) {
+            set_text(p, pn::INDEX_KEY, 0, value);
+            let pin = self.pins.iter().find(|p| p.id == id);
+            k = pin.and_then(|p| self.holder(p)).map(|(k, _)| k);
+        }
+        if let Some(k) = k {
+            set_text(&mut self.templates[k], ft::INDEX_KEY, 1, value);
+            self.share_index(k, value);
+        }
+    }
+
+    fn share_index(&mut self, k: usize, value: &str) {
+        let held: Vec<ObjectId> = self
+            .slots(&self.templates[k])
+            .iter()
+            .filter_map(|s| s.pin)
+            .collect();
+        for p in self.pins.iter_mut().filter(|p| held.contains(&p.id)) {
+            set_text(p, pn::INDEX_KEY, 0, value);
+        }
+    }
+
+    /// Functions and pins put together agree on their index: the function's, or that of its
+    /// first pin that has one.
+    fn agree_on_indices(&mut self) {
+        for k in 0..self.templates.len() {
+            let t = &self.templates[k];
+            let own = |key: &str, s: u16, o: &Object| {
+                let v = o.props.get(key, s).and_then(Value::as_text);
+                v.filter(|v| !v.is_empty()).map(String::from)
+            };
+            let value = own(ft::INDEX_KEY, 1, t).or_else(|| {
+                let pin = |id| self.pins.iter().find(|p| p.id == id);
+                self.slots(t)
+                    .iter()
+                    .filter_map(|s| pin(s.pin?))
+                    .find_map(|p| own(pn::INDEX_KEY, 0, p))
+            });
+            if let Some(v) = value {
+                set_text(&mut self.templates[k], ft::INDEX_KEY, 1, &v);
+                self.share_index(k, &v);
+            }
+        }
+    }
+
     /// What differs from `doc`, the templates numbered in their order.
     pub fn changes(mut self, doc: &Document) -> Vec<Change> {
+        if self.item == ItemType::RelayContactor {
+            self.agree_on_indices();
+        }
         for (n, t) in self.templates.iter_mut().enumerate() {
             t.props
                 .insert_raw(ft::POSITION_KEY, 0, Value::Int(n as i64 + 1));
@@ -630,6 +682,36 @@ impl Sheet {
             }
         }
         out
+    }
+}
+
+/// What else changes when the contact or coil index of `id`, a relay's pin or function, is
+/// set to `value` (HPRT-013), with that change itself; nothing for other parts.
+pub fn set_index(doc: &Document, id: ObjectId, value: &str) -> Vec<Change> {
+    let mut above = doc.get(id);
+    let part = loop {
+        match above {
+            Some(o) if o.class == crate::parts::CLASS => break o,
+            Some(o) => above = o.parent.and_then(|p| doc.get(p)),
+            None => return Vec::new(),
+        }
+    };
+    if hl::item_type(part) != Some(ItemType::RelayContactor) {
+        return Vec::new();
+    }
+    let Ok(mut sheet) = Sheet::of(doc, part.id) else {
+        return Vec::new();
+    };
+    sheet.set_index(id, value);
+    sheet.changes(doc)
+}
+
+fn set_text(o: &mut Object, key: &str, slot: u16, value: &str) {
+    if value.is_empty() {
+        o.props.remove(key, slot);
+    } else {
+        o.props
+            .insert_raw(key, slot, Value::Text(value.to_string()));
     }
 }
 
@@ -854,6 +936,50 @@ mod tests {
             slots.iter().map(|x| x.surplus).collect::<Vec<_>>(),
             [false, false, true]
         );
+    }
+
+    #[test]
+    fn a_relays_function_and_its_pins_have_one_index() {
+        // HPRT-013: the pin table's contact or coil index is the function's own.
+        let (mut s, root) = library(&[ItemType::RelayContactor]);
+        let relay = item(&mut s, root, ItemType::RelayContactor, "K1");
+        let (_, g) = pn::add_group(&s.doc, relay, None).unwrap();
+        s.commit("group", g).unwrap();
+        let p = pn::add_table_pins(&s.doc, relay, 4).unwrap();
+        s.commit("pins", p).unwrap();
+        let ids: Vec<ObjectId> = pn::pins(&s.doc, relay).iter().map(|p| p.id).collect();
+        s.commit(
+            "index",
+            vec![Change::set(ids[0], pn::INDEX_KEY, Value::Text("1".into()))],
+        )
+        .unwrap();
+        let no = fd::library()
+            .definitions
+            .iter()
+            .find(|d| d.name() == "NO auxiliary contact" && d.point_count() == Some(2))
+            .unwrap();
+        apply(&mut s, relay, |f| {
+            f.assign_new(&no.key, &ids[..2]).unwrap();
+            f.assign_new(&no.key, &ids[2..]).unwrap();
+        });
+        let pins = |s: &Session| -> Vec<String> {
+            let text = |p: &&Object| p.text(pn::INDEX_KEY).to_string();
+            pn::pins(&s.doc, relay).iter().map(text).collect()
+        };
+        assert_eq!(pins(&s), ["1", "1", "", ""]);
+        let made: Vec<ObjectId> = ft::templates(&s.doc, relay).iter().map(|t| t.id).collect();
+        let index = |s: &Session, k: usize| {
+            let v = s.doc.get(made[k]).unwrap().props.get(ft::INDEX_KEY, 1);
+            v.and_then(Value::as_text).unwrap_or("").to_string()
+        };
+        assert_eq!((index(&s, 0), index(&s, 1)), ("1".into(), String::new()));
+        // From a pin to the function, and from the function to its pins.
+        let cs = set_index(&s.doc, ids[3], "2");
+        s.commit("pin", cs).unwrap();
+        assert_eq!((index(&s, 1), pins(&s)[2].as_str()), ("2".into(), "2"));
+        let cs = set_index(&s.doc, made[0], "");
+        s.commit("function", cs).unwrap();
+        assert_eq!(pins(&s), ["", "", "2", "2"]);
     }
 
     #[test]

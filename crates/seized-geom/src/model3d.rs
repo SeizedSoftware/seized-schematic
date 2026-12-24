@@ -245,7 +245,7 @@ pub struct FaceGroup {
     pub first: u32,
     pub count: u32,
     pub kind: FaceKind,
-    /// The colour the part's file gives the face, with its opacity (ADR-0244).
+    /// The colour the part's file gives the face, with its opacity (ADR-0241).
     pub color: Option<[u8; 4]>,
 }
 
@@ -463,6 +463,7 @@ impl Model {
             triangles: self.triangles.clone(),
             color,
             vertex_colors: Vec::new(),
+            surface: None,
         }
     }
 

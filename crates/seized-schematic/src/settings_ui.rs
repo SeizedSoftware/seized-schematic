@@ -311,6 +311,23 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // RTE-034: the machines' schemes are edited in their own dialog.
+    if page == crate::wirefab_machine_ui::SETTINGS_PAGE {
+        if ui.button(i.tr("Machine schemes…")).clicked() {
+            state.open_machine_dialog(seized_core::wirefab::Machine::Generic, "");
+        }
+        ui.separator();
+    }
+    // RTE-005: the categories are chosen from the parts database's.
+    if page == crate::wirefab_machine_ui::TERMINATIONS_PAGE {
+        if ui
+            .button(i.tr("Termination by connection category…"))
+            .clicked()
+        {
+            state.open_category_terminations();
+        }
+        ui.separator();
+    }
     // MD-003: the folders come from the directory scheme chosen here.
     if page == "User/Paths" {
         crate::master_data_ui::directories(state, ui, &i);

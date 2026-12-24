@@ -9,7 +9,7 @@ use std::sync::Arc;
 use seized_core::logic3d::{self as lg, Kind as LogicKind};
 use seized_core::macro3d as m3d;
 use seized_core::macros::{Kind, Variant};
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 use seized_core::placement3d as p3;
 use seized_geom::model3d::{Model, Quat, Rigid};
 use seized_geom::view3d::{Vec3, v3};
@@ -180,6 +180,14 @@ impl AppState {
         out
     }
 
+    /// The body of part `part` from its 3D macro; none without one that can be read.
+    pub(crate) fn part_body(&self, part: &Object) -> Option<DeviceBody> {
+        let m = seized_core::part_macro::graphical(part)?;
+        let (path, letter) = self.macro_location(&m);
+        let is_3d = Kind::of_path(&path) == Some(Kind::Layout3d);
+        read_body(&path, letter).ok().filter(|_| is_3d)
+    }
+
     /// Stores the models of `body` with the project.
     pub(crate) fn store_body(&mut self, body: &DeviceBody) -> Result<(), String> {
         let project = self.project_file()?;
@@ -238,7 +246,7 @@ impl AppState {
         let doc = &p.session.doc;
         let chosen: Vec<ObjectId> = if ids.is_empty() {
             doc.children(space)
-                .filter(|o| p3::is_item(o))
+                .filter(|o| p3::is_item(o) || o.class == seized_core::routing3d::PATH_CLASS)
                 .map(|o| o.id)
                 .collect()
         } else {

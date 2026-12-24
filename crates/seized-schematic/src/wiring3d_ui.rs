@@ -24,10 +24,8 @@ pub struct WiringUi {
     pub selected: Vec<ObjectId>,
     /// The row a Shift click selects from.
     anchor: Option<ObjectId>,
-    /// Wire fabrication export (RTE-034): the machine, re-export, the last run's report.
-    pub machine: usize,
-    pub reexport: bool,
-    pub report: Option<crate::wirefab_ui::Report>,
+    /// The machine the statuses are those of; the generic list when none was chosen.
+    pub machine: Option<wf::Machine>,
     /// The list's sorting.
     pub mode: ListMode,
     /// What the list shows the connections of, following the selection made last.
@@ -46,7 +44,7 @@ struct Follow {
 }
 
 /// The document and settings revisions, the selection, the space filter and the machine.
-type CacheKey = (u64, u64, Vec<ObjectId>, Option<ObjectId>, usize);
+type CacheKey = (u64, u64, Vec<ObjectId>, Option<ObjectId>, wf::Machine);
 
 /// The list's columns (RTE-006); more are added with Configure representation.
 const COLUMNS: [&str; 12] = [
@@ -72,10 +70,29 @@ const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
     titles: &COLUMNS,
 };
 
+impl WiringUi {
+    fn machine(&self) -> wf::Machine {
+        self.machine.unwrap_or(wf::Machine::Generic)
+    }
+}
+
 impl AppState {
+    /// The connections of what is selected (RTE-034): in the 3D view, a navigator, the
+    /// wiring manager or the page editor.
+    pub fn selected_connections_3d(&mut self) -> Vec<ObjectId> {
+        self.follow_selection();
+        let of = &self.wiring_ui.follow.current;
+        let c = self.completion();
+        let found = self.session().and_then(|s| match of.is_empty() {
+            true => None,
+            false => w3::of_selection(&s.doc, of, &c),
+        });
+        found.into_iter().flatten().collect()
+    }
+
     /// The routing options from the settings, with the project's and the parts database's
     /// termination parts to choose from (RTE-004).
-    fn routing_options_3d(&self) -> seized_core::route3d::Options {
+    pub(crate) fn routing_options_3d(&self) -> seized_core::route3d::Options {
         let docs = self
             .session()
             .map(|s| &s.doc)
@@ -141,6 +158,11 @@ impl AppState {
         let c = self.completion();
         let (changes, summary) = seized_core::route3d::route(&p.session.doc, p.root, only, &o, &c);
         self.commit_routes("Route", changes)?;
+        self.say_routed(&summary);
+        Ok(summary)
+    }
+
+    fn say_routed(&mut self, summary: &seized_core::route3d::Summary) {
         self.status = format!(
             "{} {}, {} {}",
             summary.routed,
@@ -148,7 +170,6 @@ impl AppState {
             summary.unrouted,
             self.i18n.tr("without a track")
         );
-        Ok(summary)
     }
 
     /// Free routing (RTE-021, MFG-046, FLU-034): connections `ids` along their own curves,
@@ -163,6 +184,7 @@ impl AppState {
         let (changes, summary) =
             seized_core::free_route3d::free_route(&p.session.doc, p.root, ids, &o, &c);
         self.commit_routes("Free routing", changes)?;
+        self.say_routed(&summary);
         Ok(summary)
     }
 
@@ -208,7 +230,7 @@ impl AppState {
             .view3d
             .layout_space
             .filter(|_| self.wiring_ui.open_space_only);
-        let machine = self.wiring_ui.machine;
+        let machine = self.wiring_ui.machine();
         let key: CacheKey = (
             s.doc.revision(),
             self.settings.revision(),
@@ -227,8 +249,8 @@ impl AppState {
         } else {
             w3::of_selection(&s.doc, &key.2, &c)
         };
-        let wires = wf::wires(&s.doc, None, self.dual_sleeves(), &c);
-        let scheme = self.wire_fabrication_scheme(wf::Machine::ALL[machine.min(5)]);
+        let wires = wf::wires(&s.doc, None, self.wire_rules(), &c);
+        let scheme = self.wire_fabrication_scheme(machine);
         let states = wf::states(&s.doc, &wires, &scheme);
         let mut rows = w3::rows(&s.doc, selected.as_ref(), &states, &c);
         if space.is_some() {
@@ -560,17 +582,14 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             ask = Some(Ask::Delete(targets.clone()));
         }
         ui.separator();
-        let machines = wf::Machine::ALL;
-        egui::ComboBox::from_id_salt("wirefab_machine")
-            .selected_text(i.tr(machines[w.machine.min(machines.len() - 1)].label()))
-            .show_ui(ui, |ui| {
-                for (k, m) in machines.iter().enumerate() {
-                    ui.selectable_value(&mut w.machine, k, i.tr(m.label()));
-                }
-            });
-        ui.checkbox(&mut w.reexport, i.tr("Export manufactured wirings again"));
+        // RTE-033: the machines switched on; the statuses follow the one chosen.
+        crate::widgets::choice(ui, "wirefab_machine", i.tr(w.machine().label()), |ui| {
+            for m in state.wire_machines() {
+                ui.selectable_value(&mut w.machine, Some(m), i.tr(m.label()));
+            }
+        });
         if ui
-            .add_enabled(!targets.is_empty(), egui::Button::new(i.tr("Export")))
+            .add_enabled(!targets.is_empty(), egui::Button::new(i.tr("Export…")))
             .clicked()
         {
             ask = Some(Ask::Export(targets.clone()));
@@ -581,50 +600,17 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             format!("{} {}", w.selected.len(), i.tr("selected"))
         });
     });
-    // ADR-0137: the selected machine's settings and the removal list.
-    let selected_machine = wf::Machine::ALL[w.machine.min(5)];
-    let mut mui = std::mem::take(&mut state.machine_ui);
-    let machine_ask = crate::wirefab_machine_ui::section(ui, &mut mui, selected_machine, &i);
-    state.machine_ui = mui;
-    // RTE-033: the last export's result.
-    if let Some(r) = &w.report {
-        ui.label(format!(
-            "{} ({}): {} {}; {}",
-            r.machine,
-            r.scheme,
-            r.exported,
-            i.tr("connections exported"),
-            r.files
-                .iter()
-                .map(|f| f.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-        for (wire, why) in &r.not_exported {
-            ui.colored_label(
-                egui::Color32::from_rgb(200, 120, 0),
-                format!("{wire}: {why}"),
-            );
-        }
-    }
     ui.separator();
     let shown = table(state, ui, &i, &w, &rows, edit, &mut ask);
     let order = shown.shown.clone();
-    let machine = selected_machine;
-    let reexport = w.reexport;
+    let machine = w.machine();
     state.wiring_ui = w;
     shown.apply(state, &LIST, |s| &mut s.wiring_ui.mode);
     let result = match ask {
-        Some(Ask::Export(ids)) => state
-            .export_wire_fabrication(&crate::wirefab_ui::WireExport {
-                machine,
-                scheme: String::new(),
-                directory: None,
-                file_name: None,
-                reexport,
-                only: Some(ids),
-            })
-            .map(|r| state.wiring_ui.report = Some(r)),
+        Some(Ask::Export(ids)) => {
+            state.open_wire_export(machine, ids);
+            Ok(())
+        }
         Some(Ask::Route(ids)) => state.route_3d(Some(&ids)).map(|_| ()),
         Some(Ask::FreeRoute(ids)) => state.free_route_connections_3d(&ids).map(|_| ()),
         Some(Ask::Delete(ids)) => state.delete_connection_routes_3d(&ids),
@@ -660,10 +646,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         }
         None => Ok(()),
     };
-    if let Err(e) = result.and_then(|_| match machine_ask {
-        Some(a) => state.run_machine(a),
-        None => Ok(()),
-    }) {
+    if let Err(e) = result {
         state.status = i.tr(&e).to_string();
     }
 }

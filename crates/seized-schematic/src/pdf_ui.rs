@@ -476,15 +476,17 @@ impl AppState {
             out_dir: &out_dir,
             copy_linked: d.values.copy_linked,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
+        self.progress.expect(pages.len());
         let first = if d.values.per_page {
+            // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
+            let mut files = Vec::new();
             for (page, target) in pages.iter().zip(&targets) {
                 let bytes = pdf::export(std::slice::from_ref(page), &options, &mut res)?;
-                if let Some(dir) = target.parent() {
-                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                }
-                std::fs::write(target, bytes).map_err(|e| e.to_string())?;
+                files.push((target.clone(), bytes));
             }
+            crate::output_ui::write_files(files)?;
             targets[0].clone()
         } else {
             let bytes = pdf::export(&pages, &options, &mut res)?;

@@ -221,13 +221,18 @@ pub enum Highlight {
     Colliding,
     /// Wires may run through it, in the routing path view (RTE-020).
     Path,
+    /// A placement of the net being connected that no wire leads to yet, that one leads to,
+    /// and that needs no more (RTE-030).
+    Open,
+    HalfJoined,
+    Joined,
 }
 
 /// An item as the scene draws it: model hash, world transform and highlight.
 pub type ItemKey = (String, [u64; 7], Highlight);
 
 /// The key of mesh `m` drawn as-is (no stored model behind it): its positions' hash, its
-/// triangle count and its colour, so the scene is rebuilt when any of them changes.
+/// triangle count, its colour and its material, so the scene is rebuilt when any of them changes.
 pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -237,6 +242,9 @@ pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     m.color.map(f32::to_bits).hash(&mut h);
     for c in &m.vertex_colors {
         c.map(f32::to_bits).hash(&mut h);
+    }
+    if let Some(s) = &m.surface {
+        s.hash_into(&mut h);
     }
     (
         tag.to_string(),

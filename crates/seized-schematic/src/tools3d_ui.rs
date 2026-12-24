@@ -348,7 +348,7 @@ pub struct Tools3d {
     pub coinciding: Option<Coinciding>,
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
-    bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
+    pub(crate) bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
     /// The drilling patterns chosen above the view (P3D-018).
     pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
@@ -806,6 +806,20 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::Wiring(Wiring::BendRadius),
     ),
+    (
+        "view3d.bend_angle",
+        "Change elbow angle",
+        "Give an elbow of a piping run an angle other than 90°",
+        None,
+        Command::Wiring(Wiring::BendAngle),
+    ),
+    (
+        "view3d.optimize_nets",
+        "Optimize nets manually",
+        "Connect the placements of a net in the order they are clicked",
+        None,
+        Command::Wiring(Wiring::ManualNet),
+    ),
 ];
 
 /// The commands on the selected items.
@@ -906,6 +920,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "routing3d.direction_left",
             "routing3d.direction_right",
             "routing3d.route",
+            "routing3d.free_route",
             "routing3d.delete_routes",
             "view.connection_points_3d",
             "view.connection_directions_3d",
@@ -927,6 +942,12 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.new_bend",
             "view3d.delete_bend",
             "view3d.bend_radius",
+            "view3d.bend_angle",
+            "routing3d.phase_busbars",
+            "routing3d.optimize_nets",
+            "view3d.optimize_nets",
+            "routing3d.undo_net_optimization",
+            "routing3d.bundle",
         ],
     ),
     (
@@ -1596,6 +1617,36 @@ impl AppState {
         a
     }
 
+    /// Where the devices the next click places go, picked at `at` of `surface` or on
+    /// mounting aid `aid`: a phase busbar held near the connection points it joins lies down on
+    /// them (RTE-010).
+    fn devices_at(
+        &self,
+        doc: &Document,
+        r: &Running,
+        (surface, at): (ObjectId, (f64, f64)),
+        aid: Option<ObjectId>,
+    ) -> ((f64, f64), ar::Arrangement) {
+        let mut a = self.arrangement_on(doc, r, surface, aid);
+        let next = r.devices.first().and_then(|id| doc.get(*id));
+        let seat = next
+            .filter(|o| seized_core::phase_busbar::is_busbar(o))
+            .zip(doc.get(surface))
+            .and_then(|(o, s)| seized_core::phase_busbar::seat(doc, o, s, &self.completion()))
+            .filter(|s| {
+                let near = s.length / 2.0 + self.view3d.reach() * 2.0;
+                (s.at.0 - at.0).hypot(s.at.1 - at.1) <= near
+            });
+        let Some(seat) = seat else {
+            return (at, a);
+        };
+        a.graphical = false;
+        a.handle = Handle { column: 1, row: 1 };
+        a.angle = seat.angle;
+        a.offset = (0.0, 0.0, seat.z);
+        (seat.at, a)
+    }
+
     /// The mounting points the devices in hand may go to (P3D-028); none when they go
     /// anywhere.
     fn permitted(&self, r: &Running) -> Option<Vec<String>> {
@@ -1702,7 +1753,7 @@ impl AppState {
                 let functions: Vec<ObjectId> = next.iter().map(|d| d.function).collect();
                 let sizes: std::collections::HashMap<_, _> =
                     next.iter().map(|d| (d.function, d.size)).collect();
-                let a = self.arrangement_on(doc, r, surface, last.aid);
+                let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
                 self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
                 self.mounting_nav
                     .selected
@@ -1935,15 +1986,15 @@ impl AppState {
                 let devices = self.next_devices(doc, r);
                 let sizes: Vec<_> = devices.iter().map(|d| d.footprint(doc)).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
-                let boxes: Vec<(Rigid, Vec3, Vec3)> =
-                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id, p.aid))
-                        .iter()
-                        .zip(&devices)
-                        .map(|(t, d)| {
-                            let (x, y, z) = d.size;
-                            (w.then_inner(t), Vec3::default(), v3(x, y, z))
-                        })
-                        .collect();
+                let (at, a) = self.devices_at(doc, r, (s.id, at), p.aid);
+                let boxes: Vec<(Rigid, Vec3, Vec3)> = ar::row(&sizes, at, &a)
+                    .iter()
+                    .zip(&devices)
+                    .map(|(t, d)| {
+                        let (x, y, z) = d.size;
+                        (w.then_inner(t), Vec3::default(), v3(x, y, z))
+                    })
+                    .collect();
                 out.extend(self.placed_marks(doc, &boxes, s.parent, &[]));
                 if !self.tools3d.hide_connections {
                     for ((t, lo, hi), d) in boxes.iter().zip(&devices) {
@@ -3100,9 +3151,11 @@ fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         ui.separator();
     }
     let text = match state.selection3d.as_slice() {
-        [] => i
-            .tr("Click an item to select it, drag a frame to select several")
-            .to_string(),
+        [] => {
+            let prompt = state.tools3d.wiring.frame_prompt();
+            i.tr(prompt.unwrap_or("Click an item to select it, drag a frame to select several"))
+                .to_string()
+        }
         [id] => state.item_name_3d(*id),
         ids => i
             .tr("{n} items selected")
@@ -3297,6 +3350,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             grid_options(state, ui, i);
         }
         Command::Length(kind) => {
+            if kind == LengthKind::WiringComb {
+                crate::mechanics3d_ui::comb_options(state, ui, i);
+            }
             let m = &mut state.logic_ui.mechanics;
             let mut p = m.profile_of(kind);
             ui.label(i.tr("Profile"));

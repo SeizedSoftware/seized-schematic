@@ -187,6 +187,18 @@ pub fn layout_space_of(doc: &Document, o: &Object) -> Option<ObjectId> {
     None
 }
 
+/// The frame of the 3D item `o` hangs below; the layout space's own without one.
+pub fn carrier(doc: &Document, o: &Object) -> Rigid {
+    let mut above = o.parent.and_then(|p| doc.get(p));
+    while let Some(p) = above {
+        if is_item(p) {
+            return world(doc, p);
+        }
+        above = p.parent.and_then(|q| doc.get(q));
+    }
+    Rigid::IDENTITY
+}
+
 /// The items of layout space `space`, at every depth, parents before children.
 pub fn items_in(doc: &Document, space: ObjectId) -> Vec<&Object> {
     fn walk<'d>(doc: &'d Document, id: ObjectId, depth: usize, out: &mut Vec<&'d Object>) {

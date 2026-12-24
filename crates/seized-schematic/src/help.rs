@@ -1046,7 +1046,7 @@ fn toolbar(
 }
 
 /// A language's own name.
-fn language_name(code: &str) -> &str {
+pub(crate) fn language_name(code: &str) -> &str {
     match code {
         "en" => "English",
         "de" => "Deutsch",

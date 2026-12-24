@@ -2308,16 +2308,43 @@ impl SeizedSchematicApp {
                     return;
                 };
                 ui.label(RichText::new(i.tr("Undo (most recent first)")).strong());
-                for (i, label) in sess.history.undo_labels().enumerate() {
-                    if ui.button(label).on_hover_text("Undo up to here").clicked() {
-                        undo_n = Some(i + 1);
+                // MCP-011: the checkpoints between the steps they lie between.
+                let mut marks: Vec<(u64, String)> = if self.state.library_part_open() {
+                    Vec::new()
+                } else {
+                    self.state
+                        .project_checkpoints()
+                        .map(|c| {
+                            let name = format!("{}: {} ({})", i.tr("Checkpoint"), c.name, c.client);
+                            (c.seq.unwrap_or(0), name)
+                        })
+                        .collect()
+                };
+                marks.sort_by_key(|(seq, _)| *seq);
+                for (n, step) in sess.history.undo_steps().enumerate() {
+                    while let Some((_, name)) = marks.pop_if(|(seq, _)| *seq >= step.seq()) {
+                        ui.weak(name);
                     }
+                    if ui
+                        .button(&step.label)
+                        .on_hover_text(i.tr("Undo up to here"))
+                        .clicked()
+                    {
+                        undo_n = Some(n + 1);
+                    }
+                }
+                while let Some((_, name)) = marks.pop() {
+                    ui.weak(name);
                 }
                 ui.separator();
                 ui.label(RichText::new(i.tr("Redo")).strong());
-                for (i, label) in sess.history.redo_labels().enumerate() {
-                    if ui.button(label).on_hover_text("Redo up to here").clicked() {
-                        redo_n = Some(i + 1);
+                for (n, label) in sess.history.redo_labels().enumerate() {
+                    if ui
+                        .button(label)
+                        .on_hover_text(i.tr("Redo up to here"))
+                        .clicked()
+                    {
+                        redo_n = Some(n + 1);
                     }
                 }
             });
@@ -2471,7 +2498,7 @@ fn startup_windows(state: &mut AppState, ctx: &egui::Context) {
 }
 
 /// Applies the "Design" setting (UI-048) when it differs from the current preference.
-fn apply_theme(ctx: &egui::Context, theme: &str) {
+pub(crate) fn apply_theme(ctx: &egui::Context, theme: &str) {
     let pref = match theme {
         "light" => egui::ThemePreference::Light,
         "dark" => egui::ThemePreference::Dark,
@@ -2969,10 +2996,14 @@ impl eframe::App for SeizedSchematicApp {
         crate::trade_ui::window(&mut self.state, &ctx);
         crate::hose_ui::window(&mut self.state, &ctx);
         crate::hose_settings_ui::window(&mut self.state, &ctx);
+        crate::wirefab_ui::windows(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
         crate::topology_tabs::filter_window(&mut self.state, &ctx);
-        crate::wiring_tools3d_ui::bundle_window(&mut self.state, &ctx);
+        self.state.follow_frame(&ctx);
+        crate::busbar3d_ui::windows(&mut self.state, &ctx);
+        crate::net3d_ui::windows(&mut self.state, &ctx);
+        crate::bundling3d_ui::windows(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
         crate::harness_sync_ui::windows(&mut self.state, &ctx);
         crate::nav_commands::marker_window(&mut self.state, &ctx);
@@ -3133,6 +3164,7 @@ mod ui_tests {
     mod configurator;
     mod exchange_files;
     mod export3d;
+    mod harness_connector;
     mod harness_library;
     mod harness_window2d;
     mod harness_window3d;
@@ -3159,6 +3191,7 @@ mod ui_tests {
     mod standard_change;
     mod translation;
     mod view3d_mouse;
+    mod wire_nets;
     mod wiring_tools;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a
@@ -15081,61 +15114,6 @@ mod ui_tests {
         h.run();
         h.get_by_label("Copy rows").click();
         h.run();
-    }
-
-    #[test]
-    fn the_review_window_accepts_and_rejects_agent_steps() {
-        // MCP-011: the user reviews the agents' steps since a checkpoint in a window, one by
-        // one; rejecting takes a step back.
-        use seized_core::text;
-        use seized_core::value::{MlText, Value};
-        use seized_geom::pt;
-        let tmp = tempfile::tempdir().unwrap();
-        let mut h = harness(tmp.path());
-        project_with_pages(&mut h, tmp.path(), &["1"]);
-        let page = h.state().state.selected_page.unwrap();
-        let lang = h.state().state.lang.clone();
-        {
-            let s = &mut h.state_mut().state;
-            s.set_checkpoint("bot", "start").unwrap();
-            for k in 1..=2 {
-                let (_, c) = text::new_text(
-                    page,
-                    pt(10.0 * f64::from(k), 10.0),
-                    [(
-                        text::CONTENT_KEY,
-                        Value::MlText(MlText::single(lang.clone(), format!("T{k}"))),
-                    )],
-                );
-                s.project
-                    .as_mut()
-                    .unwrap()
-                    .session
-                    .commit("Agent bot: page.add_text", vec![c])
-                    .unwrap();
-            }
-            s.open_review("bot", "start").unwrap();
-        }
-        h.run();
-        h.get_by_label("Review agent changes");
-        h.get_all_by_label("Reject").next().unwrap().click();
-        h.run();
-        let texts = |h: &Checked| {
-            h.state()
-                .state
-                .session()
-                .unwrap()
-                .doc
-                .children(page)
-                .filter(|o| o.class == seized_core::props::class::TEXT)
-                .count()
-        };
-        assert_eq!(texts(&h), 1, "the first step was taken back");
-        h.get_by_label("Accept").click();
-        h.run();
-        assert!(h.state().state.review_rows().is_empty());
-        h.get_by_label("No agent changes to review");
-        assert_eq!(texts(&h), 1);
     }
 
     fn project_with_pages(h: &mut Checked, dir: &std::path::Path, names: &[&str]) {

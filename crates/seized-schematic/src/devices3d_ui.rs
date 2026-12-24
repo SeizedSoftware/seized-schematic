@@ -9,6 +9,7 @@ use seized_core::devices3d::{self as d3, Busbars, ToPlace};
 use seized_core::function;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
+use seized_core::phase_busbar;
 use seized_core::placement3d as p3;
 
 use crate::macro3d_ui::DeviceBody;
@@ -167,7 +168,8 @@ impl AppState {
             return *size;
         }
         let [w, h, d] = d3::known_dimensions(doc, function);
-        let (x, y, z) = self.place_ui.dimensions;
+        let busbar = doc.get(function).filter(|o| phase_busbar::is_busbar(o));
+        let (x, y, z) = busbar.map_or(self.place_ui.dimensions, |o| self.busbar_size(doc, o));
         (w.unwrap_or(x), h.unwrap_or(y), d.unwrap_or(z))
     }
 
@@ -189,7 +191,8 @@ impl AppState {
             if bodies.contains_key(id)
                 || self.tools3d.sizes.contains_key(id)
                 || d3::part_dimensions(doc, *id).is_some()
-                || !d3::asks_dimensions(o.text(function::DEFINITION_KEY))
+                || !(d3::asks_dimensions(o.text(function::DEFINITION_KEY))
+                    || phase_busbar::is_busbar(o))
             {
                 continue;
             }

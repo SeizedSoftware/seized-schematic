@@ -45,6 +45,9 @@ pub enum Wiring {
     NewBend,
     DeleteBend,
     BendRadius,
+    BendAngle,
+    /// Daisy chains from placement to placement (RTE-030, `net3d_ui.rs`).
+    ManualNet,
 }
 
 const CARRIER: Want = Want::Wiring(Target::Carrier);
@@ -118,8 +121,18 @@ impl Wiring {
                 ),
             ],
             Wiring::AidSize => &[(GRIP, "Pick a corner"), ARROW, ALONG],
-            Wiring::MoveBend | Wiring::NewBend => &[(GRIP, "Pick a pipe segment"), ARROW, ALONG],
-            Wiring::DeleteBend | Wiring::BendRadius => &[(GRIP, "Pick an elbow")],
+            Wiring::MoveBend => &[(GRIP, "Pick a pipe segment or an elbow"), ARROW, ALONG],
+            Wiring::NewBend => &[(GRIP, "Pick a pipe segment"), ARROW, ALONG],
+            // Its one arrow, inwards, needs no pick.
+            Wiring::BendRadius => &[
+                (GRIP, "Pick an elbow"),
+                (ALONG.0, "Pick or type the bend radius"),
+            ],
+            Wiring::DeleteBend | Wiring::BendAngle => &[(GRIP, "Pick an elbow")],
+            Wiring::ManualNet => &[(
+                Want::ConnectionPoint,
+                "Pick the placements in the order of the wires; N starts a new daisy chain",
+            )],
         }
     }
 
@@ -151,6 +164,8 @@ impl Wiring {
                 | Wiring::MoveBend
                 | Wiring::NewBend
                 | Wiring::DeleteBend
+                | Wiring::BendRadius
+                | Wiring::ManualNet
         )
     }
 
@@ -161,14 +176,6 @@ impl Wiring {
 
     fn places_accessory(self) -> bool {
         matches!(self, Wiring::Clamp | Wiring::Tie | Wiring::Protection)
-    }
-
-    /// Whether it moves a grip along an axis.
-    fn moves_grip(self) -> bool {
-        matches!(
-            self,
-            Wiring::CurveRun | Wiring::AidSize | Wiring::MoveBend | Wiring::NewBend
-        )
     }
 }
 
@@ -220,6 +227,27 @@ const AXES: [Vec3; 3] = [
         z: 1.0,
     },
 ];
+
+/// The number of the arrow to the inside of a bend, beside the three axes.
+const INWARD: usize = 3;
+
+/// The axes elbow `e` of `run` can move along (MFG-046): those of the segments before and
+/// after it, as far as the segment on its other side can go with it.
+fn elbow_axes(run: &fr::Run, e: usize) -> Vec<(usize, Vec3)> {
+    let moves = |(_, a): &(usize, Vec3)| run.move_elbow(e, *a).is_ok();
+    AXES.into_iter().enumerate().filter(moves).collect()
+}
+
+/// `run` with its part `k`, a segment or counted on from there an elbow, moved by `by`, or
+/// with a new bend there.
+fn bent(run: &fr::Run, w: Wiring, k: usize, by: Vec3) -> Result<fr::Run, String> {
+    let segments = run.points.len().saturating_sub(1);
+    match w {
+        Wiring::NewBend => run.insert_bend(k, by),
+        _ if k < segments => run.move_segment(k, by),
+        _ => run.move_elbow(k - segments, by),
+    }
+}
 
 /// A point a command takes hold of.
 #[derive(Debug, Clone, PartialEq)]
@@ -291,8 +319,11 @@ pub struct WiringTools {
     pub limits: (f64, f64),
     /// The part of the next accessory (RTE-007).
     pub part: Option<(String, String)>,
+    /// What the 3D macro of that part draws: a clamp looks like it.
+    body: Option<crate::macro3d_ui::DeviceBody>,
     pub part_chooser: Option<Box<crate::parts_editor::PartsEditor>>,
-    pub radius: f64,
+    /// The angle an elbow gets, degrees.
+    pub angle: f64,
     free: Free,
     /// Gradient and bending factor of the control points picked for a new curve.
     shape: Vec<(Vec3, f64)>,
@@ -302,6 +333,33 @@ pub struct WiringTools {
     shown: Shown,
     pub wires: Option<WireChoice>,
     points: Option<PointList>,
+    /// The command that waits for items to be framed in the view.
+    framing: Option<Framed>,
+}
+
+/// A command that takes the items selected before it, else those framed after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Framed {
+    /// Generate phase busbar connections (RTE-008).
+    Busbars,
+    /// Free routing (RTE-021, MFG-046).
+    FreeRouting,
+}
+
+impl Framed {
+    fn prompt(self) -> &'static str {
+        match self {
+            Framed::Busbars => "Drag a frame around the devices the busbar joins",
+            Framed::FreeRouting => "Drag a frame around the devices to route",
+        }
+    }
+}
+
+impl WiringTools {
+    /// What the command waiting for a frame asks for.
+    pub(crate) fn frame_prompt(&self) -> Option<&'static str> {
+        self.framing.map(Framed::prompt)
+    }
 }
 
 impl Default for WiringTools {
@@ -315,8 +373,9 @@ impl Default for WiringTools {
             clamp: (20.0, 20.0, 20.0),
             limits: (0.0, 20.0),
             part: None,
+            body: None,
             part_chooser: None,
-            radius: 0.0,
+            angle: 45.0,
             free: Free::All,
             shape: Vec::new(),
             control: None,
@@ -324,6 +383,7 @@ impl Default for WiringTools {
             shown: Shown::default(),
             wires: None,
             points: None,
+            framing: None,
         }
     }
 }
@@ -449,17 +509,36 @@ impl Targets {
                     ..Targets::default()
                 }
             }
-            Wiring::MoveBend | Wiring::NewBend | Wiring::DeleteBend | Wiring::BendRadius => {
+            Wiring::MoveBend
+            | Wiring::NewBend
+            | Wiring::DeleteBend
+            | Wiring::BendRadius
+            | Wiring::BendAngle => {
                 let mut grips = Vec::new();
                 for o in shapes(fr::RUN_CLASS) {
-                    let points = fr::Run::of(o).points;
-                    if matches!(w, Wiring::DeleteBend | Wiring::BendRadius) {
-                        for (e, p) in points.iter().enumerate().skip(1).take(points.len() - 2) {
-                            grips.push(Grip {
-                                part: e - 1,
-                                ..Grip::at(o.id, *p)
-                            });
+                    let run = fr::Run::of(o);
+                    let points = &run.points;
+                    let segments = points.len().saturating_sub(1);
+                    for e in (0..run.elbows()).filter(|_| w != Wiring::NewBend) {
+                        let axes = match w {
+                            Wiring::MoveBend => elbow_axes(&run, e),
+                            Wiring::BendRadius => {
+                                run.inward(e).map(|a| (INWARD, a)).into_iter().collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        if axes.is_empty() && matches!(w, Wiring::MoveBend | Wiring::BendRadius) {
+                            continue;
                         }
+                        // Elbows count on after the segments.
+                        let before = if w == Wiring::MoveBend { segments } else { 0 };
+                        grips.push(Grip {
+                            part: before + e,
+                            axes,
+                            ..Grip::at(o.id, points[e + 1])
+                        });
+                    }
+                    if !matches!(w, Wiring::MoveBend | Wiring::NewBend) {
                         continue;
                     }
                     for (k, s) in points.windows(2).enumerate() {
@@ -481,9 +560,12 @@ impl Targets {
                     ..Targets::default()
                 }
             }
-            Wiring::Connection | Wiring::Curve | Wiring::Range | Wiring::Cutout | Wiring::Clamp => {
-                Targets::default()
-            }
+            Wiring::Connection
+            | Wiring::Curve
+            | Wiring::Range
+            | Wiring::Cutout
+            | Wiring::Clamp
+            | Wiring::ManualNet => Targets::default(),
         }
     }
 }
@@ -550,6 +632,11 @@ impl AppState {
         w.steps().get(n).copied()
     }
 
+    /// Whether the next pick of `r` is a place along an arrow.
+    fn on_arrow(&self, w: Wiring, r: &Running) -> bool {
+        self.wiring_step(w, r).map(|(want, _)| want) == Some(ALONG.0)
+    }
+
     /// Whether the picks of `r` are all it needs.
     pub(crate) fn wiring_complete(&self, w: Wiring, r: &Running) -> bool {
         let open = w == Wiring::Curve || (w == Wiring::ChangeRoute && self.tools3d.wiring.several);
@@ -570,6 +657,7 @@ impl AppState {
                 self.view3d.show_directions = true;
             }
             Wiring::EntryPoint => self.view3d.show_paths = true,
+            Wiring::ManualNet => self.manual_net_started(),
             _ => {}
         }
     }
@@ -578,6 +666,7 @@ impl AppState {
     pub(crate) fn wiring_cancelled(&mut self) {
         self.view3d.tracking = None;
         self.tools3d.wiring.points = None;
+        self.manual_net_cancelled();
     }
 
     /// The grip that pick `p` took hold of.
@@ -591,7 +680,10 @@ impl AppState {
     /// The arrow picked at the grip of `r`: where it starts, its axis and the axis' number.
     fn arrow_of(&self, r: &Running) -> Option<(Vec3, Vec3, usize)> {
         let g = self.grip_of(r.picks.first()?)?;
-        let k = r.picks.get(1)?.part?;
+        let k = match r.picks.get(1) {
+            Some(arrow) => arrow.part?,
+            None => g.axes.first()?.0,
+        };
         let (_, axis) = g.axes.iter().find(|(n, _)| *n == k)?;
         Some((g.at, *axis, k))
     }
@@ -698,11 +790,12 @@ impl AppState {
         };
         match key {
             Key::Space | Key::Enter => true,
+            Key::N => w == Wiring::ManualNet,
             Key::O => w == Wiring::Curve,
             Key::G | Key::B => {
                 matches!(w, Wiring::Curve | Wiring::ControlPoint | Wiring::CurveRun)
             }
-            Key::X | Key::Y | Key::Z => w.moves_grip() && r.picks.len() == 2,
+            Key::X | Key::Y | Key::Z => self.on_arrow(w, r),
             _ => false,
         }
     }
@@ -718,7 +811,8 @@ impl AppState {
     /// Takes the keys pressed over the view while nothing is typed.
     pub(crate) fn wiring_keys(&mut self, ui: &egui::Ui) {
         use egui::{Key, Modifiers};
-        const KEYS: [Key; 8] = [
+        const KEYS: [Key; 9] = [
+            Key::N,
             Key::Space,
             Key::Enter,
             Key::O,
@@ -740,6 +834,10 @@ impl AppState {
             }
             let done = match key {
                 Key::Space | Key::Enter => self.wiring_confirm(),
+                Key::N => {
+                    self.manual_net_new_chain();
+                    Ok(())
+                }
                 Key::O => {
                     let t = &mut self.tools3d.wiring;
                     t.free = t.free.next();
@@ -854,7 +952,7 @@ impl AppState {
         let Command::Wiring(w) = r.command else {
             return Ok(false);
         };
-        if !w.moves_grip() || r.picks.len() != 2 {
+        if !self.on_arrow(w, r) {
             return Ok(false);
         }
         let by = text.trim().replace(',', ".").parse::<f64>();
@@ -884,8 +982,8 @@ impl AppState {
             Wiring::EntryPoint => self.choose_wires_to_enter(&r.items, item(&first)?)?,
             Wiring::Connection => self.insert_routing_connection(&first, &last)?,
             Wiring::Track => self.view3d.tracking = Some(item(&first)?),
-            // Ended with the space bar.
-            Wiring::Curve => {}
+            // Ended with the space bar, and with the last point joined.
+            Wiring::Curve | Wiring::ManualNet => {}
             Wiring::Range => {
                 let c = self.box_between(w, &first, &last).ok_or("Pick a corner")?;
                 self.insert_aid("Routing range", ra::range(space, &c)?)?;
@@ -895,6 +993,10 @@ impl AppState {
                 let extra = self.tools3d.wiring.extra;
                 let extra = (extra >= 0.0).then_some(extra);
                 self.insert_aid("Wiring cut-out", ra::cutout(space, &c, extra)?)?;
+            }
+            Wiring::Clamp if self.tools3d.wiring.body.is_some() => {
+                let (surface, at) = last.surface.ok_or("Pick a mounting surface")?;
+                self.place_clamp(surface, at)?;
             }
             Wiring::Clamp => {
                 let c = self.clamp_at(&last).ok_or("Pick a mounting surface")?;
@@ -946,10 +1048,7 @@ impl AppState {
             Wiring::MoveBend | Wiring::NewBend => {
                 let k = first.part.ok_or("Pick a pipe segment")?;
                 let by = last.at - first.at;
-                self.edit_run(item(&first)?, |run| match w {
-                    Wiring::MoveBend => run.move_segment(k, by),
-                    _ => run.insert_bend(k, by),
-                })?;
+                self.edit_run(item(&first)?, |run| bent(run, w, k, by))?;
             }
             Wiring::DeleteBend => {
                 let e = first.part.ok_or("Pick an elbow")?;
@@ -957,12 +1056,18 @@ impl AppState {
             }
             Wiring::BendRadius => {
                 let e = first.part.ok_or("Pick an elbow")?;
-                let radius = self.tools3d.wiring.radius;
+                // To the micrometre: a typed 15 is not below a least radius of 15.
+                let radius = ((last.at - first.at).length() * 1e3).round() / 1e3;
                 self.edit_run(item(&first)?, |run| {
                     let mut out = run.clone();
                     *out.radii.get_mut(e).ok_or("No such elbow")? = radius;
                     Ok(out)
                 })?;
+            }
+            Wiring::BendAngle => {
+                let e = first.part.ok_or("Pick an elbow")?;
+                let angle = self.tools3d.wiring.angle;
+                self.edit_run(item(&first)?, |run| run.set_angle(e, angle))?;
             }
         }
         Ok(())
@@ -1022,16 +1127,63 @@ impl AppState {
         let mut changes = Vec::new();
         if let Some(part) = &self.tools3d.wiring.part {
             let doc = &self.session().ok_or("no project is open")?.doc;
-            changes = ra::device_of(doc, &o, part, &self.completion())?;
-            if let Some(central) = self.parts.as_ref().map(|p| &p.session.doc) {
-                let part = std::slice::from_ref(part);
-                changes.extend(seized_core::part_reference::store_parts(
-                    doc, central, part,
-                )?);
-            }
+            let kind = o.text(ra::ACCESSORY_KIND_KEY);
+            changes = self.accessory_device(doc, o.id, kind, part)?.1;
         }
         changes.insert(0, Change::Insert(o));
         self.commit_routing(label, changes)
+    }
+
+    /// A device for part `part` of a routing accessory of kind `kind`, below `parent`, and the
+    /// changes that make it and bring the part into the project.
+    fn accessory_device(
+        &self,
+        doc: &Document,
+        parent: ObjectId,
+        kind: &str,
+        part: &(String, String),
+    ) -> Result<(ObjectId, Vec<Change>), String> {
+        let (id, mut out) = ra::device_of(doc, parent, kind, part, &self.completion())?;
+        if let Some(central) = self.parts.as_ref().map(|p| &p.session.doc) {
+            let part = std::slice::from_ref(part);
+            out.extend(seized_core::part_reference::store_parts(
+                doc, central, part,
+            )?);
+        }
+        Ok((id, out))
+    }
+
+    /// A clamp drawn by the 3D macro of its part, its middle at `at` of `surface` (RTE-007):
+    /// an item with a device; wires take the routing path in the macro.
+    fn place_clamp(&mut self, surface: ObjectId, at: (f64, f64)) -> Result<(), String> {
+        use seized_core::{arrange3d as ar, devices3d as d3};
+        let t = &self.tools3d.wiring;
+        let (Some(part), Some(body)) = (t.part.clone(), t.body.clone()) else {
+            return Err("Choose a part with a 3D macro".into());
+        };
+        self.store_body(&body)?;
+        let root = self.project.as_ref().ok_or("no project is open")?.root;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let (function, mut changes) = self.accessory_device(doc, root, "clamp", &part)?;
+        let held = ar::Arrangement {
+            handle: ar::Handle { column: 1, row: 1 },
+            ..Default::default()
+        };
+        self.place_built("Clamp", |doc, store| {
+            let mut with_device = doc.clone();
+            seized_core::compress::apply_all(&mut with_device, &changes);
+            let on = doc.get(surface).ok_or("Pick a mounting surface")?;
+            let clamp = d3::ToPlace {
+                function,
+                size: body.size,
+                body: Some(body.body.clone()),
+                pattern: None,
+            };
+            let frames = ar::row(&[clamp.footprint(&with_device)], at, &held);
+            let (_, placed) = d3::place_devices_at(&with_device, on, &[clamp], &frames, store)?;
+            changes.extend(placed);
+            Ok(((), changes))
+        })
     }
 
     /// The Connections dialog of Change route (RTE-024): the connections through `from`, those
@@ -1102,7 +1254,7 @@ impl AppState {
     }
 
     /// The connections selected in a list or marked in the view.
-    fn marked_wires(&self) -> Vec<ObjectId> {
+    pub(crate) fn marked_wires(&self) -> Vec<ObjectId> {
         let lists = [
             &self.wiring_ui.marked,
             &self.wiring_ui.selected,
@@ -1174,7 +1326,14 @@ impl AppState {
     /// An item picked instead of one of its connection points: they are listed to choose from
     /// (RTE-022). Whether that is so for `p`, picked at `at` on the screen.
     pub(crate) fn list_points(&mut self, p: &Pick, at: egui::Pos2) -> bool {
-        if self.running_wiring().map(|(w, _)| w) != Some(Wiring::Connection) || p.point.is_some() {
+        let w = self.running_wiring().map(|(w, _)| w);
+        if w == Some(Wiring::ManualNet) {
+            if let Err(e) = self.manual_net_click(p, at) {
+                self.status = self.i18n.tr(&e).to_string();
+            }
+            return true;
+        }
+        if w != Some(Wiring::Connection) || p.point.is_some() {
             return false;
         }
         let c = self.completion();
@@ -1270,18 +1429,49 @@ impl AppState {
                 } else {
                     (LINE_COLOR, 2.5)
                 };
-                let ends = vec![g.at - *a * length, g.at + *a * length];
-                out.push(line(ends, color, width));
+                let start = if *k == INWARD {
+                    g.at
+                } else {
+                    g.at - *a * length
+                };
+                out.push(line(vec![start, g.at + *a * length], color, width));
                 out.push(Mark3d::Text {
                     at: g.at + *a * length,
-                    text: ["X", "Y", "Z"][(*k).min(2)].into(),
+                    text: ["X", "Y", "Z", "R"][(*k).min(INWARD)].into(),
                 });
             }
+        }
+        if w == Wiring::ManualNet {
+            out.extend(self.net_marks(p));
         }
         if let Some(p) = p {
             out.extend(self.wiring_preview(w, r, p));
         }
         out
+    }
+
+    /// How far cuboid `c` is from the items beside it (RTE-017).
+    fn gap_marks(&self, c: &Cuboid) -> Vec<Mark3d> {
+        let corners = self.view3d.picker.bodies.iter().filter_map(|b| {
+            let (lo, hi) = b.bounds()?;
+            Some(std::array::from_fn(|k| {
+                let of = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
+                b.at.apply(v3(of(1, lo.x, hi.x), of(2, lo.y, hi.y), of(4, lo.z, hi.z)))
+            }))
+        });
+        let corners: Vec<[Vec3; 8]> = corners.collect();
+        ra::gaps(c, &corners)
+            .into_iter()
+            .flat_map(|g| {
+                [
+                    line(vec![g.from, g.to], LINE_COLOR, 1.5),
+                    Mark3d::Text {
+                        at: (g.from + g.to) * 0.5,
+                        text: format!("{:.1} mm", g.length()),
+                    },
+                ]
+            })
+            .collect()
     }
 
     /// What command `w` would make with the mouse at `p`.
@@ -1299,7 +1489,7 @@ impl AppState {
         };
         let first = r.picks.first();
         let owner = first.and_then(|q| doc.get(q.item?));
-        let along_arrow = r.picks.len() == 2 && w.moves_grip();
+        let along_arrow = self.on_arrow(w, r);
         let moved = |by: f64| Mark3d::Text {
             at: p.at,
             text: format!("{by:.1} mm"),
@@ -1329,7 +1519,11 @@ impl AppState {
                 .map_or(Vec::new(), cuboid),
             (Wiring::Clamp, _) => self.clamp_at(p).as_ref().map_or(Vec::new(), cuboid),
             (Wiring::AidSize, _) if along_arrow => match self.resized(r, p) {
-                Some(Ok(c)) => cuboid(&c),
+                Some(Ok(c)) => {
+                    let mut out = cuboid(&c);
+                    out.extend(self.gap_marks(&c));
+                    out
+                }
                 _ => Vec::new(),
             },
             (Wiring::CurveRun, Some(q)) if along_arrow => {
@@ -1344,13 +1538,29 @@ impl AppState {
                 let run = owner.map(fr::Run::of);
                 let k = q.part.unwrap_or(0);
                 let by = p.at - q.at;
-                let bent = run.and_then(|run| match w {
-                    Wiring::MoveBend => run.move_segment(k, by).ok(),
-                    _ => run.insert_bend(k, by).ok(),
-                });
+                let run = run.and_then(|run| bent(&run, w, k, by).ok());
                 let mut out = vec![moved(by.length())];
-                out.extend(bent.map(|run| line(run.points, PREVIEW_COLOR, 3.0)));
+                out.extend(run.map(|run| line(run.points, PREVIEW_COLOR, 3.0)));
                 out
+            }
+            (Wiring::BendRadius, Some(q)) => {
+                let radius = (p.at - q.at).length();
+                let arc = owner
+                    .map(fr::Run::of)
+                    .zip(q.part)
+                    .and_then(|(run, e)| run.arc(e, radius));
+                let mut out = vec![moved(radius)];
+                out.extend(arc.map(|l| line(l, PREVIEW_COLOR, 3.0)));
+                out
+            }
+            (Wiring::BendAngle, None) => {
+                let grip = self.grip_of(p);
+                let run = grip.and_then(|g| Some((fr::Run::of(doc.get(g.owner)?), g.part)));
+                let angle = self.tools3d.wiring.angle;
+                run.and_then(|(run, e)| run.set_angle(e, angle).ok())
+                    .map(|run| line(run.points, PREVIEW_COLOR, 3.0))
+                    .into_iter()
+                    .collect()
             }
             (Wiring::Protection, Some(q)) => {
                 let lines = &self.tools3d.wiring.targets.lines;
@@ -1395,8 +1605,8 @@ impl Shown {
             .collect();
         let hosts = ra::host_lines(doc, space);
         let mut aids = Targets::default();
-        for o in doc.children(space).filter(|o| ra::is_aid(o)) {
-            if let Some(c) = Cuboid::of(o) {
+        for o in ra::aids_in(doc, space) {
+            if let Some(c) = ra::cuboid_of(doc, o) {
                 aids.boxes.push((o.id, c));
             } else if o.class == ra::ACCESSORY_CLASS {
                 aids.lines.push((o.id, ra::surrounded(o, &hosts)));
@@ -1463,7 +1673,9 @@ pub(crate) fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, w: W
                 ("Height", &mut t.clamp.1),
                 ("Depth", &mut t.clamp.2),
             ] {
-                number(ui, i, label, v, 1.0..=1000.0, " mm");
+                ui.add_enabled_ui(t.body.is_none(), |ui| {
+                    number(ui, i, label, v, 1.0..=1000.0, " mm");
+                });
             }
         }
         Wiring::Tie | Wiring::Protection => {
@@ -1471,7 +1683,10 @@ pub(crate) fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, w: W
             number(ui, i, "Minimum bundle diameter", min, 0.0..=1000.0, " mm");
             number(ui, i, "Maximum bundle diameter", max, 0.0..=1000.0, " mm");
         }
-        Wiring::BendRadius => number(ui, i, "Bend radius", &mut t.radius, 0.0..=10_000.0, " mm"),
+        Wiring::BendRadius => {
+            ui.weak(i.tr("0 gives the elbow the default radius"));
+        }
+        Wiring::BendAngle => number(ui, i, "Angle", &mut t.angle, 1.0..=179.0, "°"),
         Wiring::Curve => {
             ui.label(format!(
                 "{}: {}",
@@ -1494,6 +1709,7 @@ pub(crate) fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, w: W
         }
         if part.is_some() && ui.button(i.tr("Without a part")).clicked() {
             state.tools3d.wiring.part = None;
+            state.tools3d.wiring.body = None;
         }
     }
 }
@@ -1699,7 +1915,7 @@ impl AppState {
     }
 
     /// Takes part `part` for the next accessories, with its size or bundle limits.
-    fn take_accessory_part(&mut self, (number, variant): (String, String)) {
+    pub(crate) fn take_accessory_part(&mut self, (number, variant): (String, String)) {
         use seized_core::part_data as pd;
         let parts = self.parts.as_ref().map(|p| &p.session.doc);
         let part = parts.and_then(|d| seized_core::parts::find(d, &number, &variant));
@@ -1707,7 +1923,9 @@ impl AppState {
             let v = part.and_then(|p| p.get(key)?.as_dec());
             v.filter(|v| *v > 0.0)
         };
+        let body = part.and_then(|p| self.part_body(p));
         let t = &mut self.tools3d.wiring;
+        t.body = body;
         for (key, v) in [
             (pd::WIDTH_KEY, &mut t.clamp.0),
             (pd::HEIGHT_KEY, &mut t.clamp.1),
@@ -1716,6 +1934,9 @@ impl AppState {
             (ra::PART_MAX_BUNDLE_KEY, &mut t.limits.1),
         ] {
             *v = value(key).unwrap_or(*v);
+        }
+        if let Some(body) = &t.body {
+            t.clamp = body.size;
         }
         t.part = Some((number, variant));
     }
@@ -1790,8 +2011,8 @@ pub fn aid_meshes(doc: &Document, space: ObjectId, shown: &dyn Fn(&Object) -> bo
         }
     }
     let mut rings: Vec<&Object> = Vec::new();
-    for o in doc.children(space).filter(|o| ra::is_aid(o) && shown(o)) {
-        let cuboid = Cuboid::of(o);
+    for o in ra::aids_in(doc, space).into_iter().filter(|o| shown(o)) {
+        let cuboid = ra::cuboid_of(doc, o);
         match (o.class.as_str(), cuboid) {
             (ra::CURVE_CLASS, _) if !fr::is_free(o) => {
                 let l = fr::shape_line(o).unwrap_or_default();
@@ -1849,4 +2070,76 @@ pub fn fill_meshes(doc: &Document, space: ObjectId, fills: &[rc::Fill]) -> Vec<M
         }
     }
     out
+}
+
+impl AppState {
+    /// Starts `command` with what is selected, or has the user frame items first.
+    pub(crate) fn start_framed(&mut self, command: Framed) -> Result<(), String> {
+        self.mouse_space()
+            .ok_or("Open a layout space in the layout space navigator")?;
+        let selected = match command {
+            Framed::Busbars => !self.selection3d.is_empty(),
+            Framed::FreeRouting => !self.chosen_connections().is_empty(),
+        };
+        if selected {
+            return self.run_framed(command);
+        }
+        self.cancel_tool3d();
+        self.selection3d.clear();
+        self.tools3d.wiring.framing = Some(command);
+        Ok(())
+    }
+
+    fn run_framed(&mut self, command: Framed) -> Result<(), String> {
+        match command {
+            Framed::Busbars => self.list_busbars(),
+            Framed::FreeRouting => {
+                let ids = self.chosen_connections();
+                if ids.is_empty() {
+                    return Err("No connection ends at the selected items".into());
+                }
+                self.free_route_connections_3d(&ids)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the waiting command once something is framed; Escape or another command ends it.
+    pub(crate) fn follow_frame(&mut self, ctx: &egui::Context) {
+        let Some(command) = self.tools3d.wiring.framing else {
+            return;
+        };
+        let framed = !self.selection3d.is_empty();
+        let ended =
+            self.tools3d.running.is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if !framed && !ended {
+            return;
+        }
+        self.tools3d.wiring.framing = None;
+        if framed
+            && !ended
+            && let Err(e) = self.run_framed(command)
+        {
+            self.status = self.i18n.tr(&e).to_string();
+        }
+    }
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::ActionDef;
+    const FREE: &str = "routing3d.free_route";
+    r.register(
+        ActionDef::new(
+            FREE,
+            "Free routing",
+            "Route the selected or framed connections along curves of their own, pipes with elbows",
+        )
+        .ui_only()
+        .channels(crate::actions::NOT_ON_RIBBON),
+        |s: &mut AppState, _| {
+            s.start_framed(Framed::FreeRouting)
+                .map_err(crate::actions::fail)
+        },
+    );
+    r.enabled_when(FREE, |s| s.can_edit() && s.mouse_space().is_some());
 }

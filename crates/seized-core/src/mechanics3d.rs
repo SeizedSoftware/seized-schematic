@@ -389,6 +389,20 @@ pub enum LengthHandle {
     Bottom,
 }
 
+/// A wiring comb (RTE-011, MD-057) from `start` to `end` on mounting surface `surface`, its
+/// profile and cut-out as `comb` has them.
+pub fn wiring_comb(
+    surface: &Object,
+    comb: &crate::outline::Comb,
+    points: ((f64, f64), (f64, f64)),
+    handle: LengthHandle,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let (parent, frame, length) = between(surface, comb.profile.0, points, handle)?;
+    let (kind, cutout) = (LengthKind::WiringComb, Some(comb.cutout));
+    build_length_item(parent, kind, comb.profile, cutout, length, &frame, store)
+}
+
 /// A length-variable item of `kind` with profile `width` × `height` from `start` to `end`
 /// (P3D-016, method 1), on mounting surface `surface` of the item it is mounted on; points
 /// in the surface's coordinates.
@@ -400,6 +414,18 @@ pub fn length_item(
     handle: LengthHandle,
     store: &mut Store<'_>,
 ) -> Result<(ObjectId, Vec<Change>), String> {
+    let (parent, frame, length) = between(surface, width, (start, end), handle)?;
+    build_length_item(parent, kind, (width, height), None, length, &frame, store)
+}
+
+/// What a length-variable item `width` wide from `start` to `end` on `surface` hangs on, its
+/// frame there and its length.
+fn between(
+    surface: &Object,
+    width: f64,
+    (start, end): ((f64, f64), (f64, f64)),
+    handle: LengthHandle,
+) -> Result<(ObjectId, Rigid, f64), String> {
     if lg::kind(surface) != Some(Kind::MountingSurface) {
         return Err("Place length-variable items on a mounting surface".into());
     }
@@ -426,13 +452,16 @@ pub fn length_item(
             v3(0.0, 0.0, 1.0),
         ))
         .then_inner(&at(0.0, across, 0.0));
-    build_length_item(parent, kind, (width, height), length, &frame, store)
+    Ok((parent, frame, length))
 }
 
+/// A wiring comb gets its cut-out with it: `cutout` as [`crate::outline::Comb`] has it, else
+/// the whole profile.
 fn build_length_item(
     parent: ObjectId,
     kind: LengthKind,
     (width, height): (f64, f64),
+    cutout: Option<(f64, f64, f64)>,
     length: f64,
     frame: &Rigid,
     store: &mut Store<'_>,
@@ -456,12 +485,25 @@ fn build_length_item(
     }
     let id = o.id;
     let mut changes = vec![Change::Insert(o)];
-    changes.extend(
-        length_logic(id, kind, (width, height), length)
-            .into_iter()
-            .map(Change::Insert),
-    );
+    let logic = length_logic(id, kind, (width, height), length);
+    if kind == LengthKind::WiringComb
+        && let Some(front) = front_of(&logic)
+    {
+        let cutout = cutout.unwrap_or((0.0, width, height));
+        let cut = crate::routing_aids3d::comb_cutout(front, height, length, cutout)?;
+        changes.extend(logic.into_iter().chain([cut]).map(Change::Insert));
+    } else {
+        changes.extend(logic.into_iter().map(Change::Insert));
+    }
     Ok((id, changes))
+}
+
+/// The surface of `logic` that devices, or a comb's cut-out, stand on.
+fn front_of(logic: &[Object]) -> Option<ObjectId> {
+    let mut surfaces = logic
+        .iter()
+        .filter(|o| lg::kind(o) == Some(Kind::MountingSurface));
+    surfaces.next().map(|o| o.id)
 }
 
 /// A length-variable item's logic: its back sits on the surface; its top takes devices
@@ -477,7 +519,12 @@ fn length_logic(
         lg::placement_area(id, &back, length, width),
         lg::mounting_surface(
             id,
-            "Top",
+            // RTE-011: wires go into a comb there.
+            if kind == LengthKind::WiringComb {
+                "Wiring comb front"
+            } else {
+                "Top"
+            },
             &at(0.0, 0.0, height),
             &[(0.0, 0.0), (length, 0.0), (length, width), (0.0, width)],
         ),
@@ -531,6 +578,20 @@ pub fn set_length(
         Change::set(id, p3::MODEL_KEY, Value::Text(hash)),
         Change::set(id, LENGTH_KEY, Value::Dec(length)),
     ];
+    let logic = length_logic(id, kind, (w, h), length);
+    let front = front_of(&logic);
+    changes.extend(logic.into_iter().map(Change::Insert));
+    // MD-057: a comb's cut-out keeps its length, and goes to the new front with its tag.
+    let mut kept: Vec<ObjectId> = Vec::new();
+    for cut in crate::routing_aids3d::cutouts_of(doc, id) {
+        kept.extend(doc.subtree(cut));
+        changes.push(Change::SetParent {
+            id: cut,
+            parent: front,
+        });
+        let key = crate::routing_aids3d::SIZE_KEYS[0];
+        changes.push(Change::set(cut, key, Value::Dec(length)));
+    }
     // Each element with everything under it, once: of_item lists a surface's grids too.
     let mut gone: Vec<ObjectId> = Vec::new();
     for l in lg::of_item(doc, id) {
@@ -539,22 +600,13 @@ pub fn set_length(
             Some(Kind::MountingPoint | Kind::BasePoint | Kind::Handle)
         ) {
             for x in doc.subtree(l.id) {
-                if !gone.contains(&x) {
+                if !gone.contains(&x) && !kept.contains(&x) {
                     gone.push(x);
                 }
             }
         }
     }
     changes.extend(gone.into_iter().rev().map(Change::Remove));
-    changes.extend(
-        length_logic(id, kind, (w, h), length)
-            .into_iter()
-            .map(Change::Insert),
-    );
-    // MD-057: a comb's cut-out keeps its length.
-    if kind == LengthKind::WiringComb {
-        changes.extend(crate::routing_aids3d::comb_length(doc, id, length));
-    }
     Ok(changes)
 }
 
@@ -568,6 +620,7 @@ fn dec(o: &Object, key: &str) -> f64 {
 /// Adopt length (P3D-016, method 2): a new item like `existing`, as long, moved `offset`
 /// across it (parallel only).
 pub fn adopt_length(
+    doc: &Document,
     existing: &Object,
     offset: f64,
     store: &mut Store<'_>,
@@ -582,6 +635,7 @@ pub fn adopt_length(
             dec(existing, PROFILE_WIDTH_KEY),
             dec(existing, PROFILE_HEIGHT_KEY),
         ),
+        crate::routing_aids3d::comb_cutout_of(doc, existing.id),
         dec(existing, LENGTH_KEY),
         &frame,
         store,
@@ -674,7 +728,7 @@ mod tests {
             v3(550.0, 700.0 + 17.5, 10.5)
         ));
         // A second rail adopting its length, 100 mm lower and parallel.
-        let (second, c) = adopt_length(r, -100.0, &mut st).unwrap();
+        let (second, c) = adopt_length(&s.doc, r, -100.0, &mut st).unwrap();
         s.commit("adopt", c).unwrap();
         let r2 = s.doc.get(second).unwrap();
         assert!((dec(r2, LENGTH_KEY) - 500.0).abs() < 1e-9);

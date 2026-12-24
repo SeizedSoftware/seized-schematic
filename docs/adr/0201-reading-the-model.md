@@ -13,10 +13,9 @@ of objects, so nothing may return everything at once.
 
 * **Resources with stable URIs**, read with `resources/read` and offered as templates by `resources/templates/list`:
   `seized://project` (name, pages, the object count per class, the symbol and harness libraries in use),
-  `seized://page/{id}` (the page and its placed objects: id, class, label), `seized://object/{id}` (every property)
+  `seized://page/{id}` (the page and its placed objects: id, class, label), `seized://project/object/{id}` (every property)
   and `seized://class/{name}` (the property schema). An object's URI holds its id, which lives as long as the object.
-  The spec's `seized://project/object/<id>` is shortened to `seized://object/<id>`: there is one open project per
-  server, so the project segment names nothing.
+  ADR-0299 adds the parts in use, the configurator model and number comparisons.
 * **Typed values beside their text.** Every property comes as `{key, label, type, text, value, read_only}`: `text` is
   what the property grid shows, `value` is JSON: quantities as `{value, unit}` in the base unit of their dimension,
   coordinates and geometry in millimetres, references as `{ref: <id>}`, the rest as JSON scalars. The class schema gives the type,

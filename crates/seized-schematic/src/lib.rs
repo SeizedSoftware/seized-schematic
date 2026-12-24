@@ -228,13 +228,19 @@ mod management_ui;
 mod master_data_backup_ui;
 mod master_data_ui;
 mod mcp;
+mod mcp_build;
 mod mcp_check;
 mod mcp_config;
 #[cfg(test)]
 mod mcp_conformance;
 mod mcp_edit;
+mod mcp_explain;
+mod mcp_fix;
+mod mcp_form_view;
 mod mcp_live;
+mod mcp_model;
 mod mcp_offer;
+mod mcp_progress;
 mod mcp_prompts;
 mod mcp_read;
 mod mcp_review;
@@ -243,6 +249,7 @@ mod mcp_stdio;
 mod mcp_tokens;
 mod mcp_tools;
 mod mcp_view;
+mod mcp_view3d;
 mod mechanics3d_ui;
 mod messages_ui;
 mod model_vars_ui;
@@ -311,7 +318,10 @@ mod support_ui;
 pub mod web_config;
 /// The plug-in conformance checklist (ECT-004), for `seized-schematic-cli plugin check`.
 pub use plugins::{Check as PluginCheck, check_plugin_file};
+mod bundling3d_ui;
+mod busbar3d_ui;
 mod loop_symbol_ui;
+mod net3d_ui;
 mod potential_ui;
 mod preplanning_import_ui;
 mod preplanning_ui;
@@ -399,7 +409,6 @@ mod wirefab_machine_ui;
 mod wirefab_ui;
 mod wiring3d_ui;
 mod wiring_commands3d_ui;
-mod wiring_tools3d_ui;
 mod working_sections_ui;
 mod workspace_ui;
 
@@ -485,7 +494,7 @@ pub fn run() {
     if args.first().map(String::as_str) == Some("--mcp") {
         let startup = cmd.startup.clone();
         let stdin = std::io::BufReader::new(std::io::stdin());
-        let stdout = std::io::stdout().lock();
+        let stdout = std::io::stdout();
         let (headless, project) = mcp_stdio::stdio_args(&args);
         let running = seized_remote::registry::dir()
             .filter(|_| !headless)
@@ -503,7 +512,7 @@ pub fn run() {
                     eprintln!("{APP_NAME}: {project}: {e}");
                     exit(2);
                 }
-                mcp_stdio::serve_stdio(&mut s, stdin, stdout)
+                mcp_stdio::serve_stdio(&mut s, mcp_stdio::lines_of(stdin), Box::new(stdout))
             }
         };
         if let Err(e) = result {

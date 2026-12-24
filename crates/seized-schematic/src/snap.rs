@@ -102,6 +102,7 @@ mod tests {
                     layer: 0,
                     placed: None,
                     handle: false,
+                    apart: false,
                     jump: None,
                 })
                 .collect(),

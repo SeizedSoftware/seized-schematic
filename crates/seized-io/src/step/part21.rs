@@ -1,5 +1,5 @@
 //! The clear-text encoding of ISO 10303-21: a STEP file's header and entity instances as
-//! plain records, without knowledge of any schema (ADR-0244).
+//! plain records, without knowledge of any schema (ADR-0241).
 //!
 //! The file is untrusted input. Nesting is bounded, so no file can exhaust the stack, and
 //! every malformed construct is an error naming its line.

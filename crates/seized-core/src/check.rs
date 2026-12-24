@@ -121,6 +121,8 @@ pub struct Issue {
     pub object: ObjectId,
     pub number: u32,
     pub args: Vec<String>,
+    /// The other objects the condition involves (MCP-007).
+    pub related: Vec<ObjectId>,
 }
 
 impl Issue {
@@ -133,7 +135,18 @@ impl Issue {
             object,
             number,
             args: args.into_iter().map(Into::into).collect(),
+            related: Vec::new(),
         }
+    }
+
+    /// With the objects the condition is about; the one it is reported at may be among them.
+    pub fn with(mut self, related: impl IntoIterator<Item = ObjectId>) -> Issue {
+        for id in related {
+            if id != self.object && !self.related.contains(&id) {
+                self.related.push(id);
+            }
+        }
+        self
     }
 }
 
@@ -296,7 +309,10 @@ impl CheckContext<'_> {
             .filter(move |i| i.number == number)
             .filter_map(|i| {
                 let o = self.doc.get(i.object)?;
-                self.in_scope(o).then(|| self.finding(o, i.args))
+                self.in_scope(o).then(|| Finding {
+                    related: i.related,
+                    ..self.finding(o, i.args)
+                })
             })
     }
 
@@ -737,7 +753,9 @@ impl Rule for ContradictingDefinitionPoints {
                 .collect();
             for (id, key) in crate::connection_data::contradictions(&points) {
                 if let Some(o) = ctx.doc.get(id).filter(|o| ctx.in_scope(o)) {
-                    out.push(ctx.finding(o, vec![key.to_string()]));
+                    let mut f = ctx.finding(o, vec![key.to_string()]);
+                    f.related = points.iter().map(|p| p.id).filter(|p| *p != id).collect();
+                    out.push(f);
                 }
             }
         }
@@ -769,7 +787,12 @@ impl Rule for MixedProtection {
             .filter(|o| ctx.in_scope(o))
             .map(|o| {
                 let dt = ctx.tag(o);
-                ctx.finding(o, vec![dt])
+                let mut f = ctx.finding(o, vec![dt]);
+                f.related = function::device_of(ctx.doc, o.id, ctx.completion)
+                    .into_iter()
+                    .filter(|id| *id != o.id)
+                    .collect();
+                f
             })
             .collect()
     }
@@ -793,7 +816,8 @@ impl Rule for DuplicateDesignation {
         Category::Error
     }
     fn check(&self, ctx: &CheckContext<'_>) -> Vec<Finding> {
-        let mut seen: std::collections::BTreeSet<(String, i64, String)> = Default::default();
+        let mut seen: std::collections::BTreeMap<(String, i64, String), ObjectId> =
+            Default::default();
         let mut functions: Vec<&Object> = ctx
             .doc
             .of_class(function::CLASS)
@@ -823,11 +847,14 @@ impl Rule for DuplicateDesignation {
             // designation; each has the same connection points (1 and 2) by nature.
             let key = format!("{key}:{}", crate::terminal::designation(o));
             let entry = (key, f.representation().code(), designation.clone());
-            if seen.insert(entry) || !ctx.in_scope(o) {
+            let first = *seen.entry(entry).or_insert(o.id);
+            if first == o.id || !ctx.in_scope(o) {
                 continue;
             }
             let dt = ctx.tag(o);
-            out.push(ctx.finding(o, vec![dt, designation]));
+            let mut f = ctx.finding(o, vec![dt, designation]);
+            f.related = vec![first];
+            out.push(f);
         }
         out
     }
@@ -935,7 +962,9 @@ impl Rule for AmbiguousBox {
             .filter(|o| ctx.in_scope(o) && !crate::boxes::is_device_box(o))
             .filter_map(|o| {
                 let (near, next) = crate::boxes::ambiguous_boxes(ctx.doc, o)?;
-                Some(ctx.finding(o, vec![dt(o), dt(near), dt(next)]))
+                let mut f = ctx.finding(o, vec![dt(o), dt(near), dt(next)]);
+                f.related = vec![near.id, next.id];
+                Some(f)
             })
             .collect()
     }
@@ -995,11 +1024,11 @@ impl Rule for NoMainFunction {
                 d.problems
                     .contains(&function::DeviceProblem::NoMainFunction)
             })
-            .filter_map(|d| d.functions.first().and_then(|id| ctx.doc.get(*id)))
-            .filter(|o| ctx.in_scope(o))
-            .map(|o| {
-                let dt = ctx.tag(o);
-                ctx.finding(o, vec![dt])
+            .filter_map(|d| {
+                let o = ctx.doc.get(*d.functions.first()?)?;
+                let mut f = ctx.finding(o, vec![ctx.tag(o)]);
+                f.related = d.functions[1..].to_vec();
+                ctx.in_scope(o).then_some(f)
             })
             .collect()
     }
@@ -1753,7 +1782,7 @@ fn piping_direction_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     against
         .into_iter()
         .filter(|(a, _)| ctx.doc.get(*a).is_some_and(|o| ctx.in_scope(o)))
-        .map(|(a, b)| Issue::new(a, numbers::PIPING_DIRECTION, [name(a), name(b)]))
+        .map(|(a, b)| Issue::new(a, numbers::PIPING_DIRECTION, [name(a), name(b)]).with([b]))
         .collect()
 }
 
@@ -1821,12 +1850,13 @@ fn pct_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         pct::duplicates(ctx.doc, &n, functions)
             .into_iter()
             .filter(|(o, _)| ctx.in_scope(o))
-            .map(move |(o, _)| {
+            .map(move |(o, first)| {
                 Issue::new(
                     o.id,
                     number,
                     [crate::segments::full_designation(ctx.doc, o)],
                 )
+                .with([first])
             })
     })
     .collect()
@@ -1953,6 +1983,19 @@ fn connection_name(ctx: &CheckContext<'_>, id: ObjectId) -> String {
         .unwrap_or_default()
 }
 
+/// The functions at the ends of a connection.
+fn ends(ctx: &CheckContext<'_>, id: ObjectId) -> Vec<ObjectId> {
+    ctx.doc
+        .get(id)
+        .and_then(crate::connection::ConnectionRef::of)
+        .map(|k| [k.source(), k.target()])
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.function)
+        .collect()
+}
+
 fn dimension_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     use crate::fluid_check as fc;
     let in_scope = || {
@@ -1969,12 +2012,16 @@ fn dimension_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                 numbers::DIMENSION_MISMATCH,
                 [name(m.connection), m.line, shown(ctx, m.function), m.device],
             )
+            .with([m.function])
         })
         .collect();
     out.extend(
         fc::direct_mismatches(ctx.doc, in_scope())
             .into_iter()
-            .map(|(id, a, b)| Issue::new(id, numbers::DIRECT_DIMENSION_MISMATCH, [name(id), a, b])),
+            .map(|(id, a, b)| {
+                Issue::new(id, numbers::DIRECT_DIMENSION_MISMATCH, [name(id), a, b])
+                    .with(ends(ctx, id))
+            }),
     );
     out
 }
@@ -2001,7 +2048,13 @@ fn fluid_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         fc::mixed_devices(ctx.doc, ctx.completion)
             .into_iter()
             .filter(|(_, id)| ctx.doc.get(*id).is_some_and(|o| ctx.in_scope(o)))
-            .map(|(tag, id)| Issue::new(id, numbers::MIXED_TRADES, [tag])),
+            .map(|(tag, id)| {
+                Issue::new(id, numbers::MIXED_TRADES, [tag]).with(function::device_of(
+                    ctx.doc,
+                    id,
+                    ctx.completion,
+                ))
+            }),
     );
     out.extend(
         fc::non_fluid_points(functions())
@@ -2076,6 +2129,7 @@ fn port_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                         b.name().to_string(),
                     ],
                 )
+                .with([s.function, t.function])
             })
         })
         .collect()
@@ -2092,7 +2146,7 @@ fn multi_line_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                 .and_then(|e| ctx.doc.get(e.function))
                 .map(|f| crate::device_tag::shown(ctx.doc, f, ctx.completion))
                 .unwrap_or_default();
-            Some(Issue::new(p, numbers::MULTI_LINE_IGNORED, [name]))
+            Some(Issue::new(p, numbers::MULTI_LINE_IGNORED, [name]).with([k.id]))
         })
         .collect()
 }
@@ -2100,7 +2154,7 @@ fn multi_line_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
 fn multi_line_conflicts(ctx: &CheckContext<'_>) -> Vec<Issue> {
     crate::multi_line::conflicts(ctx.doc, ctx.completion)
         .into_iter()
-        .filter_map(|(_, k)| {
+        .filter_map(|(point, k)| {
             let c = crate::connection::ConnectionRef::of(ctx.doc.get(k)?)?;
             let name = |e: Option<crate::connection::End>| {
                 e.and_then(|e| ctx.doc.get(e.function))
@@ -2108,7 +2162,16 @@ fn multi_line_conflicts(ctx: &CheckContext<'_>) -> Vec<Issue> {
                     .unwrap_or_default()
             };
             let ends = format!("{} - {}", name(c.source()), name(c.target()));
-            Some(Issue::new(k, numbers::MULTI_LINE_CONFLICT, [ends]))
+            Some(
+                Issue::new(k, numbers::MULTI_LINE_CONFLICT, [ends])
+                    .with([point])
+                    .with(
+                        [c.source(), c.target()]
+                            .into_iter()
+                            .flatten()
+                            .map(|e| e.function),
+                    ),
+            )
         })
         .collect()
 }
@@ -2132,11 +2195,10 @@ fn placement_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         .filter_map(|(id, number)| {
             let o = ctx.doc.get(id)?;
             let dt = ctx.tag(o);
-            Some(Issue::new(
-                id,
-                numbers::PLACEMENT_PART_MISSING,
-                [dt, number],
-            ))
+            let main = function::device_of(ctx.doc, id, ctx.completion)
+                .into_iter()
+                .filter(|f| ctx.doc.get(*f).is_some_and(|o| Function(o).is_main()));
+            Some(Issue::new(id, numbers::PLACEMENT_PART_MISSING, [dt, number]).with(main))
         })
         .collect();
     out.extend(
@@ -2144,11 +2206,10 @@ fn placement_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
             .into_iter()
             .filter_map(|(id, panel)| {
                 let (o, p) = (ctx.doc.get(id)?, ctx.doc.get(panel)?);
-                Some(Issue::new(
-                    id,
-                    numbers::PLACEMENT_WRONG_PANEL,
-                    [full(o), full(p)],
-                ))
+                Some(
+                    Issue::new(id, numbers::PLACEMENT_WRONG_PANEL, [full(o), full(p)])
+                        .with([panel]),
+                )
             }),
     );
     out
@@ -2790,41 +2851,46 @@ pub struct Message {
     pub trade: Trade,
 }
 
+impl Message {
+    /// Message object `o`, stored in `doc` or answered by a check run.
+    pub fn of(doc: &Document, o: &Object) -> Message {
+        let (number, category, args) = message_of(o);
+        let id_of = |key: &str| {
+            o.text(key)
+                .parse()
+                .ok()
+                .map(ObjectId)
+                .filter(|id| doc.get(*id).is_some())
+        };
+        let object = id_of(OBJECT_KEY);
+        let int = |key: &str| o.get(key).and_then(Value::as_int);
+        Message {
+            id: o.id,
+            number,
+            category,
+            check_type: CheckType::from_code(int(TYPE_KEY).unwrap_or(0)),
+            args,
+            object,
+            page: id_of(PAGE_KEY),
+            related: o
+                .text(RELATED_KEY)
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok().map(ObjectId))
+                .filter(|id| doc.get(*id).is_some())
+                .collect(),
+            dt: o.text(DT_KEY).to_string(),
+            at: int(X_KEY).zip(int(Y_KEY)),
+            completed: matches!(o.get(COMPLETED_KEY), Some(Value::Bool(true))),
+            generator: o.text(GENERATOR_KEY).to_string(),
+            trade: trade_of(doc, object),
+        }
+    }
+}
+
 /// The project's stored messages, in the order they were raised (RPT-007).
 pub fn messages(doc: &Document) -> Vec<Message> {
     doc.of_class(MESSAGE_CLASS)
-        .map(|o| {
-            let (number, category, args) = message_of(o);
-            let id_of = |key: &str| {
-                o.text(key)
-                    .parse()
-                    .ok()
-                    .map(ObjectId)
-                    .filter(|id| doc.get(*id).is_some())
-            };
-            let object = id_of(OBJECT_KEY);
-            let int = |key: &str| o.get(key).and_then(Value::as_int);
-            Message {
-                id: o.id,
-                number,
-                category,
-                check_type: CheckType::from_code(int(TYPE_KEY).unwrap_or(0)),
-                args,
-                object,
-                page: id_of(PAGE_KEY),
-                related: o
-                    .text(RELATED_KEY)
-                    .split_whitespace()
-                    .filter_map(|t| t.parse().ok().map(ObjectId))
-                    .filter(|id| doc.get(*id).is_some())
-                    .collect(),
-                dt: o.text(DT_KEY).to_string(),
-                at: int(X_KEY).zip(int(Y_KEY)),
-                completed: matches!(o.get(COMPLETED_KEY), Some(Value::Bool(true))),
-                generator: o.text(GENERATOR_KEY).to_string(),
-                trade: trade_of(doc, object),
-            }
-        })
+        .map(|o| Message::of(doc, o))
         .collect()
 }
 

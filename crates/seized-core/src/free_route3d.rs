@@ -4,11 +4,13 @@
 //! bend radii.
 
 use crate::command::Change;
-use crate::connection::{self, ConnectionRef};
+use crate::connection::{self, ConnectionRef, End};
 use crate::device_tag::Completion;
 use crate::object::{Document, Object, ObjectId};
-use crate::route3d::{Options, Route};
+use crate::placement3d as p3;
+use crate::route3d::{EndPoint, Options, Route};
 use crate::routing_aids3d::{self as ra, CurvePoint};
+use crate::routing3d as r3;
 use crate::value::Value;
 use seized_geom::view3d::{Vec3, v3};
 
@@ -203,15 +205,54 @@ impl Run {
         self.points.len().saturating_sub(2)
     }
 
-    /// The length along the run, mm: each 90° elbow of radius r shortens the corner by
-    /// 2r − πr/2 (ADR-0136); `default` stands for radius 0.
+    /// The directions elbow `e` leads from and to, and the angle between them, rad.
+    fn turn(&self, e: usize) -> Option<(Vec3, Vec3, f64)> {
+        let [a, p, b] = self.points.get(e..e + 3)?.try_into().ok()?;
+        let (u, w): (Vec3, Vec3) = ((p - a).normalized(), (b - p).normalized());
+        Some((u, w, u.dot(w).clamp(-1.0, 1.0).acos()))
+    }
+
+    /// The angle elbow `e` turns the pipe by, degrees.
+    pub fn angle(&self, e: usize) -> Option<f64> {
+        Some(self.turn(e)?.2.to_degrees())
+    }
+
+    /// The unit direction from elbow `e` to the inside of its bend; none where the pipe
+    /// runs straight through.
+    pub fn inward(&self, e: usize) -> Option<Vec3> {
+        let (u, w, _) = self.turn(e)?;
+        let d = w - u;
+        (d.length() > 1e-6).then(|| d.normalized())
+    }
+
+    /// The bend of elbow `e` at `radius`: the points of its arc.
+    pub fn arc(&self, e: usize, radius: f64) -> Option<Vec<Vec3>> {
+        const STEPS: u32 = 12;
+        let (u, w, turn) = self.turn(e)?;
+        let start = self.points[e + 1] - u * (radius * (turn / 2.0).tan());
+        let across = (w - u * u.dot(w)).normalized();
+        Some(
+            (0..=STEPS)
+                .map(|k| turn * f64::from(k) / f64::from(STEPS))
+                .map(|t| start + u * (radius * t.sin()) + across * (radius * (1.0 - t.cos())))
+                .collect(),
+        )
+    }
+
+    /// The length along the run, mm: an elbow of radius r that turns by the angle a shortens
+    /// the corner by 2r·tan(a/2) − ra, at 90° 2r − πr/2 (ADR-0136); `default` stands for
+    /// radius 0.
     pub fn length(&self, default: f64) -> f64 {
         let straight: f64 = self.points.windows(2).map(|w| (w[1] - w[0]).length()).sum();
         let arcs: f64 = self
             .radii
             .iter()
-            .map(|r| if *r > 0.0 { *r } else { default })
-            .map(|r| 2.0 * r - std::f64::consts::FRAC_PI_2 * r)
+            .enumerate()
+            .filter_map(|(e, r)| {
+                let r = if *r > 0.0 { *r } else { default };
+                let turn = self.turn(e)?.2;
+                Some(2.0 * r * (turn / 2.0).tan() - r * turn)
+            })
             .sum();
         straight - arcs
     }
@@ -223,7 +264,7 @@ impl Run {
 
     /// Change bending positions (MFG-046): segment `k` (points k and k+1) moved by `delta`
     /// along one axis, its neighbours stretching. Not the first or last segment, and only
-    /// while the neighbours stay axis-parallel.
+    /// while the neighbours that are axis-parallel stay so.
     pub fn move_segment(&self, k: usize, delta: Vec3) -> Result<Run, String> {
         let n = self.points.len();
         if k == 0 || k + 2 >= n {
@@ -235,11 +276,46 @@ impl Run {
         let mut out = self.clone();
         out.points[k] = out.points[k] + delta;
         out.points[k + 1] = out.points[k + 1] + delta;
-        if !Run::axis_parallel(out.points[k - 1], out.points[k])
-            || !Run::axis_parallel(out.points[k + 1], out.points[k + 2])
-        {
+        let skewed = |j: usize| {
+            Run::axis_parallel(self.points[j], self.points[j + 1])
+                && !Run::axis_parallel(out.points[j], out.points[j + 1])
+        };
+        if skewed(k - 1) || skewed(k + 1) {
             return Err("The neighbouring segments would not stay axis-parallel".into());
         }
+        Ok(out)
+    }
+
+    /// Elbow `e` moved by `delta` along the axis of the segment before or after it
+    /// (MFG-046): the segment on its other side goes with it.
+    pub fn move_elbow(&self, e: usize, delta: Vec3) -> Result<Run, String> {
+        let (u, w, _) = self.turn(e).ok_or("No such elbow")?;
+        let along = |d: Vec3| d.cross(delta).length() < 1e-6 * delta.length().max(1.0);
+        if along(u) {
+            self.move_segment(e + 1, delta)
+        } else if along(w) {
+            self.move_segment(e, delta)
+        } else {
+            Err("Move an elbow along one of its segments".into())
+        }
+    }
+
+    /// Elbow `e` turning the pipe by `degrees` (MFG-046): it moves along the segment before
+    /// it, and the segment after it runs from there to where it ended.
+    pub fn set_angle(&self, e: usize, degrees: f64) -> Result<Run, String> {
+        if !(1.0..=179.0).contains(&degrees) {
+            return Err("Enter an angle between 1° and 179°".into());
+        }
+        let (u, ..) = self.turn(e).ok_or("No such elbow")?;
+        let (a, b) = (self.points[e], self.points[e + 2]);
+        let ahead = (b - a).dot(u);
+        let aside = (b - a - u * ahead).length();
+        let to = ahead - aside / degrees.to_radians().tan();
+        if aside < 1e-6 || to < 1e-6 {
+            return Err("The segment before the elbow is too short for this angle".into());
+        }
+        let mut out = self.clone();
+        out.points[e + 1] = a + u * to;
         Ok(out)
     }
 
@@ -306,6 +382,64 @@ pub fn min_radius(doc: &Document, k: &Object) -> Option<f64> {
     .filter(|r| *r > 0.0)
 }
 
+/// How far a screw connection's point may lie from the device's point it is screwed into, mm.
+const SCREWED_IN: f64 = 1.0;
+
+/// Whether 3D item `o` is a screw connection (FLU-034): placed as a fluid distributor, or
+/// with a part of that subgroup.
+fn is_screw_connection(doc: &Document, o: &Object) -> bool {
+    let definition = o.text(crate::function::DEFINITION_KEY).rsplit('/').next();
+    definition == Some("part_placement_fluid_distributor")
+        || p3::part_of(doc, o)
+            .is_some_and(|p| p.text(crate::parts::SUBGROUP_KEY) == "screw_connections")
+}
+
+/// The connections ending at `end`, in the order they were made.
+fn ending_at(doc: &Document, end: End) -> Vec<ObjectId> {
+    let mut out: Vec<ObjectId> = connection::connections(doc)
+        .filter(|k| k.source() == Some(end) || k.target() == Some(end))
+        .map(|k| k.0.id)
+        .collect();
+    out.sort();
+    out
+}
+
+/// Where connection `k` leaves `item` at `end` (FLU-034): with a screw connection screwed
+/// into the device's point, at the fitting's next free point. The connections of one
+/// device point take the fitting's points in the order they were made, so that routing them
+/// again changes nothing; those beyond its last point share it.
+fn free_end(doc: &Document, item: &Object, k: &Object, end: End, c: &Completion) -> EndPoint {
+    let own = crate::route3d::end_point(doc, item, &designation_of(doc, end), c);
+    if !crate::fluid_line::trade_of(k).is_fluid() {
+        return own;
+    }
+    let distance = |p: &r3::Point| (p.position - own.position).length();
+    let Some(space) = p3::layout_space_of(doc, item) else {
+        return own;
+    };
+    let fitting = p3::items_in(doc, space)
+        .into_iter()
+        .filter(|o| o.id != item.id && is_screw_connection(doc, o))
+        .find_map(|o| {
+            let mut points = r3::points(doc, o, c);
+            let screwed = points.iter().position(|p| distance(p) <= SCREWED_IN)?;
+            points.remove(screwed);
+            (!points.is_empty()).then_some((o, points))
+        });
+    let Some((fitting, points)) = fitting else {
+        return own;
+    };
+    let place = ending_at(doc, end).iter().position(|id| *id == k.id);
+    let point = &points[place.unwrap_or(0).min(points.len() - 1)];
+    crate::route3d::end_point(doc, fitting, &point.designation, c)
+}
+
+fn designation_of(doc: &Document, end: End) -> String {
+    doc.get(end.function)
+        .map(|f| crate::routing::designation(f, end.point))
+        .unwrap_or_default()
+}
+
 /// Connection `k`'s ends: placements, layout space, positions and directions.
 struct Ends<'d> {
     source: &'d Object,
@@ -325,10 +459,8 @@ fn ends<'d>(doc: &'d Document, k: &ConnectionRef<'_>, c: &Completion) -> Option<
     if space != space_t {
         return None;
     }
-    let ds_name = crate::routing::designation(doc.get(s.function)?, s.point);
-    let dt_name = crate::routing::designation(doc.get(t.function)?, t.point);
-    let from = crate::route3d::end_point(doc, si, &ds_name, c);
-    let to = crate::route3d::end_point(doc, ti, &dt_name, c);
+    let from = free_end(doc, si, k.0, s, c);
+    let to = free_end(doc, ti, k.0, t, c);
     Some(Ends {
         source: si,
         target: ti,
@@ -468,6 +600,7 @@ pub fn connection_of(doc: &Document, id: ObjectId) -> Option<ObjectId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::Choice;
     use crate::phase_busbar::tests::unplaced;
     use crate::route3d::tests::P;
     use crate::trade::Trade;
@@ -516,6 +649,62 @@ mod tests {
         p.s.commit_system("delete", ch).unwrap();
         assert!(shape_of(&p.s.doc, k).is_none());
         assert!(crate::routing::routing_connection_of(&p.s.doc, k).is_none());
+    }
+
+    #[test]
+    fn tubes_leave_at_the_next_free_point_of_a_screw_connection() {
+        // FLU-034: a fitting in the valve's point A1 gives it two outlets.
+        let mut p = P::new();
+        let a = p.device("-V1", (100.0, 600.0));
+        let b = p.device("-V2", (600.0, 300.0));
+        let f = p.device("-X1", (100.0, 700.0));
+        let tubes = [0, 1, 2].map(|_| p.wire(a, b, "BU"));
+        let c = Completion::default();
+        let item = |p: &P, f| crate::route3d::placement_of(&p.s.doc, f, &c).unwrap().0.id;
+        let (valve, fitting) = (item(&p, a), item(&p, f));
+        let starts = |p: &P| {
+            tubes.map(|k| {
+                let k = ConnectionRef::of(p.s.doc.get(k).unwrap()).unwrap();
+                ends(&p.s.doc, &k, &c).unwrap().ps
+            })
+        };
+        let point = crate::route3d::end_point(&p.s.doc, p.s.doc.get(valve).unwrap(), "A1", &c);
+        assert_eq!(starts(&p), [point.position; 3]);
+        // Its own points: one in the valve's, and two outlets.
+        let frame = p3::world(&p.s.doc, p.s.doc.get(fitting).unwrap()).inverse();
+        let hydraulic = Value::Int(Trade::Hydraulics.code());
+        let mut changes = vec![
+            Change::set(fitting, r3::LOCAL_KEY, Value::Bool(true)),
+            Change::set(
+                fitting,
+                crate::function::DEFINITION_KEY,
+                Value::Text("x/part_placement_fluid_distributor".into()),
+            ),
+        ];
+        changes.extend(tubes.map(|k| Change::set(k, crate::trade::KEY, hydraulic.clone())));
+        let outlets = [("P", 0.0), ("1", 25.0), ("2", 40.0)];
+        for (k, (name, up)) in outlets.into_iter().enumerate() {
+            let at = frame.apply(point.position + v3(0.0, up, 0.0));
+            let mut o = Object::new(crate::part_data::POINT_CLASS);
+            o.parent = Some(fitting);
+            let values = [
+                (crate::part_data::POINT_POSITION_KEY, Value::Int(k as i64)),
+                (
+                    crate::part_data::POINT_DESIGNATION_KEY,
+                    Value::Text(name.into()),
+                ),
+                (r3::POSITION_KEYS[0], Value::Coord(at.x)),
+                (r3::POSITION_KEYS[1], Value::Coord(at.y)),
+                (r3::POSITION_KEYS[2], Value::Coord(at.z)),
+            ];
+            for (key, v) in values {
+                o.props.insert_raw(key, 0, v);
+            }
+            changes.push(Change::Insert(o));
+        }
+        p.s.commit_system("fitting", changes).unwrap();
+        let up = starts(&p).map(|at| (at.y - point.position.y).round());
+        assert_eq!(up, [25.0, 40.0, 40.0], "the third shares the last one");
     }
 
     #[test]
@@ -667,6 +856,37 @@ mod tests {
     }
 
     #[test]
+    fn an_elbow_takes_a_typed_angle() {
+        // MFG-046: at 45° the elbow comes 100 mm back along the pipe; the end stays.
+        let run = Run::new(vec![
+            v3(0.0, 0.0, 0.0),
+            v3(0.0, 300.0, 0.0),
+            v3(100.0, 300.0, 0.0),
+            v3(100.0, 300.0, 50.0),
+        ]);
+        let mut bent = run.set_angle(0, 45.0).unwrap();
+        assert!((bent.points[1] - v3(0.0, 200.0, 0.0)).length() < 1e-9);
+        assert_eq!(bent.points[2..], run.points[2..]);
+        assert!((bent.angle(0).unwrap() - 45.0).abs() < 1e-9);
+        assert!((bent.angle(1).unwrap() - 90.0).abs() < 1e-9);
+        // Its arc is shorter than its corner by 2r·tan(22.5°) − πr/4.
+        let sharp = bent.length(0.0);
+        bent.radii[0] = 10.0;
+        let less = 20.0 * 22.5_f64.to_radians().tan() - 10.0 * std::f64::consts::FRAC_PI_4;
+        assert!((sharp - bent.length(0.0) - less).abs() < 1e-9);
+        // The next segment can be moved out of the slanted one's way.
+        assert!(
+            bent.move_segment(1, v3(0.0, 0.0, 10.0)).is_err(),
+            "the stub"
+        );
+        let back = bent.set_angle(0, 90.0).unwrap();
+        assert!((back.points[1] - run.points[1]).length() < 1e-9);
+        assert!(run.set_angle(0, 10.0).is_err(), "567 mm back");
+        assert!(run.set_angle(0, 0.0).is_err());
+        assert!(run.set_angle(2, 45.0).is_err());
+    }
+
+    #[test]
     fn segments_move_with_their_neighbours_and_radii_shorten_the_run() {
         // MFG-046: change bending positions; the bend radius and the minimum.
         let run = Run::new(vec![
@@ -694,6 +914,15 @@ mod tests {
         r.radii = vec![10.0, 0.0];
         let l = 2.0 * 10.0 - std::f64::consts::FRAC_PI_2 * 10.0;
         assert!((r.length(0.0) - (run.length(0.0) - l)).abs() < 1e-9);
+        // The first elbow along the segment before and after it, and no other way.
+        let along = run.move_elbow(0, v3(0.0, 20.0, 0.0)).unwrap();
+        assert_eq!(along, moved);
+        assert!(run.move_elbow(0, v3(10.0, 0.0, 0.0)).is_err(), "the stub");
+        assert!(run.move_elbow(0, v3(0.0, 0.0, 10.0)).is_err());
+        assert_eq!(run.inward(0), Some(v3(1.0, -1.0, 0.0).normalized()));
+        let arc = r.arc(0, 10.0).unwrap();
+        assert!((arc[0] - v3(0.0, 40.0, 0.0)).length() < 1e-9);
+        assert!((arc[12] - v3(10.0, 50.0, 0.0)).length() < 1e-9);
         assert_eq!(
             r.tight(15.0, 20.0),
             [0],
