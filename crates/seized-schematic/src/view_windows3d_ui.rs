@@ -23,7 +23,7 @@ impl AppState {
             .get(id)
             .filter(|o| o.class == layout_space::CLASS)
             .ok_or("the layout space no longer exists")?;
-        crate::dock::open_window(&mut self.dock, Tab::LayoutSpace(id));
+        crate::dock::open_window(&mut self.dock, Tab::LayoutSpace(id), crate::dock::LARGE);
         self.activate_view3d(Some(id));
         // PRJ-054: one user at a time changes a layout space.
         self.lock_opened_page(id, "layout space");

@@ -254,6 +254,7 @@ fn placed(doc: &Document, id: ObjectId, messages: &mut Vec<String>) -> Option<Pl
 fn values_in(
     doc: &Document,
     s: &Structure,
+    cache: &crate::config_formula::Cache,
     id: ObjectId,
     null: &str,
     messages: &mut Vec<String>,
@@ -266,7 +267,9 @@ fn values_in(
     else {
         return values;
     };
-    let mut ctx = crate::config_formula::Context::new(doc).in_structure(s);
+    let mut ctx = crate::config_formula::Context::new(doc)
+        .in_structure(s)
+        .cached(Some(cache));
     for p in cc::parameters(doc, c) {
         let n = cm::name(p);
         match ctx.parameter(id, n) {
@@ -440,11 +443,14 @@ pub fn plan(doc: &Document, root: ObjectId, sort_parameter: &str, null: &str) ->
         }
     }
     let mut messages = Vec::new();
+    // Placeholders share most of what they are calculated from, and the document stays as it is.
+    let cache = crate::config_formula::Cache::default();
     for p in &mut pages {
-        p.placed.values = values_in(doc, &s, p.placed.component, null, &mut messages);
+        p.placed.values = values_in(doc, &s, &cache, p.placed.component, null, &mut messages);
         for socket in &mut p.sockets {
             for f in &mut socket.fragments {
-                f.placed.values = values_in(doc, &s, f.placed.component, null, &mut messages);
+                f.placed.values =
+                    values_in(doc, &s, &cache, f.placed.component, null, &mut messages);
             }
         }
     }

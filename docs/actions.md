@@ -3514,6 +3514,12 @@ Wire: Draw a wire between two pins of the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: W (in the 3D view).
 
+## `harness.drawing_window`
+
+Nailboard window: Show the window of the open nailboard or cable drawing again
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.hub`
 
 Integration hub: Show the schematic data of the harness project and place it

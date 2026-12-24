@@ -10,6 +10,7 @@ use seized_geom::{ArcSpan, Dim, DimKind, Point, Shape, Transform, pt};
 
 use crate::command::Change;
 use crate::format::{Choice, LineType};
+use crate::harness_board_move as hbm;
 use crate::harness_cable_drawing as cd;
 use crate::harness_display::{self as hdi, DisplaySet, Orientation};
 use crate::harness_display_schema as schema;
@@ -19,6 +20,7 @@ use crate::harness_nailboard::{self as nb, OF_KEY, PAGE_KEY, SIGNATURE_KEY, UPDA
 use crate::harness_paths as hpa;
 use crate::harness_protection as hpr;
 use crate::harness_routing as hr;
+use crate::harness_spot::Spot;
 use crate::harness_window2d as hw;
 use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
@@ -332,6 +334,34 @@ impl Draw<'_> {
         area
     }
 
+    /// Moves the elements drawn since `first`, and `object`'s 2D pins, by `by`: how the user
+    /// placed them by hand is kept in `moved`.
+    fn move_since(&mut self, first: usize, object: ObjectId, by: &Transform, moved: Option<Value>) {
+        if *by == Transform::IDENTITY && moved.is_none() {
+            return;
+        }
+        let layers = crate::layers::Layers::of(self.doc);
+        for c in &mut self.out[first..] {
+            let Change::Insert(o) = c else { continue };
+            let Some(s) = crate::graphics::shape_of(o).map(|s| s.transform(by)) else {
+                continue;
+            };
+            for (k, v) in crate::text::transform_props(o, layers.of_element(o), by) {
+                o.props.insert_raw(k, 0, v);
+            }
+            o.props
+                .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(s));
+            if let Some(v) = &moved {
+                o.props.insert_raw(hbm::MOVED_KEY, 0, v.clone());
+            }
+        }
+        for ((of, _), at) in &mut self.pins2d {
+            if *of == object {
+                *at = by.apply(*at);
+            }
+        }
+    }
+
     /// The 2D pins of `object`'s symbol (HPRT-041), in their own colours.
     fn symbol_pins(
         &mut self,
@@ -410,12 +440,13 @@ impl Draw<'_> {
             .or_else(|| hs::hatch_of(self.doc, o))
     }
 
-    /// The width a bundle or cable is drawn with: its true one on a nailboard.
-    fn width(&self, o: &Object) -> f64 {
+    /// The width a bundle or cable is drawn with: its true one on a nailboard, as much
+    /// larger as its part is.
+    fn width(&self, o: &Object, scale: f64) -> f64 {
         if self.cable {
             BAND
         } else {
-            hr::outside(self.doc, o).max(0.5)
+            hr::outside(self.doc, o).max(0.5) * scale
         }
     }
 
@@ -447,6 +478,7 @@ impl Draw<'_> {
         self.l
             .gaps
             .iter()
+            .filter(|(.., s, _)| s.shrinking > 0.0)
             .filter_map(|(a, b, ..)| self.l.way(*a, *b))
             .flat_map(|(_, w)| w[1..w.len() - 1].to_vec())
             .collect()
@@ -466,6 +498,7 @@ impl Draw<'_> {
             .l
             .gaps
             .iter()
+            .filter(|(.., s, _)| s.shrinking > 0.0)
             .filter_map(|(a, b, s, _)| self.gap_at(*a, *b, s.gap))
             .collect();
         for (k, s) in self.l.segments.clone().iter().enumerate() {
@@ -498,7 +531,7 @@ impl Draw<'_> {
                 for [a, b] in pieces {
                     self.shape_as(Shape::Line { a, b }, s.source, kind, own.clone());
                     if kind != "wire" {
-                        self.body(o, kind, a, b, &own);
+                        self.body(o, kind, [a, b], self.l.scale_at(s.a), &own);
                     }
                 }
             }
@@ -581,8 +614,15 @@ impl Draw<'_> {
 
     /// The body of bundle or cable `o` along `a` to `b`: its hatch, and on a cable drawing
     /// the cable's insulation, shield and twist (HDOC-014).
-    fn body(&mut self, o: &Object, kind: &str, a: Point, b: Point, own: &[(&'static str, Value)]) {
-        let width = self.width(o);
+    fn body(
+        &mut self,
+        o: &Object,
+        kind: &str,
+        [a, b]: [Point; 2],
+        scale: f64,
+        own: &[(&'static str, Value)],
+    ) {
+        let width = self.width(o, scale);
         if let Some(h) = self.hatch(kind, o) {
             self.hatched(&h, a, b, width, o.id, kind, own);
         }
@@ -664,7 +704,11 @@ impl Draw<'_> {
             let hatch = self.hatch("protection", o);
             for k in on {
                 let s = self.l.segments[k].clone();
-                let width = self.doc.get(s.source).map_or(BAND, |b| self.width(b)) + 2.0;
+                let width = self
+                    .doc
+                    .get(s.source)
+                    .map_or(BAND, |b| self.width(b, self.l.scale_at(s.a)))
+                    + 2.0;
                 let r = self.l.run(&s);
                 let (a, b) = (r[r.len() - 2], r[r.len() - 1]);
                 self.shape_as(band(a, b, width), p, "protection", own.clone());
@@ -678,6 +722,10 @@ impl Draw<'_> {
     /// Each gap as two strokes across its segment, with its label (HDOC-046).
     fn gaps(&mut self) {
         for (a, b, s, drawn) in self.l.gaps.clone() {
+            // A stretch drawn longer has no gap.
+            if s.shrinking < 0.0 {
+                continue;
+            }
             let Some((_, ends)) = self.gap_at(a, b, s.gap) else {
                 continue;
             };
@@ -704,15 +752,47 @@ impl Draw<'_> {
             r => r,
         };
         let inside = self.inside_gaps();
-        for (n, cp) in self.l.points.clone() {
-            let mark = self.l.marks.iter().any(|(m, _)| *m == cp);
-            let radius = if mark || inside.contains(&n) || (self.cable && self.inner(n)) {
-                0.0
-            } else {
-                size
+        // One circle for each control point; where only paths end, one for the place. It
+        // names every point there, so whichever is asked for is found.
+        let mut nodes: BTreeMap<usize, Vec<Spot>> = BTreeMap::new();
+        for (n, _) in &self.l.points {
+            nodes.entry(*n).or_insert_with(|| self.l.spots(*n));
+        }
+        for (n, spots) in nodes {
+            let names = |first: Spot| {
+                let rest = spots.iter().filter(|s| **s != first);
+                let all: Vec<String> = [first]
+                    .iter()
+                    .chain(rest)
+                    .map(ToString::to_string)
+                    .collect();
+                all.join(" ")
             };
+            let pin = self.l.pins.iter().any(|p| p.node == n);
             let center = self.l.point(n);
-            self.shape(Shape::Circle { center, radius }, cp, "control_point");
+            let own = spots.iter().filter(|s| matches!(s, Spot::At(_)));
+            let drawn: Vec<Spot> = match own.copied().collect::<Vec<_>>() {
+                v if v.is_empty() => vec![spots[0]],
+                v => v,
+            };
+            for s in drawn {
+                let mark = self.l.marks.iter().any(|(m, _)| *m == s.id());
+                let end = matches!(s, Spot::End(..));
+                let radius =
+                    if mark || inside.contains(&n) || (self.cable && self.inner(n)) || (end && pin)
+                    {
+                        0.0
+                    } else {
+                        size
+                    };
+                let named = Value::Text(names(s));
+                self.shape_as(
+                    Shape::Circle { center, radius },
+                    s.id(),
+                    "control_point",
+                    [(crate::harness_board_bound::SPOTS_KEY, named)],
+                );
+            }
         }
     }
 
@@ -739,6 +819,7 @@ impl Draw<'_> {
         let size = self.set.number("pin.text_size");
         let kind = self.set.text("pin.note");
         let fanned = self.cable && self.set.text("connectable.wires") != schema::WIRES[0];
+        let fans = crate::harness_board_fans::nodes(self.doc, self.board.id, &self.l);
         let mut circles: Vec<usize> = Vec::new();
         for p in self.l.pins.clone() {
             let at = self.l.point(p.node);
@@ -779,7 +860,8 @@ impl Draw<'_> {
             if !self.cable && self.set.flag("pin.show_terminal") {
                 self.terminal(&p, at);
             }
-            if !self.set.flag("pin.notes") {
+            // A fan point has its own notes.
+            if !self.set.flag("pin.notes") || fans.contains(&p.node) {
                 continue;
             }
             let text = self.note(&p, &kind);
@@ -835,6 +917,9 @@ impl Draw<'_> {
         let place = self.set.flag("connectable_symbol.place");
         for (pl, n, _) in self.l.symbols.clone() {
             let Some(o) = self.doc.get(pl) else { continue };
+            let at = self.l.point(n);
+            let moved = hbm::moved_of(self.doc, self.page, pl, "symbol");
+            let first = self.out.len();
             let mut bounds: Option<seized_geom::Rect> = None;
             for p in symbol_places(self.doc, self.cable, &self.l, pl) {
                 let area = match p.part.and_then(|id| self.doc.get(id)) {
@@ -859,6 +944,12 @@ impl Draw<'_> {
                     (a, b) => a.or(b),
                 };
             }
+            if let Some(t) = moved {
+                let by = hbm::about(&t, at);
+                self.move_since(first, pl, &by, Some(hbm::moved_value(&t, at)));
+                // The box round the four corners, a turned symbol's included.
+                bounds = bounds.map(|r| Shape::rect(r.min, r.max).transform(&by).bounds());
+            }
             let Some(r) = bounds else { continue };
             let mut above = pt(r.min.x, r.max.y + 1.5);
             if self.cable && self.set.flag("connectable.name") {
@@ -878,6 +969,12 @@ impl Draw<'_> {
                 continue;
             }
             let (at, dir) = (self.l.point(n), self.l.direction(n));
+            // Its text is in its frame: they move as one, however either was taken hold of.
+            let moved = hbm::moved_of(self.doc, self.page, m, kind);
+            let by = moved.map_or(Transform::IDENTITY, |t| hbm::about(&t, at));
+            let by = Transform::scale(self.l.scale_at(n), at).then(by);
+            let keep = moved.map(|t| hbm::moved_value(&t, at));
+            let first = self.out.len();
             let [symbol, drawing] = mark_shapes(self.doc, o, &self.set, at, dir);
             if let Some(p) = part_of(self.doc, o).filter(|_| !symbol.is_empty()) {
                 self.symbol(p, o, hw::Use::Nailboard, at, dir, kind, &[]);
@@ -888,15 +985,32 @@ impl Draw<'_> {
             for s in drawing {
                 self.shape(s, m, kind);
             }
+            self.move_since(first, m, &by, keep.clone());
+            let keep = keep.map(|v| (hbm::MOVED_KEY, v));
             if kind == "label" {
                 let text = label_text(self.doc, o);
                 let middle = Value::Int(TextAt::MiddleCentre.code());
                 let mut own = vec![(crate::text::ALIGNMENT_KEY, middle)];
                 // The text runs with its label unless the set turns it.
-                if self.set.number("label.text_angle") == 0.0 && dir != 0.0 {
-                    own.push((crate::text::ANGLE_KEY, Value::Dec(dir)));
+                let turned = self.set.number("label.text_angle");
+                let angle = if turned == 0.0 { dir } else { turned };
+                let angle = by.angle_of(angle);
+                // Never upside down.
+                let angle = if angle.to_radians().cos() < -1e-9 {
+                    angle + 180.0
+                } else {
+                    angle
+                };
+                if angle.rem_euclid(360.0) != 0.0 {
+                    own.push((crate::text::ANGLE_KEY, Value::Dec(angle.rem_euclid(360.0))));
                 }
-                self.text(at, &text, m, "label", own);
+                let k = by.scale_factor();
+                if (k - 1.0).abs() > 1e-9 {
+                    let size = self.set.number("label.text_size") * k;
+                    own.push((crate::text::SIZE_KEY, Value::Coord(size)));
+                }
+                own.extend(keep);
+                self.text(by.apply(at), &text, m, "label", own);
             }
         }
     }
@@ -1067,16 +1181,27 @@ impl Draw<'_> {
             let angle = self.set.number(&format!("{kind}.leader_angle"));
             let a = if lean { 180.0 - angle } else { angle }.to_radians();
             let to = at + pt(a.cos(), a.sin()) * self.set.number(&format!("{kind}.distance"));
+            let role = format!("{kind}_tag");
+            // Moved by hand, the text takes the end of its leader along.
+            let moved = hbm::moved_of(self.doc, self.page, o, &role);
+            let keep = moved.map(|t| (hbm::MOVED_KEY, hbm::moved_value(&t, to)));
+            let to = moved.map_or(to, |t| hbm::about(&t, to).apply(to));
             if self.set.flag(&format!("{kind}.show_leader")) {
-                self.shape(Shape::Line { a: at, b: to }, o, kind);
+                self.shape_as(Shape::Line { a: at, b: to }, o, &role, keep.clone());
             }
-            let (x, side) = if a.cos() < 0.0 {
+            let (x, side) = if to.x < at.x {
                 (-1.0, TextAt::LowerRight)
             } else {
                 (1.0, TextAt::LowerLeft)
             };
             let side = (crate::text::ALIGNMENT_KEY, Value::Int(side.code()));
-            self.text(to + pt(x, 0.0), &name, o, kind, [side]);
+            self.text(
+                to + pt(x, 0.0),
+                &name,
+                o,
+                &role,
+                [side].into_iter().chain(keep),
+            );
         }
     }
 
@@ -1360,9 +1485,13 @@ pub(crate) fn symbol_places(
         (true, false) => hw::Use::CableLeft,
     };
     let symbol = |part: Option<ObjectId>, item: Option<usize>, at: Point| {
-        let mut shapes = part
+        let larger = Transform::scale(l.scale_at(*n), at);
+        let mut shapes: Vec<Shape> = part
             .map(|p| hw::symbol_shapes(doc, p, used, at, dir))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .iter()
+            .map(|s| s.transform(&larger))
+            .collect();
         let boxed = cable && shapes.is_empty();
         if boxed {
             let x = if right { at.x } else { at.x - BOX[0] };
@@ -1474,9 +1603,30 @@ pub fn update(
     // avoids the display set keeps its look.
     let kept = crate::harness_board::kept_states(doc, page);
     let avoided = hdi::avoided(doc, page);
+    // HDOC-042: what the user moved stands there again.
+    let moved = hbm::all_moved(doc, page);
+    // HDOC-006: what the user put on another layer than its type's stays there.
+    let assigned = crate::harness_board_layers::assigned(doc, board.id, page);
+    let layers = crate::layers::Layers::of(doc);
+    let cable = nb::is_cable_drawing(board);
+    let skipped = if cable {
+        crate::harness_cable_drawing::skipped(doc, board)
+    } else {
+        Default::default()
+    };
+    let skips = |o: &Object| {
+        crate::harness_board::source_of(o).is_some_and(|s| {
+            // A control point goes with its path.
+            let path = doc
+                .get(s)
+                .filter(|c| c.class == hpa::CONTROL_POINT_CLASS)
+                .and_then(|c| c.parent);
+            skipped.contains(&path.unwrap_or(s))
+        })
+    };
     let removed: Vec<Change> = doc
         .children(page)
-        .filter(|o| !o.text(OF_KEY).is_empty())
+        .filter(|o| !o.text(OF_KEY).is_empty() && !skips(o))
         .map(|o| Change::Remove(o.id))
         .collect();
     let mut documents: Vec<ObjectId> = nb::sources(board).iter().map(|s| s.document).collect();
@@ -1486,7 +1636,7 @@ pub fn update(
         doc,
         board,
         page,
-        cable: nb::is_cable_drawing(board),
+        cable,
         set: hdi::active(doc, board),
         l: nb::layout(doc, board),
         settings,
@@ -1529,6 +1679,17 @@ pub fn update(
             &crate::harness_board_raster::Raster::of(r),
         ));
     }
+    // HDOC-033: borders and headers, their fields worked out again.
+    let format = crate::value::DisplayFormat::from_settings(settings, Lang::new("en"));
+    for o in crate::harness_board_sheet::of_board(doc, board.id) {
+        out.extend(crate::harness_board_sheet::draw(
+            doc, board, page, o, &format,
+        ));
+    }
+    // HDOC-047: the print frames likewise.
+    for (o, f) in crate::harness_board_print::of_board(doc, board.id) {
+        out.extend(crate::harness_board_print::draw(page, o.id, &f));
+    }
     // HDOC-050: board tables filled again from the harnesses.
     let symbols: Vec<(ObjectId, Point)> = l
         .symbols
@@ -1542,20 +1703,16 @@ pub fn update(
     out.extend(crate::harness_board_balloons::refresh(doc, board, page, &l));
     // HDOC-024, HDOC-040: what is bound to a control point follows it; fan points are drawn
     // at theirs.
-    let positions: BTreeMap<ObjectId, Point> =
-        l.points.iter().map(|(n, cp)| (*cp, l.point(*n))).collect();
-    let drawn = |c: &Change| !matches!(c, Change::Remove(_));
+    let positions = l.positions();
     out.extend(crate::harness_board_bound::follow(doc, page, &positions));
-    out.extend(
-        crate::harness_board_dims::draw_spiders(doc, board, page)
-            .into_iter()
-            .filter(drawn),
-    );
-    out.extend(
-        crate::harness_board_bound::draw_fans(doc, board, page, &positions)
-            .into_iter()
-            .filter(drawn),
-    );
+    out.extend(crate::harness_board_dims::draw_spiders(
+        doc, board, page, &l,
+    ));
+    out.extend(crate::harness_board_fans::draw(doc, board, page, &l));
+    out.extend(crate::harness_board_annotations::draw(
+        doc, board, page, &positions, settings,
+    ));
+    out.retain(|c| !matches!(c, Change::Insert(o) if skips(o)));
     // Each new element's slot, counted in the order they are made, which is their drawing
     // order.
     let slots: BTreeMap<ObjectId, hdi::Slot> = hdi::slots(out.iter().filter_map(|c| match c {
@@ -1569,8 +1726,17 @@ pub fn update(
         let Some(src) = crate::harness_board::source_of(o) else {
             continue;
         };
-        for k in kept.get(&src).into_iter().flatten() {
-            o.props.insert_raw(k, 0, Value::Bool(true));
+        for (k, v) in kept.get(&src).into_iter().flatten() {
+            o.props.insert_raw(k, 0, v.clone());
+        }
+        if o.text(hbm::MOVED_KEY).is_empty()
+            && let Some(t) = slots.get(&o.id).and_then(|slot| moved.get(slot))
+        {
+            hbm::apply(o, t, &layers);
+        }
+        if let Some(l) = slots.get(&o.id).and_then(|slot| assigned.get(slot)) {
+            let key = crate::harness_board_layers::ELEMENT_KEY;
+            o.props.insert_raw(key, 0, Value::Text(l.to_string()));
         }
         if let Some(keep) = slots.get(&o.id).and_then(|slot| avoided.get(slot)) {
             for (k, v) in keep {
@@ -1578,12 +1744,13 @@ pub fn update(
             }
         }
     }
+    out.extend(nb::drop_gone(doc, board));
     out.push(Change::set(
         board.id,
         SIGNATURE_KEY,
-        Value::Text(nb::current_signature(doc, board)),
+        Value::Text(nb::next_signature(doc, board)),
     ));
-    out.push(Change::set(board.id, UPDATED_KEY, Value::Int(now)));
+    out.push(Change::set(board.id, UPDATED_KEY, Value::DateTime(now)));
     Ok(out)
 }
 
@@ -1846,7 +2013,7 @@ mod tests {
     #[test]
     fn a_custom_dimension_point_is_measured_to_in_a_cable_drawing_only() {
         // HPRT-043: the customized length is added to the placed dimension.
-        use crate::harness_board_dims::{DIM_A_KEY, DimEnd, dimension};
+        use crate::harness_board_dims::{DIM_A_KEY, dimension};
         use crate::harness_points2d as p2;
         let mut s = sample::build(Document::new());
         let two = part_of(&s.doc, s.doc.get(s.connectors[3]).unwrap())
@@ -1878,12 +2045,12 @@ mod tests {
             .iter()
             .find_map(|(n, cp)| Some((*cp, l.way(*n, x4.node).filter(|w| w.0 > 1.0)?.0)))
             .unwrap();
-        let end = DimEnd::Symbol {
+        let end = crate::harness_spot::Spot::Symbol {
             object: x4.object,
             point: x4.point,
         };
         let board = s.doc.get(cd).unwrap();
-        let from = DimEnd::Control(cp);
+        let from = cp;
         let cs = dimension(&s.doc, board, from, end, false, 15.0, &settings()).unwrap();
         crate::command::apply_raw(&mut s.doc, cs);
         s.update(cd, &settings());
@@ -1907,7 +2074,7 @@ mod tests {
         let (cd, page) = s.drawing(DocKind::CableDrawing, None, &settings());
         let before = nb::layout(&s.doc, s.doc.get(cd).unwrap());
         let shown = dims(&s.doc, page, "auto_dimension");
-        let c = cd::stretch(&s.doc, s.doc.get(cd).unwrap(), s.tie, 25.0).unwrap();
+        let c = cd::stretch(&s.doc, s.doc.get(cd).unwrap(), s.tie.into(), 25.0).unwrap();
         crate::command::apply_raw(&mut s.doc, vec![c]);
         s.update(cd, &settings());
         let after = nb::layout(&s.doc, s.doc.get(cd).unwrap());
@@ -2019,5 +2186,61 @@ mod tests {
             .map(|g| g.length)
             .sum();
         assert!((way - sharp).abs() < 1e-6, "{way} {sharp}");
+    }
+
+    #[test]
+    fn a_look_set_by_hand_a_layer_and_a_gone_source_are_handled_by_update() {
+        // HDOC-006, HDOC-050 AC: update, and user hatches remain; removed sources go.
+        use crate::command::Session;
+        let mut s = sample::build(Document::new());
+        let (board, page) = s.drawing(DocKind::Nailboard, None, &settings());
+        let mut session = Session::new(s.doc, crate::props::PropertyRegistry::standard());
+        let bundle = |doc: &Document| of_role(doc, page, "bundle")[0].id;
+        let e = bundle(&session.doc);
+        let (low, c) = crate::harness_board_layers::add(&session.doc, board, "Low").unwrap();
+        session.commit("layer", vec![c]).unwrap();
+        let (high, c) = crate::harness_board_layers::add(&session.doc, board, "High").unwrap();
+        session.commit("layer", vec![c]).unwrap();
+        let fill = crate::format::FILL_PATTERN_KEY;
+        let cs = vec![
+            Change::set(e, fill, Value::Text("brick".into())),
+            Change::set(
+                e,
+                crate::harness_board_layers::ELEMENT_KEY,
+                Value::Text(high.to_string()),
+            ),
+        ];
+        session.commit("hatch", cs).unwrap();
+        let refresh = |session: &mut Session| {
+            let b = session.doc.get(board).unwrap();
+            let cs = update(&session.doc, b, &settings(), 7).unwrap();
+            session.commit("update", cs).unwrap();
+        };
+        refresh(&mut session);
+        // The drawing order follows the layers, so it is looked for by its look.
+        let (hatched, plain): (Vec<&Object>, Vec<&Object>) = of_role(&session.doc, page, "bundle")
+            .into_iter()
+            .partition(|e| e.get(fill) == Some(&Value::Text("brick".into())));
+        assert_eq!(hatched.len(), 1);
+        assert_ne!(hatched[0].id, e);
+        let on = |e: &Object| {
+            crate::harness_board_layers::layer_of(&session.doc, e)
+                .unwrap()
+                .id
+        };
+        assert_eq!(on(hatched[0]), high);
+        assert!(plain.iter().all(|e| on(e) == low));
+        // One harness deleted: outdated by it alone, and off the list after Update.
+        let b = session.doc.get(board).unwrap();
+        let all = nb::sources(b);
+        let gone = all[0];
+        let cs = vec![Change::Remove(gone.harness)];
+        session.commit("delete", cs).unwrap();
+        let b = session.doc.get(board).unwrap();
+        assert!(nb::gone(&session.doc, &gone) && nb::source_outdated(&session.doc, b, &gone));
+        refresh(&mut session);
+        let b = session.doc.get(board).unwrap();
+        assert!(!nb::sources(b).contains(&gone));
+        assert!(!nb::outdated(&session.doc, b));
     }
 }

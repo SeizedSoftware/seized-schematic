@@ -9,7 +9,7 @@ use seized_core::object::ObjectId;
 use seized_core::page::{PageRef, PageType};
 use seized_core::text::Link;
 use seized_core::value::Value;
-use seized_io::output::{ColorMode, Colors};
+use seized_io::output::{ColorMode, Colors, Sheet};
 use seized_io::pdf::{self, Margins, OutputSize, Position};
 
 use crate::i18n::I18n;
@@ -186,6 +186,31 @@ pub struct PrintJob {
     pub external: Vec<PathBuf>,
     /// Attached documents, printed after too.
     pub attached: Vec<PathBuf>,
+}
+
+/// One sheet of paper of a print job: a page, or a part of one that a print frame prints
+/// (HDOC-047).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrintSheet {
+    pub page: ObjectId,
+    pub sheet: Option<Sheet>,
+    /// The printer and its driver's choices, where the print frame names them.
+    pub to: Option<(String, crate::spool::DriverChoices)>,
+}
+
+impl PrintSheet {
+    /// The sheets of print frame `f` on `page`.
+    pub fn of_frame(page: ObjectId, f: &seized_core::harness_board_print::PrintFrame) -> Vec<Self> {
+        let to = (!f.printer.is_empty()).then(|| (f.printer.clone(), f.driver.clone()));
+        Sheet::of(f)
+            .into_iter()
+            .map(|s| PrintSheet {
+                page,
+                sheet: Some(s),
+                to: to.clone(),
+            })
+            .collect()
+    }
 }
 
 impl AppState {
@@ -370,9 +395,44 @@ impl AppState {
         Ok(job)
     }
 
-    /// The PDF of the job's pages, laid out for the paper (ADR-0016).
-    fn print_pdf(&mut self, pages: &[ObjectId], s: &PrintSettings) -> Result<Vec<u8>, String> {
-        let prepared = self.prepare_output(pages, false)?;
+    /// The sheets `pages` are printed on, in their order: one each, or those of its plot
+    /// frames for a nailboard or cable drawing that has some (HDOC-047).
+    pub fn print_sheets(&self, pages: &[ObjectId], reverse: bool) -> Vec<PrintSheet> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for page in pages {
+            let frames = seized_core::harness_board_print::of_page(doc, *page);
+            if frames.is_empty() {
+                out.push(PrintSheet {
+                    page: *page,
+                    sheet: None,
+                    to: None,
+                });
+                continue;
+            }
+            let mut sheets: Vec<PrintSheet> = frames
+                .iter()
+                .flat_map(|(_, f)| PrintSheet::of_frame(*page, f))
+                .collect();
+            if reverse {
+                sheets.reverse();
+            }
+            out.extend(sheets);
+        }
+        out
+    }
+
+    /// The PDF of `sheets`, laid out for the paper (ADR-0016).
+    fn print_pdf(&mut self, sheets: &[PrintSheet], s: &PrintSettings) -> Result<Vec<u8>, String> {
+        let mut pages: Vec<ObjectId> = Vec::new();
+        for p in sheets {
+            if !pages.contains(&p.page) {
+                pages.push(p.page);
+            }
+        }
+        let prepared = self.prepare_output(&pages, false)?;
         let project = self
             .project
             .as_ref()
@@ -405,56 +465,79 @@ impl AppState {
             jump_zoom_mm: None,
             tree: Vec::new(),
         };
-        let pages: Vec<_> = prepared.iter().map(|p| p.page()).collect();
+        let pages: Vec<_> = sheets
+            .iter()
+            .filter_map(|s| {
+                let p = prepared.iter().find(|p| p.id == s.page)?;
+                Some(seized_io::output::Page {
+                    sheet: s.sheet.clone(),
+                    ..p.page()
+                })
+            })
+            .collect();
         self.progress.expect(pages.len());
         pdf::export(&pages, &options, &mut res)
     }
 
-    /// Prints the dialog's job: the pages as one job (or to a file), then external and
-    /// attached documents as jobs of their own; stamps the pages' print date.
-    pub fn print(&mut self, d: &PrintDialog) -> Result<PrintJob, String> {
-        self.update_reports_for_output()?;
-        let job = self.print_job(d)?;
-        if job.pages.is_empty() && job.external.is_empty() && job.attached.is_empty() {
-            return Err(self.i18n.tr("Nothing to print").to_string());
-        }
-        if !d.to_file && d.printer.is_empty() {
-            return Err(self.i18n.tr("Choose a printer").to_string());
-        }
-        if !job.pages.is_empty() {
-            let bytes = self.print_pdf(&job.pages, &d.settings)?;
-            let file = if d.to_file {
-                PathBuf::from(d.file.trim())
-            } else {
-                std::env::temp_dir().join(format!(
-                    "seized-schematic-print-{}-{}.pdf",
-                    std::process::id(),
-                    self.env.now()
-                ))
-            };
-            if let Some(dir) = file.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    /// Sends `sheets` to their printers, each with a job of its own; `printer` with `driver`
+    /// gets those that name none.
+    fn send_sheets(
+        &mut self,
+        sheets: Vec<PrintSheet>,
+        s: &PrintSettings,
+        (printer, driver): (&str, &crate::spool::DriverChoices),
+        (copies, collate): (u32, bool),
+    ) -> Result<(), String> {
+        let mut jobs: Vec<(String, crate::spool::DriverChoices, Vec<PrintSheet>)> = Vec::new();
+        for sheet in sheets {
+            let (p, d) = sheet
+                .to
+                .clone()
+                .unwrap_or_else(|| (printer.to_string(), driver.clone()));
+            if p.is_empty() {
+                return Err(self.i18n.tr("Choose a printer").to_string());
             }
+            match jobs.iter_mut().find(|j| j.0 == p && j.1 == d) {
+                Some(j) => j.2.push(sheet),
+                None => jobs.push((p, d, vec![sheet])),
+            }
+        }
+        for (n, (printer, driver, sheets)) in jobs.into_iter().enumerate() {
+            let bytes = self.print_pdf(&sheets, s)?;
+            let file = std::env::temp_dir().join(format!(
+                "seized-schematic-print-{}-{}-{n}.pdf",
+                std::process::id(),
+                self.env.now()
+            ));
             std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-            if !d.to_file {
-                let sent = self
-                    .spooler
-                    .print(&d.printer, &file, d.copies, d.collate, &d.driver);
-                let _ = std::fs::remove_file(&file);
-                sent?;
-            }
+            let sent = self
+                .spooler
+                .print(&printer, &file, copies, collate, &driver);
+            let _ = std::fs::remove_file(&file);
+            sent?;
         }
-        // PAGE-056: external and attached documents last, each its own job; reverse order,
-        // copies and collation do not apply.
-        if !d.to_file {
-            for f in job.external.iter().chain(&job.attached) {
-                self.spooler.print(&d.printer, f, 1, false, &d.driver)?;
-            }
-        }
-        // PAGE-054: what was printed is no longer "changed".
+        Ok(())
+    }
+
+    /// Prints print frame `f` of `page` on its own printer (HDOC-047).
+    pub fn print_frame(
+        &mut self,
+        page: ObjectId,
+        f: &seized_core::harness_board_print::PrintFrame,
+    ) -> Result<(), String> {
+        let sheets = PrintSheet::of_frame(page, f);
+        let n = sheets.len();
+        let settings = PrintSettings::load(&self.settings);
+        self.send_sheets(sheets, &settings, ("", &Default::default()), (1, true))?;
+        self.stamp_printed(&[page])?;
+        self.status = format!("Printed {n} page(s), 0 document(s)");
+        Ok(())
+    }
+
+    /// PAGE-054: what was printed is no longer "changed".
+    fn stamp_printed(&mut self, pages: &[ObjectId]) -> Result<(), String> {
         let now = self.env.now();
-        let changes: Vec<_> = job
-            .pages
+        let changes: Vec<_> = pages
             .iter()
             .map(|id| {
                 seized_core::command::Change::set(
@@ -471,12 +554,51 @@ impl AppState {
                 .commit_system("Print", changes)
                 .map_err(|e| e.to_string())?;
         }
+        Ok(())
+    }
+
+    /// Prints the dialog's job: the pages as one job (or to a file), then external and
+    /// attached documents as jobs of their own; stamps the pages' print date.
+    pub fn print(&mut self, d: &PrintDialog) -> Result<PrintJob, String> {
+        self.update_reports_for_output()?;
+        let job = self.print_job(d)?;
+        if job.pages.is_empty() && job.external.is_empty() && job.attached.is_empty() {
+            return Err(self.i18n.tr("Nothing to print").to_string());
+        }
+        if !d.to_file && d.printer.is_empty() {
+            return Err(self.i18n.tr("Choose a printer").to_string());
+        }
+        let sheets = self.print_sheets(&job.pages, d.reverse);
+        let count = sheets.len();
+        if !sheets.is_empty() && d.to_file {
+            let bytes = self.print_pdf(&sheets, &d.settings)?;
+            let file = PathBuf::from(d.file.trim());
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        } else {
+            self.send_sheets(
+                sheets,
+                &d.settings,
+                (&d.printer, &d.driver),
+                (d.copies, d.collate),
+            )?;
+        }
+        // PAGE-056: external and attached documents last, each its own job; reverse order,
+        // copies and collation do not apply.
+        if !d.to_file {
+            for f in job.external.iter().chain(&job.attached) {
+                self.spooler.print(&d.printer, f, 1, false, &d.driver)?;
+            }
+        }
+        self.stamp_printed(&job.pages)?;
         for (k, v) in d.settings.values() {
             self.set_setting(k, v)?;
         }
         self.status = format!(
             "Printed {} page(s), {} document(s)",
-            job.pages.len(),
+            count,
             job.external.len() + job.attached.len()
         );
         Ok(job)
@@ -487,11 +609,15 @@ impl AppState {
     fn print_preview(
         &mut self,
         id: ObjectId,
+        sheet: Option<&Sheet>,
         s: &PrintSettings,
     ) -> Result<(Pixels, pdf::Placement), String> {
         let prepared = self.prepare_output(&[id], false)?;
         let p = prepared.first().ok_or("the page is gone")?;
-        let place = pdf::placement(p.frame.size_mm, p.frame.scale, s.size(), Some(s.margins));
+        let place = sheet.map_or_else(
+            || pdf::placement(p.frame.size_mm, p.frame.scale, s.size(), Some(s.margins)),
+            |s| s.place,
+        );
         let project = self
             .project
             .as_ref()
@@ -554,10 +680,14 @@ pub fn print_dialog_ui(
     close
 }
 
-/// The options of the chosen printer's driver (PAGE-054 Properties); a choice equal to the
-/// driver's default is not sent.
-fn driver_options_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDialog) {
-    let options = state.spooler.options(&d.printer);
+/// The `options` of a printer's driver (PAGE-054 Properties), set in `chosen`; a choice equal
+/// to the driver's default is not sent.
+pub(crate) fn driver_options_ui(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    options: &[crate::spool::DriverOption],
+    chosen: &mut crate::spool::DriverChoices,
+) {
     if options.is_empty() {
         ui.weak(i.tr("The printer's driver lists no options."));
         return;
@@ -569,10 +699,9 @@ fn driver_options_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Prin
             egui::Grid::new("print_driver_grid")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    for o in &options {
+                    for o in options {
                         let l = ui.label(&o.label);
-                        let mut value = d
-                            .driver
+                        let mut value = chosen
                             .get(&o.key)
                             .cloned()
                             .unwrap_or_else(|| o.default.clone());
@@ -586,9 +715,9 @@ fn driver_options_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Prin
                             .response
                             .labelled_by(l.id);
                         if value == o.default {
-                            d.driver.remove(&o.key);
+                            chosen.remove(&o.key);
                         } else {
-                            d.driver.insert(o.key.clone(), value);
+                            chosen.insert(o.key.clone(), value);
                         }
                         ui.end_row();
                     }
@@ -646,7 +775,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
             }
         });
     if d.properties && !d.printer.is_empty() {
-        driver_options_ui(state, ui, i, d);
+        driver_options_ui(ui, i, &state.spooler.options(&d.printer), &mut d.driver);
     }
     ui.separator();
     ui.label(egui::RichText::new(i.tr("Pages")).strong());
@@ -728,7 +857,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
 fn settings_ui(ui: &mut egui::Ui, i: &I18n, s: &mut PrintSettings) {
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Paper format"));
-        let current = crate::pdf_ui::FORMATS
+        let current = seized_core::paper::FORMATS
             .iter()
             .find(|(_, w, h)| (*w, *h) == s.paper || (*h, *w) == s.paper)
             .map_or_else(
@@ -738,7 +867,7 @@ fn settings_ui(ui: &mut egui::Ui, i: &I18n, s: &mut PrintSettings) {
         egui::ComboBox::from_id_salt("print_paper")
             .selected_text(current)
             .show_ui(ui, |ui| {
-                for (n, w, h) in crate::pdf_ui::FORMATS {
+                for (n, w, h) in seized_core::paper::FORMATS {
                     if ui
                         .selectable_label(false, format!("{n} ({w} x {h} mm)"))
                         .clicked()
@@ -820,7 +949,10 @@ fn settings_ui(ui: &mut egui::Ui, i: &I18n, s: &mut PrintSettings) {
 
 /// The preview (PAGE-054): the paper, the printable area and the page on it, as printed.
 fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDialog) {
-    let pages = state.print_job(d).map(|j| j.pages).unwrap_or_default();
+    let pages = state
+        .print_job(d)
+        .map(|j| state.print_sheets(&j.pages, d.reverse))
+        .unwrap_or_default();
     ui.vertical(|ui| {
         ui.set_width(420.0);
         if pages.is_empty() {
@@ -828,7 +960,6 @@ fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
             return;
         }
         d.preview = d.preview.min(pages.len() - 1);
-        let id = pages[d.preview];
         ui.horizontal(|ui| {
             if ui
                 .button("◀")
@@ -851,7 +982,10 @@ fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
                 d.preview = (d.preview + 1).min(pages.len() - 1);
             }
         });
-        let id = pages.get(d.preview).copied().unwrap_or(id);
+        let PrintSheet {
+            page: id, sheet, ..
+        } = &pages[d.preview];
+        let (id, sheet) = (*id, sheet.as_ref());
         let name = state
             .session()
             .and_then(|s| s.doc.get(id))
@@ -859,7 +993,7 @@ fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
             .unwrap_or_default();
         ui.label(name);
         let revision = state.session().map_or(0, |s| s.doc.revision());
-        let key: PreviewKey = (id, revision, format!("{:?}", d.settings));
+        let key: PreviewKey = (id, revision, format!("{:?} {sheet:?}", d.settings));
         let cached = ui.ctx().data(|m| {
             m.get_temp::<(PreviewKey, egui::TextureHandle, pdf::Placement)>(egui::Id::unique(
                 "print_preview",
@@ -867,7 +1001,7 @@ fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
         });
         let (texture, place) = match cached {
             Some((k, t, p)) if k == key => (t, p),
-            _ => match state.print_preview(id, &d.settings) {
+            _ => match state.print_preview(id, sheet, &d.settings) {
                 Ok(((pixels, w, h), place)) => {
                     let image = egui::ColorImage::from_rgba_premultiplied(
                         [w as usize, h as usize],
@@ -923,6 +1057,15 @@ fn preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PrintDi
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        for n in sheet.iter().flat_map(|s| &s.notes) {
+            painter.text(
+                at(n.at.x, n.at.y),
+                egui::Align2::LEFT_TOP,
+                &n.text,
+                egui::FontId::proportional((n.em * f64::from(k)) as f32),
+                egui::Color32::BLACK,
+            );
+        }
         painter.rect_stroke(
             area,
             0.0,

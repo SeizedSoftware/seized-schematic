@@ -68,7 +68,10 @@ fn a_checkpoint_survives_closing_the_project() {
     let d = call(&mut s, &w, "checkpoint.diff", json!({"name": "cp"}));
     assert_eq!(d["all_steps_known"], false);
     for what in ["created", "changed", "deleted"] {
-        assert_eq!(d["diff"][what].as_array().unwrap().len(), 1, "{what}: {d}");
+        // Not the page: its modification date changes with the second the steps fall in.
+        let objects = d["diff"][what].as_array().unwrap();
+        let texts = objects.iter().filter(|o| o["class"] == "text").count();
+        assert_eq!(texts, 1, "{what}: {d}");
     }
     // Whose work it was is not known any more, so the user is asked.
     let revert = tool("checkpoint.revert", json!({"name": "cp"}));

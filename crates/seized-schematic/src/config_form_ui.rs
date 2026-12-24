@@ -5,15 +5,24 @@
 //! of work. Tabbed panes with static and generated tabs, pages' colours and lazy formulas, and
 //! the pop-ups (message forms, file selection forms, content areas) a page opens.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
 use seized_core::config_component::{self as cc, Datum};
+use seized_core::config_extension::placeholder_classes;
 use seized_core::config_form::{
     self as cfm, Button, Element, Event, Form, InputKind, Look, MessageIcon, Popup, Scope, Tabs,
 };
 use seized_core::config_formula as cf;
+use seized_core::config_model as cm;
 use seized_core::object::{Document, ObjectId};
+
+#[cfg(test)]
+mod attribute_tests;
+mod look;
+mod tables;
+
+use look::{Press, icon, picture, pressable, sized, styled};
 
 use crate::dock::{self, Tab};
 use crate::state::AppState;
@@ -88,6 +97,11 @@ pub struct FormState {
     pub dialog: Option<OpenDialog>,
     /// The open window of a page tooltip (ECU-038).
     pub tip: Option<TipWindow>,
+    /// The fields an editable list shows a value for that is not in the list (ECU-014), as
+    /// last drawn: they are marked wherever they are shown.
+    pub unlisted: BTreeSet<(ObjectId, String)>,
+    /// The font families the pages ask for that egui has.
+    faces: BTreeMap<look::Face, egui::FontFamily>,
 }
 
 /// The modal dialog an `open` showed (ECU-034): over the page (component, page key) `from`,
@@ -102,6 +116,7 @@ pub struct OpenDialog {
     pub title: String,
     pub buttons: Vec<Button>,
     pub commands: Vec<cfm::Command>,
+    pub size: cfm::Size,
 }
 
 /// The window of a page tooltip (ECU-038): over page `from`, page `key` of `instance`, at
@@ -113,6 +128,18 @@ pub struct TipWindow {
     pub key: u64,
     pub mark: usize,
     pub at: [f32; 2],
+    pub frame: cfm::TipFrame,
+    /// What the window's menu is doing: the window follows the pointer until a click.
+    pub following: Option<Follow>,
+    /// The size the user gave it.
+    pub size: Option<[f32; 2]>,
+}
+
+/// What of a tooltip's window follows the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    Position,
+    Size,
 }
 
 /// The selection dialog of an instantiation (ECU-029).
@@ -396,9 +423,27 @@ impl AppState {
                     .unwrap_or("?")
             ));
         }
-        let Some(d) = &o.dialog else {
+        let dialog = match &o.dialog {
+            Some(d) if cfm::flag(&s, &d.visible, true)? => Some(d),
+            _ => None,
+        };
+        let Some(d) = dialog else {
             self.run_form_commands(this, vars, &o.commands, cfm::CommandEvent::Before)?;
-            return self.open_config_form(target, &reference);
+            self.open_config_form(target, &reference)?;
+            // ECU-032: another page of the same component takes the place of the page it is
+            // opened from.
+            let left = Tab::ConfigForm(from.0, from.1);
+            if target == from.0
+                && dock::contains(
+                    &self.dock,
+                    Tab::ConfigForm(target, cfm::page_key(&reference)),
+                )
+                && from.1 != cfm::page_key(&reference)
+                && let Some(path) = self.dock.find_tab(&left)
+            {
+                self.dock.remove_tab(path);
+            }
+            return Ok(());
         };
         use cfm::CommandEvent as E;
         self.run_form_commands(this, vars, &d.commands, E::Before)?;
@@ -416,6 +461,7 @@ impl AppState {
             title,
             buttons: d.buttons.clone(),
             commands: d.commands.clone(),
+            size: d.size,
         });
         self.run_form_commands(this, vars, &d.commands, E::After)
     }
@@ -449,6 +495,7 @@ impl AppState {
         component: Option<&str>,
         page: &str,
         at: [f32; 2],
+        frame: cfm::TipFrame,
     ) -> Result<(), String> {
         if self.workbench()?.forms.tip.is_some() {
             return Ok(());
@@ -469,6 +516,9 @@ impl AppState {
             key: cfm::page_key(page),
             mark,
             at,
+            frame,
+            following: None,
+            size: None,
         });
         Ok(())
     }
@@ -497,20 +547,18 @@ impl AppState {
         placeholder: &str,
     ) -> Result<(), String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
-        if !move_targets(doc, component)
-            .iter()
-            .any(|p| p == placeholder)
-        {
-            return Err(format!("The component cannot go onto {placeholder}"));
-        }
-        self.config_commit(
-            "Move",
-            vec![seized_core::command::Change::set(
-                component,
-                cc::PLACEHOLDER_KEY,
-                seized_core::value::Value::Text(placeholder.to_string()),
-            )],
+        let target = doc
+            .get(component)
+            .and_then(|o| o.parent)
+            .map(|owner| format!("{}.{placeholder}", cm::absolute_name(doc, owner)))
+            .ok_or("The component is gone")?;
+        let changes = seized_core::config_placement::move_to(
+            doc,
+            &cm::absolute_name(doc, component),
+            &target,
         )
+        .map_err(|e| e.message)?;
+        self.config_commit("Move", changes)
     }
 
     /// Opens pop-up `id` of `instance` (ECU-008 to ECU-010): a message or content area as a
@@ -563,6 +611,17 @@ impl AppState {
                     self.run_form_events(instance, &[e], &BTreeMap::new())
                 }),
             };
+        }
+        if let Popup::Content(form) = &p {
+            let vars = BTreeMap::new();
+            let s = Scope {
+                doc,
+                this: instance,
+                vars: &vars,
+            };
+            if !cfm::flag(&s, &form.visible, true)? {
+                return Err(format!("{id} is not shown now"));
+            }
         }
         self.workbench()?.forms.popup = Some(OpenPopup {
             instance,
@@ -657,6 +716,14 @@ struct Page<'a> {
     choices: BTreeMap<String, String>,
     /// The page drawn (component, page key), which dialogs and tooltips open over.
     from: (ObjectId, u64),
+    /// The font families egui has, by what the font attributes name, and those it lacks.
+    faces: BTreeMap<look::Face, egui::FontFamily>,
+    wanted_faces: BTreeSet<look::Face>,
+    /// The fields an editable list marked in the last frame (ECU-014), and in this one.
+    unlisted: BTreeSet<(ObjectId, String)>,
+    unlisted_now: BTreeSet<(ObjectId, String)>,
+    /// The room the page has, which tables may fill (ECU-020).
+    room: egui::Vec2,
     /// Whether a page tooltip is open (ECU-038): one at a time.
     tip_open: bool,
     /// The validation colours of the preferences (ECA-022): an entry failing its validators,
@@ -797,6 +864,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, instance: ObjectId, key: u6
         depth: 0,
         choices: forms.choices.clone(),
         from: (instance, key),
+        room: ui.available_size(),
+        faces: forms.faces.clone(),
+        wanted_faces: BTreeSet::new(),
+        unlisted: forms.unlisted.clone(),
+        unlisted_now: BTreeSet::new(),
         tip_open: forms.tip.is_some(),
         invalid: state.config_error_colour(),
         warning: state.config_warning_colour(),
@@ -823,6 +895,17 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, instance: ObjectId, key: u6
     }
     let (mut asks, typed, kept, tabs, selected, choices) =
         (p.asks, p.typed, p.kept, p.tabs, p.selected, p.choices);
+    let (wanted_faces, unlisted) = (p.wanted_faces, p.unlisted_now);
+    if unlisted != forms.unlisted {
+        ui.ctx().request_repaint();
+    }
+    let faces: Vec<_> = wanted_faces
+        .into_iter()
+        .filter_map(|(name, bold, italic)| {
+            let (family, _) = state.fonts.family(ui.ctx(), &name, bold, italic)?;
+            Some(((name, bold, italic), family))
+        })
+        .collect();
     // ECU-029: the selection dialog, over the page that opened it.
     let mut dialog = forms.instantiate.clone();
     if let Some(d) = dialog.as_mut() {
@@ -848,6 +931,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, instance: ObjectId, key: u6
         }
     }
     if let Some(w) = state.config_workbench.as_mut() {
+        w.forms.faces.extend(faces);
+        w.forms.unlisted = unlisted;
         w.forms.selected = selected;
         w.forms.choices = choices;
         if w.forms.instantiate.is_some() {
@@ -965,6 +1050,11 @@ fn popup(ui: &mut egui::Ui, p: &mut Page, open: &OpenPopup) {
                 .id(egui::Id::unique("config_form_content"))
                 .open(&mut open_window)
                 .show(ui.ctx(), |ui| {
+                    if let Some(img) = form.img.as_deref()
+                        && let Err(e) = area_image(ui, p, img)
+                    {
+                        error(ui, &e);
+                    }
                     body(ui, p, &form, &format!("popup.{}", form.id))
                 });
             p.lazy = lazy;
@@ -979,6 +1069,16 @@ fn popup(ui: &mut egui::Ui, p: &mut Page, open: &OpenPopup) {
             Ok(())
         }));
     }
+}
+
+/// The image of a content area (ECU-010), above its elements: a file name, or an image
+/// formula with a leading `=`.
+fn area_image(ui: &mut egui::Ui, p: &Page, img: &str) -> Result<(), String> {
+    let spec = match img.strip_prefix('=') {
+        Some(f) => cfm::image(p.doc, &p.scope().eval(f)?)?,
+        None => cfm::image(p.doc, &Datum::Str(img.to_string()))?,
+    };
+    draw_image(ui, &p.images, &spec, &spec.file).map(drop)
 }
 
 fn report(state: &mut AppState, asks: Vec<Ask>) {
@@ -1049,6 +1149,7 @@ fn element(
             expanded,
             readonly,
             visible,
+            look,
             children,
             ..
         } => {
@@ -1057,17 +1158,42 @@ fn element(
             }
             let ro = cfm::readonly(&p.scope(), readonly.as_deref(), ro)?;
             let title = p.kept_text(path, false, |s| cfm::text_attr(s, title))?;
-            if *twistie {
-                egui::CollapsingHeader::new(title)
-                    .id_salt(("config_form_group", p.this, path))
-                    .default_open(*expanded)
-                    .show(ui, |ui| elements(ui, p, children, ro, path));
+            // The colour fills the group, not only its title.
+            let title = styled(
+                p,
+                &title,
+                &Look {
+                    bcolor: None,
+                    ..look.clone()
+                },
+            )?;
+            let mut frame = if *twistie {
+                egui::Frame::NONE
             } else {
-                ui.group(|ui| {
-                    ui.strong(title);
-                    elements(ui, p, children, ro, path);
-                });
+                egui::Frame::group(ui.style())
+            };
+            if let Some(c) = look.bcolor.as_deref() {
+                frame = frame.fill(color32(c)?);
             }
+            sized(ui, &look.size, |ui| {
+                frame.show(ui, |ui| {
+                    if *twistie {
+                        egui::CollapsingHeader::new(title)
+                            .id_salt(("config_form_group", p.this, path))
+                            .default_open(*expanded)
+                            .show(ui, |ui| {
+                                limited(ui, &look.size, path, |ui| {
+                                    elements(ui, p, children, ro, path)
+                                })
+                            });
+                    } else {
+                        ui.label(title.strong());
+                        limited(ui, &look.size, path, |ui| {
+                            elements(ui, p, children, ro, path)
+                        });
+                    }
+                })
+            });
         }
         Element::TabbedPane { readonly, tabs, .. } => {
             let ro = cfm::readonly(&p.scope(), readonly.as_deref(), ro)?;
@@ -1120,6 +1246,8 @@ fn element(
                         kind: cfm::OpenKind::Link,
                         text: None,
                         content: String::new(),
+                        img: None,
+                        look: Look::default(),
                         readonly: None,
                         visible: "true".into(),
                         tooltip: None,
@@ -1145,6 +1273,8 @@ fn element(
             autoselect,
             style,
             text,
+            img,
+            visible_items,
             link,
             readonly,
             visible,
@@ -1171,6 +1301,8 @@ fn element(
                 autoselect: *autoselect,
                 style: style.as_deref(),
                 text: text.as_deref(),
+                img: img.as_deref(),
+                visible_items: *visible_items,
                 ro,
                 label: &label,
                 look,
@@ -1188,13 +1320,13 @@ fn element(
         Element::Table(t) => {
             if cfm::flag(&p.scope(), &t.visible, true)? {
                 let ro = cfm::readonly(&p.scope(), t.readonly.as_deref(), ro)?;
-                static_table(ui, p, t, ro, path)?;
+                tables::static_table(ui, p, t, ro, path)?;
             }
         }
         Element::PureTable(t) => {
             if cfm::flag(&p.scope(), &t.visible, true)? {
                 let ro = cfm::readonly(&p.scope(), t.readonly.as_deref(), ro)?;
-                data_table(ui, p, t, ro, path)?;
+                tables::data_table(ui, p, t, ro, path)?;
             }
         }
         Element::ProgressBar {
@@ -1212,6 +1344,9 @@ fn element(
             arguments,
             button,
             text,
+            img,
+            show_icon,
+            refresh,
             readonly,
             visible,
             tooltip,
@@ -1222,17 +1357,19 @@ fn element(
                 return Ok(());
             }
             let enabled = !cfm::readonly(&p.scope(), readonly.as_deref(), false)?;
-            let mut caption = p.kept_text(path, false, |s| cfm::text(s, text))?;
+            let mut caption = p.kept_text(path, !refresh, |s| cfm::text(s, text))?;
             if caption.is_empty() {
                 caption.clone_from(name);
             }
             // ECU-035: an `&` marks the Alt mnemonic.
-            let (caption, key) = mnemonic_caption(ui, &caption, Some(look))?;
-            let r = if *button {
-                ui.add_enabled(enabled, egui::Button::new(caption))
+            let (caption, key) = mnemonic_caption(ui, p, &caption, look)?;
+            let press = if *button { Press::Button } else { Press::Link };
+            let before = if *show_icon {
+                Some(icon(ui, p, img.as_deref())?.unwrap_or(look::Icon::Action))
             } else {
-                ui.add_enabled(enabled, egui::Link::new(caption))
+                None
             };
+            let r = pressable(ui, press, caption, before, look, enabled);
             show_tooltip(p, &r, tooltip.as_ref())?;
             if r.clicked() || (enabled && mnemonic_pressed(ui, key)) {
                 let (name, arguments, this) = (name.clone(), arguments.clone(), p.this);
@@ -1248,10 +1385,17 @@ fn element(
             }
         }
         // ECU-036: on the desktop the page opens in the system browser.
-        Element::Browser { url, visible, .. } => {
+        Element::Browser {
+            url,
+            readonly,
+            visible,
+            look,
+            ..
+        } => {
             if cfm::flag(&p.scope(), visible, true)? {
                 let url = cfm::text_attr(&p.scope(), url)?;
-                if ui.link(&url).clicked() {
+                let enabled = !cfm::readonly(&p.scope(), readonly.as_deref(), ro)?;
+                if pressable(ui, Press::Link, &url, None, look, enabled).clicked() {
                     p.asks.push(Box::new(move |s: &mut AppState| {
                         s.launch = Some(url);
                         Ok(())
@@ -1323,6 +1467,21 @@ fn element(
     Ok(())
 }
 
+/// Draws `add` scrolling where `size` limits its height, so that what has no room can still be
+/// reached.
+fn limited(ui: &mut egui::Ui, size: &cfm::Size, path: &str, add: impl FnOnce(&mut egui::Ui)) {
+    if size.height.size.is_none() && size.height.max.is_none() {
+        add(ui);
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt(("config_form_limited", path))
+        .auto_shrink([false, true])
+        // The limit holds below the least height egui gives a scroll area by itself.
+        .min_scrolled_height(0.0)
+        .show(ui, add);
+}
+
 /// A number attribute (a constant or a formula), if it has one.
 fn number_attr(s: &Scope, text: Option<&str>) -> Result<Option<f32>, String> {
     match text {
@@ -1335,644 +1494,6 @@ fn number_attr(s: &Scope, text: Option<&str>) -> Result<Option<f32>, String> {
                 .map_err(|_| format!("{v} is no number"))
         }
     }
-}
-
-/// The horizontal alignment `align` names (left, center or centre, right).
-fn align_of(align: Option<&str>) -> egui::Align {
-    match align.map(|a| a.trim().to_ascii_lowercase()).as_deref() {
-        Some("center" | "centre") => egui::Align::Center,
-        Some("right") => egui::Align::Max,
-        _ => egui::Align::Min,
-    }
-}
-
-/// The settings of each of a table's `columns` columns (ECU-019): a `col` over its
-/// `colGroup`, spans repeated.
-fn column_specs(t: &cfm::Table, columns: usize) -> Vec<cfm::ColSpec> {
-    let mut out = Vec::new();
-    for g in &t.colgroups {
-        if g.cols.is_empty() {
-            for _ in 0..g.spec.span.max(1) {
-                out.push(g.spec.clone());
-            }
-        } else {
-            for c in &g.cols {
-                let merged = cfm::ColSpec {
-                    span: 1,
-                    width: c.width.clone().or_else(|| g.spec.width.clone()),
-                    align: c.align.clone().or_else(|| g.spec.align.clone()),
-                    valign: c.valign.clone().or_else(|| g.spec.valign.clone()),
-                    bcolor: c.bcolor.clone().or_else(|| g.spec.bcolor.clone()),
-                    readonly: c.readonly.clone().or_else(|| g.spec.readonly.clone()),
-                };
-                for _ in 0..c.span.max(1) {
-                    out.push(merged.clone());
-                }
-            }
-        }
-    }
-    out.resize(columns.max(out.len()), cfm::ColSpec::default());
-    out.truncate(columns);
-    out
-}
-
-/// The cells of a table with the variables each is built with (ECU-027: a loop emits its
-/// cells once per item).
-fn flatten_cells<'c>(
-    p: &Page,
-    cells: &'c [cfm::Cells],
-    vars: &BTreeMap<String, Datum>,
-    out: &mut Vec<(&'c cfm::Td, BTreeMap<String, Datum>)>,
-) -> Result<(), String> {
-    for c in cells {
-        match c {
-            cfm::Cells::Td(td) => out.push((td, vars.clone())),
-            cfm::Cells::Loop {
-                receiver,
-                variable,
-                cells,
-            } => {
-                let s = Scope {
-                    doc: p.doc,
-                    this: p.this,
-                    vars,
-                };
-                for item in s.list(receiver)? {
-                    let mut v = vars.clone();
-                    if let Some(name) = variable {
-                        v.insert(name.clone(), item);
-                    }
-                    flatten_cells(p, cells, &v, out)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// How a static table's cells are drawn.
-struct CellLook {
-    padding: f32,
-    border: f32,
-    border_color: egui::Color32,
-    /// The table's read-only state, which cells and columns may override.
-    ro: bool,
-}
-
-/// One cell of a static table in `rect`; its height.
-fn draw_cell(
-    ui: &mut egui::Ui,
-    p: &mut Page,
-    td: &cfm::Td,
-    spec: &cfm::ColSpec,
-    look: &CellLook,
-    rect: egui::Rect,
-    path: &str,
-) -> Result<f32, String> {
-    if !cfm::flag(&p.scope(), &td.visible, true)? {
-        return Ok(0.0);
-    }
-    let ro = cfm::readonly(
-        &p.scope(),
-        td.readonly.as_deref().or(spec.readonly.as_deref()),
-        look.ro,
-    )?;
-    if let Some(bc) = td.bcolor.as_deref().or(spec.bcolor.as_deref()) {
-        ui.painter().rect_filled(rect, 0.0, color32(bc)?);
-    }
-    if look.border > 0.0 {
-        ui.painter().rect_stroke(
-            rect,
-            0.0,
-            egui::Stroke::new(look.border, look.border_color),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let align = align_of(td.align.as_deref().or(spec.align.as_deref()));
-    let child = ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink(look.padding))
-            .layout(egui::Layout::top_down(align)),
-        |ui| elements(ui, p, &td.children, ro, path),
-    );
-    Ok(child.response.rect.height() + 2.0 * look.padding)
-}
-
-/// A static table (ECU-019): cells flowing left to right and down over `columns` columns,
-/// merged by their spans, sized by the columns' widths (pixels, percentages, shares) and
-/// aligned by the cell, else its column.
-fn static_table(
-    ui: &mut egui::Ui,
-    p: &mut Page,
-    t: &cfm::Table,
-    ro: bool,
-    path: &str,
-) -> Result<(), String> {
-    let columns = cfm::text_attr(&p.scope(), &t.columns)?
-        .trim()
-        .parse::<usize>()
-        .map_err(|_| format!("{} is no number of columns", t.columns))?
-        .max(1);
-    let mut cells = Vec::new();
-    let outer_vars = p.vars.clone();
-    flatten_cells(p, &t.cells, &outer_vars, &mut cells)?;
-    let mut spans = Vec::new();
-    for (td, vars) in &cells {
-        let outer = std::mem::replace(&mut p.vars, vars.clone());
-        let cs = number_attr(&p.scope(), td.colspan.as_deref());
-        let rs = number_attr(&p.scope(), td.rowspan.as_deref());
-        p.vars = outer;
-        spans.push((
-            cs?.unwrap_or(1.0).max(1.0) as usize,
-            rs?.unwrap_or(1.0).max(1.0) as usize,
-        ));
-    }
-    let places = cfm::grid(columns, &spans);
-    let specs = column_specs(t, columns);
-    let available = ui.available_width();
-    let total = match t.width.as_deref().map(str::trim) {
-        Some(w) if w.ends_with('%') => {
-            available * w.trim_end_matches('%').parse::<f32>().unwrap_or(100.0) / 100.0
-        }
-        Some(w) => w.parse::<f32>().unwrap_or(available),
-        None => available,
-    };
-    let spacing = number_attr(&p.scope(), t.cell_spacing.as_deref())?.unwrap_or(2.0);
-    let look = CellLook {
-        padding: number_attr(&p.scope(), t.cell_padding.as_deref())?.unwrap_or(2.0),
-        border: number_attr(&p.scope(), t.border.as_deref())?.unwrap_or(0.0),
-        border_color: match t.bocolor.as_deref() {
-            Some(c) => color32(c)?,
-            None => ui.visuals().widgets.noninteractive.bg_stroke.color,
-        },
-        ro,
-    };
-    let widths = cfm::column_widths(
-        (total - spacing * (columns as f32 + 1.0)).max(0.0),
-        &specs.iter().map(|s| s.width.clone()).collect::<Vec<_>>(),
-    );
-    // The table stands in the enclosing element as `align` says.
-    let shift = match align_of(t.align.as_deref()) {
-        egui::Align::Center => ((available - total) / 2.0).max(0.0),
-        egui::Align::Max => (available - total).max(0.0),
-        egui::Align::Min => 0.0,
-    };
-    let start = ui.cursor().min;
-    let origin = start + egui::vec2(shift, 0.0);
-    let x_of = |c: usize| origin.x + spacing * (c as f32 + 1.0) + widths[..c].iter().sum::<f32>();
-    let span_width = |c: usize, n: usize| {
-        widths[c..(c + n).min(columns)].iter().sum::<f32>() + spacing * (n as f32 - 1.0)
-    };
-    let rows = places
-        .iter()
-        .zip(&spans)
-        .map(|((r, _), (_, rs))| r + rs)
-        .max()
-        .unwrap_or(0);
-    let mut heights = vec![0.0f32; rows];
-    let mut tops = vec![0.0f32; rows + 1];
-    tops[0] = origin.y + spacing;
-    let draw = |ui: &mut egui::Ui, p: &mut Page, k: usize, rect: egui::Rect| {
-        let (td, vars) = &cells[k];
-        let outer = std::mem::replace(&mut p.vars, vars.clone());
-        let r = draw_cell(
-            ui,
-            p,
-            td,
-            &specs[places[k].1],
-            &look,
-            rect,
-            &format!("{path}.td{k}"),
-        );
-        p.vars = outer;
-        r
-    };
-    // Cells are drawn row by row once their row's top is known; a cell spanning rows is
-    // drawn when the last of them is, over all of them.
-    for r in 0..rows {
-        let top = tops[r];
-        let mut h = t.rows.get(r).and_then(|s| s.height).unwrap_or(0.0);
-        let fixed = h;
-        for k in 0..places.len() {
-            let ((cr, c), (cs, rs)) = (places[k], spans[k]);
-            if cr == r && rs == 1 {
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(x_of(c), top),
-                    egui::vec2(span_width(c, cs), fixed.max(ui.spacing().interact_size.y)),
-                );
-                h = h.max(draw(ui, p, k, rect)?);
-            }
-        }
-        heights[r] = h.max(ui.spacing().interact_size.y);
-        tops[r + 1] = top + heights[r] + spacing;
-        for k in 0..places.len() {
-            let ((cr, c), (cs, rs)) = (places[k], spans[k]);
-            if rs > 1 && cr + rs - 1 == r {
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(x_of(c), tops[cr]),
-                    egui::pos2(x_of(c) + span_width(c, cs), tops[r] + heights[r]),
-                );
-                draw(ui, p, k, rect)?;
-            }
-        }
-    }
-    let rect = egui::Rect::from_min_max(start, egui::pos2(origin.x + total, tops[rows]));
-    ui.allocate_rect(rect, egui::Sense::hover());
-    Ok(())
-}
-
-/// The text a data table's cell shows, for sorting, filtering and copying (ECU-020): its
-/// label's text or its input's value.
-fn cell_text(p: &Page, column: &cfm::DataColumn) -> String {
-    match cell_element(p, column) {
-        Err(e) => e,
-        Ok(e) => element_text(p, e),
-    }
-}
-
-/// The element a data table's cell shows for the row bound in `p` (ECU-028: a switch's
-/// case).
-fn cell_element<'e>(p: &Page, column: &'e cfm::DataColumn) -> Result<Option<&'e Element>, String> {
-    match column.children.first() {
-        Some(Element::Switch(sw)) => cfm::switch_case(&p.scope(), sw),
-        other => Ok(other),
-    }
-}
-
-/// What a label or input in a cell shows.
-fn element_text(p: &Page, e: Option<&Element>) -> String {
-    match e {
-        Some(Element::Label { text, .. }) => cfm::text(&p.scope(), text).unwrap_or_default(),
-        Some(Element::Input {
-            receiver,
-            key,
-            write,
-            ..
-        }) => field(p, receiver, key.as_deref(), write.as_deref())
-            .and_then(|f| f.read(p.doc))
-            .map(|d| seized_core::config_discipline::text_of(p.doc, &d))
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-/// The variables a data table's row is built with: the page's and the row variable.
-fn row_vars(p: &Page, t: &cfm::PureTable, item: &Datum) -> BTreeMap<String, Datum> {
-    let mut v = p.vars.clone();
-    if let Some(name) = &t.variable {
-        v.insert(name.clone(), item.clone());
-    }
-    v
-}
-
-/// The value a selection receiver stores (ECU-021): a collection of the selected values for
-/// a collection parameter, else the first.
-fn selection_datum(p: &Page, receiver: &str, values: Vec<Datum>) -> Result<Ask, String> {
-    let (component, name) = cf::receiver(p.doc, p.this, &p.vars, receiver)?;
-    let ty = p
-        .doc
-        .get(component)
-        .and_then(|o| cc::class_named(p.doc, o.text(cc::OF_KEY)))
-        .and_then(|cl| {
-            cc::parameters(p.doc, cl)
-                .into_iter()
-                .find(|q| seized_core::config_model::name(q) == name)
-        })
-        .map(|q| cc::param_type(p.doc, q))
-        .unwrap_or_default();
-    let d = match ty.as_str() {
-        "List" => Datum::List(values),
-        "Set" => Datum::Set(values),
-        "Bag" => Datum::Bag(values),
-        _ => values.into_iter().next().unwrap_or(Datum::Null),
-    };
-    Ok(Box::new(move |s: &mut AppState| {
-        s.write_form_datum(component, &name, &d)
-    }))
-}
-
-/// A data table (ECU-020 to ECU-022): one row per item of its receiver's list, columns as
-/// their `visible` says, filtered by the filter row, sorted by a header double-click, cells
-/// or rows selected by click, Ctrl+click and Shift+click, copied with Ctrl+C and pasted with
-/// Ctrl+V; selections stored in the columns' selection receivers. Sort, filters and widths
-/// are kept per user.
-fn data_table(
-    ui: &mut egui::Ui,
-    p: &mut Page,
-    t: &cfm::PureTable,
-    ro: bool,
-    path: &str,
-) -> Result<(), String> {
-    let layout = format!(
-        "form:{:?}:{:x}:{}",
-        p.class,
-        p.key,
-        if t.id.is_empty() { path } else { &t.id }
-    );
-    let items = p.scope().list(&t.receiver)?;
-    // The columns shown, and every cell's text.
-    let mut shown = Vec::new();
-    for (k, c) in t.columns.iter().enumerate() {
-        if cfm::flag(&p.scope(), &c.visible, true)? {
-            shown.push(k);
-        }
-    }
-    let mut texts: Vec<Vec<String>> = Vec::new();
-    for item in &items {
-        let row = row_vars(p, t, item);
-        let outer = std::mem::replace(&mut p.vars, row);
-        texts.push(t.columns.iter().map(|c| cell_text(p, c)).collect());
-        p.vars = outer;
-    }
-    let mut memory = p.memories.get(&layout).cloned().unwrap_or_default();
-    let mut memory_changed = false;
-    // ECU-022: the filter row, the user's filters over the predefined ones.
-    let mut filters: Vec<(String, bool)> = Vec::new();
-    ui.horizontal(|ui| {
-        for (pos, &k) in shown.iter().enumerate() {
-            let c = &t.columns[k];
-            let predefined = t.filters.get(k).cloned().unwrap_or_default();
-            let mut text = memory
-                .filters
-                .get(&c.heading)
-                .cloned()
-                .unwrap_or_else(|| predefined.filter.clone());
-            let heading = c.heading.clone();
-            let changed = if predefined.combo {
-                let mut values: Vec<&String> = texts.iter().map(|r| &r[k]).collect();
-                values.sort_by(|a, b| cf::natural_cmp(a, b));
-                values.dedup();
-                let mut changed = false;
-                egui::ComboBox::from_id_salt(("config_form_filter", &layout, pos))
-                    .selected_text(text.clone())
-                    .show_ui(ui, |ui| {
-                        changed |= ui.selectable_value(&mut text, String::new(), "").changed();
-                        for v in values {
-                            changed |= ui.selectable_value(&mut text, v.clone(), v).changed();
-                        }
-                    });
-                changed
-            } else {
-                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(90.0));
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::TextInput,
-                        true,
-                        format!("Filter {heading}"),
-                    )
-                });
-                r.changed()
-            };
-            if changed {
-                memory.filters.insert(heading, text.clone());
-                memory_changed = true;
-            }
-            filters.push((text, predefined.case_sensitive));
-        }
-    });
-    // The rows that pass every filter, in the chosen order.
-    let mut order: Vec<usize> = (0..items.len())
-        .filter(|&r| {
-            shown
-                .iter()
-                .zip(&filters)
-                .all(|(&k, (f, case))| f.is_empty() || cfm::filter_matches(f, &texts[r][k], *case))
-        })
-        .collect();
-    let sort = memory.sort;
-    if let Some((col, descending)) = sort
-        && let Some(&k) = shown.get(col)
-    {
-        order.sort_by(|a, b| cf::natural_cmp(&texts[*a][k], &texts[*b][k]));
-        if descending {
-            order.reverse();
-        }
-    }
-    let titles: Vec<String> = shown
-        .iter()
-        .map(|&k| t.columns[k].heading.replace("\\n", "\n"))
-        .collect();
-    // ECA-021: the columns fitted to their content as the preferences say.
-    let columns: Vec<Vec<String>> = shown
-        .iter()
-        .zip(&titles)
-        .map(|(&k, title)| {
-            std::iter::once(title.clone())
-                .chain(texts.iter().map(|row| row[k].clone()))
-                .collect()
-        })
-        .collect();
-    if crate::table::fit_to_content(ui, &layout, &mut memory, &columns, p.sizing, p.preferred) {
-        memory_changed = true;
-    }
-    let (mut sel, mut anchor) = p.selected.get(&layout).cloned().unwrap_or_default();
-    let before = sel.clone();
-    let row_h = ui.spacing().interact_size.y + 4.0;
-    let height = match t.rows {
-        Some(n) => row_h * (n.max(3) as f32 + 1.5),
-        None => ui.available_height().clamp(row_h * 4.0, 320.0),
-    };
-    let in_order = |sel: &[(usize, usize)]| {
-        let mut v = sel.to_vec();
-        v.sort_by_key(|(r, c)| (order.iter().position(|o| o == r).unwrap_or(usize::MAX), *c));
-        v
-    };
-    // Clipboard (ECU-020), while this table has a selection and the pointer is over it. The
-    // table takes the events before its cells are drawn, so that a focused cell input does
-    // not paste the text a second time.
-    let area = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
-    let events: Vec<egui::Event> = if !sel.is_empty() && ui.rect_contains_pointer(area) {
-        ui.input_mut(|i| {
-            let (mine, rest) = std::mem::take(&mut i.events)
-                .into_iter()
-                .partition(|e| matches!(e, egui::Event::Copy | egui::Event::Paste(_)));
-            i.events = rest;
-            mine
-        })
-    } else {
-        Vec::new()
-    };
-    for e in events {
-        match e {
-            egui::Event::Copy => {
-                let text = in_order(&sel)
-                    .iter()
-                    .map(|(r, c)| {
-                        if t.cell_selection {
-                            texts[*r][*c].clone()
-                        } else {
-                            shown
-                                .iter()
-                                .map(|k| texts[*r][*k].clone())
-                                .collect::<Vec<_>>()
-                                .join("\t")
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                ui.ctx().copy_text(text);
-            }
-            egui::Event::Paste(text) if t.cell_selection => {
-                let values: Vec<String> =
-                    cfm::clipboard_cells(&text).into_iter().flatten().collect();
-                let targets = in_order(&sel);
-                for (n, value) in cfm::paste_plan(&values, targets.len()) {
-                    let (item, k) = targets[n];
-                    let row = row_vars(p, t, &items[item]);
-                    let outer = std::mem::replace(&mut p.vars, row);
-                    let f = match cell_element(p, &t.columns[k]) {
-                        Ok(Some(Element::Input {
-                            receiver,
-                            key,
-                            write,
-                            ..
-                        })) => Some(field(p, receiver, key.as_deref(), write.as_deref())),
-                        Ok(_) => None,
-                        Err(e) => Some(Err(e)),
-                    };
-                    p.vars = outer;
-                    if let Some(f) = f {
-                        p.asks.push(f?.writer(Datum::Str(value), true));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut clicked: Option<(usize, usize, egui::Modifiers)> = None;
-    let i = p.i;
-    let drawn = ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
-        crate::table::show(
-            ui,
-            i,
-            &layout,
-            &titles,
-            sort,
-            &mut memory,
-            order.len(),
-            None,
-            crate::table::Features::default(),
-            |ui, r, d| {
-                let item = order[r];
-                let k = shown[d];
-                let rect = ui.max_rect();
-                if sel
-                    .iter()
-                    .any(|(si, sc)| *si == item && (!t.cell_selection || *sc == k))
-                {
-                    ui.painter()
-                        .rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
-                }
-                let row = row_vars(p, t, &items[item]);
-                let outer = std::mem::replace(&mut p.vars, row);
-                let c = &t.columns[k];
-                match cell_element(p, c) {
-                    Err(e) => error(ui, &e),
-                    Ok(Some(Element::Label { .. }) | None) => {
-                        let r = ui.add(
-                            egui::Label::new(texts[item][k].as_str())
-                                .sense(egui::Sense::click())
-                                .selectable(false),
-                        );
-                        if r.clicked() {
-                            clicked = Some((item, k, ui.input(|i| i.modifiers)));
-                        }
-                        // ECU-034: a column's doubleclick command, with the row bound.
-                        if r.double_clicked()
-                            && let Some(e) = &c.double_click
-                        {
-                            let (this, e, vars) = (p.this, e.clone(), p.vars.clone());
-                            p.asks.push(Box::new(move |s: &mut AppState| {
-                                s.run_form_events(this, &[e], &vars)
-                            }));
-                        }
-                    }
-                    Ok(Some(e)) => {
-                        let shown = cfm::readonly(&p.scope(), c.readonly.as_deref(), ro)
-                            .and_then(|cro| element(ui, p, e, cro, &format!("{path}.r{item}c{k}")));
-                        if let Err(e) = shown {
-                            error(ui, &e);
-                        }
-                        if ui.input(|i| i.pointer.primary_pressed())
-                            && ui.rect_contains_pointer(rect)
-                        {
-                            clicked = Some((item, k, ui.input(|i| i.modifiers)));
-                        }
-                    }
-                }
-                p.vars = outer;
-            },
-        )
-    });
-    let out = drawn.inner;
-    if let Some(s) = out.sort_changed {
-        memory.sort = s;
-        memory_changed = true;
-    }
-    memory_changed |= out.memory_changed;
-    // ECU-020: a click selects, Ctrl+click adds or removes, Shift+click selects a range.
-    if let Some((item, k, m)) = clicked {
-        let k = if t.cell_selection { k } else { 0 };
-        let pos = |x: usize| order.iter().position(|o| *o == x).unwrap_or(0);
-        match anchor {
-            Some((ai, ak)) if m.shift => {
-                let (a, b) = (pos(ai).min(pos(item)), pos(ai).max(pos(item)));
-                let (c0, c1) = (ak.min(k), ak.max(k));
-                sel = order[a..=b]
-                    .iter()
-                    .flat_map(|r| (c0..=c1).map(move |c| (*r, c)))
-                    .collect();
-            }
-            _ if m.command => {
-                match sel.iter().position(|x| *x == (item, k)) {
-                    Some(at) => {
-                        sel.remove(at);
-                    }
-                    None => sel.push((item, k)),
-                }
-                anchor = Some((item, k));
-            }
-            _ => {
-                sel = vec![(item, k)];
-                anchor = Some((item, k));
-            }
-        }
-    }
-    // ECU-021: what each column's selection receiver stores.
-    if sel != before {
-        let mut rows: Vec<usize> = in_order(&sel).iter().map(|(r, _)| *r).collect();
-        rows.dedup();
-        for (k, c) in t.columns.iter().enumerate() {
-            let Some(receiver) = &c.selection_receiver else {
-                continue;
-            };
-            let mut values = Vec::new();
-            for &r in &rows {
-                if t.cell_selection && !sel.contains(&(r, k)) {
-                    continue;
-                }
-                let row = row_vars(p, t, &items[r]);
-                let outer = std::mem::replace(&mut p.vars, row);
-                let v = match &c.selection_value {
-                    Some(f) => p.scope().eval(f),
-                    None => Ok(Datum::Str(texts[r][k].clone())),
-                };
-                p.vars = outer;
-                values.push(v?);
-            }
-            let ask = selection_datum(p, receiver, values)?;
-            p.asks.push(ask);
-        }
-    }
-    p.selected.insert(layout.clone(), (sel, anchor));
-    if memory_changed {
-        p.memories.insert(layout.clone(), memory.clone());
-        p.asks.push(Box::new(move |s: &mut AppState| {
-            s.set_table_memory(&layout, memory);
-            Ok(())
-        }));
-    }
-    Ok(())
 }
 
 /// How deep pages may include pages (ECU-030): deeper nesting is refused, a page including
@@ -1991,53 +1512,9 @@ fn draw_image(
     spec: &cfm::ImageSpec,
     label: &str,
 ) -> Result<egui::Response, String> {
-    let path = images.file(&spec.file);
-    let (texture, size) =
-        image_texture(ui, &path).ok_or_else(|| format!("{} cannot be read", path.display()))?;
-    let mut size = size * spec.scale as f32;
-    let turns = (spec.rotation.rem_euclid(360) / 90) as usize;
-    if turns % 2 == 1 {
-        size = egui::vec2(size.y, size.x);
-    }
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-    // The corners top left, top right, bottom right, bottom left, and their texture
-    // coordinates: flipped in the image, then turned with it.
-    let mut uv = [
-        egui::pos2(0.0, 0.0),
-        egui::pos2(1.0, 0.0),
-        egui::pos2(1.0, 1.0),
-        egui::pos2(0.0, 1.0),
-    ];
-    for p in &mut uv {
-        if spec.flip_h {
-            p.x = 1.0 - p.x;
-        }
-        if spec.flip_v {
-            p.y = 1.0 - p.y;
-        }
-    }
-    let corners = [
-        rect.left_top(),
-        rect.right_top(),
-        rect.right_bottom(),
-        rect.left_bottom(),
-    ];
-    let tint = if spec.disabled {
-        egui::Color32::from_gray(140).gamma_multiply(0.6)
-    } else {
-        egui::Color32::WHITE
-    };
-    let mut mesh = egui::Mesh::with_texture(texture);
-    for (k, c) in corners.iter().enumerate() {
-        mesh.vertices.push(egui::epaint::Vertex {
-            pos: *c,
-            uv: uv[(k + 4 - turns) % 4],
-            color: tint,
-        });
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
+    let pic = picture(ui, images, spec)?;
+    let (rect, r) = ui.allocate_exact_size(pic.size, egui::Sense::hover());
+    pic.paint(ui, rect);
     let label = label.to_string();
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
     Ok(r)
@@ -2070,17 +1547,17 @@ fn tree(ui: &mut egui::Ui, p: &mut Page, t: &cfm::Tree, path: &str) -> Result<()
             ));
         }
     };
-    let fill = match t.bcolor.as_deref() {
+    let fill = match t.look.bcolor.as_deref() {
         Some(c) => color32(c)?,
         None => egui::Color32::TRANSPARENT,
     };
-    let text = match t.fcolor.as_deref() {
-        Some(c) => Some(color32(c)?),
-        None => None,
-    };
     let mut result = Ok(());
-    egui::Frame::new().fill(fill).show(ui, |ui| {
-        result = tree_node(ui, p, t, root, text, &format!("{path}.n"), 0);
+    sized(ui, &t.look.size, |ui| {
+        egui::Frame::new().fill(fill).show(ui, |ui| {
+            limited(ui, &t.look.size, path, |ui| {
+                result = tree_node(ui, p, t, root, &format!("{path}.n"), 0);
+            });
+        });
     });
     result
 }
@@ -2091,7 +1568,6 @@ fn tree_node(
     p: &mut Page,
     t: &cfm::Tree,
     node: ObjectId,
-    color: Option<egui::Color32>,
     path: &str,
     depth: usize,
 ) -> Result<(), String> {
@@ -2127,6 +1603,14 @@ fn tree_node(
                 .map(|o| o.id)
                 .collect(),
         };
+        let text = styled(
+            p,
+            &label,
+            &Look {
+                bcolor: None,
+                ..t.look.clone()
+            },
+        )?;
         let mut clicked = false;
         let mut failed = None;
         let mut header = |ui: &mut egui::Ui, p: &Page| {
@@ -2135,12 +1619,8 @@ fn tree_node(
             {
                 failed = Some(e);
             }
-            let mut text = egui::RichText::new(&label);
-            if let Some(c) = color {
-                text = text.color(c);
-            }
             clicked |= ui
-                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                .add(egui::Label::new(text.clone()).sense(egui::Sense::click()))
                 .clicked();
         };
         if children.is_empty() || depth >= MAX_TREE_DEPTH {
@@ -2157,7 +1637,7 @@ fn tree_node(
                     .show_header(ui, |ui| header(ui, p))
                     .body(|ui| -> Result<(), String> {
                         for (k, c) in children.iter().enumerate() {
-                            tree_node(ui, p, t, *c, color, &format!("{path}.{k}"), depth + 1)?;
+                            tree_node(ui, p, t, *c, &format!("{path}.{k}"), depth + 1)?;
                         }
                         Ok(())
                     });
@@ -2192,12 +1672,28 @@ fn instantiation(
 ) -> Result<(), String> {
     use cfm::InstantiationKind as K;
     let (owner, placeholder) = cfm::placeholder_of(&p.scope(), &inst.receiver)?;
-    let classes = seized_core::config_extension::placeholder_classes(p.doc, owner, &placeholder)?;
-    let enabled = !ro && !classes.is_empty();
+    // The candidates are found when they are asked for; with `prefetch`, once with the page.
+    let doc = p.doc;
+    let prefetched = if inst.prefetch {
+        let found = p.kept_text(&format!("{path}.candidates"), true, |_| {
+            placeholder_classes(doc, owner, &placeholder).map(|c| c.join("\n"))
+        })?;
+        Some(found.lines().map(str::to_string).collect::<Vec<_>>())
+    } else {
+        None
+    };
+    let candidates = || match &prefetched {
+        Some(c) => Ok(c.clone()),
+        None => placeholder_classes(doc, owner, &placeholder),
+    };
+    let enabled = !ro;
     let caption = match &inst.text {
         Some(t) => cfm::text_attr(&p.scope(), t)?,
         None => placeholder.clone(),
     };
+    let before = icon(ui, p, inst.img.as_deref())?;
+    let (text, key) = mnemonic_caption(ui, p, &caption, &inst.look)?;
+    let caption = cfm::mnemonic(&caption).0;
     let insert = |class: String| -> Ask {
         let (placeholder, name) = (placeholder.clone(), inst.name.clone());
         Box::new(move |s: &mut AppState| {
@@ -2205,64 +1701,106 @@ fn instantiation(
                 .map(|_| ())
         })
     };
-    let pressed = |ui: &mut egui::Ui, button: bool| {
-        let r = if button {
-            ui.add_enabled(enabled, egui::Button::new(&caption))
-        } else {
-            ui.add_enabled(enabled, egui::Link::new(&caption))
-        };
-        r.clicked()
+    let press = match inst.kind {
+        K::Button | K::ComboButton => Press::Button,
+        _ => Press::Link,
     };
     match inst.kind {
         K::Link | K::Button => {
-            if pressed(ui, inst.kind == K::Button) {
-                if classes.len() == 1 && !inst.always_show_dialog {
-                    p.asks.push(insert(classes[0].clone()));
-                } else {
-                    let dialog = InstantiateDialog {
-                        owner,
-                        placeholder: placeholder.clone(),
-                        name: inst.name.clone(),
-                        classes: classes.clone(),
-                        chosen: 0,
-                        count: 1,
-                    };
-                    p.asks.push(Box::new(move |s: &mut AppState| {
-                        s.workbench()?.forms.instantiate = Some(dialog);
-                        Ok(())
-                    }));
+            let r = pressable(ui, press, text, before, &inst.look, enabled);
+            show_tooltip(p, &r, inst.tooltip.as_ref())?;
+            if r.clicked() || (enabled && mnemonic_pressed(ui, key)) {
+                let classes = candidates()?;
+                match classes.as_slice() {
+                    [] => {
+                        return Err(format!("No component fits {placeholder}"));
+                    }
+                    [only] if !inst.always_show_dialog => p.asks.push(insert(only.clone())),
+                    _ => {
+                        let dialog = InstantiateDialog {
+                            owner,
+                            placeholder: placeholder.clone(),
+                            name: inst.name.clone(),
+                            classes,
+                            chosen: 0,
+                            count: 1,
+                        };
+                        p.asks.push(Box::new(move |s: &mut AppState| {
+                            s.workbench()?.forms.instantiate = Some(dialog);
+                            Ok(())
+                        }));
+                    }
                 }
             }
         }
         K::Combo | K::ComboLink | K::ComboButton => {
-            let mut chosen = p.choices.get(path).cloned().unwrap_or_default();
-            let before = chosen.clone();
-            ui.horizontal(|ui| {
+            let mut chosen = p.choices.get(path).cloned();
+            // ECU-029: a list filled with the page starts on its first entry.
+            if chosen.is_none() {
+                chosen = prefetched.as_ref().and_then(|c| c.first().cloned());
+            }
+            let mut chosen = chosen.unwrap_or_default();
+            let mut picked = false;
+            let mut failed = None;
+            let list = sized(ui, &inst.look.size, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    let r = egui::ComboBox::from_id_salt(("config_form_instantiation", path))
-                        .selected_text(chosen.clone())
-                        .show_ui(ui, |ui| {
-                            for c in &classes {
-                                ui.selectable_value(&mut chosen, c.clone(), c);
-                            }
-                        });
-                    let label = caption.clone();
-                    r.response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, &label)
-                    });
-                });
-                if inst.kind == K::Combo {
-                    if chosen != before && !chosen.is_empty() {
-                        p.asks.push(insert(std::mem::take(&mut chosen)));
+                    let mut combo =
+                        egui::ComboBox::from_id_salt(("config_form_instantiation", path))
+                            .selected_text(chosen.clone());
+                    if inst.look.size.width.is_set() {
+                        combo = combo.width(ui.available_width());
                     }
-                } else if pressed(ui, inst.kind == K::ComboButton) && !chosen.is_empty() {
-                    p.asks.push(insert(std::mem::take(&mut chosen)));
-                }
+                    if let Some(n) = inst.visible_items {
+                        combo = combo.height(list_height(ui, n));
+                    }
+                    let r = combo.show_ui(ui, |ui| match candidates() {
+                        Ok(classes) => {
+                            for c in &classes {
+                                if ui.selectable_label(*c == chosen, c).clicked() {
+                                    chosen.clone_from(c);
+                                    picked = true;
+                                }
+                            }
+                        }
+                        Err(e) => failed = Some(e),
+                    });
+                    r.response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, &caption)
+                    });
+                    r.response
+                })
+                .inner
             });
+            show_tooltip(p, &list, inst.tooltip.as_ref())?;
+            let go = if inst.kind == K::Combo {
+                picked
+            } else {
+                let r = pressable(ui, press, text, before, &Look::default(), enabled);
+                r.clicked() || (enabled && mnemonic_pressed(ui, key))
+            };
+            if go && !chosen.is_empty() {
+                p.asks.push(insert(chosen.clone()));
+                chosen = prefetched
+                    .as_ref()
+                    .and_then(|c| c.first().cloned())
+                    .unwrap_or_default();
+            }
             p.choices.insert(path.to_string(), chosen);
+            if let Some(e) = failed {
+                return Err(e);
+            }
         }
     }
     Ok(())
+}
+
+/// The entries a list shows before it scrolls when `visibleItemCount` does not say.
+const LIST_ROWS: u32 = 10;
+
+/// The height of a list showing `rows` entries before it scrolls.
+fn list_height(ui: &egui::Ui, rows: u32) -> f32 {
+    let entry = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    rows.max(1) as f32 * entry
 }
 
 /// The selection dialog of an instantiation (ECU-029): the candidates, one marked, and how
@@ -2303,17 +1841,8 @@ fn instantiate_dialog(
     answer
 }
 
-/// An embedded page (ECU-030): page `reference` of the component `receiver` gives, drawn
-/// for it, with its management buttons.
-fn include(
-    ui: &mut egui::Ui,
-    p: &mut Page,
-    reference: &str,
-    receiver: &str,
-    buttons: &[cfm::IncludeButton],
-    ro: bool,
-    path: &str,
-) -> Result<(), String> {
+/// The component `receiver` gives and its page `reference`, for an include (ECU-030).
+fn included(p: &Page, reference: &str, receiver: &str) -> Result<(ObjectId, Form), String> {
     if p.depth >= MAX_INCLUDE_DEPTH {
         return Err(format!(
             "Pages are included more than {MAX_INCLUDE_DEPTH} deep"
@@ -2328,7 +1857,21 @@ fn include(
             ));
         }
     };
-    let form = page(p.doc, target, cfm::page_key(reference))?;
+    Ok((target, page(p.doc, target, cfm::page_key(reference))?))
+}
+
+/// An embedded page (ECU-030): page `reference` of the component `receiver` gives, drawn
+/// for it, with its management buttons.
+fn include(
+    ui: &mut egui::Ui,
+    p: &mut Page,
+    reference: &str,
+    receiver: &str,
+    buttons: &[cfm::IncludeButton],
+    ro: bool,
+    path: &str,
+) -> Result<(), String> {
+    let (target, form) = included(p, reference, receiver)?;
     let i = p.i;
     let mut result = Ok(());
     ui.group(|ui| {
@@ -2342,7 +1885,7 @@ fn include(
                                 .clicked()
                             {
                                 p.asks.push(Box::new(move |s: &mut AppState| {
-                                    s.delete_config_object(target)
+                                    s.delete_config_objects(&[target])
                                 }));
                             }
                         }
@@ -2390,20 +1933,20 @@ fn move_targets(doc: &Document, component: ObjectId) -> Vec<String> {
     let (Some(owner), current) = (o.parent, o.text(cc::PLACEHOLDER_KEY)) else {
         return Vec::new();
     };
-    let of = o.text(cc::OF_KEY);
     let Some(class) = doc
         .get(owner)
         .and_then(|w| cc::class_named(doc, w.text(cc::OF_KEY)))
     else {
         return Vec::new();
     };
+    let path = cm::absolute_name(doc, component);
+    let to = cm::absolute_name(doc, owner);
     cc::placeholders(doc, class)
         .into_iter()
-        .map(|ph| seized_core::config_model::name(ph).to_string())
+        .map(|ph| cm::name(ph).to_string())
         .filter(|n| n != current)
         .filter(|n| {
-            seized_core::config_extension::placeholder_classes(doc, owner, n)
-                .is_ok_and(|c| c.iter().any(|x| x == of))
+            seized_core::config_placement::move_to(doc, &path, &format!("{to}.{n}")).is_ok()
         })
         .collect()
 }
@@ -2412,14 +1955,12 @@ fn move_targets(doc: &Document, component: ObjectId) -> Vec<String> {
 /// character underlined, and the key that triggers it.
 fn mnemonic_caption(
     ui: &egui::Ui,
+    p: &mut Page,
     caption: &str,
-    look: Option<&Look>,
+    look: &Look,
 ) -> Result<(egui::WidgetText, Option<egui::Key>), String> {
     let (text, at) = cfm::mnemonic(caption);
-    let rich = match look {
-        Some(l) => styled(&text, l)?,
-        None => egui::RichText::new(&text),
-    };
+    let rich = styled(p, &text, look)?;
     let Some(at) = at else {
         return Ok((rich.into(), None));
     };
@@ -2462,6 +2003,11 @@ fn mnemonic_pressed(ui: &egui::Ui, key: Option<egui::Key>) -> bool {
     key.is_some_and(|k| ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, k)))
 }
 
+/// Where the pointer was when the last page tooltip closed (ECU-038).
+fn tip_shut_id() -> egui::Id {
+    egui::Id::unique("config_form_tip_shut")
+}
+
 /// Shows tooltip `t` for `r` (ECU-038): text on hover; a page in a window of its own once the
 /// pointer is on the element.
 fn show_tooltip(p: &mut Page, r: &egui::Response, t: Option<&cfm::Tooltip>) -> Result<(), String> {
@@ -2471,12 +2017,38 @@ fn show_tooltip(p: &mut Page, r: &egui::Response, t: Option<&cfm::Tooltip>) -> R
             let text = cfm::text_attr(&p.scope(), text)?;
             r.clone().on_hover_text(text);
         }
-        Some(cfm::Tooltip::Page { component, page }) if r.hovered() && !p.tip_open => {
+        Some(cfm::Tooltip::Page {
+            component,
+            page,
+            window,
+        }) if !p.tip_open => {
+            // A window closed with the pointer still on the element stays closed until the
+            // pointer has left it.
+            let shut = r
+                .ctx
+                .data(|d| d.get_temp::<egui::Pos2>(tip_shut_id()))
+                .is_some_and(|at| r.rect.contains(at));
+            if !r.hovered() {
+                if shut {
+                    r.ctx.data_mut(|d| d.remove::<egui::Pos2>(tip_shut_id()));
+                }
+                return Ok(());
+            }
+            if shut {
+                return Ok(());
+            }
             p.tip_open = true;
             let (this, component, page, from) = (p.this, component.clone(), page.clone(), p.from);
-            let at = r.rect.right_bottom();
+            let (at, window) = (r.rect.right_bottom(), *window);
             p.asks.push(Box::new(move |s: &mut AppState| {
-                s.open_form_tip(from, this, component.as_deref(), &page, [at.x, at.y])
+                s.open_form_tip(
+                    from,
+                    this,
+                    component.as_deref(),
+                    &page,
+                    [at.x, at.y],
+                    window,
+                )
             }));
         }
         Some(cfm::Tooltip::Page { .. }) => {}
@@ -2501,14 +2073,14 @@ fn open(ui: &mut egui::Ui, p: &mut Page, o: &cfm::Open, ro: bool) -> Result<(), 
         caption = cfm::text_attr(&p.scope(), &o.reference)?;
     }
     let enabled = !cfm::readonly(&p.scope(), o.readonly.as_deref(), ro)?;
-    let (text, key) = mnemonic_caption(ui, &caption, None)?;
-    let r = match o.kind {
-        cfm::OpenKind::Link => ui.add_enabled(enabled, egui::Link::new(text)),
-        cfm::OpenKind::Button => ui.add_enabled(enabled, egui::Button::new(text)),
-        cfm::OpenKind::DoubleClick => {
-            ui.add_enabled(enabled, egui::Label::new(text).sense(egui::Sense::click()))
-        }
+    let (text, key) = mnemonic_caption(ui, p, &caption, &o.look)?;
+    let press = match o.kind {
+        cfm::OpenKind::Link => Press::Link,
+        cfm::OpenKind::Button => Press::Button,
+        cfm::OpenKind::DoubleClick => Press::Text,
     };
+    let before = icon(ui, p, o.img.as_deref())?;
+    let r = pressable(ui, press, text, before, &o.look, enabled);
     let activated = match o.kind {
         cfm::OpenKind::DoubleClick => r.double_clicked(),
         _ => r.clicked(),
@@ -2544,12 +2116,10 @@ fn mailto(ui: &mut egui::Ui, p: &mut Page, m: &cfm::Mailto, ro: bool) -> Result<
         caption.clone_from(&to);
     }
     let enabled = !cfm::readonly(&s, m.readonly.as_deref(), ro)?;
-    let (text, key) = mnemonic_caption(ui, &caption, None)?;
-    let r = if m.button {
-        ui.add_enabled(enabled, egui::Button::new(text))
-    } else {
-        ui.add_enabled(enabled, egui::Link::new(text))
-    };
+    let (text, key) = mnemonic_caption(ui, p, &caption, &m.look)?;
+    let press = if m.button { Press::Button } else { Press::Link };
+    let before = icon(ui, p, m.img.as_deref())?;
+    let r = pressable(ui, press, text, before, &m.look, enabled);
     show_tooltip(p, &r, m.tooltip.as_ref())?;
     if r.clicked() || (enabled && mnemonic_pressed(ui, key)) {
         let url = cfm::mailto_url(&to, &cc, &bcc, &subject, &body.replace("\\n", "\n"));
@@ -2582,7 +2152,11 @@ fn form_dialog(ui: &mut egui::Ui, p: &mut Page, d: &OpenDialog) {
         p.class = form.class;
         p.vars = d.vars.clone();
         match cfm::readonly(&p.scope(), form.readonly.as_deref(), false) {
-            Ok(ro) => elements(ui, p, &form.children, ro, "dialog"),
+            Ok(ro) => sized(ui, &d.size, |ui| {
+                limited(ui, &d.size, "dialog", |ui| {
+                    elements(ui, p, &form.children, ro, "dialog")
+                })
+            }),
             Err(e) => error(ui, &e),
         }
         (p.this, p.class, p.vars) = saved;
@@ -2628,29 +2202,103 @@ fn form_tip(ui: &mut egui::Ui, p: &mut Page, t: &TipWindow) {
         };
         cfm::text_attr(&s, &form.title).unwrap_or_else(|_| form.title.clone())
     };
-    let mut open = true;
+    let i = p.i;
     let id = egui::Id::unique(("config_form_tip", t.instance, t.key));
     crate::help::name_dialog(ui.ctx(), id, "config_form_tip");
-    egui::Window::new(title)
+    let mut open = true;
+    let mut now = t.clone();
+    let unit = look::character(ui);
+    let (width, height) = (t.frame.size.width, t.frame.size.height);
+    let mut window = egui::Window::new(title)
         .id(id)
-        .default_pos(egui::pos2(t.at[0], t.at[1]))
         .open(&mut open)
         .collapsible(false)
-        .resizable(true)
-        .show(ui.ctx(), |ui| {
-            let saved = (p.this, p.class);
-            p.this = t.instance;
-            p.class = form.class;
-            match cfm::readonly(&p.scope(), form.readonly.as_deref(), false) {
-                Ok(ro) => elements(ui, p, &form.children, ro, "tip"),
-                Err(e) => error(ui, &e),
+        .movable(t.frame.movable)
+        .resizable(t.frame.resizable)
+        .default_pos(egui::pos2(t.at[0], t.at[1]))
+        .default_size([width.of(320.0, unit.x), height.of(120.0, unit.y)])
+        .min_size([
+            width.min.map_or(0.0, |l| l.px(unit.x)),
+            height.min.map_or(0.0, |l| l.px(unit.y)),
+        ])
+        .max_size([
+            width.max.map_or(f32::INFINITY, |l| l.px(unit.x)),
+            height.max.map_or(f32::INFINITY, |l| l.px(unit.y)),
+        ]);
+    // The menu's Move and Resize: the window follows the pointer until a click.
+    let pointer = ui.input(|i| i.pointer.latest_pos());
+    if let Some(at) = pointer {
+        match t.following {
+            Some(Follow::Position) => {
+                now.at = [at.x, at.y];
+                window = window.current_pos(at);
             }
-            (p.this, p.class) = saved;
-        });
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            Some(Follow::Size) => {
+                now.size = Some([
+                    width.of(at.x - t.at[0], unit.x).max(80.0),
+                    height.of(at.y - t.at[1], unit.y).max(40.0),
+                ]);
+            }
+            None => {}
+        }
+    }
+    if let Some(size) = now.size {
+        window = window.fixed_size(size);
+    }
+    let shown = window.show(ui.ctx(), |ui| {
+        if t.frame.menu && (t.frame.movable || t.frame.resizable) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                ui.menu_button(i.tr("Window"), |ui| {
+                    if t.frame.movable && ui.button(i.tr("Move")).clicked() {
+                        now.following = Some(Follow::Position);
+                        ui.close();
+                    }
+                    if t.frame.resizable && ui.button(i.tr("Resize")).clicked() {
+                        now.following = Some(Follow::Size);
+                        ui.close();
+                    }
+                });
+            });
+        }
+        let saved = (p.this, p.class);
+        p.this = t.instance;
+        p.class = form.class;
+        match cfm::readonly(&p.scope(), form.readonly.as_deref(), false) {
+            // The window is as high as asked for, not as its content.
+            Ok(ro) => {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, !height.is_set() && now.size.is_none()])
+                    .min_scrolled_height(0.0)
+                    .show(ui, |ui| elements(ui, p, &form.children, ro, "tip"));
+            }
+            Err(e) => error(ui, &e),
+        }
+        (p.this, p.class) = saved;
+    });
+    let (escape, pressed) =
+        ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.any_pressed()));
+    if t.following.is_some() && pressed {
+        now.following = None;
+    } else if let (true, Some(at), Some(shown)) = (pressed, pointer, &shown) {
+        // A click on the page beside the window accepts what was changed and closes it, so
+        // that Esc never undoes a step made elsewhere.
+        let layer = ui.ctx().layer_id_at(at);
+        if layer.is_none_or(|l| l.order == egui::Order::Background) {
+            open = false;
+        }
+        now.at = shown.response.rect.min.into();
+    }
     if escape || !open {
+        if let Some(at) = pointer {
+            ui.data_mut(|d| d.insert_temp(tip_shut_id(), at));
+        }
         p.asks
             .push(Box::new(move |s: &mut AppState| s.close_form_tip(escape)));
+    } else if now != *t {
+        p.asks.push(Box::new(move |s: &mut AppState| {
+            s.workbench()?.forms.tip = Some(now);
+            Ok(())
+        }));
     }
 }
 
@@ -2728,35 +2376,6 @@ fn tabbed_pane(
     Ok(())
 }
 
-/// Text `text` in look `look` (ECU-018): its font's style and size, its colour.
-fn styled(text: &str, look: &Look) -> Result<egui::RichText, String> {
-    let mut r = egui::RichText::new(text.replace("\\n", "\n"));
-    if let Some(f) = look.font.as_deref() {
-        let f = cfm::font(f)?;
-        if f.bold {
-            r = r.strong();
-        }
-        if f.italic {
-            r = r.italics();
-        }
-        if let Some(size) = f.size {
-            r = r.size(size);
-        }
-        if f.name.as_deref().is_some_and(|n| {
-            n.eq_ignore_ascii_case("monospace") || n.eq_ignore_ascii_case("courier")
-        }) {
-            r = r.monospace();
-        }
-    }
-    if let Some(c) = look.fcolor.as_deref() {
-        r = r.color(color32(c)?);
-    }
-    if let Some(c) = look.bcolor.as_deref() {
-        r = r.background_color(color32(c)?);
-    }
-    Ok(r)
-}
-
 /// A label (ECU-013): aligned, wrapped where `style` says, scrolled where it says; with a
 /// link, Alt+click follows it and a plain click does nothing.
 #[allow(clippy::too_many_arguments)]
@@ -2773,10 +2392,14 @@ fn label(
     let style = style.unwrap_or("left").to_ascii_lowercase();
     let words: Vec<&str> = style.split_whitespace().collect();
     let has = |w: &str| words.contains(&w);
-    let rich = styled(text, look)?;
+    let rich = styled(p, text, look)?;
     let mut l = egui::Label::new(rich);
+    // A label of limited width cuts its text off unless it wraps.
+    let limit = look.size.width;
     l = if has("wrap") {
         l.wrap_mode(egui::TextWrapMode::Wrap)
+    } else if limit.size.is_some() || limit.max.is_some() {
+        l.wrap_mode(egui::TextWrapMode::Truncate)
     } else {
         l.wrap_mode(egui::TextWrapMode::Extend)
     };
@@ -2797,17 +2420,21 @@ fn label(
         }
         None => ui.add(l),
     };
-    let r = if has("vertical") || has("horizontal") {
+    let scrolls = has("vertical") || has("horizontal");
+    let r = sized(ui, &look.size, |ui| {
+        if !scrolls {
+            return show(ui);
+        }
         let mut s = egui::ScrollArea::new([has("horizontal"), has("vertical")])
-            .id_salt(("config_form_label", path))
-            .max_height(120.0);
-        if has("horizontal") {
+            .id_salt(("config_form_label", path));
+        if !look.size.height.is_set() {
+            s = s.max_height(120.0);
+        }
+        if has("horizontal") && !limit.is_set() {
             s = s.max_width(ui.available_width().min(400.0));
         }
         s.show(ui, show).inner
-    } else {
-        show(ui)
-    };
+    });
     if let Some(link) = link {
         alt_link(ui, p, &r, link)?;
     }
@@ -2848,21 +2475,41 @@ fn progress_bar(
 ) -> Result<(), String> {
     let v = p.progress.clamp(0.0, 1.0);
     let percent = format!("{:.0}%", v * 100.0);
-    let mut bar = egui::ProgressBar::new(v).desired_width(200.0);
+    let unit = look::character(ui);
+    let mut bar = egui::ProgressBar::new(v).desired_width(look.size.width.of(200.0, unit.x));
+    if look.size.height.is_set() {
+        bar = bar.desired_height(look.size.height.of(ui.spacing().interact_size.y, unit.y));
+    }
     if let Some(c) = look.fcolor.as_deref() {
         bar = bar.fill(color32(c)?);
     }
-    match kind {
-        cfm::ProgressKind::Both => {
-            ui.add(bar.text(percent));
+    // The foreground colour is the bar's; its text takes it only when it stands alone.
+    let text = styled(
+        p,
+        &percent,
+        &Look {
+            fcolor: look
+                .fcolor
+                .clone()
+                .filter(|_| kind == cfm::ProgressKind::Text),
+            bcolor: look
+                .bcolor
+                .clone()
+                .filter(|_| kind == cfm::ProgressKind::Text),
+            ..look.clone()
+        },
+    )?;
+    let behind = look.bcolor.as_deref().map(color32).transpose()?;
+    ui.scope(|ui| {
+        if let Some(c) = behind {
+            ui.visuals_mut().extreme_bg_color = c;
         }
-        cfm::ProgressKind::Graphic => {
-            ui.add(bar);
+        match kind {
+            cfm::ProgressKind::Both => ui.add(bar.text(text)),
+            cfm::ProgressKind::Graphic => ui.add(bar),
+            cfm::ProgressKind::Text => ui.label(text),
         }
-        cfm::ProgressKind::Text => {
-            ui.label(percent);
-        }
-    }
+    });
     Ok(())
 }
 
@@ -3022,6 +2669,40 @@ fn commit_typed(
     Ok(())
 }
 
+/// The size, font and colours of a field that is typed into.
+struct Dress {
+    width: Option<f32>,
+    font: Option<egui::FontId>,
+    fill: Option<egui::Color32>,
+    ink: Option<egui::Color32>,
+}
+
+impl Dress {
+    /// `edit` dressed; `mark`, the colour of a failed check or a value outside its list, wins
+    /// over the element's own colours.
+    fn on<'t>(
+        &self,
+        mut edit: egui::TextEdit<'t>,
+        mark: Option<egui::Color32>,
+    ) -> egui::TextEdit<'t> {
+        if let Some(w) = self.width {
+            edit = edit.desired_width(w).clip_text(true);
+        }
+        if let Some(f) = &self.font {
+            edit = edit.font(f.clone());
+        }
+        match mark {
+            Some(c) => edit.background_color(c).text_color(egui::Color32::BLACK),
+            None => {
+                if let Some(c) = self.fill {
+                    edit = edit.background_color(c);
+                }
+                edit.text_color_opt(self.ink)
+            }
+        }
+    }
+}
+
 /// What an input element asks for.
 struct InputSpec<'a> {
     kind: InputKind,
@@ -3030,6 +2711,8 @@ struct InputSpec<'a> {
     autoselect: bool,
     style: Option<&'a str>,
     text: Option<&'a str>,
+    img: Option<&'a str>,
+    visible_items: Option<u32>,
     ro: bool,
     label: &'a str,
     look: &'a Look,
@@ -3110,37 +2793,80 @@ fn input(
                 .map(|q| cc::param_type(doc, q))
         })
         .unwrap_or_default();
-    let mut fill = None;
-    if let Some(c) = spec.look.bcolor.as_deref() {
-        fill = Some(color32(c)?);
-    }
+    let fill = spec.look.bcolor.as_deref().map(color32).transpose()?;
+    let ink = spec.look.fcolor.as_deref().map(color32).transpose()?;
+    let font = look::field_font(ui, p, spec.look)?;
+    // ECU-014: a value typed into an editable list and not in it is marked wherever it shows.
+    let unlisted = p.unlisted.contains(&key).then_some(p.warning);
+    let unit = look::character(ui);
+    let size = spec.look.size;
+    let width = size.width.of(ui.spacing().text_edit_width, unit.x);
+    let words: Vec<&str> = spec.style.unwrap_or_default().split_whitespace().collect();
+    let has = |w: &str| words.contains(&w);
+    let dress = Dress {
+        width: size.width.is_set().then_some(width),
+        font: font.clone(),
+        fill,
+        ink,
+    };
     Ok(Some(match spec.kind {
         InputKind::Text | InputKind::Password => {
             let mut text = p.edits.get(&key).cloned().unwrap_or(shown.clone());
             // ECU-042, ECU-043: an entry failing a check is red, its message on hover.
             let failed = cfm::validate(&p.scope(), spec.validators, &text)?;
-            let multi = spec.style.is_some_and(|s| {
-                ["multi", "vertical", "wrap"]
-                    .iter()
-                    .any(|w| s.split_whitespace().any(|x| x == *w))
-            });
+            let mark = failed.is_some().then_some(p.invalid).or(unlisted);
+            let multi = ["multi", "vertical", "wrap", "horizontal"]
+                .into_iter()
+                .any(has);
+            let align = if has("center") {
+                egui::Align::Center
+            } else if has("right") {
+                egui::Align::Max
+            } else {
+                egui::Align::Min
+            };
+            // With a horizontal scroll bar, lines break only where they are broken.
+            let mut unwrapped = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+                let font = font
+                    .clone()
+                    .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
+                let colour = ink.unwrap_or(ui.visuals().text_color());
+                ui.fonts_mut(|f| f.layout_no_wrap(text.as_str().to_string(), font, colour))
+            };
+            let height = size
+                .height
+                .is_set()
+                .then(|| size.height.of(ui.spacing().interact_size.y, unit.y));
             let mut edit = if multi {
-                crate::widgets::multiline(&mut text)
+                let edit = crate::widgets::multiline(&mut text);
+                match height {
+                    Some(h) => edit.desired_rows((h / unit.y).round().max(1.0) as usize),
+                    None => edit,
+                }
             } else {
                 egui::TextEdit::singleline(&mut text)
+                    .min_size(egui::vec2(0.0, height.unwrap_or(0.0)))
             };
             if spec.kind == InputKind::Password {
                 edit = edit.password(true);
             }
-            if let Some(c) = fill {
-                edit = edit.background_color(c);
+            if has("horizontal") {
+                edit = edit.layouter(&mut unwrapped);
             }
-            if failed.is_some() {
-                edit = edit
-                    .background_color(p.invalid)
-                    .text_color(egui::Color32::BLACK);
-            }
-            let mut r = ui.add_enabled(!ro, edit);
+            let edit = dress
+                .on(edit, mark)
+                .align(egui::Align2([align, egui::Align::Min]));
+            let mut r = if has("vertical") || has("horizontal") {
+                let mut area = egui::ScrollArea::new([has("horizontal"), has("vertical")])
+                    .id_salt(("config_form_input", f.component, f.label()))
+                    .max_height(height.unwrap_or(unit.y * 6.0));
+                if has("horizontal") {
+                    area = area.max_width(width);
+                }
+                area.show(ui, |ui| ui.add_enabled(!ro, edit)).inner
+            } else {
+                ui.add_enabled(!ro, edit)
+            };
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, spec.label));
             if let Some(m) = failed {
                 r = r.on_hover_text(m);
@@ -3156,11 +2882,20 @@ fn input(
         InputKind::Check | InputKind::Toggle => {
             let mut on = matches!(value, Datum::Bool(true)) || shown == "true";
             let r = if spec.kind == InputKind::Check {
-                ui.add_enabled(!ro, egui::Checkbox::new(&mut on, spec.label))
+                let label = styled(p, spec.label, spec.look)?;
+                sized(ui, &size, |ui| {
+                    ui.add_enabled(!ro, egui::Checkbox::new(&mut on, label))
+                })
             } else {
                 // ECU-015: a latching button, pressed while true.
-                let caption = spec.text.unwrap_or(spec.label);
-                let r = ui.add_enabled(!ro, egui::Button::selectable(on, caption));
+                let caption = match spec.text {
+                    Some(t) => cfm::text_attr(&p.scope(), t)?,
+                    None if spec.img.is_some() => String::new(),
+                    None => spec.label.to_string(),
+                };
+                let caption = styled(p, &caption, spec.look)?;
+                let before = icon(ui, p, spec.img)?;
+                let r = pressable(ui, Press::Latched(on), caption, before, spec.look, !ro);
                 r.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, true, on, spec.label)
                 });
@@ -3198,16 +2933,15 @@ fn input(
                         .iter()
                         .any(|(_, s)| seized_core::config_discipline::text_of(doc, s) == text);
                 let failed = cfm::validate(&p.scope(), spec.validators, &text)?;
-                let mut edit = egui::TextEdit::singleline(&mut text);
-                if failed.is_some() {
-                    edit = edit
-                        .background_color(p.invalid)
-                        .text_color(egui::Color32::BLACK);
-                } else if outside {
-                    edit = edit
-                        .background_color(p.warning)
-                        .text_color(egui::Color32::BLACK);
+                if outside {
+                    p.unlisted_now.insert(key.clone());
                 }
+                let mark = if failed.is_some() {
+                    Some(p.invalid)
+                } else {
+                    outside.then_some(p.warning)
+                };
+                let edit = dress.on(egui::TextEdit::singleline(&mut text), mark);
                 let r = ui
                     .horizontal(|ui| {
                         let r = ui.add_enabled(!ro, edit);
@@ -3217,12 +2951,17 @@ fn input(
                         let mut chosen = None;
                         ui.add_enabled_ui(!ro, |ui| {
                             ui.menu_button(p.i.tr("Values"), |ui| {
-                                for (d, s) in &choices {
-                                    if ui.button(d).clicked() {
-                                        chosen = Some(s.clone());
-                                        ui.close();
-                                    }
-                                }
+                                let rows = spec.visible_items.unwrap_or(LIST_ROWS);
+                                egui::ScrollArea::vertical()
+                                    .max_height(list_height(ui, rows))
+                                    .show(ui, |ui| {
+                                        for (d, s) in &choices {
+                                            if ui.button(d).clicked() {
+                                                chosen = Some(s.clone());
+                                                ui.close();
+                                            }
+                                        }
+                                    });
                             });
                         });
                         (r, chosen)
@@ -3244,17 +2983,31 @@ fn input(
             } else {
                 let mut chosen = None;
                 let shown_now = current.clone().unwrap_or_default();
-                let selected = match &current {
-                    Some(d) if spec.autoselect && choices.len() == 1 => {
-                        egui::RichText::new(d).italics()
-                    }
-                    Some(d) => egui::RichText::new(d),
-                    None => egui::RichText::new(""),
-                };
+                let mut selected = styled(p, &shown_now, spec.look)?;
+                if spec.autoselect && choices.len() == 1 && current.is_some() {
+                    selected = selected.italics();
+                }
                 let r = ui
                     .add_enabled_ui(!ro, |ui| {
-                        egui::ComboBox::from_id_salt(("config_form_combo", f.component, f.label()))
-                            .selected_text(selected)
+                        if let Some(c) = fill {
+                            let v = &mut ui.visuals_mut().widgets;
+                            for w in [&mut v.inactive, &mut v.hovered, &mut v.active, &mut v.open] {
+                                w.weak_bg_fill = c;
+                            }
+                        }
+                        let mut combo = egui::ComboBox::from_id_salt((
+                            "config_form_combo",
+                            f.component,
+                            f.label(),
+                        ))
+                        .selected_text(selected)
+                        .height(list_height(ui, spec.visible_items.unwrap_or(LIST_ROWS)));
+                        if size.width.is_set() {
+                            combo = combo
+                                .width(size.width.of(ui.spacing().combo_width, unit.x))
+                                .truncate();
+                        }
+                        combo
                             .show_ui(ui, |ui| {
                                 for (d, s) in &choices {
                                     if ui.selectable_label(*s == value, d).clicked() {
@@ -3278,10 +3031,14 @@ fn input(
         }
         InputKind::Radio => {
             let choices = input_choices(p, spec, f)?;
-            let vertical = spec.style.is_some_and(|s| s.trim() == "vertical");
+            let vertical = has("vertical");
+            let mut buttons = Vec::new();
+            for (d, s) in &choices {
+                buttons.push((styled(p, d, spec.look)?, s));
+            }
             let mut chosen = None;
-            let mut draw = |ui: &mut egui::Ui| {
-                for (d, s) in &choices {
+            let draw = |ui: &mut egui::Ui| {
+                for (d, s) in buttons {
                     // ECU-016: no button is marked for a value outside the list.
                     let r = ui.add_enabled(!ro, egui::RadioButton::new(*s == value, d));
                     if r.clicked() {
@@ -3289,11 +3046,13 @@ fn input(
                     }
                 }
             };
-            let r = if vertical {
-                ui.vertical(|ui| draw(ui)).response
-            } else {
-                ui.horizontal(|ui| draw(ui)).response
-            };
+            let r = sized(ui, &size, |ui| {
+                if vertical {
+                    ui.vertical(draw).response
+                } else {
+                    ui.horizontal(draw).response
+                }
+            });
             if let Some(s) = chosen.filter(|s| *s != value) {
                 p.asks.push(f.writer(s, false));
             }
@@ -3310,7 +3069,7 @@ pub(crate) mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use seized_core::config_model::{self as cm, AssemblyKind};
+    use seized_core::config_model::AssemblyKind;
     use seized_core::value::Value;
 
     const FORM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -3506,9 +3265,9 @@ pub(crate) mod tests {
         }
         assert_eq!(
             s.form_source_assist(motor),
-            Some(Assist::Tags(vec![
+            Some(src::Offer::Schema(Assist::Tags(vec![
                 "colGroup", "include", "loop", "rowGroup", "td"
-            ]))
+            ])))
         );
         s.accept_form_assist(motor, "td");
         let f = s.form_source(motor).unwrap();
@@ -3529,8 +3288,37 @@ pub(crate) mod tests {
         // The design view shows the tree; a fixed document saves into the class.
         h.get_by_label("Design").click();
         h.run();
-        assert!(h.query_by_label_contains("<> table").is_some());
+        // Everything is done through a node's popup menu: add an attribute, type its value.
+        h.get_by_label_contains("<> table").click_secondary();
+        h.run();
+        h.get_by_label("Add attribute").click();
+        h.run();
+        h.get_by_label("columns").click();
+        h.run();
+        h.get_by_label("Value").type_text("3");
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        h.get_by_label_contains("<> col").click_secondary();
+        h.run();
+        h.get_by_label("Delete").click();
+        h.run();
         let s: &mut AppState = h.state_mut();
+        assert_eq!(
+            s.form_source(motor).unwrap().text,
+            "<uis>\n<form id='a' title='A'>\n<table columns=\"3\">\n</table>\n</form>\n</uis>"
+        );
+        // Ctrl+Space in a formula offers what may follow there.
+        let f = s.form_source(motor).unwrap();
+        f.text = "<uis><form id='a'><label visible=\"1 = $Pl\"/>".into();
+        f.cursor = f.text.len() - 3;
+        let Some(src::Offer::Formula(c)) = s.form_source_assist(motor) else {
+            panic!("no completion")
+        };
+        assert_eq!(c.items[0].insert, "$Place");
+        s.accept_form_assist(motor, "$Place");
+        let f = s.form_source(motor).unwrap();
+        assert_eq!(f.text, "<uis><form id='a'><label visible=\"1 = $Place\"/>");
         s.form_source(motor).unwrap().text = FORM.into();
         s.save_form_source(motor).unwrap();
         assert_eq!(
@@ -3896,7 +3684,7 @@ pub(crate) mod tests {
         s.open_config_editor(motor).unwrap();
         s.config_draft(motor).unwrap().form_ui = "<uis><form id='a'/></uis>".into();
         let e = s.save_config_editor(motor).unwrap_err();
-        assert!(e.contains("a form needs a title"), "{e}");
+        assert!(e.contains("form needs title"), "{e}");
         let e = s
             .run_form_action_with(m1, ":reset", "", &BTreeMap::new(), None)
             .unwrap_err();

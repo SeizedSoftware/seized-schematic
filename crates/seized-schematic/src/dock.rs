@@ -86,6 +86,8 @@ pub enum Tab {
     ConfigExchange,
     /// A configurator component editor (ECC-027).
     ConfigEditor(ObjectId),
+    /// A configurator project in a window of its own (ECM-005).
+    ConfigProject(ObjectId),
     /// A form UI page shown for a project component (ECU-002): the component and the page's
     /// key (`config_form::page_key` of its id).
     ConfigForm(ObjectId, u64),
@@ -98,7 +100,7 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
 
     /// One tab of every title: the windows rights are given on (PART-043).
-    pub const PANELS: [Tab; 40] = [
+    pub const PANELS: [Tab; 41] = [
         Tab::Pages,
         Tab::Properties,
         Tab::Editor,
@@ -137,6 +139,7 @@ impl Tab {
         Tab::ConfigAnalysis,
         Tab::ConfigExchange,
         Tab::ConfigEditor(NO_OBJECT),
+        Tab::ConfigProject(NO_OBJECT),
         Tab::ConfigForm(NO_OBJECT, 0),
         Tab::ConfigFormSource(NO_OBJECT),
     ];
@@ -208,6 +211,7 @@ impl Tab {
             Tab::ConfigAnalysis => "Analysis",
             Tab::ConfigExchange => "Team work",
             Tab::ConfigEditor(_) => "Component",
+            Tab::ConfigProject(_) => "Configurator project",
             Tab::ConfigForm(..) => "Form",
             Tab::ConfigFormSource(_) => "Form UI source",
         }
@@ -216,25 +220,24 @@ impl Tab {
 
 pub type Layout = DockState<Tab>;
 
-/// A configurator perspective's built-in arrangement (ECC-030): Engineering shows the library
-/// and project catalogs, Project the project catalog alone; both the editor area and the
-/// properties view.
-pub fn configurator_layout(project: bool) -> Layout {
-    let mut s = DockState::new(vec![Tab::Editor]);
+/// A configurator perspective's built-in arrangement (ECC-030): the library and project
+/// catalogs left, the editor area and the properties view. Synchronization puts the exchange
+/// view in the middle with the message log below it.
+pub fn configurator_layout(name: &str) -> Layout {
+    let synchronization = name == crate::config_workbench_ui::SYNCHRONIZATION;
+    let mut s = DockState::new(vec![if synchronization {
+        Tab::ConfigExchange
+    } else {
+        Tab::Editor
+    }]);
     let tree = s.main_surface_mut();
-    let [editor, left] = tree.split_left(
-        NodeIndex::root(),
-        0.25,
-        vec![if project {
-            Tab::ConfigProjects
-        } else {
-            Tab::ConfigLibraries
-        }],
-    );
-    if !project {
-        tree.split_below(left, 0.5, vec![Tab::ConfigProjects]);
+    let [middle, left] = tree.split_left(NodeIndex::root(), 0.25, vec![Tab::ConfigLibraries]);
+    tree.split_below(left, 0.5, vec![Tab::ConfigProjects]);
+    if synchronization {
+        tree.split_below(middle, 0.7, vec![Tab::ConfigLog]);
+    } else {
+        tree.split_right(middle, 0.75, vec![Tab::ConfigProperties]);
     }
-    tree.split_right(editor, 0.75, vec![Tab::ConfigProperties]);
     s
 }
 
@@ -361,6 +364,7 @@ fn is_editor(tab: &Tab) -> bool {
         Tab::Editor
             | Tab::Page(_)
             | Tab::ConfigEditor(_)
+            | Tab::ConfigProject(_)
             | Tab::ConfigForm(..)
             | Tab::ConfigFormSource(_)
     )
@@ -414,6 +418,7 @@ pub fn has_config_tab(layout: &Layout) -> bool {
                 | Tab::ConfigAnalysis
                 | Tab::ConfigExchange
                 | Tab::ConfigEditor(_)
+                | Tab::ConfigProject(_)
                 | Tab::ConfigForm(..)
                 | Tab::ConfigFormSource(_)
         )
@@ -518,26 +523,28 @@ pub fn open_in_window(
         layout.push_to_focused_leaf(Tab::Page(id));
         return surface;
     }
-    let surface = add_window(layout, Tab::Page(id));
+    let surface = add_window(layout, Tab::Page(id), LARGE);
     keep_editor_area(layout);
     surface
 }
 
-/// An undocked window with `tab`.
-fn add_window(layout: &mut Layout, tab: Tab) -> SurfaceIndex {
+/// An undocked window of `size` with `tab`.
+fn add_window(layout: &mut Layout, tab: Tab, size: egui::Vec2) -> SurfaceIndex {
     let surface = layout.add_window(vec![tab]);
     if let Some(w) = layout.get_window_state_mut(surface) {
         // Below the main window's ribbon, not over it.
-        w.set_size(egui::vec2(1000.0, 640.0))
-            .set_position(egui::pos2(120.0, 150.0));
+        w.set_size(size).set_position(egui::pos2(120.0, 150.0));
     }
     surface
 }
 
-/// Shows `tab` where it is, else in a new undocked window, and focuses it.
-pub fn open_window(layout: &mut Layout, tab: Tab) {
+/// The size of a window for pages, or for a 3D view.
+pub const LARGE: egui::Vec2 = egui::vec2(1000.0, 640.0);
+
+/// Shows `tab` where it is, else in a new undocked window of `size`, and focuses it.
+pub fn open_window(layout: &mut Layout, tab: Tab, size: egui::Vec2) {
     if layout.find_tab(&tab).is_none() {
-        add_window(layout, tab);
+        add_window(layout, tab, size);
     }
     focus(layout, tab);
 }
@@ -672,6 +679,7 @@ impl Tab {
             | Tab::LayoutSpace(_)
             | Tab::Navigator(_)
             | Tab::ConfigEditor(_)
+            | Tab::ConfigProject(_)
             | Tab::ConfigForm(..)
             | Tab::ConfigFormSource(_) => None,
         }

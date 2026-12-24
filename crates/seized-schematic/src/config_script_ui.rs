@@ -1988,7 +1988,7 @@ mod tests {
             kept(&mut s),
             Datum::List(pages.iter().map(|p| Datum::Component(*p)).collect())
         );
-        s.delete_config_object(pages[0]).unwrap();
+        s.delete_config_objects(&[pages[0]]).unwrap();
         assert_eq!(
             kept(&mut s),
             Datum::List(vec![Datum::Null, Datum::Component(pages[1])]),

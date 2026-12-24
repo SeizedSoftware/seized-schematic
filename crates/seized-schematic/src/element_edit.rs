@@ -856,7 +856,12 @@ impl AppState {
             return Ok(());
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let selected: Vec<ObjectId> = self.selected_elements(page).iter().map(|o| o.id).collect();
+        let mut selected: Vec<ObjectId> =
+            self.selected_elements(page).iter().map(|o| o.id).collect();
+        // HDOC-004: a raster or a print frame goes with what shows it.
+        selected.extend(seized_core::harness_board::removed_with(
+            doc, page, &selected,
+        ));
         // DEV-065: a main function managing its unplaced auxiliaries takes them along.
         let removed: std::collections::HashSet<ObjectId> =
             seized_core::function::with_managed_auxiliaries(doc, &selected, &self.completion())
@@ -924,7 +929,21 @@ impl AppState {
         self.transform_elements(page, &seized_geom::Transform::mirror(c, c + d), false)
     }
 
+    /// Moves, turns, flips, scales or, with `copy`, copies the selected elements by `t`. On a
+    /// harness drawing what comes from the harness keeps to the harness (HDOC-042).
     pub fn transform_elements(
+        &mut self,
+        page: ObjectId,
+        t: &Transform,
+        copy: bool,
+    ) -> Result<(), String> {
+        if !copy && let Some(done) = self.transform_board(page, t) {
+            return done;
+        }
+        self.transform_page_elements(page, t, copy)
+    }
+
+    pub(crate) fn transform_page_elements(
         &mut self,
         page: ObjectId,
         t: &Transform,

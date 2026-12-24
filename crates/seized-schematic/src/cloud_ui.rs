@@ -91,7 +91,7 @@ pub struct Overview {
     /// The projects and files the caller sees (CLD-030).
     pub items: Vec<Item>,
     /// The organization's parts databases (CLD-038).
-    pub parts_databases: Vec<seized_core::cloud::PartsDatabase>,
+    pub parts_databases: Vec<seized_core::cloud::RevisionedFile>,
     /// The organization's master data schemes (MD-004).
     pub schemes: Vec<seized_core::cloud::CloudScheme>,
     /// The parts library collections the caller sees (CLD-066).
@@ -669,7 +669,7 @@ fn run_request(
             Ok(false)
         }
         Request::NewPartsDatabase(name) => {
-            client()?.create_parts_database(&seized_core::cloud::NewPartsDatabase {
+            client()?.create_parts_database(&seized_core::cloud::NewRevisionedFile {
                 name,
                 description: String::new(),
             })?;
