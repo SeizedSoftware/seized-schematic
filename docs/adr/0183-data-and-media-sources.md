@@ -106,3 +106,13 @@ user given next to a connection string logs in instead of the string's own.
 * **A disabled image** is drawn in shades of grey.
 
 Java DB and HSQLDB were run for real, Oracle was not: there was no server.
+
+## Amendment 2026-12-24: the parts database of the model (T14.26)
+
+* **Server and catalog in the model variables** open that SQL Server database for everything the configurator reads
+  from parts, instead of the program's own. The user's password is a variable of a kind of its own: encrypted with the
+  installation's key, never shown and left out of exports. `SEIZED_PARTS_DB_PASSWORD` wins over it.
+* **The parts mapping file synchronizes into SQL Server** as well, in one transaction.
+* **Archives** take pictures from a file or a map of `src` and `dest`. The macro box, variant, representation type and
+  insertion point of an archived macro come from parameters. They and repeated instructions go below the project's
+  output folder, each run into a numbered folder of its own.

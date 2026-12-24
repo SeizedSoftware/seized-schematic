@@ -10,6 +10,10 @@ pub const WARNING_COLOUR_SETTING: &str = "user.configurator.warning_colour";
 pub const NOTES_FOLDER_SETTING: &str = "user.configurator.notes_folder";
 /// The file types notes are edited in as text (ECC-028).
 pub const TEXT_TYPES_SETTING: &str = "user.configurator.text_types";
+/// The program that takes over a PLC discipline's generated code (ECC-015).
+pub const PLC_TOOL_SETTING: &str = "user.configurator.plc_tool";
+/// What edits each type of resource (ECM-010).
+pub const EDITORS_SETTING: &str = "user.configurator.editors";
 pub const INSPECTOR_DEPTH_SETTING: &str = "user.configurator.inspector_depth";
 pub const FAVOURITE_LIBRARIES_SETTING: &str = "user.configurator.favourite_libraries";
 pub const UNITS_ALPHABETICAL_SETTING: &str = "user.configurator.units_alphabetical";

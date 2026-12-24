@@ -153,6 +153,9 @@ impl AppState {
 
     /// Closes the current project; another open project becomes current.
     pub fn close_project(&mut self) {
+        if let Err(e) = self.save_edited_macro() {
+            self.report_error(e);
+        }
         if self.project.is_some() {
             self.fire_event(crate::scripting::PROJECT_CLOSING);
         }
@@ -186,6 +189,17 @@ impl AppState {
             return Some((mode, true));
         }
         let i = self.others.iter().position(|o| o.project.path == path)?;
+        // What was drawn becomes the macro, for which its project has to be the current one.
+        if self.edits_macro_in(path) {
+            let current = self.project.as_ref().map(|p| p.path.clone());
+            let mode = self.others[i].project.mode;
+            self.make_current(path).ok()?;
+            self.close_project();
+            if let Some(c) = current {
+                let _ = self.make_current(&c);
+            }
+            return Some((mode, false));
+        }
         self.fire_event(crate::scripting::PROJECT_CLOSING);
         let o = self.others.remove(i);
         let mode = o.project.mode;

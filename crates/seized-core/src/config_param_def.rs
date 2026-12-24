@@ -19,6 +19,9 @@ pub const VALIDITY_KEY: &str = "config_param_def.validity";
 pub const WARNING_KEY: &str = "config_param_def.warning";
 /// One literal per line.
 pub const SELECTION_KEY: &str = "config_param_def.selection";
+/// The selection values a class's resource gives one of its parameters: a macro's variants or
+/// value sets. They belong to the class, not to a definition other classes share.
+pub const RESOURCE_SELECTION_KEY: &str = "config_parameter.selection";
 pub const STANDARDIZED_KEY: &str = "config_param_def.standardized";
 /// A project component's own formula for a parameter (ADR-0190), apart from the value an
 /// installed component brought (`config.formula` on the same value object).
@@ -139,15 +142,20 @@ pub fn attach(
     Ok((id, Change::Insert(o)))
 }
 
-/// The selection values parameter `p` may take (ECM-012), empty when any value goes.
+/// The selection values parameter `p` may take (ECM-012), empty when any value goes: those
+/// its class's resource gives it (ECM-043), else its definition's.
 pub fn selection(doc: &Document, p: &Object) -> Vec<Datum> {
-    let Some(d) = definition_of(doc, p) else {
-        return Vec::new();
+    let own = p.text(RESOURCE_SELECTION_KEY);
+    let values = if own.is_empty() {
+        definition_of(doc, p).map_or("", |d| d.text(SELECTION_KEY))
+    } else {
+        own
     };
-    d.text(SELECTION_KEY)
+    let ty = cc::param_type(doc, p);
+    values
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| cc::parse_literal(doc, d.text(cc::TYPE_KEY), l).ok())
+        .filter_map(|l| cc::parse_literal(doc, &ty, l).ok())
         .collect()
 }
 

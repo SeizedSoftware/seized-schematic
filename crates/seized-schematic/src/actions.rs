@@ -5574,6 +5574,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::config_tools_ui::register(&mut r);
     crate::config_exchange_ui::register(&mut r);
     crate::config_generate_ui::register(&mut r);
+    crate::config_resource_edit::register(&mut r);
     crate::config_text_ui::register(&mut r);
     crate::config_import_ui::register(&mut r);
     crate::config_tutorial::register(&mut r);

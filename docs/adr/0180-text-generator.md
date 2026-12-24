@@ -73,3 +73,13 @@ once matters more than any single run.
 * **Parameter sequences** (`#{Type:Name=Default//Comment}`, tokens from the parser configuration) are replaced by
   the component's parameter values after its template ran. Assigning or changing a class's resource and saving
   creates the parameters it names and the class lacks, on the class itself.
+
+## Amendment 2026-12-24: one file, links, names and the shown structure (T14.26)
+
+* **The structure is shown** below the project catalog when it was generated, and leads to and from the project's
+  components. It is a view of the last generation, still not stored in the model. `derived` and `origin` follow it.
+* **A discipline can write one file** named after it, holding the contents of all resources in the structure's order.
+* **Links.** `link()` in a template gives the way from the file it stands in to the file of a component.
+* **Names of folders and files** come from a name parameter, which may hold a formula.
+* **Resources may be internal**, as for the schematic.
+* **Parameters can be made in a parameter unit** instead of on the class, so that several classes share them.

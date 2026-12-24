@@ -9,7 +9,7 @@ Every chapter starts from a file of this folder. They can be done in any order.
 |---|---|
 | `models` | The models the chapters start from, and what their components are made of: the text blocks of the component list in `models/text`, the macros of the schematic in `models/ecad`, the files of the PLC program in `models/plc` |
 | `reference` | The finished libraries, to compare your own with |
-| `import` | Files that create projects |
+| `import` | Files that create projects, and the parts of the control panel |
 | `jobs` | Job definitions; `input`, `output` and `error` are their folders |
 
 To compare your work with a finished library, open your model and run the command *Compare with reference library* on
@@ -98,15 +98,17 @@ differs.
 
 **Start:** the project of chapter 6. **Result:** an enclosure with its mounting panel, wire ducts, rails and devices.
 
-1. The library `T_Panel` is a chain: the layout space has the socket `Enclosure`, the enclosure the plug `Enclosure`,
+1. Open a parts database, or make one, and import `import/Parts.xml` into it, new parts only. It holds the parts the
+   panel's components name, each with its width, height and depth.
+2. The library `T_Panel` is a chain: the layout space has the socket `Enclosure`, the enclosure the plug `Enclosure`,
    and so on to the mounting rails `MR1` and `MR2`, which the devices plug into. Drag the components of the chain
    onto a project by hand: only the next one is accepted.
-2. In the feeder's class, look at the coordinates of the ducts and rails. They count from the lower left corner of the
+3. In the feeder's class, look at the coordinates of the ducts and rails. They count from the lower left corner of the
    mounting panel; the ducts at the sides are turned by 90 degrees.
-3. On a rail, `Position` orders the devices and `Mate` says how far one stands from the one before. The end bracket
+4. On a rail, `Position` orders the devices and `Mate` says how far one stands from the one before. The end bracket
    after the supply terminals leaves as much room as the PLC is wide: its formula finds the PLC by its part number.
-4. The class `Axis` installs two input cards. The second one is disabled unless the axis has more than two sensors.
-5. **Generate electrical project** also makes the layout space. Open it from the *Layout spaces* navigator and hide the
+5. The class `Axis` installs two input cards. The second one is disabled unless the axis has more than two sensors.
+6. **Generate electrical project** also makes the layout space. Open it from the *Layout spaces* navigator and hide the
    door.
 
 | `InspectAvailable` | Input cards | Terminals of the sensors |

@@ -1051,7 +1051,8 @@ impl AppState {
             .filter(|(_, v)| !v.trim().is_empty())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        self.fill_new_placeholders(before, &values, "plc")
+        let new = self.new_placeholders(before);
+        self.fill_placeholders(&new, &values, "plc")
     }
 }
 

@@ -327,6 +327,43 @@ const DEVICES: [(&str, &str, &str, &str); 3] = [
     ("InputCard", "T", "TUT.InputCard", "25.0"),
 ];
 
+/// The parts the panel's classes name (ECT-030): number, width, height and depth in mm. What
+/// is cut to length has its size across it and off its surface as height and depth.
+const PANEL_PARTS: [(&str, f64, f64, f64); 9] = [
+    ("TUT.Enclosure", 550.0, 500.0, 210.0),
+    ("TUT.Duct30x40", 2000.0, 30.0, 40.0),
+    ("TUT.Duct30x60", 2000.0, 30.0, 60.0),
+    ("TUT.Rail", 2000.0, 35.0, 7.5),
+    ("TUT.PowerSupply", 40.0, 100.0, 110.0),
+    ("TUT.PLC", 80.0, 100.0, 110.0),
+    ("TUT.InputCard", 25.0, 100.0, 110.0),
+    ("TUT.Terminal", 5.2, 60.0, 45.0),
+    ("TUT.EndBracket", 6.0, 60.0, 35.0),
+];
+
+/// The exchange package with the panel's parts, to import into a parts database.
+pub fn parts_package() -> Result<crate::parts_exchange::Element, String> {
+    let mut doc = Document::new();
+    let root = crate::parts::new_database("Tutorial");
+    let root_id = root.id;
+    doc.insert(root);
+    let mut ids = Vec::new();
+    for (number, w, h, d) in PANEL_PARTS {
+        let (id, new) = crate::parts::new_part(&doc, root_id, number, "")?;
+        let size = [
+            (crate::part_data::WIDTH_KEY, w),
+            (crate::part_data::HEIGHT_KEY, h),
+            (crate::devices3d::PART_DEPTH_KEY, d),
+        ];
+        let mut cs = vec![new];
+        cs.extend(size.map(|(k, x)| Change::set(id, k, Value::Dec(x))));
+        crate::command::apply_raw(&mut doc, cs);
+        ids.push(id);
+    }
+    let unit = crate::parts_exchange::LengthUnit::default();
+    Ok(crate::parts_exchange::export(&doc, &ids, false, unit))
+}
+
 fn panel(b: &mut Build) -> Result<(), String> {
     let lib = b.library(PANEL, l3::LIBRARY)?;
     for (n, kind, params) in PARTS {
@@ -546,7 +583,14 @@ fn program(b: &mut Build) -> Result<(), String> {
             .iter()
             .find(|(f, _)| *f == file)
             .map_or("", |(_, t)| t);
-        let cs = td::missing_parameters(&b.doc, c, text, &parser, true)?;
+        let cs = crate::config_resource::parameters_from_text(
+            &b.doc,
+            c,
+            text,
+            &parser,
+            true,
+            &Default::default(),
+        )?;
         b.apply(cs);
     }
 
@@ -651,7 +695,14 @@ mod tests {
         // of 7 and no gap.
         for (inspect, wanted) in [(true, &[8, 2][..]), (false, &[7][..])] {
             let p = plant(inspect);
-            let plan = cd::plan(&p.doc, p.root, cd::SORT_ORDER, "null");
+            let plan = cd::plan(
+                &p.doc,
+                p.root,
+                &cd::Rules {
+                    null: "null".into(),
+                    ..cd::Rules::default()
+                },
+            );
             assert!(plan.messages.is_empty(), "{:?}", plan.messages);
             assert_eq!(plan.pages.len(), wanted.len());
             for (k, (page, n)) in plan.pages.iter().zip(wanted).enumerate() {
@@ -735,19 +786,19 @@ mod tests {
             let d = td::discipline(&p.doc, PROGRAM_DISCIPLINE).unwrap();
             let s = td::structure(&p.doc, p.root, &d);
             let mut ctx = crate::config_formula::Context::new(&p.doc).in_structure(&s);
-            let g = td::generate(&mut ctx, &s, &d, &mut |path: &str| {
+            let g = td::generate(&mut ctx, &s, &d, "", &mut |_, path: &str| {
                 PROGRAM_TEXTS
                     .iter()
                     .find(|(f, _)| *f == path)
-                    .map(|(_, t)| (*t).to_string())
+                    .map(|(_, t)| t.as_bytes().to_vec())
                     .ok_or_else(|| format!("no {path}"))
             });
             assert!(g.messages.is_empty(), "{:?}", g.messages);
             let file = |n: &str| {
                 let f = g.files.iter().find(|f| f.path.ends_with(n));
                 f.unwrap_or_else(|| panic!("no {n}: {:?}", g.files))
-                    .text
-                    .clone()
+                    .text()
+                    .into_owned()
             };
             let (program, symbols) = (file("Program.scl"), file("Symbols.csv"));
             assert_eq!(program.matches("CALL ").count(), units, "{program}");

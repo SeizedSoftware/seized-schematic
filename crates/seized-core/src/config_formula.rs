@@ -2408,6 +2408,17 @@ impl<'d> Context<'d> {
         {
             return Ok(d);
         }
+        // ECM-037: links in generated documents, to any component. Outside a generation there
+        // is no document to lead to, only the place in it.
+        if let (Datum::Component(c), []) = (&target, args) {
+            use crate::config_text_discipline as td;
+            match m {
+                "link" if self.structure.is_some() => return Ok(Datum::Str(td::link_mark(*c))),
+                "link" => return Ok(Datum::Str(format!("#{}", td::anchor(self.doc, *c)))),
+                "anchor" => return Ok(Datum::Str(td::anchor(self.doc, *c))),
+                _ => {}
+            }
+        }
         // ADR-0180: in a text discipline being generated, its structure is the discipline's.
         if let (Datum::Component(c), Some(s)) = (&target, self.structure)
             && s.contains(*c)

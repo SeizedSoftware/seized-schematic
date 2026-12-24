@@ -3101,6 +3101,16 @@ impl PropertyRegistry {
                 ValueType::Bool,
             ),
         );
+        // ECA-027: which state of its template a generated project was made from.
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                "configurator_template",
+                "Configurator template",
+                ValueType::Text,
+            )
+            .internal(),
+        );
         // T10.10: the integration hub (ADR-0157).
         use crate::harness_hub as hh;
         for (k, n) in [
@@ -3461,6 +3471,12 @@ impl PropertyRegistry {
                 ),
                 (
                     cc::PARAMETER_CLASS,
+                    crate::config_param_def::RESOURCE_SELECTION_KEY,
+                    "Selection values from the resource",
+                    ValueType::Text,
+                ),
+                (
+                    cc::PARAMETER_CLASS,
                     crate::config_resource::FROM_RESOURCE_KEY,
                     "From the resource",
                     ValueType::Bool,
@@ -3512,6 +3528,37 @@ impl PropertyRegistry {
                     td::DISCIPLINE_CLASS,
                     td::LABEL_KEY,
                     "Display name",
+                    ValueType::Text,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::UNIT_KEY,
+                    "Parameter unit",
+                    ValueType::Text,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::SINGLE_FILE_KEY,
+                    "One file for all contents",
+                    ValueType::Bool,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::INTERNAL_KEY,
+                    "Store new resources in the model",
+                    ValueType::Bool,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    crate::config_plc_symbols::FORMAT_KEY,
+                    "Symbol table",
+                    ValueType::Text,
+                ),
+                (td::DISCIPLINE_CLASS, td::ICON_KEY, "Icon", ValueType::Text),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::ROOT_LABEL_KEY,
+                    "Name of the root",
                     ValueType::Text,
                 ),
                 (td::PARSER_CLASS, td::START_KEY, "Start", ValueType::Text),
@@ -3717,7 +3764,7 @@ impl PropertyRegistry {
             let t = match v.kind {
                 Kind::Bool => ValueType::Bool,
                 Kind::Int { .. } => ValueType::Int,
-                Kind::Text | Kind::Choice(_) => ValueType::Text,
+                Kind::Text | Kind::Choice(_) | Kind::Secret => ValueType::Text,
             };
             self.define(
                 crate::config_model::MODEL_CLASS,
@@ -5437,6 +5484,8 @@ impl PropertyRegistry {
                         Bool,
                     ),
                     PropertyDef::new(ph::DATA_KEY, "Assignments and value sets", Text).internal(),
+                    // ECM-046: the way from a generated macro back to its component.
+                    PropertyDef::new("configurator_component", "Configurator component", Text),
                 ] {
                     r.define(ph::CLASS, d.category("Placeholder object"));
                 }

@@ -4,17 +4,18 @@
 //! placeholders, each fragment's window macro placed with its plug on its page's socket, side
 //! by side in sort order, and the socket and plug anchors removed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use seized_core::command::Change;
 use seized_core::config_discipline::{self as cd, Plan};
+use seized_core::config_macro::{Enumeration, Naming};
 use seized_core::config_model as cm;
-use seized_core::object::{Object, ObjectId};
+use seized_core::object::ObjectId;
 use seized_core::props::class;
 use seized_core::value::Value;
-use seized_geom::{Point, Rect, Shape, pt};
 
+use crate::config_page_gen::Generation;
 use crate::state::AppState;
 
 /// The component this module logs as (ECA-032).
@@ -28,70 +29,6 @@ pub const SORT_VAR: &str = "config_model.sort_parameter";
 pub struct Generated {
     pub path: PathBuf,
     pub messages: Vec<String>,
-}
-
-/// The free text among `objects` reading `token` exactly (a socket or plug anchor, ECM-044);
-/// the text's languages are all looked at, an anchor being language-neutral.
-fn text_with<'d>(objects: &[&'d Object], token: &str) -> Option<&'d Object> {
-    let lang = seized_core::value::Lang::new("en");
-    objects
-        .iter()
-        .copied()
-        .find(|o| o.class == class::TEXT && seized_core::text::content_of(o, &lang).trim() == token)
-}
-
-fn point_of(o: &Object) -> Option<Point> {
-    match seized_core::graphics::shape_of(o)? {
-        Shape::Point { at } => Some(*at),
-        s => Some(s.bounds().min),
-    }
-}
-
-fn is_anchor(o: &Object) -> bool {
-    let lang = seized_core::value::Lang::new("en");
-    o.class == class::TEXT && {
-        let t = seized_core::text::content_of(o, &lang);
-        let t = t.trim();
-        t.starts_with("#<Socket:") || t.starts_with("#<Plug:")
-    }
-}
-
-/// A fragment's window macro: its first variant's letter, where its plug text lies relative
-/// to the handle, and how wide it is.
-fn fragment_macro(
-    file: &Path,
-    plug: &str,
-    variant: Option<char>,
-) -> Result<(char, Point, f64), String> {
-    let doc = seized_store::macro_file::read(file)?;
-    let variants = seized_core::macros::variants(&doc);
-    // ECA-041: the variant parameter's letter chooses the variant, else the first.
-    let letter = match variant {
-        Some(v) => variants
-            .iter()
-            .find(|x| x.letter == v)
-            .map(|x| x.letter)
-            .ok_or_else(|| format!("{} has no variant {v}", file.display()))?,
-        None => variants
-            .first()
-            .map(|v| v.letter)
-            .ok_or_else(|| format!("{} holds no variant", file.display()))?,
-    };
-    let loaded = seized_core::macros::load_variant(&doc, letter)
-        .ok_or_else(|| format!("{} holds no variant", file.display()))?;
-    let objects: Vec<&Object> = loaded.objects.iter().collect();
-    let token = cd::plug_token(plug);
-    let plug_at = text_with(&objects, &token)
-        .and_then(point_of)
-        .ok_or_else(|| format!("{} has no free text {token}", file.display()))?;
-    let width = loaded
-        .objects
-        .iter()
-        .filter_map(seized_core::graphics::shape_of)
-        .map(Shape::bounds)
-        .reduce(Rect::union)
-        .map_or(0.0, |r| r.max.x - r.min.x);
-    Ok((letter, plug_at, width))
 }
 
 impl AppState {
@@ -173,13 +110,80 @@ impl AppState {
             .filter(|o| cm::kind(o) == Some(cm::AssemblyKind::Project))
             .ok_or("Choose a configurator project")?;
         let root = cm::mechatronic_root_of(doc, project).ok_or("The project has no root")?;
-        let sort = match self.model_var(SORT_VAR) {
-            s if s.trim().is_empty() => cd::SORT_ORDER.to_string(),
-            s => s.trim().to_string(),
+        let var = |k: &str| self.model_var(k).trim().to_string();
+        let rules = cd::Rules {
+            sort: match var(SORT_VAR) {
+                s if s.is_empty() => cd::SORT_ORDER.to_string(),
+                s => s,
+            },
+            // ECA-038: what a null value generates.
+            null: self.model_var("config_model.null_replacement"),
+            page_number: var("config_model.page_number_parameter"),
         };
-        // ECA-038: what a null value generates.
-        let null = self.model_var("config_model.null_replacement");
-        Ok(cd::plan(doc, root, &sort, &null))
+        Ok(cd::plan(doc, root, &rules))
+    }
+
+    /// How the model names a macro's variants (ECA-038, ECA-041).
+    pub(crate) fn macro_naming(&self) -> Naming {
+        let var = |k: &str| self.model_var(k).trim().to_string();
+        Naming {
+            variant: var("config_model.variant_parameter"),
+            representation: var("config_model.representation_parameter"),
+            enumeration: Enumeration::of(&var("config_model.variant_enumeration")),
+            type_names: Naming::parse_type_names(&var("config_model.representation_types")),
+        }
+    }
+
+    /// What generating `plan` works from. With "Continue generation on errors" off, a plan
+    /// with problems is not generated at all (ECA-027).
+    /// Nor is one whose names are too long at that severity, or that asks a macro for a value
+    /// set it does not have (ECM-043): all of that is told before anything is changed.
+    fn generation(
+        &self,
+        project: ObjectId,
+        plan: Plan,
+        only: Option<&[ObjectId]>,
+    ) -> Result<Generation, String> {
+        let on = |k: &str| self.settings.bool(&format!("user.configurator.{k}"));
+        let continue_on_error = on("continue_on_error");
+        if !continue_on_error && !plan.messages.is_empty() {
+            return Err(plan.messages.join("\n"));
+        }
+        // ECA-051: names too long for a file are reported at the chosen severity; at Error
+        // nothing is generated.
+        let level = seized_core::config_maintenance::NameCheck::of(
+            &self.model_var(crate::config_workbench_ui::NAME_CHECK_VAR),
+        );
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let (errors, warnings): (Vec<_>, Vec<_>) =
+            seized_core::config_maintenance::name_check(doc, level)
+                .into_iter()
+                .filter(|p| seized_core::config_maintenance::within(doc, p.id, project))
+                .partition(|p| p.severity == seized_core::config_log::Severity::Error);
+        if !errors.is_empty() {
+            return Err(errors
+                .into_iter()
+                .map(|p| p.text)
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+        let mut messages = plan.messages.clone();
+        messages.extend(warnings.into_iter().map(|p| p.text));
+        let g = Generation {
+            messages,
+            plan,
+            cdoc: self.config_doc().ok_or("Choose a model file")?.clone(),
+            names: self.schematic_names(),
+            naming: self.macro_naming(),
+            continue_on_error,
+            keep_anchors: on("keep_anchor_texts"),
+            keep_window_boxes: on("keep_window_macro_boxes"),
+            keep_symbol_boxes: on("keep_symbol_macro_boxes"),
+            group_macros: on("group_macros"),
+            delete_placeholders: on("delete_placeholders"),
+        };
+        self.check_value_sets(&g, only)?;
+        Ok(g)
     }
 
     /// [`Self::schematic_plan`] for a generation: with the preferences asking for it, what it
@@ -209,34 +213,29 @@ impl AppState {
         dir: &Path,
         name: &str,
     ) -> Result<Generated, String> {
-        self.generate_schematic_only(project, dir, name, None)
+        let plan = self.explained_plan(project)?;
+        let g = self.generation(project, plan, None)?;
+        self.new_schematic(g, dir, name, None)
     }
 
-    /// [`AppState::generate_schematic`] with only the pages of page components `only`.
-    fn generate_schematic_only(
+    /// Generation `g` as a new project `name` in `dir`, with only the pages of page
+    /// components `only` when given.
+    fn new_schematic(
         &mut self,
-        project: ObjectId,
+        mut g: Generation,
         dir: &Path,
         name: &str,
         only: Option<&[ObjectId]>,
     ) -> Result<Generated, String> {
-        let plan = self.explained_plan(project)?;
-        let mut messages = plan.messages.clone();
-        let names = self.schematic_names();
-        let variant_parameter = self
-            .model_var("config_model.variant_parameter")
-            .trim()
-            .to_string();
-        let cdoc = self.config_doc().ok_or("Choose a model file")?.clone();
         // ECA-037: the schematic may name the project it becomes.
         let named;
-        let name = match (name.trim(), plan.diagram) {
+        let name = match (name.trim(), g.plan.diagram) {
             ("", Some(d)) => {
                 let p = self
                     .model_var("config_model.instance_name_parameter")
                     .trim()
                     .to_string();
-                named = cc_value_text(&cdoc, &plan.structure, d, &p).unwrap_or_default();
+                named = cc_value_text(&g.cdoc, &g.plan.structure, d, &p).unwrap_or_default();
                 if named.trim().is_empty() {
                     return Err("Name the generated project".into());
                 }
@@ -244,52 +243,31 @@ impl AppState {
             }
             (n, _) => n,
         };
-        // ECA-051: names too long for a file are reported at the chosen severity; at Error
-        // nothing is generated.
-        let level = seized_core::config_maintenance::NameCheck::of(
-            &self.model_var(crate::config_workbench_ui::NAME_CHECK_VAR),
-        );
-        let doc = self.config_doc().ok_or("Choose a model file")?;
-        let (errors, warnings): (Vec<_>, Vec<_>) =
-            seized_core::config_maintenance::name_check(doc, level)
-                .into_iter()
-                .filter(|p| seized_core::config_maintenance::within(doc, p.id, project))
-                .partition(|p| p.severity == seized_core::config_log::Severity::Error);
-        if !errors.is_empty() {
-            return Err(errors
-                .into_iter()
-                .map(|p| p.text)
-                .collect::<Vec<_>>()
-                .join("\n"));
-        }
-        messages.extend(warnings.into_iter().map(|p| p.text));
-        match &plan.template {
+        match &g.plan.template {
             Some(t) => {
-                let t = self.model_resource(t)?;
+                let t = self.template_file(&g.plan, t)?;
                 self.create_project_from_basic(dir, name, &t, &Default::default())?;
             }
             None => self.create_project(dir, name)?,
         }
-        if let Some(d) = plan.diagram {
-            messages.extend(self.apply_schematic_project(&cdoc, &plan, d, &names)?);
+        self.note_template(&g.plan)?;
+        if let Some(d) = g.plan.diagram {
+            let messages = self.apply_schematic_project(&g, d)?;
+            g.messages.extend(messages);
         }
-        self.generate_pages(
-            &plan,
-            &cdoc,
-            &names,
-            &variant_parameter,
-            only,
-            &mut messages,
-        )?;
-        self.remove_anchors()?;
-        messages.extend(self.run_schematic_script(&cdoc, &plan));
+        self.generate_pages(&mut g, only)?;
+        g.messages
+            .extend(self.run_schematic_script(&g.cdoc, &g.plan));
         let path = self
             .project
             .as_ref()
             .ok_or("no project is open")?
             .path
             .clone();
-        Ok(Generated { path, messages })
+        Ok(Generated {
+            path,
+            messages: g.messages,
+        })
     }
 
     /// Where configurator project `project`'s schematic is generated (ECM-048, ECM-018): the
@@ -332,32 +310,18 @@ impl AppState {
     }
 
     /// Generate structure (ECU-053, ECM-018): configurator project `project`'s schematic
-    /// discipline structure, indented by depth, shown in the workbench.
-    pub fn generate_schematic_structure(
-        &mut self,
-        project: ObjectId,
-    ) -> Result<Vec<String>, String> {
+    /// discipline structure, shown below the project catalog.
+    pub fn generate_schematic_structure(&mut self, project: ObjectId) -> Result<(), String> {
         self.log_config_action("Generate structure: schematic");
         let plan = self.explained_plan(project)?;
         let doc = self.config_doc().ok_or("Choose a model file")?;
-        let mut lines = Vec::new();
-        let mut stack: Vec<(ObjectId, usize)> =
-            plan.structure.roots.iter().rev().map(|r| (*r, 0)).collect();
-        while let Some((c, depth)) = stack.pop() {
-            lines.push(format!(
-                "{}{}  [{}]",
-                "    ".repeat(depth),
-                doc.get(c).map(cm::name).unwrap_or_default(),
-                cm::absolute_name(doc, c)
-            ));
-            stack.extend(
-                plan.structure
-                    .children(c)
-                    .iter()
-                    .rev()
-                    .map(|k| (*k, depth + 1)),
-            );
-        }
+        let shown = crate::config_structure_ui::Shown {
+            project: doc.get(project).map(cm::name).unwrap_or_default().into(),
+            title: self.i18n.tr("Schematic").to_string(),
+            rows: crate::config_structure_ui::Shown::rows_of(&plan.structure),
+            messages: plan.messages.clone(),
+            ..Default::default()
+        };
         for m in &plan.messages {
             self.log_config(
                 LOG_COMPONENT,
@@ -366,8 +330,8 @@ impl AppState {
                 None,
             );
         }
-        self.workbench()?.schematic_structure = lines.clone();
-        Ok(lines)
+        self.workbench()?.structures.show(shown);
+        Ok(())
     }
 
     /// Open (ECU-059): configurator project `project`'s generated schematic.
@@ -386,13 +350,8 @@ impl AppState {
     fn pages_of(plan: &Plan, components: &[ObjectId]) -> Vec<ObjectId> {
         let mut out = Vec::new();
         for c in components {
-            let page = if plan.pages.iter().any(|p| p.placed.component == *c) {
-                Some(*c)
-            } else {
-                plan.structure
-                    .parent(*c)
-                    .filter(|p| plan.pages.iter().any(|x| x.placed.component == *p))
-            };
+            let page = std::iter::successors(Some(*c), |x| plan.structure.parent(*x))
+                .find(|x| plan.pages.iter().any(|p| p.placed.component == *x));
             if let Some(p) = page
                 && !out.contains(&p)
             {
@@ -421,12 +380,25 @@ impl AppState {
         {
             return Err("None of the components is a page or a fragment of the schematic".into());
         }
+        let mut g = self.generation(project, plan, only.as_deref())?;
         let existing = self.schematic_file(project)?;
-        let reuse = match reuse {
+        let mut reuse = match reuse {
             Reuse::Preference => self.settings.bool("user.configurator.reuse_project"),
             Reuse::Keep => true,
             Reuse::Fresh => false,
         };
+        // ECA-027: a schematic made from another state of its template is not reused.
+        if let (Some(file), true) = (&existing, reuse)
+            && !self.template_unchanged(file, &g.plan)?
+        {
+            if only.is_some() {
+                return Err(
+                    "The template changed since the schematic was generated: generate all of it"
+                        .into(),
+                );
+            }
+            reuse = false;
+        }
         if let (Some(file), true) = (&existing, reuse) {
             if self.project.as_ref().is_none_or(|p| p.path != *file) {
                 self.open_project(file, seized_store::project_file::OpenMode::Default)?;
@@ -452,55 +424,74 @@ impl AppState {
             if !stale.is_empty() {
                 self.delete_pages(&stale)?;
             }
-            let mut messages = plan.messages.clone();
-            let names = self.schematic_names();
-            let variant = self
-                .model_var("config_model.variant_parameter")
-                .trim()
-                .to_string();
-            let cdoc = self.config_doc().ok_or("Choose a model file")?.clone();
-            self.generate_pages(
-                &plan,
-                &cdoc,
-                &names,
-                &variant,
-                only.as_deref(),
-                &mut messages,
-            )?;
-            self.remove_anchors()?;
+            self.generate_pages(&mut g, only.as_deref())?;
             // ADR-0186: the layout spaces after the pages, exported with their contents.
             self.generate_layout_spaces(project)?;
             self.export_layout_spaces(project)?;
-            messages.extend(self.run_schematic_script(&cdoc, &plan));
+            g.messages
+                .extend(self.run_schematic_script(&g.cdoc, &g.plan));
             return Ok(Generated {
                 path: file.clone(),
-                messages,
+                messages: g.messages,
             });
         }
         if let Some(file) = existing {
             // Without reuse the schematic is made afresh.
-            if self.project.as_ref().is_some_and(|p| p.path == file) {
-                self.close_project();
-            }
+            self.close_path(&file);
             seized_store::project_file::delete(&file, self.env.as_ref())
                 .map_err(|e| e.to_string())?;
         }
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        self.generate_schematic_with_layout(project, &dir, &name, only.as_deref())
-    }
-
-    /// [`AppState::generate_schematic_only`]'s pages, then the layout spaces (ADR-0186).
-    fn generate_schematic_with_layout(
-        &mut self,
-        project: ObjectId,
-        dir: &Path,
-        name: &str,
-        only: Option<&[ObjectId]>,
-    ) -> Result<Generated, String> {
-        let g = self.generate_schematic_only(project, dir, name, only)?;
+        let done = self.new_schematic(g, &dir, &name, only.as_deref())?;
+        // ADR-0186: the layout spaces after the pages.
         self.generate_layout_spaces(project)?;
         self.export_layout_spaces(project)?;
-        Ok(g)
+        Ok(done)
+    }
+
+    /// The file of `plan`'s template `t`: an internal one from the resource cache (ECM-010).
+    fn template_file(&self, plan: &Plan, t: &str) -> Result<PathBuf, String> {
+        match plan.diagram {
+            Some(d) => self.resource_file(d, t),
+            None => self.model_resource(t),
+        }
+    }
+
+    /// What identifies the state of `plan`'s template: a digest of its file; empty without one.
+    fn template_state(&self, plan: &Plan) -> Result<String, String> {
+        use sha2::Digest;
+        let Some(t) = &plan.template else {
+            return Ok(String::new());
+        };
+        let file = self.template_file(plan, t)?;
+        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(seized_core::base64::encode(&sha2::Sha256::digest(bytes)))
+    }
+
+    /// Records in the open project which state of its template it was made from.
+    fn note_template(&mut self, plan: &Plan) -> Result<(), String> {
+        let state = self.template_state(plan)?;
+        let root = self.project.as_ref().ok_or("no project is open")?.root;
+        self.harness_project_commit(
+            "Generate",
+            vec![Change::set(root, TEMPLATE_KEY, Value::Text(state))],
+        )
+    }
+
+    /// Whether generated project `file` was made from `plan`'s template as it is now; it
+    /// becomes the open project. One generated before this was recorded counts as unchanged.
+    fn template_unchanged(&mut self, file: &Path, plan: &Plan) -> Result<bool, String> {
+        if self.project.as_ref().is_none_or(|p| p.path != file) {
+            self.open_project(file, seized_store::project_file::OpenMode::Default)?;
+        }
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        let made_from = p.session.doc.get(p.root).and_then(|o| {
+            o.get(TEMPLATE_KEY)
+                .and_then(|v| v.as_text())
+                .map(String::from)
+        });
+        let now = self.template_state(plan)?;
+        Ok(made_from.is_none_or(|m| m == now))
     }
 
     /// ECA-040: the schematic's script run after generation, its arguments matched by name;
@@ -560,285 +551,10 @@ impl AppState {
         }
     }
 
-    /// The pages of `plan` (those of page components `only`, when given) generated into the
-    /// open project: each page macro pasted, its placeholders filled, its fragments placed on
-    /// their sockets (ADR-0175, ADR-0192); the new pages, marked with their component.
-    fn generate_pages(
-        &mut self,
-        plan: &Plan,
-        cdoc: &seized_core::object::Document,
-        names: &cd::Names,
-        variant_parameter: &str,
-        only: Option<&[ObjectId]>,
-        messages: &mut Vec<String>,
-    ) -> Result<Vec<ObjectId>, String> {
-        let mut generated = Vec::new();
-        let wanted = |p: &&cd::Page| only.is_none_or(|o| o.contains(&p.placed.component));
-        self.progress
-            .expect(plan.pages.iter().filter(wanted).count());
-        for page in plan.pages.iter().filter(wanted) {
-            // ECM-010: an internal resource is read from the resource cache.
-            let file = self.resource_file(page.placed.component, &page.placed.resource)?;
-            let pages_before: HashSet<ObjectId> = self.page_order().into_iter().collect();
-            let ph_before = self.placeholder_ids();
-            let texts_before = self.text_ids();
-            let mut d = self.page_macro_paste(&file, None)?;
-            // Every page generated gets the next free name, so two pages from one page macro
-            // (ECT-025) are two pages, not one replacing the other.
-            if let Some(first) = d.rows.first() {
-                let start = self.suggest_page_name(&first.structure);
-                seized_core::page_copy::number_rows(&mut d.rows, &start, 1);
-            }
-            self.unattended(|s| s.paste_pages(&d))?;
-            let values: HashMap<String, String> = page.placed.values.iter().cloned().collect();
-            let hidden = self.hidden_targets(&ph_before);
-            self.fill_new_placeholders(&ph_before, &values, "Generate")?;
-            self.hide(&hidden)?;
-            self.fill_new_texts(&texts_before, &values)?;
-            let new_pages: Vec<ObjectId> = self
-                .page_order()
-                .into_iter()
-                .filter(|p| !pages_before.contains(p))
-                .collect();
-            // ECM-048: generated pages are marked with their component, so later runs find
-            // and replace only them.
-            let label = cm::absolute_name(cdoc, page.placed.component);
-            let marks: Vec<Change> = new_pages
-                .iter()
-                .map(|p| Change::set(*p, CONFIG_PAGE_KEY, Value::Text(label.clone())))
-                .collect();
-            if !marks.is_empty() {
-                self.harness_project_commit("Generate", marks)?;
-            }
-            generated.extend(new_pages.iter().copied());
-            // ECA-039: the page component's identifier blocks on its pages.
-            let blocks = cd::blocks(cdoc, &plan.structure, page.placed.component, names, "");
-            self.set_blocks(&new_pages, &blocks, false)?;
-            for socket in &page.sockets {
-                let token = cd::socket_token(&socket.name);
-                let found = {
-                    let doc = self.project_doc()?;
-                    new_pages.iter().find_map(|p| {
-                        let kids: Vec<&Object> = doc.children(*p).collect();
-                        text_with(&kids, &token)
-                            .and_then(point_of)
-                            .map(|at| (*p, at))
-                    })
-                };
-                let Some((on, at)) = found else {
-                    if !socket.fragments.is_empty() {
-                        messages.push(format!(
-                            "{}: no free text {token} on its pages",
-                            file.display()
-                        ));
-                    }
-                    continue;
-                };
-                // ECM-044: each fragment's plug on the socket, the next ones beside it.
-                let mut shift = 0.0;
-                for f in &socket.fragments {
-                    let ffile = self.resource_file(f.placed.component, &f.placed.resource)?;
-                    let variant = f
-                        .placed
-                        .values
-                        .iter()
-                        .find(|(n, _)| *n == variant_parameter)
-                        .and_then(|(_, v)| v.trim().chars().next());
-                    let (letter, plug_at, width) = match fragment_macro(&ffile, &f.plug, variant) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            messages.push(e);
-                            continue;
-                        }
-                    };
-                    let before = self.placeholder_ids();
-                    let texts_before = self.text_ids();
-                    let functions_before = self.function_ids();
-                    let offset = pt(at.x - plug_at.x + shift, at.y - plug_at.y);
-                    self.unattended(|s| s.place_macro(&ffile, letter, on, offset))?;
-                    // ECA-039: the fragment's identifier blocks and device identifier on
-                    // the functions it placed.
-                    let placed: Vec<ObjectId> = self
-                        .function_ids()
-                        .into_iter()
-                        .filter(|x| !functions_before.contains(x))
-                        .collect();
-                    self.set_fragment_blocks(
-                        cdoc,
-                        &plan.structure,
-                        f.placed.component,
-                        names,
-                        &placed,
-                    )?;
-                    let values: HashMap<String, String> = f.placed.values.iter().cloned().collect();
-                    let hidden = self.hidden_targets(&before);
-                    self.fill_new_placeholders(&before, &values, "Generate")?;
-                    self.hide(&hidden)?;
-                    self.fill_new_texts(&texts_before, &values)?;
-                    shift += width;
-                }
-            }
-            self.progress.step(&label)?;
-        }
-        Ok(generated)
-    }
-
-    /// The socket and plug texts were anchors only: removed from the open project.
-    fn remove_anchors(&mut self) -> Result<(), String> {
-        let anchors: Vec<Change> = {
-            let doc = self.project_doc()?;
-            doc.iter()
-                .filter(|o| is_anchor(o))
-                .map(|o| Change::Remove(o.id))
-                .collect()
-        };
-        if !anchors.is_empty() {
-            self.harness_project_commit("Generate", anchors)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn page_order(&self) -> Vec<ObjectId> {
         self.page_index()
             .map(|i| i.order().to_vec())
             .unwrap_or_default()
-    }
-
-    /// The free texts of the open project.
-    fn text_ids(&self) -> HashSet<ObjectId> {
-        self.session()
-            .map(|s| s.doc.of_class(class::TEXT).map(|o| o.id).collect())
-            .unwrap_or_default()
-    }
-
-    /// The parameter tokens (`<Type:Name>`, ECM-012, ECM-043) of the texts not in `before`
-    /// replaced by their values; a text with a `hidden_` one is hidden.
-    fn fill_new_texts(
-        &mut self,
-        before: &HashSet<ObjectId>,
-        values: &HashMap<String, String>,
-    ) -> Result<(), String> {
-        use seized_core::{config_resource as cr, text::CONTENT_KEY};
-        let mut changes = Vec::new();
-        let mut hidden = Vec::new();
-        for o in self
-            .project_doc()?
-            .of_class(class::TEXT)
-            .filter(|o| !before.contains(&o.id))
-        {
-            let fill = |t: &str| cr::fill_tokens(t, |n| values.get(n).cloned());
-            let of_hidden = |t: &str| {
-                cr::text_tokens(t)
-                    .iter()
-                    .any(|x| x.name.starts_with("hidden_") && values.contains_key(&x.name))
-            };
-            let (new, hide) = match o.get(CONTENT_KEY) {
-                // A language-neutral text of an old macro.
-                Some(Value::Text(t)) => (fill(t).map(seized_core::text::neutral), of_hidden(t)),
-                Some(Value::MlText(m)) => {
-                    let mut new = m.clone();
-                    let mut any = false;
-                    for t in new.0.values_mut() {
-                        if let Some(f) = fill(t) {
-                            *t = f;
-                            any = true;
-                        }
-                    }
-                    (
-                        any.then_some(Value::MlText(new)),
-                        m.0.values().any(|t| of_hidden(t)),
-                    )
-                }
-                _ => continue,
-            };
-            changes.extend(new.map(|v| Change::set(o.id, CONTENT_KEY, v)));
-            if hide {
-                hidden.push(o.id);
-            }
-        }
-        if !changes.is_empty() {
-            self.harness_project_commit("Generate", changes)?;
-        }
-        self.hide(&hidden)
-    }
-
-    /// ECM-043: the objects new placeholders (not in `before`) give a `hidden_` variable's
-    /// value: the value is set, the object then hidden.
-    pub(crate) fn hidden_targets(&self, before: &HashSet<ObjectId>) -> Vec<ObjectId> {
-        let Some(s) = self.session() else {
-            return Vec::new();
-        };
-        let mut out: Vec<ObjectId> = Vec::new();
-        for p in s
-            .doc
-            .of_class(seized_core::placeholder::CLASS)
-            .filter(|p| !before.contains(&p.id))
-        {
-            for a in seized_core::placeholder::Data::of(p).assignments {
-                if a.expression.contains("<hidden_") && !out.contains(&a.object) {
-                    out.push(a.object);
-                }
-            }
-        }
-        out
-    }
-
-    /// Objects `ids` moved onto the invisible layer of hidden configurator values, made in
-    /// the project the first time (ECM-043).
-    pub(crate) fn hide(&mut self, ids: &[ObjectId]) -> Result<(), String> {
-        use seized_core::layers;
-        if ids.is_empty() {
-            return Ok(());
-        }
-        const NAME: &str = "Configurator hidden values";
-        let mut cs = Vec::new();
-        let layer = {
-            let doc = self.project_doc()?;
-            let all = layers::Layers::of(doc);
-            match doc
-                .of_class(layers::CLASS)
-                .find(|o| {
-                    o.get(layers::DESCRIPTION_KEY).is_some_and(|v| match v {
-                        Value::MlText(t) => t.0.values().any(|x| x == NAME),
-                        _ => false,
-                    })
-                })
-                .and_then(|o| o.get(layers::ID_KEY).and_then(Value::as_int))
-            {
-                Some(id) => id,
-                None => {
-                    let project = doc
-                        .of_class(class::PROJECT)
-                        .next()
-                        .map(|o| o.id)
-                        .ok_or("The generated project has no project object")?;
-                    let base = all
-                        .get(layers::TEXTS)
-                        .cloned()
-                        .ok_or("The project has no texts layer")?;
-                    let (id, mut insert) = layers::create(&all, project, &base);
-                    if let Some(Change::Insert(o)) = insert.first_mut() {
-                        o.props
-                            .insert_raw(layers::VISIBLE_KEY, 0, Value::Bool(false));
-                        o.props.insert_raw(layers::PRINT_KEY, 0, Value::Bool(false));
-                        o.props.insert_raw(
-                            layers::DESCRIPTION_KEY,
-                            0,
-                            Value::MlText(seized_core::value::MlText::single(
-                                self.source_lang(),
-                                NAME,
-                            )),
-                        );
-                    }
-                    cs.extend(insert);
-                    id
-                }
-            }
-        };
-        for id in ids {
-            cs.push(Change::set(*id, layers::LAYER_KEY, Value::Int(layer)));
-        }
-        self.harness_project_commit("Generate", cs)
     }
 
     pub(crate) fn function_ids(&self) -> HashSet<ObjectId> {
@@ -852,127 +568,56 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// Blocks `blocks` on objects `ids` of the generated project; `device` also sets the
-    /// device identifier.
-    fn set_blocks(
-        &mut self,
-        ids: &[ObjectId],
-        blocks: &[(seized_core::identifier::Block, String)],
-        device: bool,
-    ) -> Result<(), String> {
-        let cs: Vec<Change> = ids
-            .iter()
-            .flat_map(|id| {
-                blocks
-                    .iter()
-                    .filter(|(b, _)| device || *b != seized_core::identifier::Block::Device)
-                    .map(move |(b, v)| Change::set(*id, b.key(), Value::Text(v.clone())))
-            })
-            .collect();
-        if cs.is_empty() {
-            return Ok(());
-        }
-        self.harness_project_commit("Generate", cs)
-    }
-
-    /// ECA-039: fragment `component`'s blocks on the functions `placed`, each device
-    /// identifier composed on the function's own.
-    fn set_fragment_blocks(
-        &mut self,
-        cdoc: &seized_core::object::Document,
-        s: &cd::Structure,
-        component: ObjectId,
-        names: &cd::Names,
-        placed: &[ObjectId],
-    ) -> Result<(), String> {
-        let mut cs = Vec::new();
-        {
-            let doc = self.project_doc()?;
-            for f in placed {
-                let existing = doc
-                    .get(*f)
-                    .map(|o| {
-                        o.text(seized_core::identifier::Block::Device.key())
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                for (b, v) in cd::blocks(cdoc, s, component, names, &existing) {
-                    cs.push(Change::set(*f, b.key(), Value::Text(v)));
-                }
-            }
-        }
-        if cs.is_empty() {
-            return Ok(());
-        }
-        self.harness_project_commit("Generate", cs)
-    }
-
-    /// ADR-0192: schematic component `diagram`'s identifier orders registered first, then its
-    /// project properties set; the messages of what could not be used.
+    /// ADR-0192: schematic component `diagram`'s identifier orders merged into the project's
+    /// (ECM-049), then its project properties set; the messages of what could not be used.
     fn apply_schematic_project(
         &mut self,
-        cdoc: &seized_core::object::Document,
-        plan: &Plan,
+        g: &Generation,
         diagram: ObjectId,
-        names: &cd::Names,
     ) -> Result<Vec<String>, String> {
+        use seized_core::command::apply_raw;
         use seized_core::identifier_db as idb;
-        let (orders, mut messages) = cd::order_lists(cdoc, &plan.structure, diagram, names);
-        let (props, more) = cd::project_properties(cdoc, &plan.structure, diagram, names);
+        let (orders, mut messages) = cd::order_lists(&g.cdoc, &g.plan.structure, diagram, &g.names);
+        let (props, more) = cd::properties(&g.cdoc, &g.plan.structure, diagram, &g.names);
         messages.extend(more);
         let lang = self.source_lang();
+        let project = self.project.as_ref().ok_or("no project is open")?.root;
         let cs = {
-            let doc = self.project_doc()?;
-            let project = doc
-                .of_class(class::PROJECT)
-                .next()
-                .map(|o| o.id)
-                .ok_or("The generated project has no project object")?;
-            let mut work = doc.clone();
+            let mut work = self.project_doc()?.clone();
             let mut cs = Vec::new();
             for (block, items) in &orders {
+                let existing: Vec<String> = idb::identifiers(&work, *block)
+                    .iter()
+                    .map(|i| i.identifier().to_string())
+                    .collect();
+                let asked: Vec<String> = items.iter().map(|(i, _)| i.clone()).collect();
                 let values: Vec<(seized_core::identifier::Block, &str)> =
-                    items.iter().map(|(i, _)| (*block, i.as_str())).collect();
+                    asked.iter().map(|i| (*block, i.as_str())).collect();
                 let reg = idb::register(&work, project, &values, idb::Placement::End);
-                seized_core::command::apply_raw(&mut work, reg.clone());
+                apply_raw(&mut work, reg.clone());
                 cs.extend(reg);
+                let moved = idb::reorder(&work, *block, &idb::merged_order(&existing, &asked));
+                apply_raw(&mut work, moved.clone());
+                cs.extend(moved);
                 for (ident, description) in items.iter().filter(|(_, d)| !d.is_empty()) {
                     if let Some(o) = idb::identifiers(&work, *block)
                         .into_iter()
-                        .find(|r| r.0.text(idb::IDENTIFIER_KEY) == ident)
+                        .find(|r| r.identifier() == ident)
                     {
                         cs.push(Change::set(
-                            o.0.id,
+                            o.id(),
                             idb::DESCRIPTION_KEY,
                             Value::MlText(localized(description, &lang)),
                         ));
                     }
                 }
             }
-            let reg = seized_core::props::PropertyRegistry::shared();
-            for (key, slot, text) in props {
-                let Some(def) = reg.get(class::PROJECT, &key) else {
-                    messages.push(format!("The project has no property {key}"));
-                    continue;
-                };
-                let value = match def.value_type {
-                    seized_core::value::ValueType::MlText => {
-                        Value::MlText(seized_core::value::MlText::single(lang.clone(), text))
-                    }
-                    _ => Value::Text(text),
-                };
-                cs.push(Change::SetProp {
-                    id: project,
-                    key,
-                    slot,
-                    value: Some(value),
-                });
-            }
             cs
         };
         if !cs.is_empty() {
             self.harness_project_commit("Generate", cs)?;
         }
+        messages.extend(self.set_generated_properties(project, &props)?);
         Ok(messages)
     }
 
@@ -1002,10 +647,13 @@ pub enum Reuse {
 /// The page property naming the configurator component a generated page comes from
 /// (ECM-048): later runs replace only such pages.
 pub const CONFIG_PAGE_KEY: &str = "configurator_component";
+/// The project property telling the state of the template a schematic was generated from
+/// (ECA-027).
+const TEMPLATE_KEY: &str = "configurator_template";
 
 /// Description `d` as multilingual text (ECA-046): `de_DE@Text;en_US@Text;` by language, else
 /// the whole text in language `lang`.
-fn localized(d: &str, lang: &seized_core::value::Lang) -> seized_core::value::MlText {
+pub(crate) fn localized(d: &str, lang: &seized_core::value::Lang) -> seized_core::value::MlText {
     let mut m = seized_core::value::MlText::new();
     let parts: Vec<(&str, &str)> = d
         .split(';')
@@ -1142,7 +790,7 @@ fn register_commands(r: &mut seized_core::action::ActionRegistry<AppState>) {
             PROJECT,
             |s, a| {
                 let p = project_named(s, a)?;
-                s.generate_schematic_structure(p).map(drop)
+                s.generate_schematic_structure(p)
             },
         ),
         (
@@ -1242,12 +890,14 @@ fn register_commands(r: &mut seized_core::action::ActionRegistry<AppState>) {
 pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use crate::config_page_gen::point_of;
     use crate::config_workbench_ui::CONNECTION_SETTING;
     use seized_core::config_component as cc;
     use seized_core::config_model::AssemblyKind;
     use seized_core::placeholder as ph;
     use seized_core::text;
     use seized_core::value::Value;
+    use seized_geom::pt;
 
     /// A page macro (a socket S1 text, its description from variable Title) and a fragment
     /// window macro (a plug EP text and a text from variable Label), authored in a scratch
@@ -1941,11 +1591,10 @@ pub(crate) mod tests {
         .unwrap();
         s.set_model_variable("config_model.edit_macros_externally", "true")
             .unwrap();
-        assert!(s.edit_config_macro(page).is_err());
+        assert!(s.edit_resource(page).is_err());
         s.set_model_variable("config_model.edit_macros_externally", "false")
             .unwrap();
-        let dir = s.edit_config_macro(page).unwrap();
-        assert!(dir.exists());
+        s.edit_resource(page).unwrap();
         assert!(s.project_doc().unwrap().of_class(class::PAGE).count() >= 1);
     }
 
@@ -2064,12 +1713,8 @@ pub(crate) mod tests {
         let mut s = test_state(tmp.path());
         let (p, m) = three_pages(&mut s, tmp.path());
         run(&mut s, "config.generate_structure", "Line").unwrap();
-        let lines = s
-            .config_workbench
-            .as_ref()
-            .unwrap()
-            .schematic_structure
-            .clone();
+        let shown = &s.config_workbench.as_ref().unwrap().structures.shown;
+        let lines = shown[0].lines(s.config_doc().unwrap());
         assert!(
             lines.iter().any(|l| l.contains("PageA"))
                 && lines.iter().any(|l| l.starts_with("    F1")),
@@ -2232,7 +1877,14 @@ pub(crate) mod tests {
         let root = cm::mechatronic_root_of(s.config_doc().unwrap(), p).unwrap();
         s.drop_config_class(root, "L.Machine").unwrap();
         let out = s.generate_macro_archive(p, "archives").unwrap();
-        assert_eq!(out, tmp.path().join("archives").join("ACME.4711.zip"));
+        assert_eq!(
+            out,
+            tmp.path()
+                .join("output")
+                .join("Box")
+                .join("archives")
+                .join("ACME.4711.zip")
+        );
         let text = String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
         assert!(text.contains("partxml/ACME.4711.xml") && text.contains("macros/ACME.4711.sschpm"));
     }

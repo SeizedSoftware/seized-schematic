@@ -355,6 +355,20 @@ impl OpenConnection {
     }
 }
 
+impl OpenConnection {
+    /// Runs `statements` in one transaction: all of them, or none.
+    pub fn run_all(&mut self, statements: &[String]) -> Result<(), String> {
+        let client = &mut self.client;
+        self.runtime.block_on(transaction(client, async |client| {
+            for s in statements {
+                let results = client.simple_query(s).await.map_err(sql)?;
+                results.into_results().await.map_err(sql)?;
+            }
+            Ok(())
+        }))
+    }
+}
+
 /// What a successful connection test tells (PART-003).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tested {

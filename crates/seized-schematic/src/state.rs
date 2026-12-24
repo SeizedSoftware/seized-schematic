@@ -760,6 +760,8 @@ pub struct AppState {
     pub board_compare: Option<crate::harness_board_compare_ui::CompareView>,
     /// The configurator workbench and its model (ADR-0172).
     pub config_workbench: Option<crate::config_workbench_ui::Workbench>,
+    /// The resources of components open in an editor (ECM-010).
+    pub config_edits: Vec<crate::config_resource_edit::ResourceEdit>,
     pub harness_remembered: seized_core::harness_paths::Remembered,
     /// Whether this member may use the parts catalog portal, as the server said last; none
     /// when not asked (no connection).
@@ -1492,6 +1494,7 @@ impl AppState {
             board_print: Default::default(),
             board_compare: None,
             config_workbench: None,
+            config_edits: Vec::new(),
             harness_remembered: Default::default(),
             portal_allowed: None,
             export3d_dialog: None,

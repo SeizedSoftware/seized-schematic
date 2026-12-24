@@ -88,6 +88,10 @@ pub fn write(folder: &Path) -> Result<PathBuf, String> {
             .replace("{export}", &export);
         put(&format!("jobs/{name}"), &text)?;
     }
+    put(
+        "import/Parts.xml",
+        &seized_store::parts_xml::to_xml(&exd::parts_package()?),
+    )?;
     crate::config_tutorial_macros::write(&folder.join("models"))?;
     // A starter model, made by `steps`; what it holds.
     let model = |name: &str, steps: &[Step]| -> Result<Document, String> {
@@ -479,6 +483,18 @@ mod tests {
         let mut s = test_state(tmp.path());
         let at = write(&tmp.path().join("Ada's R&D")).unwrap();
         let (p, feeder) = plant(&mut s, &at);
+        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+        s.parts_database().unwrap();
+        let behaviour = seized_core::parts_exchange::Behaviour::AddNew;
+        s.import_parts(
+            &[at.join("import/Parts.xml")],
+            None,
+            behaviour,
+            "",
+            "",
+            false,
+        )
+        .unwrap();
         for (inspect, pages, sensors, devices) in [
             // Two devices and the input cards, four end brackets, three supply terminals and
             // those of the sensors.

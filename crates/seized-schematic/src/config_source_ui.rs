@@ -73,7 +73,7 @@ impl AppState {
     }
 
     /// The key passwords are encrypted with, made when there is none yet.
-    fn config_key(&self) -> Result<String, String> {
+    pub(crate) fn config_key(&self) -> Result<String, String> {
         if let Some(k) = self.config_env(seized_core::config_secret::KEY_VARIABLE) {
             return Ok(k);
         }

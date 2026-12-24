@@ -330,7 +330,7 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config_model::AssemblyKind;
 
@@ -362,7 +362,7 @@ mod tests {
 
     /// A plant with a controller holding terminals T1 (8 inputs from start address 4, by
     /// formula), T2 and T3 (one output each, bus types and ranges), and actuators.
-    fn plant() -> (Document, ObjectId) {
+    pub(crate) fn plant() -> (Document, ObjectId) {
         let mut doc = Document::new();
         doc.insert(cm::new_model());
         let (lib, cs) = cm::add_assembly(
