@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Seized Schematic copper NC export (layout of ADR-0141) -->
+<CopperItem software="Seized Schematic VERSION" project="Pilot" name="MP1 Busbar">
+  <Material>Cu</Material>
+  <Rail width="30" thickness="5" length="313.135"/>
+  <Bendings>
+    <Bending position="196.567" angle="90" radius="10" direction="up" style="flat"/>
+  </Bendings>
+  <Punchings>
+    <Punching type="Drill hole" x="50" y="15" angle="0" d1="11" d2="0" d3="0"/>
+  </Punchings>
+</CopperItem>

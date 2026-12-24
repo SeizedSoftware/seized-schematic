@@ -8,15 +8,23 @@ use eframe::egui;
 use seized_core::action::{ActionContext, ActionError, ActionRegistry, Param};
 use seized_core::format::Choice;
 use seized_core::machining::{
-    self as mc, DxfScheme, ExportKind, HoleMode, Naming, Scheme, Summary, TemplateScheme,
-    ThreadDiameter,
+    self as mc, DxfScheme, ExportKind, HoleMode, Scheme, Summary, TemplateScheme, ThreadDiameter,
 };
 use seized_core::nc_machines::{self as nc};
 use seized_core::object::ObjectId;
+use seized_core::outline::Outline;
+use seized_core::props::class;
 use seized_core::scheme::{DEFAULT_SCHEME, SchemeOrigin, SchemeSet};
 
+use crate::export3d_scheme_ui as su;
 use crate::i18n::I18n;
 use crate::state::AppState;
+
+/// The finest detail of item silhouettes in a drawing, in mm.
+const SILHOUETTE_CELL: f64 = 0.5;
+
+/// What file names, subdirectories and header fields are taken from.
+const NAMED_BY: &[&str] = &[seized_core::function::CLASS, class::PROJECT];
 
 /// One export run's request (MFG-001, AUTO-035).
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +32,8 @@ pub struct NcExport {
     pub kind: ExportKind,
     /// The machine scheme by name; Default when empty.
     pub scheme: String,
+    /// The scheme as edited and not saved (MFG-016), instead of the stored one.
+    pub edited: Option<Scheme>,
     /// Overrides the scheme's output directory.
     pub directory: Option<PathBuf>,
     /// Every item of every layout space instead of the selection.
@@ -84,9 +94,8 @@ fn perforex_header(
     (header, messages)
 }
 
-/// The polyline of the user outline `name` in `dir` (relative to its origin): its first
-/// contour, the file found by name with or without extension.
-pub(crate) fn outline_polyline(dir: &Path, name: &str) -> Option<Vec<(f64, f64)>> {
+/// The user outline `name` in `dir`, the file found by name with or without extension.
+pub(crate) fn user_outline(dir: &Path, name: &str) -> Option<Outline> {
     let want = name.trim();
     let path = seized_store::outline_file::list(dir)
         .into_iter()
@@ -96,9 +105,7 @@ pub(crate) fn outline_polyline(dir: &Path, name: &str) -> Option<Vec<(f64, f64)>
                 || p.file_stem()
                     .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(want))
         })?;
-    let o = seized_store::outline_file::load(&path).ok()?;
-    let c = o.contours().into_iter().next()?;
-    Some(c.polyline().iter().map(|p| (p.x, p.y)).collect())
+    seized_store::outline_file::load(&path).ok()
 }
 
 impl AppState {
@@ -110,7 +117,7 @@ impl AppState {
         set
     }
 
-    fn machining_scheme(&self, kind: ExportKind, name: &str) -> Result<Scheme, String> {
+    pub(crate) fn machining_scheme(&self, kind: ExportKind, name: &str) -> Result<Scheme, String> {
         let name = if name.trim().is_empty() {
             DEFAULT_SCHEME
         } else {
@@ -126,7 +133,10 @@ impl AppState {
     /// A machining export (MFG-001, MFG-002, MFG-016): the checks, one file per machined
     /// field, and the summary. Nothing is written to the project.
     pub fn export_nc_data(&mut self, req: &NcExport) -> Result<Summary, String> {
-        let mut scheme = self.machining_scheme(req.kind, &req.scheme)?;
+        let mut scheme = match &req.edited {
+            Some(edited) => edited.clone(),
+            None => self.machining_scheme(req.kind, &req.scheme)?,
+        };
         if let (Scheme::CopperNc(s), Some(m)) = (&mut scheme, &req.copper_material) {
             s.material.clone_from(m);
         }
@@ -168,7 +178,7 @@ impl AppState {
             &self.display_format(),
         );
         let macros = self.macros_dir.clone();
-        let mut resolve = |name: &str| outline_polyline(&macros, name);
+        let mut resolve = |name: &str| user_outline(&macros, name);
         let mut summary = Summary {
             kind: req.kind.label().to_string(),
             scheme: if req.scheme.trim().is_empty() {
@@ -218,7 +228,15 @@ impl AppState {
                         ..field.clone()
                     };
                     let (bytes, unresolved) = match &scheme {
-                        Scheme::NcDxf(s) => seized_io::dxf::nc_field(&drawn, s, &mut resolve)?,
+                        Scheme::NcDxf(s) => {
+                            let models = |o: &seized_core::object::Object| self.view_model(o);
+                            let mounted = if s.silhouettes.on {
+                                mc::silhouettes(doc, field, &models, SILHOUETTE_CELL, true)
+                            } else {
+                                Vec::new()
+                            };
+                            seized_io::dxf::nc_field(&drawn, s, &mounted, &mut resolve)?
+                        }
                         Scheme::DrillingTemplate(s) => {
                             let mut res = crate::output_ui::OutputResources {
                                 fonts: &mut self.fonts,
@@ -241,7 +259,7 @@ impl AppState {
                     (bytes, left_out, alternatives)
                 }
                 Scheme::PerforexBc(ps) | Scheme::PerforexLc(ps) => {
-                    let p = nc::plan(&field.features, &ps.rules(), &mut resolve);
+                    let p = nc::plan(&field.features, &ps.rules(material), &mut resolve);
                     let stem = std::path::Path::new(name)
                         .file_stem()
                         .map(|f| f.to_string_lossy().into_owned())
@@ -301,10 +319,8 @@ impl AppState {
         // Every exported object as a field, so the framework's file naming applies.
         let pseudo = |id: ObjectId, label: String| mc::Field {
             item: id,
-            surface: None,
             label,
-            size: (0.0, 0.0),
-            features: Vec::new(),
+            ..mc::Field::default()
         };
         let objects: Vec<(ObjectId, String)> = match scheme {
             Scheme::PipeBending(_) => be::pipes(doc, &req.selection, req.whole_project)
@@ -331,7 +347,7 @@ impl AppState {
         if objects.is_empty() {
             return Err(match scheme {
                 Scheme::PipeBending(_) => "Select freely routed pipes, or export the whole project",
-                _ => "Select bent busbars or copper bundles, or export the whole project",
+                _ => "Select busbars or copper bundles, or export the whole project",
             }
             .into());
         }
@@ -347,6 +363,20 @@ impl AppState {
             req.kind,
             &self.display_format(),
         );
+        let macros = self.macros_dir.clone();
+        let mut resolve = |name: &str| user_outline(&macros, name);
+        // The names the machine keeps the items under (MFG-032).
+        let stored: Vec<mc::Named<'_>> = objects
+            .iter()
+            .map(|(id, l)| mc::Named {
+                objects: doc.get(*id).into_iter().chain(doc.get(p.root)).collect(),
+                label: l.clone(),
+            })
+            .collect();
+        let stored = match scheme {
+            Scheme::CopperNc(s) => s.item_naming.names(&stored, &self.display_format()),
+            _ => Vec::new(),
+        };
         let base = match &req.directory {
             Some(d) => d.clone(),
             None => PathBuf::from(
@@ -366,10 +396,10 @@ impl AppState {
         if req.target_file.is_some() && objects.len() > 1 {
             return Err("TargetFile takes one busbar: select it, or leave the file out".into());
         }
-        for ((id, label), name) in objects.iter().zip(&names) {
+        for (k, ((id, label), name)) in objects.iter().zip(&names).enumerate() {
             let Some(o) = doc.get(*id) else { continue };
             let bytes = match scheme {
-                Scheme::CopperNc(s) => match be::copper_item(doc, o, label, s) {
+                Scheme::CopperNc(s) => match be::copper_item(doc, o, &stored[k], s) {
                     Ok((item, left_out)) => {
                         summary.features += item.punchings.len();
                         summary
@@ -382,21 +412,18 @@ impl AppState {
                         continue;
                     }
                 },
-                Scheme::CopperDxf(s) => match seized_core::bending::unfold(doc, o) {
-                    Some(u) => {
+                Scheme::CopperDxf(s) => match be::unfolded(doc, o) {
+                    Ok((u, _)) => {
                         summary.features += u.cutouts.len();
-                        seized_io::dxf::copper_unfold(&u, s)?
+                        seized_io::dxf::copper_unfold(&u, s, &mut resolve)?
                     }
-                    None => {
-                        summary.not_exported.push((
-                            label.clone(),
-                            "No unfold: the bending table lacks an entry".into(),
-                        ));
+                    Err(e) => {
+                        summary.not_exported.push((label.clone(), e));
                         continue;
                     }
                 },
                 Scheme::PipeBending(_) => {
-                    seized_io::bending_files::pipe_xml(&be::pipe_item(o, label), &project_name)
+                    seized_io::bending_files::pipe_xml(&be::pipe_item(doc, o, label), &project_name)
                 }
                 _ => unreachable!("bending schemes only"),
             };
@@ -423,6 +450,7 @@ impl AppState {
         let req = NcExport {
             kind,
             scheme: c.get("MACHINENAME").unwrap_or_default().to_string(),
+            edited: None,
             directory: c
                 .get("TARGETDIRECTORY")
                 .filter(|d| !d.is_empty())
@@ -533,12 +561,15 @@ impl NcExportDialog {
 
 fn layer_row(ui: &mut egui::Ui, i: &I18n, label: &str, l: &mut mc::DxfLayer) {
     ui.checkbox(&mut l.on, i.tr(label));
-    ui.add(egui::TextEdit::singleline(&mut l.layer).desired_width(110.0));
+    // A field in a table takes the width of its column unless it asks for more.
+    ui.add(egui::TextEdit::singleline(&mut l.layer).min_size(egui::vec2(180.0, 0.0)));
     ui.add(egui::DragValue::new(&mut l.color).range(1..=255));
     ui.end_row();
 }
 
-fn dxf_tab(ui: &mut egui::Ui, i: &I18n, s: &mut DxfScheme) {
+/// The DXF tabs (MFG-014), shared by NC and copper; `silhouettes` for NC only: an unfold has
+/// nothing mounted on it.
+fn dxf_tab(ui: &mut egui::Ui, i: &I18n, s: &mut DxfScheme, silhouettes: bool) {
     ui.horizontal(|ui| {
         ui.label(i.tr("AutoCAD version"));
         egui::ComboBox::from_id_salt("nc_dxf_version")
@@ -549,6 +580,14 @@ fn dxf_tab(ui: &mut egui::Ui, i: &I18n, s: &mut DxfScheme) {
                     ui.selectable_value(&mut s.version, v.clone(), v);
                 }
             });
+        ui.label(i.tr("Code page"));
+        egui::ComboBox::from_id_salt("nc_dxf_code_page")
+            .selected_text(s.code_page.clone())
+            .show_ui(ui, |ui| {
+                for (name, _) in seized_io::dxf::CODE_PAGES {
+                    ui.selectable_value(&mut s.code_page, name.to_string(), name);
+                }
+            });
     });
     egui::Grid::new("nc_dxf_layers").show(ui, |ui| {
         ui.strong("");
@@ -556,6 +595,9 @@ fn dxf_tab(ui: &mut egui::Ui, i: &I18n, s: &mut DxfScheme) {
         ui.strong(i.tr("Colour"));
         ui.end_row();
         layer_row(ui, i, "Display field", &mut s.field);
+        if silhouettes {
+            layer_row(ui, i, "Generate item silhouettes", &mut s.silhouettes);
+        }
         layer_row(ui, i, "Drill holes as circle", &mut s.hole_circle);
         layer_row(ui, i, "Drill holes as text", &mut s.hole_text);
         layer_row(ui, i, "Threads as circle", &mut s.thread_circle);
@@ -659,6 +701,15 @@ fn perforex_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::PerforexScheme, materia
             ui.add(egui::DragValue::new(d).range(0.1..=50.0).suffix(" mm"));
         });
     }
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Distance of the starting point from corners"));
+        ui.add(
+            egui::DragValue::new(&mut s.start_distance)
+                .range(0.0..=100.0)
+                .suffix(" mm"),
+        )
+        .labelled_by(l.id);
+    });
     ui.label(i.tr("Material numbers"));
     let max = s.format().materials();
     let mut remove = None;
@@ -689,27 +740,26 @@ fn perforex_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::PerforexScheme, materia
     egui::Grid::new("bc_fields").show(ui, |ui| {
         for f in nc::Field::ALL {
             ui.label(i.tr(f.name()));
-            let mut text = s
-                .fields
-                .iter()
-                .find(|r| r.field == f.code())
-                .map(|r| r.properties.join(" "))
-                .unwrap_or_default();
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut text)
-                    .hint_text(i.tr("Automatic"))
-                    .desired_width(160.0),
-            );
-            if resp.changed() {
-                s.fields.retain(|r| r.field != f.code());
-                let properties: Vec<String> = text.split_whitespace().map(str::to_string).collect();
-                if !properties.is_empty() {
-                    s.fields.push(nc::FieldRow {
-                        field: f.code(),
-                        properties,
-                    });
+            ui.horizontal(|ui| {
+                let row = s.fields.iter().find(|r| r.field == f.code());
+                let mut properties = row.map(|r| r.properties.clone()).unwrap_or_default();
+                if properties.is_empty() {
+                    ui.weak(i.tr("Automatic"));
                 }
-            }
+                let before = properties.clone();
+                ui.push_id(f.code(), |ui| {
+                    su::property_list(ui, i, &mut properties, NAMED_BY, false);
+                });
+                if properties != before {
+                    s.fields.retain(|r| r.field != f.code());
+                    if !properties.is_empty() {
+                        s.fields.push(nc::FieldRow {
+                            field: f.code(),
+                            properties,
+                        });
+                    }
+                }
+            });
             ui.label(
                 f.max_len(format)
                     .map_or_else(|| "-".to_string(), |n| n.to_string()),
@@ -727,8 +777,15 @@ fn steinhauer_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::SteinhauerScheme) {
     });
 }
 
-/// The tool table (MFG-008); a laser's holds thread cutters only.
-fn tools_tab(ui: &mut egui::Ui, i: &I18n, tools: &mut Vec<nc::Tool>, laser: bool) {
+/// The tool table (MFG-008); a laser's holds thread cutters only. A milling cutter is for the
+/// `materials` it has a designation for.
+fn tools_tab(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    tools: &mut Vec<nc::Tool>,
+    laser: bool,
+    materials: &[String],
+) {
     ui.label(i.tr("Tools"));
     let mut remove = None;
     egui::Grid::new("nc_tools").show(ui, |ui| {
@@ -743,6 +800,9 @@ fn tools_tab(ui: &mut egui::Ui, i: &I18n, tools: &mut Vec<nc::Tool>, laser: bool
             "Pilot drill",
         ] {
             ui.strong(i.tr(h));
+        }
+        if !materials.is_empty() {
+            ui.strong(i.tr("Materials"));
         }
         ui.end_row();
         for (k, t) in tools.iter_mut().enumerate() {
@@ -767,6 +827,14 @@ fn tools_tab(ui: &mut egui::Ui, i: &I18n, tools: &mut Vec<nc::Tool>, laser: bool
             ui.add(egui::DragValue::new(&mut t.z_low[0]));
             ui.add(egui::DragValue::new(&mut t.z_low[1]));
             ui.add(egui::DragValue::new(&mut t.pilot));
+            let cutter = t.kind() == nc::ToolKind::MillingCutter;
+            if !materials.is_empty() {
+                ui.add_enabled_ui(cutter, |ui| {
+                    ui.push_id(("tool_materials", k), |ui| {
+                        tool_materials(ui, i, t, materials)
+                    });
+                });
+            }
             if ui.small_button("-").clicked() {
                 remove = Some(k);
             }
@@ -793,6 +861,26 @@ fn tools_tab(ui: &mut egui::Ui, i: &I18n, tools: &mut Vec<nc::Tool>, laser: bool
             materials: Vec::new(),
         });
     }
+}
+
+/// The designations of cutter `t` per material number: with none it takes them all.
+fn tool_materials(ui: &mut egui::Ui, i: &I18n, t: &mut nc::Tool, materials: &[String]) {
+    let taken: Vec<String> = (0..materials.len())
+        .filter(|k| t.takes(Some(*k)))
+        .map(|k| (k + 1).to_string())
+        .collect();
+    ui.menu_button(taken.join(", "), |ui| {
+        t.materials.resize(materials.len(), String::new());
+        ui.label(i.tr("Designation of the cutter for each material; none for any material"));
+        egui::Grid::new("designations").show(ui, |ui| {
+            for (k, name) in materials.iter().enumerate() {
+                let l = ui.label(format!("{} {name}", k + 1));
+                ui.text_edit_singleline(&mut t.materials[k])
+                    .labelled_by(l.id);
+                ui.end_row();
+            }
+        });
+    });
 }
 
 /// Tool selection (MFG-009); a laser has no drill-hole group.
@@ -845,8 +933,8 @@ fn selection_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::Selection, laser: bool
     });
 }
 
-/// Fins (MFG-010).
-fn fins_tab(ui: &mut egui::Ui, i: &I18n, f: &mut nc::Fins, laser: bool) {
+/// Fins (MFG-010); with `rework` (Perforex BC) also what mills them off afterwards.
+fn fins_tab(ui: &mut egui::Ui, i: &I18n, f: &mut nc::Fins, laser: bool, rework: bool) {
     ui.horizontal(|ui| {
         ui.label(i.tr("Fin width"));
         ui.add(
@@ -866,6 +954,40 @@ fn fins_tab(ui: &mut egui::Ui, i: &I18n, f: &mut nc::Fins, laser: bool) {
         for t in &mut f.thresholds {
             ui.add(egui::DragValue::new(t).range(1.0..=10_000.0));
         }
+    });
+    if !rework {
+        return;
+    }
+    let mut on = f.rework.is_some();
+    if ui
+        .checkbox(&mut on, i.tr("Rework fins"))
+        .on_hover_text(i.tr("A second program mills the fins of rectangles off"))
+        .changed()
+    {
+        f.rework = on.then(nc::Rework::default);
+    }
+    let Some(r) = f.rework.as_mut() else {
+        return;
+    };
+    ui.indent("rework", |ui| {
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr("Reworking thickness"));
+            ui.add(
+                egui::DragValue::new(&mut r.thickness)
+                    .range(0.0..=10.0)
+                    .speed(0.05)
+                    .suffix(" mm"),
+            )
+            .labelled_by(l.id);
+            let l = ui.label(i.tr("Suffix"));
+            ui.add(egui::TextEdit::singleline(&mut r.suffix).desired_width(50.0))
+                .labelled_by(l.id);
+        });
+        ui.checkbox(&mut r.integrated, i.tr("Rework in the same program"));
+        ui.checkbox(
+            &mut r.m50,
+            i.tr("The machine reworks the fins itself (M50)"),
+        );
     });
 }
 
@@ -902,7 +1024,7 @@ fn exceptions_tab(ui: &mut egui::Ui, i: &I18n, rules: &mut Vec<nc::Exception>) {
             }
             match &mut r.to {
                 nc::Replacement::Program(name) => {
-                    ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
+                    ui.add(egui::TextEdit::singleline(name).min_size(egui::vec2(120.0, 0.0)));
                 }
                 nc::Replacement::Cutout(p) => {
                     crate::widgets::code_choice(
@@ -946,18 +1068,9 @@ fn copper_nc_tab(ui: &mut egui::Ui, i: &I18n, s: &mut seized_core::bending_expor
     ui.horizontal(|ui| {
         ui.label(i.tr("Material"));
         ui.add(egui::TextEdit::singleline(&mut s.material).desired_width(60.0));
-        ui.label(i.tr("Item name"));
-        ui.radio_value(
-            &mut s.item_naming,
-            Naming::Consecutive,
-            i.tr("Consecutive number"),
-        );
-        ui.radio_value(
-            &mut s.item_naming,
-            Naming::ItemDesignation,
-            i.tr("Item designation"),
-        );
     });
+    let (name, designation) = ("Item name", "Item designation");
+    su::naming_ui(ui, i, name, designation, &mut s.item_naming, NAMED_BY);
     ui.label(i.tr("Stamping tools"));
     let mut remove = None;
     egui::Grid::new("stamping_tools").show(ui, |ui| {
@@ -1048,68 +1161,51 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.text_edit_singleline(&mut d.directory).labelled_by(l.id);
             });
             let out = d.values.output_mut();
-            ui.horizontal(|ui| {
-                ui.label(i.tr("File names"));
-                ui.radio_value(
-                    &mut out.naming,
-                    Naming::Consecutive,
-                    i.tr("Consecutive number"),
-                );
-                ui.radio_value(
-                    &mut out.naming,
-                    Naming::ItemDesignation,
-                    i.tr("Item designation"),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Subdirectories"));
-                ui.radio_value(
-                    &mut out.subdirectories,
-                    mc::Subdirectories::None,
-                    i.tr("None"),
-                );
-                ui.radio_value(
-                    &mut out.subdirectories,
-                    mc::Subdirectories::ProjectStructure,
-                    i.tr("Project structure"),
-                );
-            });
+            let (file_names, designation) = ("File names", "Item designation");
+            su::naming_ui(ui, &i, file_names, designation, &mut out.naming, NAMED_BY);
+            su::subdirectories_ui(ui, &i, out, NAMED_BY, true);
             ui.separator();
-            match &mut d.values {
-                Scheme::NcDxf(s) => {
-                    dxf_tab(ui, &i, s);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::DrillingTemplate(s) => {
-                    template_tab(ui, &i, s);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::PerforexBc(s) | Scheme::PerforexLc(s) => {
-                    let laser = s.laser.is_some();
-                    perforex_tab(ui, &i, s, &mut d.material);
-                    tools_tab(ui, &i, &mut s.tools, laser);
-                    selection_tab(ui, &i, &mut s.selection, laser);
-                    fins_tab(ui, &i, &mut s.fins, laser);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::Steinhauer(s) => {
-                    steinhauer_tab(ui, &i, s);
-                    tools_tab(ui, &i, &mut s.tools, false);
-                    selection_tab(ui, &i, &mut s.selection, false);
-                    fins_tab(ui, &i, &mut s.fins, false);
-                    exceptions_tab(ui, &i, &mut s.exceptions);
-                }
-                Scheme::CopperNc(s) => copper_nc_tab(ui, &i, s),
-                Scheme::CopperDxf(s) => {
-                    dxf_tab(ui, &i, &mut s.dxf);
-                    egui::Grid::new("copper_dxf_layers").show(ui, |ui| {
-                        layer_row(ui, &i, "Export bending lines", &mut s.bend_lines);
-                        layer_row(ui, &i, "Export bending extents", &mut s.bend_extents);
-                        layer_row(ui, &i, "Export bending notes", &mut s.bend_notes);
-                    });
-                }
-                Scheme::PipeBending(_) => {}
-            }
+            // The fields of a Perforex scheme are more than fit on a screen.
+            egui::ScrollArea::vertical()
+                .id_salt(d.kind.key())
+                .max_height((ui.ctx().content_rect().height() - 380.0).max(200.0))
+                .show(ui, |ui| match &mut d.values {
+                    Scheme::NcDxf(s) => {
+                        dxf_tab(ui, &i, s, true);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::DrillingTemplate(s) => {
+                        template_tab(ui, &i, s);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::PerforexBc(s) | Scheme::PerforexLc(s) => {
+                        let laser = s.laser.is_some();
+                        perforex_tab(ui, &i, s, &mut d.material);
+                        // A laser has no milling cutter to choose by material.
+                        let materials = if laser { &[][..] } else { &s.materials };
+                        tools_tab(ui, &i, &mut s.tools, laser, materials);
+                        selection_tab(ui, &i, &mut s.selection, laser);
+                        fins_tab(ui, &i, &mut s.fins, laser, !laser);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::Steinhauer(s) => {
+                        steinhauer_tab(ui, &i, s);
+                        tools_tab(ui, &i, &mut s.tools, false, &[]);
+                        selection_tab(ui, &i, &mut s.selection, false);
+                        fins_tab(ui, &i, &mut s.fins, false, false);
+                        exceptions_tab(ui, &i, &mut s.exceptions);
+                    }
+                    Scheme::CopperNc(s) => copper_nc_tab(ui, &i, s),
+                    Scheme::CopperDxf(s) => {
+                        dxf_tab(ui, &i, &mut s.dxf, false);
+                        egui::Grid::new("copper_dxf_layers").show(ui, |ui| {
+                            layer_row(ui, &i, "Export bending lines", &mut s.bend_lines);
+                            layer_row(ui, &i, "Export bending extents", &mut s.bend_extents);
+                            layer_row(ui, &i, "Export bending notes", &mut s.bend_notes);
+                        });
+                    }
+                    Scheme::PipeBending(_) => {}
+                });
             if let Err(e) = d.values.check() {
                 ui.colored_label(egui::Color32::RED, e);
             }
@@ -1151,10 +1247,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         });
     if run {
         d.values.output_mut().directory = d.directory.clone();
-        // The run uses the stored scheme; unsaved edits go into a run of their own.
         let req = NcExport {
             kind: d.kind,
             scheme: d.scheme.clone(),
+            edited: Some(d.values.clone()),
             directory: Some(PathBuf::from(
                 state.project_path_vars().expand_reference(&d.directory),
             )),
@@ -1239,6 +1335,7 @@ mod tests {
     use seized_core::action::Channel;
     use seized_core::command::Change;
     use seized_core::drilling::{self as dr, Cutout, DrillType, Subtype};
+    use seized_core::machining::Naming;
 
     #[test]
     fn a_panel_exported_with_default_and_with_a_copied_scheme() {
@@ -1275,6 +1372,7 @@ mod tests {
         let mut req = NcExport {
             kind: ExportKind::NcDxf,
             scheme: String::new(),
+            edited: None,
             directory: Some(out.clone()),
             whole_project: true,
             selection: Vec::new(),
@@ -1379,6 +1477,7 @@ mod tests {
             .export_nc_data(&NcExport {
                 kind: ExportKind::Steinhauer,
                 scheme: "Comma".into(),
+                edited: None,
                 directory: Some(out.clone()),
                 whole_project: true,
                 selection: Vec::new(),
@@ -1426,15 +1525,9 @@ mod tests {
             .get(crate::devices3d_ui::surfaces(doc, space)[0].0)
             .unwrap()
             .clone();
-        let rail = cu::Rail {
-            path: vec![(0.0, 0.0), (200.0, 0.0), (200.0, 150.0)],
-            radius: 10.0,
-            radii: Vec::new(),
-            style: cu::Style::Flat,
-            width: 30.0,
-            thickness: 5.0,
-            delivery: 0.0,
-        };
+        let path = [(0.0, 0.0), (200.0, 0.0), (200.0, 150.0)];
+        let flat = seized_core::copper_rail::Style::Flat;
+        let rail = seized_core::copper_rail::Rail::in_plane(&path, flat, 10.0, (30.0, 5.0), 0.0);
         let mut table = seized_core::bending::Table::new(5.0);
         table.add_radius(10.0).unwrap();
         table.add_angle(90.0).unwrap();
@@ -1442,7 +1535,8 @@ mod tests {
             tables: vec![table],
         };
         let mut store = |_m: &seized_geom::model3d::Model| Ok("0".repeat(64));
-        let (id, mut c) = cu::place(doc, &surface, (100.0, 100.0), &rail, &mut store).unwrap();
+        let how = cu::Placing::default();
+        let (id, mut c) = cu::place(doc, &surface, (100.0, 100.0), &rail, how, &mut store).unwrap();
         c.extend(seized_core::bending::store_length(id, &rail, &tables));
         let session = &mut s.project.as_mut().unwrap().session;
         session.commit("rail", c).unwrap();
@@ -1456,7 +1550,7 @@ mod tests {
         let hole = |x, d| Cutout {
             kind: DrillType::Drill,
             subtype: Subtype::Square,
-            at: (x, 2.5),
+            at: (x, 15.0),
             angle: 0.0,
             dimensions: [d, 0.0, 0.0],
             outline: String::new(),
@@ -1502,6 +1596,8 @@ mod tests {
             kind: DrillType::Drill.code(),
             dimensions: [13.0, 0.0, 0.0],
         });
+        // The machine keeps the busbar under a property of the project.
+        copper.item_naming = Naming::Properties(vec!["'Rail'".into()]);
         let mut set = s.machining_schemes(ExportKind::CopperNc);
         set.create(
             "Press",
@@ -1516,6 +1612,7 @@ mod tests {
             s.export_nc_data(&NcExport {
                 kind,
                 scheme: scheme.into(),
+                edited: None,
                 directory: Some(out.clone()),
                 whole_project: true,
                 selection: Vec::new(),
@@ -1534,6 +1631,7 @@ mod tests {
         let text = std::fs::read_to_string(&xml.files[0]).unwrap();
         assert_eq!(text.matches("<Punching ").count(), 1);
         assert_eq!(text.matches("<Bending ").count(), 1);
+        assert!(text.contains(" name=\"Rail\""), "{text}");
         let dxf = run(&mut s, ExportKind::CopperDxf, "");
         assert_eq!(dxf.files.len(), 1);
         let pipe = run(&mut s, ExportKind::PipeBending, "");

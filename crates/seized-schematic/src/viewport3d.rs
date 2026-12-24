@@ -74,6 +74,8 @@ pub struct Viewport3d {
     pub show_directions: bool,
     /// The connection points of the items shown while either is on, kept with the scene.
     pub points: Vec<(ObjectId, seized_core::routing3d::Point)>,
+    /// What stands written on the simplified blocks (P3D-011).
+    pub labels: Vec<(Vec3, String)>,
     /// The routing path network shown (RTE-013).
     pub show_network: bool,
     /// Routing path network tracking from this duct or path (RTE-020).
@@ -93,6 +95,8 @@ pub struct Viewport3d {
     pub drilling_view: bool,
     /// The power dissipation density view (MFG-041).
     pub power_density: bool,
+    /// The airflow, what climate control units cool, and the areas to keep free (MFG-041).
+    pub air: crate::thermal_ui::AirViews,
     /// The navigation cube turns to the nearest orientation, Shift to the exact one
     /// (HPRJ-024: harness documents).
     pub nearest_cube: bool,
@@ -149,6 +153,7 @@ pub struct Viewport3d {
 pub enum Only {
     MountingPanels,
     Doors,
+    Copper,
 }
 
 impl Only {
@@ -156,6 +161,7 @@ impl Only {
         match self {
             Only::MountingPanels => seized_core::mechanics3d::MOUNTING_PANEL_DEFINITION,
             Only::Doors => seized_core::mechanics3d::DOOR_DEFINITION,
+            Only::Copper => seized_core::copper::DEFINITION,
         }
     }
 
@@ -163,6 +169,7 @@ impl Only {
         match self {
             Only::MountingPanels => "Only mounting panels",
             Only::Doors => "Only doors",
+            Only::Copper => "Only copper",
         }
     }
 }
@@ -321,6 +328,7 @@ impl Default for Viewport3d {
             show_points: false,
             show_directions: false,
             points: Vec::new(),
+            labels: Vec::new(),
             show_network: false,
             tracking: None,
             collisions: Vec::new(),
@@ -330,6 +338,7 @@ impl Default for Viewport3d {
             clearances: false,
             drilling_view: false,
             power_density: false,
+            air: Default::default(),
             nearest_cube: false,
             clicked: None,
             secondary: None,

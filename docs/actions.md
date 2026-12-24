@@ -10,7 +10,8 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `PROJECTNAME` | The project; the open one when empty | yes |  |  |
+| `PROJECTNAME` | The project by file or name; one that is not open is opened and closed again | yes |  |  |
+| `DATABASEID` | The id of an open project, where PROJECTNAME is empty | yes |  |  |
 | `CABINET` | One enclosure's id: its total is returned as TotalWeight and not stored | yes |  |  |
 
 ## `CleanWorkspace`
@@ -2748,7 +2749,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.copper_rail`
 
-Copper rail…: Change the selected bent busbar's length, angles and bends, or its copper bundle
+Copper rail…: The selected bent busbar's copper bundle, flags and bending radii
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3033,6 +3034,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Move: Move the selected elements: base point, target; Ctrl copies
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: V.
+
+## `edit.move_outline_origin`
+
+Move outline origin: Pick where the origin of the outline goes
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.multi_level_terminal`
 
@@ -3998,6 +4005,12 @@ Busbar (bending): Place a bent copper busbar from a busbar part and a form on a 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.cut_out_legends`
+
+Place cut-out legends: Place the cut-out legend of each drilling view of the page, one after the other
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.device_box`
 
 Device box: Draw a device box: its DT goes to what lies inside it
@@ -4220,9 +4233,69 @@ Mounting panel (2D): Draw a free mounting panel on a panel layout page; its DT f
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.nc_drill`
+
+Generate drill hole…: Add drill holes of the machine's diameters to the NC record shown
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.nc_fin`
+
+Generate fin…: Add bridges left in the cut to the NC record shown
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.nc_record`
+
+Generate NC record…: Generate a machine's milling program for the NC outline from a start point
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.net_definition_point`
 
 Net definition point: Place a net definition point on a connection line: the net's data and its daisy chains
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_comb_front`
+
+Wiring comb front: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_comb_rear`
+
+Wiring comb rear: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_field_size`
+
+Field size: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_guide_rail`
+
+Guide rail: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_guide_rail_aligned`
+
+Guide rail with alignment: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_mounting_surface`
+
+Mounting surface: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_mounting_surface_nc`
+
+Mounting surface NC: Place outline definition points of this kind
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4617,15 +4690,33 @@ Check form: Check the form being edited and list what is wrong
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.check_outline`
+
+Check outline: Check that the outline is closed, without duplicates, illegal elements and nesting
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.check_symbols`
 
 Check symbols: Repair connection point numbers and overlaps, and report what differs
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.clean_up_outline`
+
+Clean up outline: Remove what an outline must not have (splines, ellipses) and dissolve blocks
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.close_form_editor`
 
 Close form editor: Save the open forms, close them and return to the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.close_outline_editor`
+
+Close outline editor: Save the open outlines, close them and return to the project
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4650,6 +4741,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.copy_form`
 
 Copy form…: Copy a form under a new name and open the copy
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.copy_outline`
+
+Copy outline…: Copy an outline under a new name and open the copy
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4695,6 +4792,12 @@ Function definitions: Browse the function definitions and add your own
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.import_nc_file`
+
+Generate drilling patterns/outlines…: Read a Perforex/Secarex file as a user outline or a drilling pattern
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.import_symbol`
 
 Import symbol…: Add a symbol exchange file to a library
@@ -4716,6 +4819,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.new_form`
 
 New form…: Create a form of a report type and open it
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.new_outline`
+
+New outline…: Create an outline of a type that stays and open it
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4755,9 +4864,15 @@ Number connection points…: Number the connection points of the selected varian
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.outline_properties`
+
+Outline properties…: The file, type and description of the outline being edited
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.outlines`
 
-Outlines…: Create, open and edit extrusion and NC outlines of the macros folder
+Open outline…: Open extrusion outlines, NC outlines and copper forms of the macros folder
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4812,6 +4927,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.save_forms`
 
 Save forms: Check the open forms and write them into the forms folder
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.save_outlines`
+
+Save outlines: Write the open outlines into their files
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5906,7 +6027,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `tools.power_dissipation`
 
-Calculate total power dissipation: Calculate each placement's power dissipation and the total of every air-conditioning field
+Calculate total power dissipation: Calculate each placement's power dissipation and the total of the air-conditioning fields chosen
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6026,6 +6147,18 @@ Channels: menus, command line, scripts.
 | `PAGENAME` | TRANSLATEPAGES: a page; PAGENAME1, … for several | yes |  |  |
 | `USEPAGEFILTER` | TRANSLATEPAGES: the pages the page filter lets through | yes | 0 | 0, 1 |
 
+## `view.airflow_3d`
+
+Airflow directions: Show where the placements of the open layout space draw in and blow out air
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.airflow_area_3d`
+
+Areas reserved for airflow: Show the areas to keep free for the airflow
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.back`
 
 Back: Show the previous view or page
@@ -6055,6 +6188,12 @@ Channels: menus, command line, scripts.
 Connection point designations: Show the connection points of 3D placements as red cuboids with their designations, the placements see-through
 
 Channels: menus, command line, scripts.
+
+## `view.cooled_area_3d`
+
+Air-conditioned areas: Show how far the climate control units' cold air reaches
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `view.coordinate_input`
 
@@ -6152,6 +6291,12 @@ Layer management: Show or hide the layer management panel
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.layout_space_views`
+
+Layout space views: Show or hide the ten saved views of the open layout space
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.minimize_ribbon`
 
 Minimize the ribbon: Show only the tab headers; a tab's commands open on click
@@ -6176,6 +6321,12 @@ Net tracking: Click a connection line: its net is highlighted on every page
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.next_nc_record`
+
+Next NC record: Show the NC record of the next machine
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.next_panel`
 
 Next panel: Move focus to the next docked panel
@@ -6197,6 +6348,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `view.preview`
 
 Graphical preview: Show or hide page thumbnails
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.previous_nc_record`
+
+Previous NC record: Show the NC record of the previous machine
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6354,6 +6511,12 @@ Align vertically: Put the middles of the selected items on one vertical line of 
 
 Channels: menus, command line, scripts.
 
+## `view3d.area_size`
+
+Change size of locked area: Move the sides of a locked area or a restricted cut-out area
+
+Channels: menus, command line, scripts.
+
 ## `view3d.auxiliary_line`
 
 Auxiliary line: Draw a line whose ends and crossings are snap points
@@ -6429,6 +6592,36 @@ Channels: menus, command line, scripts.
 ## `view3d.control_point`
 
 New control point: Add a control point to a curve
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_angle`
+
+Change busbar angle: Turn the legs of a bent busbar about one of its bends
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_cut_outs`
+
+Update multiple cut-outs: Work out again which cut-outs busbars take over, and give those of a busbar to others
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_length`
+
+Change busbar length: Pick an end of a bent busbar and where it goes, or type how much longer it gets
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_new_position`
+
+New busbar bending position: Bend a busbar at the place picked: over a wide side flat, over a narrow side edgewise
+
+Channels: menus, command line, scripts.
+
+## `view3d.copper_positions`
+
+Change busbar bending positions: Move a bend or a leg of a busbar along its arrows; both ends stay where they are
 
 Channels: menus, command line, scripts.
 
@@ -6645,6 +6838,12 @@ Channels: menus, command line, scripts. Shortcut: A (in the 3D view).
 ## `view3d.nw`
 
 NW isometric: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.only_copper`
+
+Only copper: Show only the copper busbars with what is mounted on them
 
 Channels: menus, command line, scripts.
 

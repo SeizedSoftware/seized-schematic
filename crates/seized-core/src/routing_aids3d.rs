@@ -573,18 +573,20 @@ pub fn paths(doc: &Document, space: ObjectId) -> Vec<Path> {
     out
 }
 
-/// The cut-out of a wiring comb on its front surface `front` (RTE-011), `length` long: how far
-/// from the side of the comb it starts, its width and its depth from the front, `height` above
-/// the comb's back. Its frame is in the comb's coordinates, so that it moves with it.
+/// The cut-out of a wiring comb in the comb's section (RTE-011, MD-057): its low corner,
+/// across the comb and up from its back, and its width and depth.
+pub(crate) type CombCutout = ((f64, f64), (f64, f64));
+
+/// The cut-out of a wiring comb `length` long on its front surface `front` (RTE-011). Its
+/// frame is in the comb's coordinates, so that it moves with it.
 pub(crate) fn comb_cutout(
     front: ObjectId,
-    height: f64,
     length: f64,
-    (start, width, depth): (f64, f64, f64),
+    ((y, z), (width, depth)): CombCutout,
 ) -> Result<Object, String> {
     let c = Cuboid {
         frame: Rigid {
-            translation: v3(0.0, start, height - depth),
+            translation: v3(0.0, y, z),
             rotation: seized_geom::model3d::Quat::IDENTITY,
         },
         size: v3(length, width, depth),
@@ -600,10 +602,11 @@ pub(crate) fn cutouts_of(doc: &Document, comb: ObjectId) -> Vec<ObjectId> {
         .collect()
 }
 
-/// The first cut-out of wiring comb `comb` as [`crate::outline::Comb`] has it.
-pub(crate) fn comb_cutout_of(doc: &Document, comb: ObjectId) -> Option<(f64, f64, f64)> {
+/// The first cut-out of wiring comb `comb`.
+pub(crate) fn comb_cutout_of(doc: &Document, comb: ObjectId) -> Option<CombCutout> {
     let cut = Cuboid::of(doc.get(*cutouts_of(doc, comb).first()?)?)?;
-    Some((cut.frame.translation.y, cut.size.y, cut.size.z))
+    let at = cut.frame.translation;
+    Some(((at.y, at.z), (cut.size.y, cut.size.z)))
 }
 
 /// Where cuboid aid `o` lies in its layout space: a comb's cut-out goes with the comb.

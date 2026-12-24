@@ -121,9 +121,39 @@ Platzhaltertexte in einem Bereich werden mit den Eigenschaften des Eintrags gef�
 Die Projekteinstellungen wählen das Normblatt für neue Seiten. Eine Seite kann ihr eigenes haben.
 
 <a id="outlines"></a>
-### Konturen für die Bearbeitung anlegen
+### Konturen für Bearbeitung und Profile anlegen
 
-{cmd:master.outlines} zeichnet die Kontur eines Ausbruchs oder eines Profils in Millimetern. Artikel verwenden Konturen in ihren [Bohrbildern](parts.md#technical) und als Profile für Schienen und Kanäle. **Prüfen** findet Lücken, **Bereinigen** entfernt doppelte Elemente. Konturen lassen sich auch aus NC-Dateien lesen.
+Eine Kontur ist eine geschlossene Zeichnung in Millimetern, eine Datei des Makroverzeichnisses. Sie öffnet sich neben Ihrem Projekt wie ein Normblatt, und alle Zeichenwerkzeuge arbeiten mit ihr.
+
+1. Wählen Sie {cmd:master.new_outline}. Der Typ bleibt: **Kontur (Extrusion)** für das Profil einer Schiene oder eines Verdrahtungskamms, **Kontur (NC-Satzgenerierung)** für einen Ausbruch, den eine Maschine fräst, **Form (Kupfer)** für den Verlauf einer [gebogenen Kupferschiene](panel.md#busbars).
+2. Zeichnen Sie sie mit Linien, Polylinien, Rechtecken, Kreisen und Bögen. Der rote Kreis ist der Ursprung: der Punkt, der auf der Linie liegt, an der Sie eine Schiene platzieren. {cmd:edit.move_outline_origin} verschiebt ihn.
+3. {cmd:master.check_outline} findet Lücken, doppelte Elemente und zu tief verschachtelte Konturen. {cmd:master.clean_up_outline} entfernt, was eine Kontur nicht haben darf, und löst Blöcke auf.
+4. {cmd:master.close_outline_editor} speichert alle offenen Konturen und kehrt zu Ihrem Projekt zurück.
+
+Sie können Konturdateien auch auf das Programmfenster ziehen. Artikel nennen Konturen in ihren [Bohrbildern](parts.md#technical).
+
+<a id="outline-points"></a>
+### Festlegen, was ein Profil trägt
+
+Definitionspunkte sagen der 3D-Ansicht, was auf einer Extrusionskontur montiert werden kann. Setzen Sie sie mit Fang, außen herum im Uhrzeigersinn:
+
+* {cmd:insert.outline_mounting_surface}: Zwei Punkte auf einer geraden Kante ergeben eine Fläche entlang der Schiene.
+* {cmd:insert.outline_mounting_surface_nc} ergibt eine Fläche, die bearbeitet wird. {cmd:insert.outline_field_size} daneben legt die Größe fest, die die Maschine sieht.
+* {cmd:insert.outline_guide_rail} ergibt eine Linie, auf die Betriebsmittel gerastet werden. {cmd:insert.outline_guide_rail_aligned} nimmt einen zweiten Klick für die Richtung.
+* {cmd:insert.outline_comb_front} (zwei Punkte) und {cmd:insert.outline_comb_rear} (ein Punkt) sagen, wo Drähte durch einen Verdrahtungskamm laufen.
+
+Ein Doppelklick auf einen Punkt ändert seine Nummer und was er zeigt. Wählen Sie die Kontur danach unter **Kontur** in den Optionen von {cmd:view3d.user_rail} oder {cmd:view3d.wiring_comb}.
+
+<a id="nc-records"></a>
+### Eine Kontur für eine Fräsmaschine vorbereiten
+
+1. {cmd:insert.nc_record}: Wählen Sie Maschine, Fräser und Anfahrt, dann klicken Sie den Startpunkt auf eine gerade Kante, mindestens 2 mm von einer Ecke entfernt. Jede Maschine hat einen Satz je Kontur.
+2. {cmd:insert.nc_drill} fügt Bohrungen hinzu. Die Liste bietet die Durchmesser aus dem Schema der Maschine.
+3. {cmd:insert.nc_fin} lässt einen Steg im Schnitt stehen, der das Teil hält.
+
+Rot ist der Fräser im Blech, grün der Fräser darüber, blau ein Vorbohrloch. {cmd:view.next_nc_record} und {cmd:view.previous_nc_record} wechseln zwischen den Maschinen. Sehen Sie sich den Weg an, bevor Sie die Kontur schließen: Das Programm prüft nicht, ob die Maschine ihn fräsen kann.
+
+{cmd:master.import_nc_file} liest eine Perforex/Secarex-Datei: Eine gefräste Kontur wird eine Konturdatei, Bohrzyklen werden ein Bohrbild der Artikeldatenbank.
 
 <a id="function-definitions"></a>
 ### Funktionsdefinitionen nachschlagen

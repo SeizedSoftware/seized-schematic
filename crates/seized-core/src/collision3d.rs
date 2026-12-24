@@ -23,7 +23,8 @@ pub const LEGEND_KEY: &str = "legend_item3d";
 /// The user setting: collision checking while editing (P3D-037).
 pub const CHECK_SETTING: &str = "user.view3d.collision_check";
 
-const CLEARANCE_KEYS: [&str; 5] = [
+/// The part properties with the free space it needs: left, right, above, below, in front.
+pub const CLEARANCE_KEYS: [&str; 5] = [
     "part.mounting_clearance_width_left",
     "part.mounting_clearance_width_right",
     "part.mounting_clearance_height_above",
@@ -369,6 +370,13 @@ pub fn rect(o: &Object) -> Option<[f64; 4]> {
         .filter_map(|p| p.trim().parse().ok())
         .collect();
     <[f64; 4]>::try_from(v).ok()
+}
+
+/// Locked area `o` reaching over `to` of its surface (P3D-020, P3D-021).
+pub fn resize_area(o: &Object, to: lg::Limits) -> Result<Change, String> {
+    let (w, h) = to.size()?;
+    let text = format!("{},{},{w},{h}", to.min.0, to.min.1);
+    Ok(Change::set(o.id, LOCKED_KEY, Value::Text(text)))
 }
 
 /// Locked area `o` moved on its surface; nothing for other objects.

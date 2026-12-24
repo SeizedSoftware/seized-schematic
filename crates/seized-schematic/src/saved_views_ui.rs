@@ -103,8 +103,6 @@ impl AppState {
 /// each view shows, drawn by the graphics card like the 3D view itself.
 #[derive(Debug, Default)]
 pub struct Previews {
-    /// The section with the tiles is unfolded: only then are the scenes made.
-    pub shown: bool,
     /// The layout space the scenes show, and the project's last change they include.
     made_for: Option<(ObjectId, u64)>,
     /// Counts the scenes made, so the renderer never takes a new one for an old one.
@@ -115,16 +113,13 @@ pub struct Previews {
 impl AppState {
     /// Makes the scenes of the tiles anew after a change of the project. A harness document has
     /// none: its tiles show the document as it stands, seen by the view's camera.
-    pub(crate) fn sync_view_previews(&mut self) {
+    fn sync_view_previews(&mut self) {
         let space = self.view3d.layout_space;
         let (Some(space), Some(s)) = (space, self.session()) else {
             return;
         };
         let now = Some((space, s.feed.position()));
-        if !self.view3d.previews.shown
-            || self.view3d.previews.made_for == now
-            || self.open_harness_document_id() == Some(space)
-        {
+        if self.view3d.previews.made_for == now || self.open_harness_document_id() == Some(space) {
             return;
         }
         let shown: Vec<(i64, Vec<_>)> = sv::views(&s.doc, space)
@@ -156,11 +151,43 @@ impl AppState {
 /// The size of a tile, in points.
 const TILE: egui::Vec2 = egui::vec2(92.0, 69.0);
 
-/// The saved views of `space`, a layout space (P3D-010) or a harness document (HPRJ-066): ten
-/// tiles with a picture of their view. A click selects one, a double click uses its view or
-/// adds the current one to an empty tile; below stand the commands of the one selected.
-/// Replacing and deleting a view ask first.
+/// The panel with the open layout space's views (P3D-010), docked or a flyout at a margin.
+pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
+    let i = state.i18n.clone();
+    let Some(space) = state.view3d.layout_space else {
+        ui.weak(i.tr("Open a layout space in the layout space navigator"));
+        return;
+    };
+    state.sync_view_previews();
+    let mut asks = Vec::new();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| tiles(state, ui, &i, space, &mut asks));
+    for ask in asks {
+        if let Err(e) = ask(state) {
+            state.status = i.tr(&e).to_string();
+        }
+    }
+}
+
+/// The saved views of harness document `document` (HPRJ-066), a section of its panel.
 pub fn section(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    document: ObjectId,
+    asks: &mut Vec<Ask>,
+) {
+    egui::CollapsingHeader::new(i.tr("Views"))
+        .id_salt(("saved_views", document))
+        .show(ui, |ui| tiles(state, ui, i, document, asks));
+}
+
+/// The ten tiles of `space`, a layout space (P3D-010) or a harness document (HPRJ-066), with a
+/// picture of their view. A click selects one, a double click uses its view or adds the
+/// current one to an empty tile; below stand the commands of the one selected. Replacing and
+/// deleting a view ask first.
+fn tiles(
     state: &AppState,
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
@@ -169,32 +196,31 @@ pub fn section(
 ) {
     let Ok(doc) = state.project_doc() else { return };
     let harness = state.open_harness_document_id() == Some(space);
-    let title = if harness {
-        "Views"
-    } else {
-        "Layout space views"
-    };
-    let shown = egui::CollapsingHeader::new(i.tr(title))
-        .id_salt(("saved_views", space))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for n in 1..=sv::TILES {
-                    tile(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
-                }
-            });
-            let n = state.view3d.view_tile;
-            ui.horizontal_wrapped(|ui| {
-                commands(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
-            });
-        })
-        .body_returned
-        .is_some();
-    if !harness && shown != state.view3d.previews.shown {
-        asks.push(Box::new(move |s: &mut AppState| {
-            s.view3d.previews.shown = shown;
+    ui.horizontal_wrapped(|ui| {
+        for n in 1..=sv::TILES {
+            tile(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
+        }
+    });
+    let n = state.view3d.view_tile;
+    ui.horizontal_wrapped(|ui| {
+        commands(state, ui, i, harness, n, sv::on_tile(doc, space, n), asks);
+    });
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::ActionDef;
+    r.register(
+        ActionDef::new(
+            "view.layout_space_views",
+            "Layout space views",
+            "Show or hide the ten saved views of the open layout space",
+        )
+        .ui_only(),
+        |s: &mut AppState, _| {
+            crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::LayoutViews);
             Ok(())
-        }));
-    }
+        },
+    );
 }
 
 /// Tile `n`: the picture of view `v`, the tile's number or key and the view's name.

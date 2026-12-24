@@ -30,6 +30,7 @@ pub(super) fn rules() -> Vec<(&'static str, Rules)> {
         ),
         (crate::segments::CLASS, segment_rules()),
         (crate::placeholder::CLASS, placeholder_rules()),
+        (crate::outline_page::POINT_CLASS, outline_point_rules()),
         (crate::macro_box::CLASS, macro_box_rules()),
         // What every object has.
         (
@@ -416,6 +417,19 @@ pub(super) fn placeholder_rules() -> Rules {
         ),
         one("use_placeholder_object_in_template_generator", |_, o| {
             Some(Value::Bool(ph::used_in_generation(o)))
+        }),
+    ]
+}
+
+/// PRPA-030: what an outline definition point is called and is for.
+pub(super) fn outline_point_rules() -> Rules {
+    use crate::outline_page as op;
+    vec![
+        one("outline_pt.outline_definition_point_name", |_, o| {
+            text(op::point(o)?.name())
+        }),
+        one("outline_pt.outline_definition_point_type", |_, o| {
+            text(op::point(o)?.kind.label())
         }),
     ]
 }

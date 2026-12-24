@@ -63,6 +63,7 @@ impl AppState {
         self.symbol_editor.is_some()
             || self.form_editor.is_some()
             || self.plot_frame_editor.is_some()
+            || self.outline_editor.is_some()
     }
 
     fn check_master_data_free(&self) -> Result<(), String> {

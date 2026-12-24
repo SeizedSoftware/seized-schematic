@@ -215,6 +215,8 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
         .chain(doc.of_class(crate::definition_point::CLASS))
         .chain(doc.of_class(crate::placeholder::CLASS))
         .chain(doc.of_class(crate::segment_graphics::CLASS))
+        .chain(doc.of_class(crate::outline_page::POINT_CLASS))
+        .chain(doc.of_class(crate::drilling_frame::CLASS))
         .filter(|o| !own_applies(o))
         .filter(|o| subject_of(doc, o).is_some_and(|r| r == n.symbol))
         .filter(|o| chosen(doc, o, &n.symbol).is_some_and(|c| c.name == n.name))
@@ -228,6 +230,10 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
 pub fn subject_of(doc: &Document, o: &Object) -> Option<SymbolRef> {
     if crate::placeholder::is(o) {
         Some(crate::placeholder::arrangement_subject())
+    } else if o.class == crate::outline_page::POINT_CLASS {
+        Some(crate::outline_page::arrangement_subject())
+    } else if crate::drilling_frame::is(o) {
+        Some(crate::drilling_frame::arrangement_subject())
     } else if crate::segment_graphics::is(o) {
         Some(crate::segment_graphics::arrangement_subject(doc, o))
     } else {

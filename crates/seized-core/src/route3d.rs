@@ -1474,10 +1474,15 @@ pub fn wire_color(
 /// The diameter a routed connection is drawn at (RTE-001): its wire part's outside
 /// diameter; none without a part, drawn as a line.
 pub fn wire_diameter(doc: &Document, connection: &Object) -> Option<f64> {
+    wire_measure(doc, connection, "part.outside_diameter")
+}
+
+/// The length property `key` of the part of `connection`, mm; none without a positive one.
+pub fn wire_measure(doc: &Document, connection: &Object, key: &str) -> Option<f64> {
     let p = crate::wiring3d::wire_part(doc, connection)?;
-    match p.get("part.outside_diameter")? {
+    match p.get(key)? {
         Value::Dec(x) | Value::Coord(x) => Some(*x),
-        // The catalog's outside diameter is a length (millimetres in its base unit).
+        // The catalog has it as a length (millimetres in its base unit).
         Value::Quantity(q) => Some(q.value_in(crate::units::UnitGroup::Length.base())),
         Value::Text(t) => t.replace(',', ".").trim().parse().ok(),
         _ => None,
@@ -2361,18 +2366,22 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
-        let comb = ol::comb(&comb_outline).unwrap();
-        assert_eq!(
-            (comb.profile, comb.cutout),
-            ((30.0, 40.0), (0.0, 20.0, 25.0))
-        );
+        comb_outline.origin = pt(15.0, 0.0);
         let mut p = P::new();
         let mut st = p.store();
         let surface = p.s.doc.get(p.surface).unwrap().clone();
         let points = ((0.0, 700.0), (200.0, 700.0));
         let center = crate::mechanics3d::LengthHandle::Center;
-        let (comb, mut c) =
-            crate::mechanics3d::wiring_comb(&surface, &comb, points, center, &mut st).unwrap();
+        let kind = crate::mechanics3d::LengthKind::WiringComb;
+        let (comb, mut c) = crate::mechanics3d::outlined_item(
+            &surface,
+            kind,
+            &comb_outline,
+            points,
+            center,
+            &mut st,
+        )
+        .unwrap();
         c.extend(ra::tag_cutouts(&p.s.doc, &c, &Completion::default()).unwrap());
         p.s.commit("comb", c).unwrap();
         let cut = |p: &P| {
@@ -2385,7 +2394,7 @@ pub(crate) mod tests {
         // RTE-011: a device of its own, under the comb's front in the navigator.
         let front = |p: &P| {
             let on = p.s.doc.get(cut(p).parent.unwrap()).unwrap();
-            assert_eq!(on.text(lg::NAME_KEY), "Wiring comb front");
+            assert_eq!(on.text(lg::NAME_KEY), "wiring comb front 1");
             crate::devices3d::on_surface(&p.s.doc, on.id)[0].2.clone()
         };
         assert_eq!(front(&p), "U1 200 × 20 mm");
@@ -2416,7 +2425,7 @@ pub(crate) mod tests {
         p.s.commit("adopt", c).unwrap();
         assert_eq!(
             ra::comb_cutout_of(&p.s.doc, second),
-            Some((0.0, 20.0, 25.0))
+            Some(((0.0, 15.0), (20.0, 25.0)))
         );
     }
 

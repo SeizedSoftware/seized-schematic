@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui;
 use seized_core::action::ActionRegistry;
+use seized_core::collision3d as c3;
 use seized_core::design_space::{Assignment, Defined, ImportScheme};
 use seized_core::harness_prefs as prefs;
+use seized_core::mechanics3d as m3;
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_core::value::Value;
@@ -15,6 +17,7 @@ use seized_core::view3d_settings as vs;
 use seized_geom::drawn::{Drawn, Placed};
 use seized_geom::model3d::{Model, Rigid};
 use seized_geom::pick3d::{Body, Picker};
+use seized_geom::view3d::{Vec3, v3};
 use seized_io::step::{self, Progress};
 
 use crate::export3d_scheme_ui::{Chosen, field};
@@ -22,12 +25,15 @@ use crate::function_definitions_ui::{Answer, DefinitionsDialog, dialog_ui};
 use crate::i18n::I18n;
 use crate::state::AppState;
 
-use seized_core::mechanics3d::visible as m3_visible;
-
 /// The colour of 3D items, and of selected ones.
 const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
 /// Wire ducts in the routing path view (RTE-020).
 const PATH_ITEM_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
+/// The mounting clearances around placements (P3D-038).
+const CLEARANCE_COLOR: [f32; 4] = [0.9, 0.3, 0.2, 0.2];
+/// How far a clearance is drawn inside its true size (mm): faces in one plane with the
+/// mounting surface or with the item itself would flicker through each other.
+const CLEARANCE_INSET: Vec3 = v3(0.5, 0.5, 0.5);
 /// How opaque a wire duct is while its filling shows (RTE-026).
 const FILLED_DUCT: f32 = 0.2;
 /// Placements of the net being connected: none, one, all of their wires (RTE-030).
@@ -285,7 +291,7 @@ impl AppState {
             .filter(|o| {
                 !o.text(p3::MODEL_KEY).is_empty()
                     && (in_net(o.id)
-                        || (m3_visible(o) && !seized_core::devices3d::hidden(&s.doc, o)))
+                        || (m3::visible(o) && !seized_core::devices3d::hidden(&s.doc, o)))
             })
             .filter(|o| {
                 in_net(o.id)
@@ -319,6 +325,34 @@ impl AppState {
             .collect();
         let collision = self.settings.text(vs::COLLISION_COLOR_SETTING).to_string();
         key.push((collision.clone(), [0; 7], Highlight::None));
+        // DEV-058: items can be made partly transparent, but not while a net is connected.
+        let opacity: std::collections::HashMap<ObjectId, f32> = items
+            .iter()
+            .filter(|_| net.is_none())
+            .filter_map(|(id, ..)| Some((*id, m3::transparency(s.doc.get(*id)?))))
+            .filter(|(_, t)| *t > 0)
+            .map(|(id, t)| (id, 1.0 - f32::from(t) / 100.0))
+            .collect();
+        for (id, ..) in &items {
+            if let Some(o) = opacity.get(id) {
+                key.push((format!("opacity {id} {o}"), [0; 7], Highlight::None));
+            }
+        }
+        // P3D-038: the free space parts need, as bodies around their placements.
+        let clearances: Vec<(Rigid, Vec3, Vec3)> = items
+            .iter()
+            .filter(|_| self.view3d.clearances)
+            .filter_map(|(id, _, t, _)| {
+                let o = s.doc.get(*id)?;
+                c3::clearances(&s.doc, o)?;
+                let (lo, hi) = c3::with_clearance(&s.doc, o, self.item_bounds(&s.doc, o)?);
+                Some((*t, lo, hi))
+            })
+            .collect();
+        for (t, lo, hi) in &clearances {
+            let size = format!("clearance {lo:?} {hi:?}");
+            key.push(crate::viewport3d::item_key(&size, t, Highlight::None));
+        }
         let collision = crate::viewport3d::parse_color(&collision);
         // The mounting aids (P3D-033), keyed by their own frames and sizes.
         let mut aids = if self.view3d.show_aids {
@@ -394,18 +428,20 @@ impl AppState {
                 [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, 0.0].map(f64::to_bits),
                 Highlight::None,
             ));
+            key.push(crate::viewport3d::item_key("block", &b.at, Highlight::None));
         }
         // MFG-041: the power dissipation density view.
         if self.view3d.power_density {
             aids.extend(crate::thermal_ui::density_meshes(&s.doc, space));
         }
+        aids.extend(crate::thermal_ui::air_meshes(
+            &s.doc,
+            space,
+            self.view3d.air,
+        ));
         // P3D-011: the drilling view's holes and cut-outs.
         if self.view3d.drilling_view {
-            aids.extend(crate::drilling3d_ui::meshes(
-                &s.doc,
-                space,
-                self.settings.bool(seized_core::copper::INHERIT_SETTING),
-            ));
+            aids.extend(self.drilling_meshes(space));
             key.push(("drilling".into(), [0; 7], Highlight::None));
         }
         if let Some(from) = self.view3d.tracking {
@@ -432,6 +468,10 @@ impl AppState {
             ));
         }
         self.view3d.points = points;
+        self.view3d.labels = blocks
+            .iter()
+            .map(|b| (b.front(), b.label.clone()))
+            .collect();
         if self.view3d.shows(&key) {
             return;
         }
@@ -462,7 +502,7 @@ impl AppState {
                 Highlight::HalfJoined => HALF_JOINED_COLOR,
                 Highlight::Joined => JOINED_COLOR,
             };
-            color[3] *= alpha(id);
+            color[3] *= alpha(id) * opacity.get(id).copied().unwrap_or(1.0);
             match self.drawn3d(hash) {
                 Ok(model) => models.push(Placed {
                     model,
@@ -474,10 +514,21 @@ impl AppState {
                 Err(e) => missing.push(e),
             }
         }
+        for (at, lo, hi) in clearances {
+            models.push(Placed {
+                model: Arc::new(Drawn::new(&Model::cuboid(
+                    lo + CLEARANCE_INSET,
+                    hi - CLEARANCE_INSET,
+                ))),
+                at,
+                color: CLEARANCE_COLOR,
+                own_colors: false,
+            });
+        }
         for b in &blocks {
             models.push(Placed {
                 model: Arc::new(Drawn::new(&Model::cuboid(b.min, b.max))),
-                at: Rigid::IDENTITY,
+                at: b.at,
                 color: ITEM_COLOR,
                 own_colors: true,
             });
