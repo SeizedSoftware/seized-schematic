@@ -45,3 +45,5 @@ windows-service = "0.8.1"
 seized-cloud.workspace = true
 seized-geom.workspace = true
 tempfile = "3.27.0"
+# The pages' texts are looked for in their scripts.
+regex = "1.13.2"

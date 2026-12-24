@@ -53,6 +53,17 @@ Stored projects are not edited together. Whoever uploads last replaces the copy 
 
 {cmd:file.publish_viewer} uploads the pages of the open project. Others open them in the browser, follow the jumps between devices, search, and add comments. The comments stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
 
+<a id="account"></a>
+### Your account in the browser
+
+Open the address of the server in the browser. If you are invited, follow the link in the mail. Register with your e-mail address: the server mails you a code, then you choose a password. If your organization uses Microsoft or Google accounts, sign in with yours instead.
+
+* The start page shows the products you have a role in. The bell lists news, for example a project that was published for you.
+* The menu at your name leads to your settings and to your other organizations.
+* In the settings under Signing in you set up two factors with an authenticator app, link other accounts and create access tokens for scripts. Store the recovery codes: they let you in when you lose the phone.
+* Whoever manages the users invites people, gives each a role in every product and groups them in teams under User management. A role template gives new users their roles.
+* In the viewer, Offline keeps a project in this browser. Signing out deletes it there.
+
 <a id="cloud-parts"></a>
 ### Share parts and master data
 

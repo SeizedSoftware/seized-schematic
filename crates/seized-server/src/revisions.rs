@@ -278,15 +278,18 @@ pub(crate) async fn upload(
     .await?;
     let (incoming, sha, size) = receive(&s, &h, body).await?;
     let path = incoming.path.clone();
-    tokio::task::spawn_blocking(move || (kind.check)(&path))
-        .await
-        .map_err(internal)?
-        .map_err(|_| {
-            ApiError(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                format!("The file is no {}", kind.label),
-            )
-        })?;
+    tokio::task::spawn_blocking(move || {
+        crate::storage::check_database(&path)?;
+        (kind.check)(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(internal)?
+    .map_err(|_| {
+        ApiError(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            format!("The file is no {}", kind.label),
+        )
+    })?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         next_revision(

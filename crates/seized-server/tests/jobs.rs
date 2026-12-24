@@ -559,13 +559,14 @@ fn a_custom_status_page_and_the_administration_page() {
     // ECC-041, ECC-045: the administration page with its views and severity filters.
     let (status, admin) = r.get("/jobs/admin");
     assert_eq!(status, 200);
+    assert!(admin.contains("/web/jobs.js"));
+    let admin = r.get("/web/jobs.js").1;
     for part in [
-        "id=\"worker-rows\"",
-        "id=\"job-rows\"",
-        "value=\"warning\"",
-        "sev-warning",
-        "Highest",
-        "Stop",
+        "/jobs/workers",
+        "/jobs/log",
+        "[\"warning\", L(\"Warnings\")]",
+        "\"Highest\"",
+        "\"Stop\"",
     ] {
         assert!(admin.contains(part), "{part}");
     }
