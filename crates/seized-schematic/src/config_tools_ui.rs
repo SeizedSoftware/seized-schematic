@@ -433,6 +433,7 @@ impl AppState {
                         id: c.id,
                         severity: Severity::Warning,
                         text: detail,
+                        at: None,
                     },
                 ))
             })
@@ -465,6 +466,7 @@ impl AppState {
                         id: m.id,
                         severity: Severity::Error,
                         text,
+                        at: None,
                     },
                 ))
             })
