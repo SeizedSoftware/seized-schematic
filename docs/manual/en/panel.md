@@ -120,7 +120,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | Command | What it does |
 |---|---|
 | {cmd:view3d.move} | Moves the selection from a base point to a target. **Move by offset** above the view moves it by **Offset X**, **Offset Y** and **Offset Z** without a click. An item put down on another surface belongs to it from then on |
-| {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
+| {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all. The project's insertion mode decides whether the copies get new numbers in their device tags and grouping signs; set to ask, the program shows the **Insertion mode** first. The same goes for a pasted layout space |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
 | {cmd:view3d.rotate} | Turns the selection about its middle by any **Angle**. The edge or auxiliary line you pick gives the direction of the axis; while the mounting aids are shown, the axes of mounting points can be picked too. The end you click nearer to sets the direction |

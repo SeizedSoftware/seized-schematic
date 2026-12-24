@@ -114,7 +114,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | Befehl | Was er tut |
 |---|---|
 | {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. **Um Versatz verschieben** über der Ansicht verschiebt sie ohne Klick um **Versatz X**, **Versatz Y** und **Versatz Z**. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
-| {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
+| {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind. Der Einfügemodus des Projekts bestimmt, ob die Kopien neue Nummern in Betriebsmittelkennzeichen und Gruppierungszeichen bekommen; soll er fragen, erscheint zuerst der Dialog **Einfügemodus**. Das Gleiche gilt für einen eingefügten Bauraum |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
 | {cmd:view3d.rotate} | Dreht die Auswahl um ihre Mitte um einen beliebigen **Winkel**. Die gewählte Kante oder Hilfslinie gibt die Richtung der Achse an; solange die Montagehilfen angezeigt werden, sind auch die Achsen von Montagepunkten wählbar. Das näher angeklickte Ende bestimmt die Richtung |

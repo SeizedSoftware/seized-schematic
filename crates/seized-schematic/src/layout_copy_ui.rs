@@ -23,7 +23,6 @@ pub struct LayoutCopyUi {
     pub target: String,
     pub automatic: bool,
     pub overwrite: bool,
-    pub number: bool,
     /// The navigator's items as a sorted list rather than the tree (P3D-003), with its
     /// preselection (P3D-004).
     pub mode: crate::nav_commands::ListMode,
@@ -35,7 +34,6 @@ impl Default for LayoutCopyUi {
             target: String::new(),
             automatic: true,
             overwrite: false,
-            number: true,
             mode: Default::default(),
         }
     }
@@ -81,7 +79,7 @@ impl AppState {
         let how = Paste {
             name: (!ui.automatic).then(|| ui.target.clone()),
             overwrite: ui.overwrite,
-            number: ui.number,
+            mode: self.copy_mode(),
         };
         let p = self.project.as_ref().ok_or("no project is open")?;
         for (hash, m) in &clip.models {

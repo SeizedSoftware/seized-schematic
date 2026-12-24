@@ -39,6 +39,16 @@ impl Default for EditUi {
     }
 }
 
+/// What Duplicate copies and where to (P3D-022).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Items3d {
+    pub ids: Vec<ObjectId>,
+    pub aids: Vec<ObjectId>,
+    pub base: Vec3,
+    pub target: ar::Target,
+    pub total: u32,
+}
+
 impl AppState {
     /// Attach (P3D-005): item `id` below `target` in a macro project, where it is.
     pub fn attach_3d(&mut self, id: ObjectId, target: ObjectId) -> Result<(), String> {
@@ -150,7 +160,8 @@ impl AppState {
     }
 
     /// Duplicate (P3D-022): `total` of items `ids` and aids `aids` in all, the first copy as a move from
-    /// `base` to `target` puts it, each next one as much farther.
+    /// `base` to `target` puts it, each next one as much farther; numbered in the project's
+    /// insertion mode, "with prompt" after asking.
     pub fn duplicate_3d(
         &mut self,
         ids: &[ObjectId],
@@ -159,8 +170,28 @@ impl AppState {
         target: ar::Target,
         total: u32,
     ) -> Result<(), String> {
+        self.duplicate(crate::element_edit::Copying::Items(Items3d {
+            ids: ids.to_vec(),
+            aids: aids.to_vec(),
+            base,
+            target,
+            total,
+        }))
+    }
+
+    /// The copies of [`Self::duplicate_3d`], once their insertion mode is known.
+    pub(crate) fn copy_items_3d(&mut self, copy: &Items3d) -> Result<(), String> {
+        let Items3d {
+            ids,
+            aids,
+            base,
+            target,
+            total,
+        } = copy;
+        let (base, target, total) = (*base, *target, *total);
+        let mode = self.copy_mode();
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let mut c = ar::copy_items(doc, ids, base, target, total)?;
+        let mut c = ar::copy_items(doc, ids, base, target, total, mode)?;
         c.extend(e3::copy_aids(doc, aids, target.from(doc, base)?, total)?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
@@ -360,6 +391,65 @@ pub fn with_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+
+    #[test]
+    fn copies_in_3d_are_numbered_as_the_insertion_mode_says() {
+        // P3D-022 and P3D-007: with prompt the dialog asks, else the project's mode counts.
+        use crate::state::Dialog;
+        use seized_core::numbering::{COPY_MODE_SETTING, CopyMode};
+        use seized_core::value::Value;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let signs = |s: &AppState| -> Vec<String> {
+            let doc = &s.session().unwrap().doc;
+            let mut all: Vec<String> = doc
+                .iter()
+                .map(|o| o.text(m3::GROUPING_KEY).to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            all.sort();
+            all
+        };
+        let panel = |s: &AppState| {
+            let doc = &s.session().unwrap().doc;
+            p3::items_in(doc, space)[0].id
+        };
+        let id = panel(&s);
+        let beside = |x| ar::Target::By(v3(x, 0.0, 0.0));
+        s.duplicate_3d(&[id], &[], Vec3::default(), beside(700.0), 3)
+            .unwrap();
+        assert_eq!(signs(&s), ["MP1", "MP2", "MP3"]);
+
+        let mode = |s: &mut AppState, m: &str| {
+            s.set_setting(COPY_MODE_SETTING, Value::Text(m.into()))
+                .unwrap()
+        };
+        mode(&mut s, "keep");
+        s.duplicate_3d(&[id], &[], Vec3::default(), beside(-700.0), 2)
+            .unwrap();
+        assert_eq!(signs(&s), ["MP1", "MP1", "MP2", "MP3"]);
+
+        mode(&mut s, "prompt");
+        s.duplicate_3d(&[id], &[], Vec3::default(), beside(-1400.0), 2)
+            .unwrap();
+        assert_eq!(signs(&s).len(), 4, "nothing before the answer");
+        let Some(Dialog::InsertionMode { copy, .. }) = s.dialog.take() else {
+            panic!("no dialog")
+        };
+        s.choose_insertion_mode(CopyMode::Number, false, false, false)
+            .unwrap();
+        s.make_copy(copy).unwrap();
+        assert_eq!(signs(&s), ["MP1", "MP1", "MP2", "MP3", "MP4"]);
+
+        s.copy_layout_space(space).unwrap();
+        s.duplicate(crate::element_edit::Copying::LayoutSpace)
+            .unwrap();
+        assert!(matches!(&s.dialog, Some(Dialog::InsertionMode { copy, .. })
+            if *copy == crate::element_edit::Copying::LayoutSpace));
+    }
 
     #[test]
     fn a_rail_is_duplicated_shortened_and_measured_through_the_app() {

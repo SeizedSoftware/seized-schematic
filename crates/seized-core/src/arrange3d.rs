@@ -448,13 +448,14 @@ pub fn move_items(
 }
 
 /// Duplicate (P3D-022): copies of items `ids`, `total` of each in all, the first copy put
-/// down as [`moved`] puts the items, each next one as much farther.
+/// down as [`moved`] puts the items, each next one as much farther, numbered as `mode` says.
 pub fn copy_items(
     doc: &Document,
     ids: &[ObjectId],
     base: Vec3,
     target: Target,
     total: u32,
+    mode: crate::numbering::CopyMode,
 ) -> Result<Vec<Change>, String> {
     if total < 2 {
         return Err("The total must be at least 2".into());
@@ -474,9 +475,12 @@ pub fn copy_items(
                 )
             }
         };
+        let mut copies = Vec::new();
         for (id, parent, t) in moved(doc, ids, base, target)? {
-            out.extend(crate::edit3d::copy_to(doc, id, parent, &t));
+            copies.extend(crate::edit3d::copy_to(doc, id, parent, &t));
         }
+        crate::layout_space::renumber(doc, &out, &mut copies, mode);
+        out.extend(copies.into_iter().map(Change::Insert));
     }
     Ok(out)
 }

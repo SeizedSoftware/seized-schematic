@@ -1999,21 +1999,24 @@ impl SeizedSchematicApp {
                     ] {
                         ui.radio_value(mode, m, i.tr(label));
                     }
-                    ui.add_enabled(
-                        *mode != CopyMode::Keep,
-                        egui::Checkbox::new(number_prefix, i.tr("Number prefix if existing")),
-                    );
-                    ui.add_enabled(
-                        *mode != CopyMode::Keep,
-                        egui::Checkbox::new(
-                            number_circuit,
-                            i.tr("Number circuit number if existing"),
-                        ),
-                    );
+                    // Copies in 3D only count the number at the end up.
+                    if copy.page().is_some() {
+                        ui.add_enabled(
+                            *mode != CopyMode::Keep,
+                            egui::Checkbox::new(number_prefix, i.tr("Number prefix if existing")),
+                        );
+                        ui.add_enabled(
+                            *mode != CopyMode::Keep,
+                            egui::Checkbox::new(
+                                number_circuit,
+                                i.tr("Number circuit number if existing"),
+                            ),
+                        );
+                    }
                     ui.checkbox(always, i.tr("Always use this insertion mode"));
                     match ok_cancel(ui, &i, "OK") {
                         Some(true) => {
-                            let copy = *copy;
+                            let copy = copy.clone();
                             if let Err(e) =
                                 self.state.choose_insertion_mode(
                                     *mode,

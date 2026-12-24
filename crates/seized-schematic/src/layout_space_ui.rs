@@ -256,7 +256,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut cui.overwrite, i.tr("Overwrite"));
-            ui.checkbox(&mut cui.number, i.tr("Number"));
             if ui
                 .add_enabled(edit, egui::Button::new(i.tr("Paste")))
                 .clicked()
@@ -878,7 +877,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::ApplyInterpretation(t)) => state.apply_interpretation(t).map(|_| ()),
         Some(Ask::Copy(id)) => state.copy_layout_space(id),
         Some(Ask::Cut(id)) => state.cut_layout_space(id),
-        Some(Ask::Paste) => state.paste_layout_space().map(|_| ()),
+        Some(Ask::Paste) => state.duplicate(crate::element_edit::Copying::LayoutSpace),
         Some(Ask::View(a)) => a(state),
         Some(Ask::ToggleClearances) => {
             state.view3d.clearances = !state.view3d.clearances;
