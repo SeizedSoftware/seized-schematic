@@ -117,6 +117,8 @@ pub struct Arrangement {
     pub handle: Handle,
     /// Held by the handle its 3D macro defines instead, where it has one ("graphical macro").
     pub graphical: bool,
+    /// A handle on an edge lies out by the item's mounting clearance there (P3D-013).
+    pub clearances: bool,
     /// Degrees about the surface's Z, counter-clockwise.
     pub angle: f64,
     /// Added to the picked point, in the surface's axes.
@@ -131,6 +133,7 @@ impl Default for Arrangement {
         Arrangement {
             handle: Handle::LOWER_LEFT,
             graphical: false,
+            clearances: false,
             angle: 0.0,
             offset: (0.0, 0.0, 0.0),
             mode: PlacingMode::LeftToRight,
@@ -154,14 +157,27 @@ pub struct Footprint {
     pub size: (f64, f64),
     /// The handle its 3D macro defines, from its lower left.
     pub graphical: Option<(f64, f64)>,
+    /// The mounting clearances of its part: left, right, above, below.
+    pub clearances: [f64; 4],
 }
 
 impl Footprint {
     /// Where arrangement `a` holds it, from its lower left.
     pub fn held(&self, a: &Arrangement) -> (f64, f64) {
-        self.graphical
-            .filter(|_| a.graphical)
-            .unwrap_or_else(|| a.handle.on(self.size))
+        if let Some(at) = self.graphical.filter(|_| a.graphical) {
+            return at;
+        }
+        let [left, right, above, below] = if a.clearances {
+            self.clearances
+        } else {
+            [0.0; 4]
+        };
+        // The middle stays the item's own, which a rail holds it by.
+        let (x, y) = a.handle.on(self.size);
+        (
+            x + [-left, 0.0, right][usize::from(a.handle.column)],
+            y + [-below, 0.0, above][usize::from(a.handle.row)],
+        )
     }
 }
 
@@ -757,6 +773,7 @@ mod tests {
             let items = sizes.map(|size| Footprint {
                 size,
                 graphical: None,
+                clearances: [1.0, 2.0, 3.0, 4.0],
             });
             row(&items, (100.0, 200.0), a)
                 .iter()
@@ -781,6 +798,10 @@ mod tests {
         let b = boxes(&a);
         let y: Vec<f64> = b.iter().map(|b| b.1.1.round()).collect();
         assert_eq!(y, [200.0, 100.0, 30.0]);
+        // Clear of the picked point by what is to stay free there.
+        a.clearances = true;
+        assert!(boxes(&a).iter().all(|b| b.1.1 <= 197.0 + 1e-9));
+        a.clearances = false;
         a.mode = PlacingMode::LeftToRight;
         a.reference = DistanceReference::Centers;
         a.distance = 50.0;

@@ -91,7 +91,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
-* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
+* {cmd:view3d.next_handle} changes the handle the item hangs on. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
@@ -118,7 +118,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 
 | Command | What it does |
 |---|---|
-| {cmd:view3d.move} | Moves the selection from a base point to a target. An item put down on another surface belongs to it from then on |
+| {cmd:view3d.move} | Moves the selection from a base point to a target. **Move by offset** above the view moves it by **Offset X**, **Offset Y** and **Offset Z** without a click. An item put down on another surface belongs to it from then on |
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |

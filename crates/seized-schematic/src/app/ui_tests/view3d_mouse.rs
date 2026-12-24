@@ -1486,4 +1486,18 @@ fn a_panel_is_hung_below_the_one_it_is_put_on_only_when_asked_to() {
     let status = h.state().state.status.clone();
     assert_eq!(doc(&h).get(new).unwrap().parent, Some(space), "{status}");
     assert!((at(&h).x - start.x - 100.0).abs() < 1e-2, "{:?}", at(&h));
+
+    // By the offset from where it is, without a click.
+    let before = at(&h);
+    let s = &mut h.state_mut().state;
+    s.selection3d = vec![new];
+    s.start_tool3d(Command::Move).unwrap();
+    s.tools3d.offset = (5.0, -10.0, 0.0);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Move by offset")
+        .click();
+    h.run_steps(3);
+    let moved = at(&h) - before;
+    assert!((moved - v3(5.0, -10.0, 0.0)).length() < 1e-6, "{moved:?}");
+    assert!(h.state().state.tools3d.running.is_none());
 }

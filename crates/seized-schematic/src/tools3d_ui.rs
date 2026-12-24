@@ -960,6 +960,32 @@ impl AppState {
         });
     }
 
+    /// Moves or duplicates what the running command holds by the offset from where it is,
+    /// without a click (P3D-013: with reference to the original position).
+    fn move_by_offset_3d(&mut self) -> Result<(), String> {
+        let Some(r) = self.tools3d.running.clone() else {
+            return Ok(());
+        };
+        let (x, y, z) = self.tools3d.offset;
+        let by = Pick::at(v3(x, y, z));
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let from = Running {
+            picks: vec![Pick::at(Vec3::default())],
+            ..r
+        };
+        let (base, target) = self.drop_target(doc, &from, &by).ok_or("Pick the target")?;
+        if from.command == Command::Move {
+            self.move_3d(&from.items, &from.aids, base, target)?;
+        } else {
+            let total = self.edit3d_ui.total;
+            self.duplicate_3d(&from.items, &from.aids, base, target, total)?;
+        }
+        // Points and paths defined next use the same fields.
+        self.tools3d.offset = (0.0, 0.0, 0.0);
+        self.cancel_tool3d();
+        Ok(())
+    }
+
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
         self.tools3d.coinciding = None;
@@ -1654,7 +1680,7 @@ impl AppState {
         match (r.command, surface, world) {
             (Command::Devices, Some(s), Some(w)) => {
                 let devices = self.next_devices(doc, r);
-                let sizes: Vec<_> = devices.iter().map(d3::ToPlace::footprint).collect();
+                let sizes: Vec<_> = devices.iter().map(|d| d.footprint(doc)).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
                 let boxes: Vec<(Rigid, Vec3, Vec3)> =
                     ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id, p.aid))
@@ -2902,6 +2928,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                         }
                     });
             });
+            ui.add_enabled_ui(!graphical, |ui| {
+                ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
+            });
             egui::ComboBox::from_label(i.tr("Placing mode"))
                 .selected_text(i.tr(a.mode.label()))
                 .show_ui(ui, |ui| {
@@ -2994,6 +3023,16 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 let l = ui.label(i.tr("Total"));
                 ui.add(egui::DragValue::new(&mut state.edit3d_ui.total).range(2..=100))
                     .labelled_by(l.id);
+            }
+            offset_fields(state, ui, i);
+            let label = match command {
+                Command::Copy => "Duplicate by offset",
+                _ => "Move by offset",
+            };
+            if ui.button(i.tr(label)).clicked()
+                && let Err(e) = state.move_by_offset_3d()
+            {
+                state.status = e;
             }
             let items = state.tools3d.running.as_ref().map(|r| &r.items[..]);
             if let (Some(items), Some(s)) = (items, state.session())
