@@ -748,7 +748,7 @@ fn a_motor_starter_from_first_page_to_reports() {
 
 /// The pilot's 3D layout with the mouse in the 3D view: an enclosure, on its mounting panel
 /// two rails between wire ducts.
-fn build_layout(h: &mut Checked) {
+pub(super) fn build_layout(h: &mut Checked) {
     use super::view3d_mouse as mouse;
     h.state_mut()
         .run("layout_space.new", &mut ActionContext::new());
@@ -846,7 +846,7 @@ fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) 
 
 /// The switching devices on the upper rail and the terminal strips on the lower one, then
 /// every connection between them routed from the wiring manager.
-fn mount_and_wire(h: &mut Checked) {
+pub(super) fn mount_and_wire(h: &mut Checked) {
     h.state_mut().run(
         "data.mounting_layout_3d_navigator",
         &mut ActionContext::new(),
@@ -872,12 +872,18 @@ fn mount_and_wire(h: &mut Checked) {
             .chain(&strips)
             .any(|t| t.strip_prefix("=M1+CAB") == Some(tag))
     };
-    let rows = h.state().state.wiring_rows();
+    let mut rows = h.state_mut().state.wiring_rows();
+    // Of "-Q1:2" the device alone.
+    for r in &mut rows {
+        for end in [&mut r.source, &mut r.target] {
+            end.truncate(end.find(':').unwrap_or(end.len()));
+        }
+    }
     let shown: Vec<String> = rows
         .iter()
         .map(|r| {
             format!(
-                "{} > {}: {:?} {:?} {}",
+                "{} > {}: {:?} {:?} {:?}",
                 r.source, r.target, r.status, r.length, r.message
             )
         })

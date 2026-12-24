@@ -552,7 +552,7 @@ mod tests {
         // RTE-036…039, RPT-045, RTE-041 through the application.
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, _, k) = crate::routing3d_ui::routing_tests::wired(tmp.path());
-        s.route_connections_3d(&[k]).unwrap();
+        s.route_3d(Some(&[k])).unwrap();
         s.run_machine(MachineAsk::Load(Machine::KomaxZeta)).unwrap();
         assert_eq!(s.machine_ui.scheme_name, DEFAULT_SCHEME);
         // Komax rows: pull-off over stripping is reported.

@@ -406,6 +406,53 @@ fn krilla_transform(m: Affine) -> Transform {
     Transform::from_row(v[0], v[1], v[2], v[3], v[4], v[5])
 }
 
+/// An image without an alpha channel: PDF/A-1 allows no transparency, not even an unused one.
+#[derive(Clone, Hash)]
+struct Opaque {
+    rgb: Arc<[u8]>,
+    size: (u32, u32),
+}
+
+impl Opaque {
+    /// The RGBA pixels `data`, laid on white.
+    fn on_white(data: &[u8], width: u32, height: u32) -> Opaque {
+        let rgb = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|[r, g, b, alpha]| {
+                let alpha = u32::from(*alpha);
+                [r, g, b].map(|c| ((u32::from(*c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8)
+            })
+            .collect();
+        Opaque {
+            rgb,
+            size: (width, height),
+        }
+    }
+}
+
+impl krilla::image::CustomImage for Opaque {
+    fn color_channel(&self) -> &[u8] {
+        &self.rgb
+    }
+    fn alpha_channel(&self) -> Option<&[u8]> {
+        None
+    }
+    fn bits_per_component(&self) -> krilla::image::BitsPerComponent {
+        krilla::image::BitsPerComponent::Eight
+    }
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    fn icc_profile(&self) -> Option<&[u8]> {
+        None
+    }
+    fn color_space(&self) -> krilla::image::ImageColorspace {
+        krilla::image::ImageColorspace::Rgb
+    }
+}
+
 /// A PDF page as a drawing surface, in page mm.
 struct PdfSurface<'s, 'p, R: Resources> {
     surface: &'s mut KSurface<'p>,
@@ -413,6 +460,8 @@ struct PdfSurface<'s, 'p, R: Resources> {
     colors: Colors,
     builtin: &'s [Arc<Loaded>],
     images: &'s mut HashMap<String, Option<krilla::image::Image>>,
+    /// Images lose their transparency on white: PDF/A-1 allows none.
+    opaque: bool,
 }
 
 impl<R: Resources> PdfSurface<'_, '_, R> {
@@ -540,10 +589,15 @@ impl<R: Resources> Surface for PdfSurface<'_, '_, R> {
 
     fn image(&mut self, corners: [Point; 4], file: &str) -> bool {
         if !self.images.contains_key(file) {
-            let img = self
-                .res
-                .image(file)
-                .map(|(data, w, h)| krilla::image::Image::from_rgba8(data, w, h));
+            let opaque = self.opaque;
+            let img = self.res.image(file).and_then(|(data, w, h)| {
+                if opaque {
+                    let image = Opaque::on_white(&data, w, h);
+                    krilla::image::Image::from_custom(image, false).ok()
+                } else {
+                    Some(krilla::image::Image::from_rgba8(data, w, h))
+                }
+            });
             self.images.insert(file.to_string(), img);
         }
         let Some(Some(img)) = self.images.get(file).cloned() else {
@@ -679,6 +733,7 @@ pub fn instructions<R: Resources>(
                 colors: Colors::COLOR,
                 builtin: &builtin,
                 images: &mut images,
+                opaque: false,
             };
             let black = [0, 0, 0, 255];
             let mut y = A4.1 - MARGIN;
@@ -797,6 +852,7 @@ pub fn export<R: Resources>(
                 colors: o.colors,
                 builtin: &builtin,
                 images: &mut images,
+                opaque: o.pdfa,
             };
             draw_page(&mut s, page, &fonts, &o.draw, &mut links);
             surface.pop();
@@ -1046,6 +1102,7 @@ pub fn sheet<R: Resources>(
             colors: Colors::COLOR,
             builtin: &builtin,
             images: &mut images,
+            opaque: false,
         };
         const BLACK: Rgba = [0, 0, 0, 255];
         for m in marks {
@@ -1099,8 +1156,9 @@ mod tests {
         fn font(&mut self, _: &str, _: bool, _: bool) -> Option<FontData> {
             None
         }
+        /// Eight red pixels, half transparent.
         fn image(&mut self, _: &str) -> Option<(Vec<u8>, u32, u32)> {
-            None
+            Some(([255, 0, 0, 128].repeat(8), 4, 2))
         }
         fn link(&mut self, target: &str) -> Option<String> {
             target.starts_with("https://").then(|| target.to_string())
@@ -1198,7 +1256,13 @@ mod tests {
                 ),
             ],
         );
-        for c in [line, text] {
+        let (_, picture) = seized_core::image::new_image(
+            ids[0],
+            seized_geom::Shape::rect(pt(20.0, 200.0), pt(60.0, 220.0)),
+            &seized_core::files::FileRef::referenced("logo.png"),
+            (40.0, 20.0),
+        );
+        for c in [line, text, picture] {
             if let seized_core::command::Change::Insert(o) = c {
                 doc.insert(o);
             }
@@ -1404,7 +1468,8 @@ mod tests {
         assert_ne!(on_target, on_source);
         assert!(count(&pdf, b"/ToUnicode") > 0, "searchable text");
 
-        // PDF/A-1b: the same pages pass its validation.
+        // PDF/A-1b: the same pages pass its validation, the picture without its transparency.
+        assert_eq!(count(&pdf, b"/SMask"), 1);
         let archived = export(
             &pages,
             &Options {
@@ -1417,6 +1482,10 @@ mod tests {
         );
         let archived = archived.unwrap();
         assert_eq!(count(&archived, b"/JavaScript"), 0, "PDF/A: no red frames");
+        assert_eq!(count(&archived, b"/SMask"), 0);
+        assert_eq!(count(&archived, b"/Subtype/Image"), 1);
+        let red = Opaque::on_white(&[255, 0, 0, 128, 9, 9, 9, 0], 2, 1);
+        assert_eq!(red.rgb[..], [255, 127, 127, 255, 255, 255]);
     }
 
     /// The objects of a PDF as its cross-reference sections give them, the latest update

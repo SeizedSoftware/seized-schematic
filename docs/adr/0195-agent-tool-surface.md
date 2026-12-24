@@ -1,6 +1,6 @@
 # ADR-0195: The agents' tool surface
 
-**Status:** accepted (2026-12-02) · **Spec:** MCP-003, MCP-014 (T13.4); MCP-004 and MCP-005 add curated tools on it ·
+**Status:** accepted (2026-12-02), amended by ADR-0298 · **Spec:** MCP-003, MCP-014 (T13.4); MCP-004 and MCP-005 add curated tools on it ·
 **Builds on:** ADR-0041 and ADR-0092 (the action registry), ADR-0176 (configurator commands), ADR-0194, ADR-0196,
 ADR-0197
 

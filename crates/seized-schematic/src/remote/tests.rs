@@ -181,7 +181,8 @@ fn the_web_service_answers_a_ping_and_a_call() {
     let mut registry = crate::actions::build_registry();
     registry.register(
         seized_core::action::ActionDef::new("test.greet", "Greet", "")
-            .params(const { &[seized_core::action::Param::required("Name", "Who")] }),
+            .params(const { &[seized_core::action::Param::required("Name", "Who")] })
+            .effect(seized_core::action::Effect::Read),
         |_: &mut AppState, c| {
             let text = format!("Hello <{}>", c.get("Name").unwrap());
             c.set(seized_core::action::RESULT, text);
@@ -405,6 +406,10 @@ fn after_changing_the_port_generation_works_on_the_new_port() {
     let (a, b, c) = (free_port(), free_port(), free_port());
     s.settings
         .set(PORTS_SETTING, Value::Text(a.to_string()))
+        .unwrap();
+    // Generating writes a project beside the open one (ADR-0298).
+    s.settings
+        .set(LOCAL_PROFILE_SETTING, Value::Text("external".into()))
         .unwrap();
     enable(&mut s);
     let old = announced(&s);

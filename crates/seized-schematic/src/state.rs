@@ -823,6 +823,8 @@ pub struct AppState {
     pub keys_ui: KeysUi,
     /// Shortcut bindings; defaults come from the action registry (see `SeizedSchematicApp`).
     pub keymap: Keymap,
+    /// The first key of a two-key shortcut, pressed and waiting for the second (ECU-088).
+    pub key_pending: Option<String>,
     /// Every action (ADR-0093): shared, so code holding the state runs actions through
     /// [`AppState::run_action`] while the registry is borrowed.
     pub actions: Rc<seized_core::action::ActionRegistry<AppState>>,
@@ -1149,6 +1151,10 @@ pub struct AppState {
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
+    /// Whether the client on standard input can ask its own user (ADR-0298).
+    pub mcp_stdio_elicits: bool,
+    /// The window of the connected agents is open.
+    pub mcp_sessions_open: bool,
     /// What agents changed last, and when: drawn highlighted for a while (MCP-002).
     pub agent_marks: Option<(Vec<ObjectId>, std::time::Instant)>,
     /// Agents' checkpoints and the user's review of their steps (MCP-011).
@@ -1264,6 +1270,7 @@ impl AppState {
         let config = ConfigDirs::at(projects_dir.join(".seized-config"))
             .with_documents(projects_dir.join("documents"));
         let mut s = Self::with_config(env, config);
+        s.remote_dir = Some(projects_dir.join(".seized-remote"));
         settings_store::load_file_layers(&mut s.settings, &s.config, s.env.as_ref());
         // Pin the projects folder in the (test-local) settings so applying settings can never
         // redirect a test to the real user folder.
@@ -1482,6 +1489,7 @@ impl AppState {
             settings_ui: SettingsUi::default(),
             keys_ui: KeysUi::default(),
             keymap: Keymap::from_defs(std::iter::empty()),
+            key_pending: None,
             actions: Rc::new(crate::actions::build_registry()),
             dock: dock::default_layout(),
             focused_tab: None,
@@ -1626,6 +1634,8 @@ impl AppState {
             remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
+            mcp_stdio_elicits: false,
+            mcp_sessions_open: false,
             agent_marks: None,
             checkpoints: Vec::new(),
             agent_review: None,

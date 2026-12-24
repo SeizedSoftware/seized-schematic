@@ -37,7 +37,9 @@ const Model3d = (() => {
       -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
   }
 
-  // --- glTF: the embedded buffer, one mesh per node (ADR-0143's writer) ---
+  // --- glTF: the embedded buffer, one mesh per node (ADR-0143's writer).
+  // The meshes are in mm with z upwards, as markups are; the nodes' matrices, which turn them into
+  // glTF's metres with y upwards, are for other programs. ---
   function parse(text) {
     const g = JSON.parse(text);
     const uri = g.buffers?.[0]?.uri || "";

@@ -2,7 +2,7 @@
 //! the wire list derived from routed 3D connections, the machines and their schemes, the
 //! machines' limits applied in the export, and the export state for re-export.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
@@ -532,6 +532,47 @@ pub fn record(doc: &Document, k: ObjectId, machine: Machine) -> Option<&Object> 
     })
 }
 
+/// The wires `l` refuses and why (RTE-033, RTE-040); a bundle over the wire count or the
+/// total cross-section is refused whole.
+fn refusals(wires: &[Wire], l: &Limits) -> BTreeMap<ObjectId, String> {
+    let mut bundles: BTreeMap<&str, (u32, f64)> = BTreeMap::new();
+    for w in wires.iter().filter(|w| !w.bundle.is_empty()) {
+        let e = bundles.entry(&w.bundle).or_default();
+        e.0 += 1;
+        e.1 += w.cross_section_mm2().unwrap_or(0.0);
+    }
+    let reason = |w: &Wire| {
+        if w.length > l.max_length {
+            return Some(format!(
+                "Longer than the maximum length {} mm",
+                l.max_length
+            ));
+        }
+        let cs = w.cross_section_mm2();
+        if let (Some(cs), Some(max)) = (cs, l.max_cross_section)
+            && cs > max
+        {
+            return Some(format!("Cross-section above the maximum {max} mm²"));
+        }
+        if let (Some(cs), Some(min)) = (cs, l.min_cross_section)
+            && cs < min
+        {
+            return Some(format!("Cross-section below the minimum {min} mm²"));
+        }
+        let (n, total) = bundles.get(w.bundle.as_str())?;
+        if let Some(m) = l.max_wires_per_bundle.filter(|m| n > m) {
+            return Some(format!("Bundle {} has more than {m} wires", w.bundle));
+        }
+        l.max_total_cross_section
+            .filter(|m| total > m)
+            .map(|_| format!("Bundle {} exceeds the total cross-section", w.bundle))
+    };
+    wires
+        .iter()
+        .filter_map(|w| Some((w.connection, reason(w)?)))
+        .collect()
+}
+
 /// The export of `wires` with `scheme` (ADR-0122, ADR-0137): without `reexport` only wires
 /// not yet exported with these values to this machine; the machine's limits applied; each
 /// end's machine command from the scheme (RTE-036); a record written per exported wire.
@@ -542,13 +583,7 @@ pub fn export(doc: &Document, wires: &[Wire], scheme: &Scheme, reexport: bool) -
         .of_class(crate::props::class::PROJECT)
         .next()
         .map(|o| o.id);
-    // Bundles over the wire count or total cross-section are refused whole (RTE-040).
-    let mut bundles: BTreeMap<&str, (u32, f64)> = BTreeMap::new();
-    for w in wires.iter().filter(|w| !w.bundle.is_empty()) {
-        let e = bundles.entry(&w.bundle).or_default();
-        e.0 += 1;
-        e.1 += w.cross_section_mm2().unwrap_or(0.0);
-    }
+    let refused = refusals(wires, l);
     for w in wires {
         let hash = w.hash();
         let existing = record(doc, w.connection, scheme.machine);
@@ -556,39 +591,8 @@ pub fn export(doc: &Document, wires: &[Wire], scheme: &Scheme, reexport: bool) -
             continue;
         }
         let cs = w.cross_section_mm2();
-        let reason = if w.length > l.max_length {
-            Some(format!(
-                "Longer than the maximum length {} mm",
-                l.max_length
-            ))
-        } else if let (Some(cs), Some(max)) = (cs, l.max_cross_section)
-            && cs > max
-        {
-            Some(format!("Cross-section above the maximum {max} mm²"))
-        } else if let (Some(cs), Some(min)) = (cs, l.min_cross_section)
-            && cs < min
-        {
-            Some(format!("Cross-section below the minimum {min} mm²"))
-        } else if let Some((n, total)) = bundles.get(w.bundle.as_str()) {
-            if l.max_wires_per_bundle.is_some_and(|m| *n > m) {
-                Some(format!(
-                    "Bundle {} has more than {} wires",
-                    w.bundle,
-                    l.max_wires_per_bundle.unwrap_or(0)
-                ))
-            } else if l.max_total_cross_section.is_some_and(|m| *total > m) {
-                Some(format!(
-                    "Bundle {} exceeds the total cross-section",
-                    w.bundle
-                ))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        match reason {
-            Some(why) => out.not_exported.push((w.clone(), why)),
+        match refused.get(&w.connection) {
+            Some(why) => out.not_exported.push((w.clone(), why.clone())),
             None => {
                 let mut row = w.clone();
                 // Shorter than the minimum: output at the minimum (RTE-040).
@@ -639,6 +643,38 @@ pub fn export(doc: &Document, wires: &[Wire], scheme: &Scheme, reexport: bool) -
         w.number = n + 1;
     }
     out
+}
+
+/// Which routed connections the machines have, and which one machine refuses (RTE-006).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct States {
+    /// Exported to any machine and unchanged since.
+    pub exported: BTreeSet<ObjectId>,
+    /// Refused by the scheme asked about, and why.
+    pub refused: BTreeMap<ObjectId, String>,
+}
+
+/// The export states of `wires`, refusals as `scheme` sees them.
+pub fn states(doc: &Document, wires: &[Wire], scheme: &Scheme) -> States {
+    let mut hashes: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for r in doc.of_class(RECORD_CLASS) {
+        hashes
+            .entry(r.text(RECORD_CONNECTION_KEY))
+            .or_default()
+            .push(r.text(RECORD_HASH_KEY));
+    }
+    States {
+        exported: wires
+            .iter()
+            .filter(|w| {
+                hashes
+                    .get(w.connection.to_string().as_str())
+                    .is_some_and(|h| h.contains(&w.hash().as_str()))
+            })
+            .map(|w| w.connection)
+            .collect(),
+        refused: refusals(wires, &scheme.limits),
+    }
 }
 
 /// One line of the removal list (RTE-041).

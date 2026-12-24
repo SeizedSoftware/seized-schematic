@@ -763,6 +763,21 @@ pub fn toggle_panel(layout: &mut Layout, flyouts: &mut Flyouts, tab: Tab) {
     }
 }
 
+/// Shows panel `tab`, open or not, and focuses it.
+pub fn show_panel(layout: &mut Layout, flyouts: &mut Flyouts, tab: Tab) {
+    flyouts.retain(|(t, _)| *t != tab);
+    if layout.find_tab(&tab).is_none() {
+        toggle(layout, tab);
+    }
+    if let Some(path) = layout.find_tab(&tab) {
+        let _ = layout.set_active_tab(path);
+        layout.set_focused_node_and_surface(NodePath {
+            surface: path.surface,
+            node: path.node,
+        });
+    }
+}
+
 /// Activates and focuses the next panel in reading order (Ctrl+F12, UI-027).
 pub fn focus_next(layout: &mut Layout, current: Option<Tab>) -> Option<Tab> {
     let tabs: Vec<(TabPath, Tab)> = layout.iter_all_tabs().map(|(p, t)| (p, *t)).collect();

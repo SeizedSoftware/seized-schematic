@@ -1,0 +1,6 @@
+ORGANIZATION_BLOCK "(*{name}*)"
+(*{LocalVariableDeclaration}*)
+BEGIN
+(*{LOOP:dos}*)(*{Comment}*)
+(*{Call}*);
+(*{END_LOOP}*)END_ORGANIZATION_BLOCK

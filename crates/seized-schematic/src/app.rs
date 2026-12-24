@@ -471,6 +471,7 @@ impl SeizedSchematicApp {
             || self.state.dialog.is_some()
             || self.state.keys_ui.recording
         {
+            self.state.key_pending = None;
             return;
         }
         let mut hits = Vec::new();
@@ -496,6 +497,7 @@ impl SeizedSchematicApp {
         } else {
             self.state.keymap.active(self.state.view3d.hovered)
         };
+        self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
             // A command that cannot run leaves its key to the view under the mouse: Del in a
             // 3D window deletes there while the page editor has nothing selected.
@@ -510,6 +512,87 @@ impl SeizedSchematicApp {
         for id in hits {
             if self.state.action_enabled(&id) {
                 self.run(&id, &mut ActionContext::new());
+            }
+        }
+    }
+
+    /// Shortcuts of two keys pressed one after the other (ECU-088: Alt+E then Alt+M). The
+    /// first key is taken only when a command behind it can run; the next key press then
+    /// belongs to the sequence, whatever it is. Escape or a click ends it.
+    fn key_sequences(
+        &mut self,
+        ctx: &egui::Context,
+        keys: &[(String, String)],
+        hits: &mut Vec<String>,
+    ) {
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.state.key_pending = None;
+        }
+        // Both keys can come within one frame, so the presses are gone through in order.
+        let presses: Vec<(egui::Modifiers, egui::Key, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } if !shortcut::is_modifier(*key) => Some((*modifiers, *key, *repeat)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (modifiers, key, repeat) in presses {
+            let text = shortcut::canonical(&egui::KeyboardShortcut::new(modifiers, key));
+            let used = match self.state.key_pending.take() {
+                // The first key held down is no second key.
+                Some(first) if repeat && first == text => {
+                    self.state.key_pending = Some(first);
+                    true
+                }
+                Some(first) => {
+                    let whole = shortcut::sequence(&first, &text);
+                    let hit = keys.iter().find(|(_, k)| *k == whole);
+                    self.state.status = match hit {
+                        Some((id, _)) => {
+                            hits.push(id.clone());
+                            String::new()
+                        }
+                        None if key == egui::Key::Escape => String::new(),
+                        None => format!("{whole}: {}", self.state.i18n.tr("No command")),
+                    };
+                    true
+                }
+                None => {
+                    let begins = !repeat
+                        && keys.iter().any(|(id, k)| {
+                            k.split_once(' ').is_some_and(|(first, _)| first == text)
+                                && self.state.action_enabled(id)
+                        });
+                    if begins {
+                        self.state.status =
+                            format!("{text}: {}", self.state.i18n.tr("Press the second key…"));
+                        self.state.key_pending = Some(text);
+                    }
+                    begins
+                }
+            };
+            if used {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| match e {
+                        egui::Event::Key {
+                            key: k,
+                            pressed: true,
+                            modifiers: m,
+                            ..
+                        } => (*m, *k) != (modifiers, key),
+                        // What the key would have typed, into the input box for one.
+                        egui::Event::Text(_) => false,
+                        _ => true,
+                    });
+                });
             }
         }
     }
@@ -537,9 +620,15 @@ impl SeizedSchematicApp {
                     {
                         self.state.stop_mcp_agents();
                     }
-                    ui.label(status).on_hover_text(i.tr(
-                        "The MCP server agents work on this project through (settings: AI agents)",
-                    ));
+                    if ui
+                        .link(status)
+                        .on_hover_text(i.tr(
+                            "The MCP server agents work on this project through; click for the connected agents",
+                        ))
+                        .clicked()
+                    {
+                        self.state.mcp_sessions_open = true;
+                    }
                     // MCP-011: review what agents did since their latest checkpoint.
                     if let Some((client, name)) = self.state.latest_checkpoint()
                         && ui
@@ -2615,6 +2704,7 @@ impl eframe::App for SeizedSchematicApp {
         }
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
+        crate::mcp_sessions::sessions_window(&mut self.state, &ctx);
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
@@ -3012,7 +3102,9 @@ mod ui_tests {
         }
     }
 
+    mod agents;
     mod configurator;
+    mod exchange_files;
     mod export3d;
     mod harness_library;
     mod harness_window2d;
@@ -3039,6 +3131,7 @@ mod ui_tests {
     mod standard_change;
     mod translation;
     mod view3d_mouse;
+    mod wiring_tools;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a
     /// triple-click.

@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use seized_core::command::Change;
 use seized_core::config_component::Datum;
-use seized_core::config_examples as ex;
+use seized_core::config_examples::{self as ex, disciplines as exd};
 use seized_core::config_exchange::Exchange;
 use seized_core::config_formula::literal_formula;
+use seized_core::object::Document;
 use seized_store::config_model_store::ModelDb;
 
 use crate::state::AppState;
@@ -38,6 +40,9 @@ const JOBS: [(&str, &str); 4] = [
     ("4-web.jmx", include_str!("../tutorial/jobs/4-web.jmx")),
     ("5-map.jmx", include_str!("../tutorial/jobs/5-map.jmx")),
 ];
+
+/// What brings a model from one state of the tutorial to the next.
+type Step = fn(&Document) -> Result<Vec<Change>, String>;
 
 /// Folder `dir` as a text of a formula inside XML, ending with a separator.
 fn folder_literal(dir: &Path) -> String {
@@ -72,7 +77,7 @@ pub fn write(folder: &Path) -> Result<PathBuf, String> {
     for (path, text) in FILES {
         put(path, text)?;
     }
-    for (path, text) in ex::LIST_TEXTS {
+    for (path, text) in ex::LIST_TEXTS.into_iter().chain(exd::PROGRAM_TEXTS) {
         put(&format!("models/{path}"), text)?;
     }
     let import = folder_literal(&folder.join("import"));
@@ -83,24 +88,24 @@ pub fn write(folder: &Path) -> Result<PathBuf, String> {
             .replace("{export}", &export);
         put(&format!("jobs/{name}"), &text)?;
     }
-    let failed = |e: seized_store::StoreError| e.to_string();
-    let mut m = ModelDb::create(&folder.join("models/start.sscm")).map_err(failed)?;
-    let cs = ex::feeder(&m.session.doc)?;
-    m.session
-        .commit("Tutorial", cs)
-        .map_err(|e| e.to_string())?;
-    m.save().map_err(failed)?;
-    let start = m.session.doc.clone();
-    let mut m = ModelDb::create(&folder.join("models/upgraded.sscm")).map_err(failed)?;
-    for step in [ex::feeder, ex::upgraded] {
-        let cs = step(&m.session.doc)?;
-        m.session
-            .commit("Tutorial", cs)
-            .map_err(|e| e.to_string())?;
-    }
-    m.save().map_err(failed)?;
+    crate::config_tutorial_macros::write(&folder.join("models"))?;
+    // A starter model, made by `steps`; what it holds.
+    let model = |name: &str, steps: &[Step]| -> Result<Document, String> {
+        let failed = |e: seized_store::StoreError| e.to_string();
+        let mut m = ModelDb::create(&folder.join("models").join(name)).map_err(failed)?;
+        for step in steps {
+            let cs = step(&m.session.doc)?;
+            m.session
+                .commit("Tutorial", cs)
+                .map_err(|e| e.to_string())?;
+        }
+        m.save().map_err(failed)?;
+        Ok(m.session.doc.clone())
+    };
+    let start = model("start.sscm", &[ex::feeder])?;
+    let mut solution = model("upgraded.sscm", &[ex::feeder, ex::upgraded])?;
+    let generation = model("generation.sscm", &[ex::feeder, exd::disciplines])?;
     // The finished libraries; the command's is in no starter model.
-    let mut solution = m.session.doc.clone();
     let cs = ex::action(&solution)?;
     seized_core::command::apply_raw(&mut solution, cs);
     for (doc, name, file) in [
@@ -109,6 +114,11 @@ pub fn write(folder: &Path) -> Result<PathBuf, String> {
         (&solution, ex::MECHATRONIC, ex::MECHATRONIC),
         (&solution, ex::COMPONENT_LIST, ex::COMPONENT_LIST),
         (&solution, ex::ACTIONS, ex::ACTIONS),
+        (&generation, ex::ARCHITECTURE, "Generation_Architecture"),
+        (&generation, ex::MECHATRONIC, "Generation_Mechatronic"),
+        (&generation, exd::SCHEMATIC, exd::SCHEMATIC),
+        (&generation, exd::PANEL, exd::PANEL),
+        (&generation, exd::PROGRAM, exd::PROGRAM),
     ] {
         let x = Exchange::of(doc, &[name.to_string()])?;
         put(&format!("reference/{file}.sscmx"), &x.to_text())?;
@@ -148,7 +158,7 @@ mod tests {
     use seized_core::cloud::{JobInfo, JobState, Transport};
     use seized_core::config_component as cc;
     use seized_core::config_model as cm;
-    use seized_core::object::{Document, ObjectId};
+    use seized_core::object::ObjectId;
 
     use super::*;
     use crate::actions::tests::{Checked, test_state};
@@ -424,6 +434,121 @@ mod tests {
                 ["No differences"],
                 "{l}"
             );
+        }
+        s.open_config_model(&at.join("models/generation.sscm"))
+            .unwrap();
+        for l in [
+            "Generation_Architecture",
+            "Generation_Mechatronic",
+            exd::SCHEMATIC,
+            exd::PANEL,
+            exd::PROGRAM,
+        ] {
+            assert_eq!(
+                differences(&mut s, &format!("{l}.sscmx")),
+                ["No differences"],
+                "{l}"
+            );
+        }
+    }
+
+    /// The generation chapters' model with project `Plant` holding a feeder, as their first
+    /// step says; the project and the feeder.
+    fn plant(s: &mut Checked, at: &Path) -> (ObjectId, ObjectId) {
+        s.open_config_model(&at.join("models/generation.sscm"))
+            .unwrap();
+        let p = s
+            .new_config_assembly(
+                cm::AssemblyKind::Project,
+                "Plant",
+                &[ex::ARCHITECTURE.into(), ex::MECHATRONIC.into()],
+            )
+            .unwrap();
+        let doc = s.config_doc().unwrap();
+        let root = cm::mechatronic_root_of(doc, p).unwrap();
+        let of = ex::class_name(doc, "Feeder").unwrap();
+        let feeder = s.drop_config_class(root, &of).unwrap();
+        (p, feeder)
+    }
+
+    #[test]
+    fn the_generation_chapters_give_pages_a_panel_and_a_program() {
+        // ECT-025 AC, ECT-030 AC, ECC-015 AC over the tutorial's own files.
+        use seized_core::{function, placement3d as p3, text};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let at = write(&tmp.path().join("Ada's R&D")).unwrap();
+        let (p, feeder) = plant(&mut s, &at);
+        for (inspect, pages, sensors, devices) in [
+            // Two devices and the input cards, four end brackets, three supply terminals and
+            // those of the sensors.
+            (true, 2, 10, 2 + 7 + 4 + 3 + 29),
+            (false, 1, 7, 2 + 5 + 4 + 3 + 20),
+        ] {
+            s.set_config_value(feeder, ex::INSPECT_OPTION, &inspect.to_string())
+                .unwrap();
+            let g = s
+                .generate_schematic_project(p, None, crate::config_generate_ui::Reuse::Fresh)
+                .unwrap();
+            assert!(g.messages.is_empty(), "{:?}", g.messages);
+            let warnings: Vec<String> = {
+                use seized_core::config_log::Severity;
+                let log = &s.config_workbench.as_ref().unwrap().log;
+                let entries = log.actions.iter().flat_map(|a| &a.children);
+                entries
+                    .filter(|e| matches!(e.severity, Severity::Warning | Severity::Error))
+                    .map(|e| e.text.clone())
+                    .collect()
+            };
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let order = s.page_order();
+            assert_eq!(order.len(), pages);
+            let doc = s.project_doc().unwrap();
+            let lang = seized_core::value::Lang::new("en");
+            assert!(
+                !doc.of_class(seized_core::props::class::TEXT)
+                    .any(|t| text::content_of(t, &lang).contains('<')),
+                "every variable and anchor is gone"
+            );
+            let tags: std::collections::BTreeSet<String> = doc
+                .of_class(function::CLASS)
+                .map(|f| {
+                    f.text(seized_core::identifier::Block::Device.key())
+                        .to_string()
+                })
+                .filter(|t| t.starts_with('S'))
+                .collect();
+            let wanted: std::collections::BTreeSet<String> =
+                (1..=sensors).map(|n| format!("S{n}")).collect();
+            assert_eq!(tags, wanted);
+            // The cabinet: its panel, five ducts and two rails beside the devices.
+            let space = doc
+                .of_class(seized_core::layout_space::CLASS)
+                .next()
+                .unwrap()
+                .id;
+            let names: Vec<&str> = p3::items_in(doc, space)
+                .iter()
+                .map(|o| o.text(p3::NAME_KEY))
+                .collect();
+            let is_device = |n: &&&str| {
+                ["X1", "Input", "EndBracket", "Terminal"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+                    || (n.starts_with(['T', 'Q']) && n[1..].parse::<u32>().is_ok())
+            };
+            assert_eq!(names.iter().filter(is_device).count(), devices, "{names:?}");
+            for (kind, n) in [("Duct_", 5), ("Rail_", 2)] {
+                let found = names.iter().filter(|x| x.starts_with(kind)).count();
+                assert_eq!(found, n, "{names:?}");
+            }
+            let files = s
+                .generate_text_code("Plant", exd::PROGRAM_DISCIPLINE)
+                .unwrap();
+            assert_eq!(files.len(), 2, "{files:?}");
+            let program = files.iter().find(|f| f.ends_with("Program.scl")).unwrap();
+            let calls = std::fs::read_to_string(program).unwrap();
+            assert_eq!(calls.matches("CALL ").count(), if inspect { 6 } else { 5 });
         }
     }
 }

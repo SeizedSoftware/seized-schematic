@@ -409,24 +409,6 @@ impl ActionDef {
         self
     }
 
-    /// What it does (ADR-0197): as declared, else external when a parameter names a file or
-    /// folder, which may lie anywhere, else an edit of the open project.
-    pub fn effect_of(&self) -> Effect {
-        self.declared_effect.unwrap_or_else(|| {
-            let path = |n: &str| {
-                let n = n.to_ascii_lowercase();
-                ["file", "folder", "path", "dir"]
-                    .iter()
-                    .any(|w| n.contains(w))
-            };
-            if self.params.iter().any(|p| path(p.name)) {
-                Effect::External
-            } else {
-                Effect::Edit
-            }
-        })
-    }
-
     pub const fn scope(mut self, scope: KeyScope) -> Self {
         self.scope = scope;
         self

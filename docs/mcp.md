@@ -15,7 +15,7 @@ Settings, page **AI agents (MCP)**:
 * **Interface**: `127.0.0.1`, so only programs on this computer reach it. Another address lets other computers connect,
   which the page warns about.
 * **Tokens**: one per client. Type its name and press **Create token**; the token is shown once below the page and kept
-  in your user settings as `name token profile`. Delete its line to revoke it.
+  in your user settings as a hash (`name sha256:… profile`), so nobody can read it there. Delete its line to revoke it.
 * **Profile of stdio clients** and **Ask before deleting more than**: see below.
 
 ## What an agent may do
@@ -32,9 +32,13 @@ Every client has a profile ([ADR-0197](adr/0197-agent-permissions-and-audit.md))
 Every tool needs a profile; a call beyond the client's profile is refused with a tool error, and nothing changes. An
 agent cannot change profiles, tokens or these settings.
 
-Deleting more objects at once than the limit in the settings waits for you: the window asks which agent wants to do
-what, **Allow** runs it, **Refuse** answers the agent with an error and changes nothing. A headless instance
-(`--mcp` without a running window) has nobody to ask and refuses such calls.
+Some calls wait for you: deleting more objects at once than the limit in the settings, replacing files, writing into a
+folder that holds some, and leaving the open project. The window asks which agent wants to do what, **Allow** runs it,
+**Refuse** answers the agent with an error and changes nothing. A headless instance (`--mcp` without a running window)
+asks through its client when that supports MCP elicitation, and refuses such calls when it does not.
+
+Click the MCP entry in the status bar for the **connected agents**: client, program, profile, the last call and its page.
+**Follow** opens the pages an agent works on, **End session** disconnects it.
 
 **Stop agents** in the status bar (or the command `mcp.stop_all`) ends every agent session and refuses every call
 waiting for you; the clients must connect again.
@@ -43,7 +47,7 @@ waiting for you; the clients must connect again.
 
 Every call is written to `agent-audit.jsonl` in the project's folder (in the configuration folder when no project is
 open): when, which client, which tool with which arguments, the outcome (`ok`, `error`, `refused`, `permission`), its
-message and how long it took. `mcp.export_audit File=…` writes it as CSV.
+message, how long it took, its session and the undo step it made. `mcp.export_audit File=…` writes it as CSV.
 
 ## Connecting a client
 
@@ -71,21 +75,23 @@ Over stdio, through the program:
 }
 ```
 
-With `--mcp` the program attaches to your running instance when its server is on (it finds it through `mcp.json` in
-your configuration folder), so the agent works on what you see; otherwise it opens the project headless and answers
+With `--mcp` the program attaches to your running instance when its server is on (it finds it through a file in
+your local data folder), so the agent works on what you see; otherwise it opens the project headless and answers
 itself. `--mcp --headless <project.ssch>` always runs headless, for pipelines and scripted agents: every change is
 written to the project as it is made, checks and rendering work without a window, and calls that would ask a person
 are refused ([ADR-0208](adr/0208-several-agents-and-headless-use.md)).
 
 Several agents can work at once, each with its own token: their steps carry their names in the undo history, each
 has its own profile, checkpoints and subscriptions, and undo through `history.undo` only reaches its own steps. Their
-calls are answered one at a time, in the order they arrive.
+calls are answered one at a time, in the order they arrive; a call that comes while a batch runs waits for it.
 
 ## What it offers so far
 
 Every action scripts may call is also a tool, named by its id ([ADR-0195](adr/0195-agent-tool-surface.md)): its
-parameters are the tool's arguments (text), and the answer is the calling context after the call. Actions that only
-open a dialog, and everything touching settings, rights or this server, are not offered. The resource
+parameters are the tool's arguments, typed, and the answer is the calling context after the call, with
+`waits_for_user` when the action opened a dialog. Actions that only show something at the window, and everything touching
+settings, rights or this server, are not offered ([ADR-0298](adr/0298-agents-server.md)). Many actions work on the
+selection: `objects.select` sets it. The resource
 `seized://tools` lists every tool with its schema, the profile it needs and the requirements it serves. An action a
 script or plug-in adds is a tool at the client's next listing.
 
@@ -94,6 +100,7 @@ The curated tools:
 | Kind | Name | What |
 |---|---|---|
 | Tool | `project.tree` (read) | The open project's name and its pages, each with its id |
+| Tool | `objects.select` (read) | Selects objects of a page, or pages, for the actions that work on the selection |
 | Tool | `object.set_property` (edit) | Sets a property of an object, parsed as the property grid parses it |
 | Tool | `objects.delete` (edit) | Deletes elements of one page as Delete in the editor does; many at once ask first |
 | Tool | `page.add_text` (edit) | Places a text on a page |
@@ -181,7 +188,7 @@ undo history too.
 Agents can subscribe to the project, a page, an object, your selection (`seized://selection`) and your view
 (`seized://view`) and are told when they may have changed, whether you, another user or an agent changed them
 ([ADR-0206](adr/0206-agent-live-context.md)). HTTP clients receive the notifications on `GET /mcp` (server-sent events),
-stdio clients after each answer. `changes.since` lists what changed since a position it gave before, or since a
+stdio clients as lines between the answers. A changed tool list is told too. `changes.since` lists what changed since a position it gave before, or since a
 checkpoint.
 
 ## Prompts, guidance and long operations
