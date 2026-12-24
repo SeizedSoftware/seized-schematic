@@ -5613,6 +5613,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::assistant_ui::register(&mut r);
     crate::network_ui::register(&mut r);
     crate::cloud_library::register(&mut r);
+    crate::cloud_parts_upload::register(&mut r);
     crate::catalog_ui::register(&mut r);
     crate::viewer_publish::register(&mut r);
     crate::harness_library_ui::register(&mut r);
@@ -6512,6 +6513,18 @@ pub fn default_ribbon() -> Ribbon {
                 "Master data",
                 false,
                 vec![
+                    // MD-006, PART-038, CLD-065: what is kept in the cloud too.
+                    group(
+                        "master.cloud",
+                        "Cloud",
+                        vec![
+                            button("data.cloud_master_data"),
+                            button("parts.cloud_sync"),
+                            button("parts.cloud_upload"),
+                            button("parts.library_update"),
+                            button("data.cloud_delete_local"),
+                        ],
+                    ),
                     group(
                         "master.symbols",
                         "Symbols",

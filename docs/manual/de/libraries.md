@@ -58,7 +58,9 @@ Platzhaltertexte in einem Bereich werden mit den Eigenschaften des Eintrags gef�
 <a id="cloud-master-data"></a>
 ### Stammdaten über den Server teilen
 
-{cmd:data.cloud_master_data} vergleicht Ihre Ordner mit dem [Schema](glossary.md#scheme) auf dem [Datenverwaltungsserver](collaboration.md) und überträgt Einträge. Hat der Server neuere Stammdaten, bietet das Programm beim Start an, sie herunterzuladen.
+{cmd:data.cloud_master_data} vergleicht Ihre Ordner mit dem [Schema](glossary.md#scheme) auf dem [Datenverwaltungsserver](collaboration.md) und überträgt Einträge. Hat der Server neuere Stammdaten, bietet das Programm beim Start an, sie herunterzuladen. In den Listen ist eine Symbolbibliothek ein Eintrag.
+
+Die Übertragung läuft im Hintergrund. Die Statusleiste zeigt den Fortschritt, und **Stoppen** beendet sie nach der laufenden Datei. Die betroffenen Symbolbibliotheken können bis dahin nicht bearbeitet werden. Dateien, die Sie selbst in die Ordner eines Cloud-Schemas legen, sind beim nächsten Öffnen des Fensters zum Hochladen ausgewählt.
 
 <a id="symbols"></a>
 ### Ein Symbol anlegen und bearbeiten

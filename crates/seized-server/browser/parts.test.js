@@ -62,7 +62,7 @@ test("parts are created and edited tab by tab", async ({ server, page, context }
 });
 
 test("files and folders go into a master data scheme", async ({ server, page, context }) => {
-  await server.company(context, "Acme", "ada@example.com");
+  await server.company(context, "Schemes", "grace@example.com");
   await page.goto(server.url + "/data/schemes/");
   await page.getByRole("button", { name: "New scheme…" }).click();
   await dialog(page).getByLabel("Name").fill("Test");

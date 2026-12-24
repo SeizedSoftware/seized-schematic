@@ -117,7 +117,8 @@ pub fn problems(
     if kind == ElementKind::Part {
         let lang = Lang("en".into());
         for (k, text) in &c.properties {
-            match registry.get(crate::parts::CLASS, k) {
+            // An indexed property's value lies under `key[slot]`.
+            match registry.get(crate::parts::CLASS, crate::settings::split_index(k).0) {
                 None => out.push(format!("{k} is no part property")),
                 Some(def) => {
                     if let Err(e) = crate::props::parse_value(def, text, None, &lang) {

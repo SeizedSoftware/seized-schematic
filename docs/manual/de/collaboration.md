@@ -69,7 +69,7 @@ Unter **Allgemein** finden Sie die Protokolldatei, die TLS-Version und den Brows
 * **Projekt öffnen** bei einem gespeicherten Projekt lädt es herunter und öffnet die Kopie. Haben Sie ein Projekt dieses Namens, fragt das Programm, bevor es dieses ersetzt.
 * Ein gespeichertes Projekt lässt sich auch für eine ältere Programmversion aufbereiten. Objekte, die die ältere Version nicht kennt, können verloren gehen.
 
-Im Browser öffnen Sie auf der Startseite des Servers das **Datenmanagement**. Dort legen Sie Ordner an, laden Projekte und Dateien mit **Hochladen…** oder durch Ablegen in einem geöffneten Ordner hoch, sehen PDFs, Bilder und Texte an und verschieben Dinge, indem Sie sie auf einen Ordner ziehen. Ein Projekt aus dem Browser ist eine Sicherung, siehe [Sicherungen](projects.md#backup).
+Im Browser öffnen Sie auf der Startseite des Servers die **Datenverwaltung**. Dort legen Sie Ordner an, laden Projekte und Dateien mit **Hochladen…** oder durch Ablegen in einem geöffneten Ordner hoch, sehen PDFs, Bilder und Texte an und verschieben Dinge, indem Sie sie auf einen Ordner ziehen. Ein Projekt aus dem Browser ist eine Sicherung, siehe [Sicherungen](projects.md#backup).
 
 Gespeicherte Projekte werden nicht gemeinsam bearbeitet. Wer zuletzt hochlädt, ersetzt die Kopie auf dem Server.
 
@@ -86,7 +86,7 @@ Wer die Benutzer verwaltet, kann für eine Adresse auch **In die Organisation ei
 <a id="publish"></a>
 ### Ein Projekt im Webbrowser zeigen
 
-{cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Ein gespeichertes Projekt wird auch im Browser veröffentlicht: Wählen Sie es im **Datenmanagement**, und klicken Sie auf **Veröffentlichen**. Der Server zeichnet dann seine Seiten, was eine Weile dauert. Ein Projekt, das erneut veröffentlicht wird, bekommt eine neue Version, und alle, mit denen es geteilt ist, eine Mail. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
+{cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Ein gespeichertes Projekt wird auch im Browser veröffentlicht: Wählen Sie es in der **Datenverwaltung**, und klicken Sie auf **Veröffentlichen**. Der Server zeichnet dann seine Seiten, was eine Weile dauert. Ein Projekt, das erneut veröffentlicht wird, bekommt eine neue Version, und alle, mit denen es geteilt ist, eine Mail. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
 
 <a id="account"></a>
 ### Ihr Konto im Browser

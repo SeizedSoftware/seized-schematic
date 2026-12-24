@@ -14,6 +14,7 @@ use seized_core::scheme::{Scheme, SchemeOrigin};
 use seized_core::value::Value;
 use sha2::{Digest, Sha256};
 
+use crate::cloud_transfer::Item;
 use crate::cloud_ui::{Connection, load_connection};
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -103,13 +104,10 @@ impl AppState {
             .ok_or_else(|| format!("There is no directory scheme {name}"))?;
         CATEGORIES
             .iter()
-            .map(|(key, category)| {
-                let text = scheme
-                    .values
-                    .get(*key)
-                    .and_then(Value::as_text)
-                    .unwrap_or("")
-                    .to_string();
+            // A scheme saved before a category was added has no directory for it.
+            .filter_map(|(key, category)| Some((category, scheme.values.get(*key)?)))
+            .map(|(category, dir)| {
+                let text = dir.as_text().unwrap_or("").to_string();
                 Ok((*category, self.typed_path(&text, PathBuf::new())?))
             })
             .collect()
@@ -133,20 +131,14 @@ impl AppState {
             .find(|(c, _)| *c == category)
             .map(|(_, d)| d)
             .ok_or_else(|| format!("{category} is no master data category"))?;
-        if rest
-            .split('/')
-            .any(|s| s.is_empty() || s == "." || s == "..")
-        {
-            return Err(format!("{path} is not a path below the scheme"));
-        }
-        Ok(rest.split('/').fold(dir, |d, s| d.join(s)))
+        below(&dir, rest)
     }
 
     /// Uploads directory scheme `name` from the directory settings (MD-004, CLD-040): every
     /// file of its master data directories, into the cloud scheme of its name with the cloud
-    /// suffix, at the scheme's top level. Refused for network paths and directories without a
-    /// common master data root. Nothing in the cloud is deleted. Returns the files sent.
-    pub fn cloud_upload_scheme(&mut self, c: &Connection, name: &str) -> Result<usize, String> {
+    /// suffix, at the scheme's top level, in the background. Refused for network paths and
+    /// directories without a common master data root. Nothing in the cloud is deleted.
+    pub fn cloud_upload_scheme(&mut self, c: &Connection, name: &str) -> Result<(), String> {
         let dirs = self.scheme_dirs(name)?;
         let shown: Vec<(&str, String)> = dirs
             .iter()
@@ -157,28 +149,46 @@ impl AppState {
         let client = self.cloud_client(c)?;
         let target = cloud_name(name);
         let files = self.scheme_files(name)?;
-        for f in &files {
-            let local = self.local_file(name, &f.path)?;
-            client.upload_scheme_file(&target, &f.path, f.modified, &local)?;
-        }
-        Ok(files.len())
+        let items = files
+            .into_iter()
+            .map(|f| {
+                Ok(Item::Up {
+                    scheme: target.clone(),
+                    local: self.local_file(name, &f.path)?,
+                    path: f.path,
+                    modified: f.modified,
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        let told = format!("{} {target}", self.i18n.tr("file(s) uploaded to"));
+        self.start_cloud_transfer(client, items, told)
     }
 
-    /// Downloads cloud scheme `scheme` into its local mirror and makes the mirror a
-    /// write-protected directory scheme of the same name (MD-004). Returns that name.
+    /// Downloads cloud scheme `scheme` into its local mirror in the background; the mirror
+    /// then is a write-protected directory scheme of the same name (MD-004).
     pub fn cloud_download_scheme(
         &mut self,
         c: &Connection,
         scheme: &CloudScheme,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let client = self.cloud_client(c)?;
-        let files = client.scheme_files(&scheme.id)?;
         let mirror = self.mirror(&scheme.name);
-        for f in &files {
-            download_into(&client, &scheme.id, &mirror, f)?;
-        }
-        self.register_cloud_mirrors();
-        Ok(scheme.name.clone())
+        let items = client
+            .scheme_files(&scheme.id)?
+            .into_iter()
+            .map(|file| {
+                Ok(Item::Down {
+                    scheme: scheme.id.clone(),
+                    local: below(&mirror, &file.path)?,
+                    file,
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        let told = self
+            .i18n
+            .tr("file(s) downloaded; choose the scheme in the directory settings")
+            .to_string();
+        self.start_cloud_transfer(client, items, told)
     }
 
     /// Makes every local mirror a write-protected directory scheme (MD-004); called at start,
@@ -246,7 +256,7 @@ impl AppState {
         Ok((cloud, cmd::compare(&local, &remote)))
     }
 
-    /// Transfers scheme paths `paths` of directory scheme `name` (MD-006 arrows): up to its
+    /// Starts moving scheme paths `paths` of directory scheme `name` (MD-006 arrows): up to its
     /// cloud scheme, or down into the scheme's directories.
     pub fn cloud_master_data_transfer(
         &mut self,
@@ -254,29 +264,44 @@ impl AppState {
         name: &str,
         paths: &[String],
         up: bool,
-    ) -> Result<usize, String> {
+    ) -> Result<(), String> {
         let client = self.cloud_client(c)?;
-        if up {
+        let items = if up {
             let target = cloud_name(name);
-            for p in paths {
-                let local = self.local_file(name, p)?;
-                client.upload_scheme_file(&target, p, mtime(&local), &local)?;
-            }
-            return Ok(paths.len());
-        }
-        let scheme = self
-            .cloud_counterpart(c, name)?
-            .ok_or("The cloud has no such scheme")?;
-        let files = client.scheme_files(&scheme.id)?;
-        for p in paths {
-            let f = files
+            paths
                 .iter()
-                .find(|f| f.path.eq_ignore_ascii_case(p))
-                .ok_or_else(|| format!("{p} is not in the cloud"))?;
-            let local = self.local_file(name, &f.path)?;
-            download_to(&client, &scheme.id, &local, f)?;
-        }
-        Ok(paths.len())
+                .map(|p| {
+                    let local = self.local_file(name, p)?;
+                    Ok(Item::Up {
+                        scheme: target.clone(),
+                        path: p.clone(),
+                        modified: mtime(&local),
+                        local,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?
+        } else {
+            let scheme = self
+                .cloud_counterpart(c, name)?
+                .ok_or("The cloud has no such scheme")?;
+            let files = client.scheme_files(&scheme.id)?;
+            paths
+                .iter()
+                .map(|p| {
+                    let file = files
+                        .iter()
+                        .find(|f| f.path.eq_ignore_ascii_case(p))
+                        .ok_or_else(|| format!("{p} is not in the cloud"))?;
+                    Ok(Item::Down {
+                        scheme: scheme.id.clone(),
+                        file: file.clone(),
+                        local: self.local_file(name, &file.path)?,
+                    })
+                })
+                .collect::<Result<_, String>>()?
+        };
+        let told = self.i18n.tr("file(s) transferred").to_string();
+        self.start_cloud_transfer(client, items, told)
     }
 
     /// The check at start (MD-004): with a cloud scheme in force and a kept connection, newer
@@ -307,7 +332,7 @@ impl AppState {
 
     /// "Yes" at start (MD-006): newer cloud items replace older local ones, missing ones are
     /// added.
-    pub fn cloud_master_data_download_newer(&mut self, c: &Connection) -> Result<usize, String> {
+    pub fn cloud_master_data_download_newer(&mut self, c: &Connection) -> Result<(), String> {
         let name = self.active_directory_scheme();
         let (_, rows) = self.cloud_master_data_rows(c, &name)?;
         let paths: Vec<String> = cmd::to_download(&rows)
@@ -318,27 +343,20 @@ impl AppState {
     }
 }
 
-fn download_into(
-    client: &seized_cloud::Client,
-    scheme: &str,
-    mirror: &Path,
-    f: &SchemeFile,
-) -> Result<(), String> {
-    if f.path
-        .split('/')
-        .any(|s| s.is_empty() || s == "." || s == "..")
+/// The file of scheme path `path` below `dir`.
+fn below(dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let segments = path.split('/');
+    if segments
+        .clone()
+        .any(|s| s.is_empty() || s == "." || s == ".." || s.contains(['\\', ':']))
     {
-        return Err(format!("{} is not a path below the scheme", f.path));
+        return Err(format!("{path} is not a path below the scheme"));
     }
-    let local = f
-        .path
-        .split('/')
-        .fold(mirror.to_path_buf(), |d, s| d.join(s));
-    download_to(client, scheme, &local, f)
+    Ok(segments.fold(dir.to_path_buf(), |d, s| d.join(s)))
 }
 
 /// Downloads `f` to `local`, dated as in the cloud so both sides compare as they are.
-fn download_to(
+pub(crate) fn download_to(
     client: &seized_cloud::Client,
     scheme: &str,
     local: &Path,
@@ -360,6 +378,9 @@ fn download_to(
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SyncDialog {
     pub scheme: String,
+    /// The files on both sides.
+    pub files: Vec<Row>,
+    /// What the lists show of them: a symbol library is one item.
     pub rows: Vec<Row>,
     pub filter: Filter,
     /// The column the lists are sorted by: 0 status, 1 name, 2 type, 3 date.
@@ -375,14 +396,83 @@ impl AppState {
         let c = load_connection(&self.config.root)
             .ok_or("Connect to the data management server first")?;
         let scheme = self.active_directory_scheme();
-        let (_, rows) = self.cloud_master_data_rows(&c, &scheme)?;
-        self.cloud_master_data_dialog = Some(SyncDialog {
+        let mut d = SyncDialog {
             scheme,
-            rows,
             sort: 1,
             ..SyncDialog::default()
-        });
+        };
+        d.compared(self.cloud_master_data_rows(&c, &d.scheme)?.1);
+        // MD-004: what was put into the mirror by hand goes up with this synchronization.
+        if self
+            .directory_schemes
+            .get(&d.scheme)
+            .is_some_and(|s| s.origin == SchemeOrigin::Cloud)
+        {
+            d.chosen_local = d
+                .rows
+                .iter()
+                .filter(|r| r.status == cmd::Status::OnlyLocal)
+                .map(|r| r.path().to_string())
+                .collect();
+        }
+        self.cloud_master_data_dialog = Some(d);
         Ok(())
+    }
+
+    /// Compares both sides again in the open synchronization dialog, after a transfer.
+    pub(crate) fn compare_cloud_master_data(&mut self) {
+        let Some(mut d) = self.cloud_master_data_dialog.take() else {
+            return;
+        };
+        let rows = load_connection(&self.config.root)
+            .ok_or_else(|| "Connect to the data management server first".to_string())
+            .and_then(|c| self.cloud_master_data_rows(&c, &d.scheme));
+        match rows {
+            Ok((_, rows)) => {
+                d.compared(rows);
+                d.message = Some(self.status.clone());
+            }
+            Err(e) => d.message = Some(e),
+        }
+        self.cloud_master_data_dialog = Some(d);
+    }
+
+    /// Deletes what was downloaded from the cloud (PART-038): the copies of parts databases and
+    /// the mirrors of master data schemes, with what was changed in them and not synchronized
+    /// ([`Self::unsent_cloud_parts`]). Refused while a mirror is the directory scheme in force.
+    pub fn delete_local_cloud_data(&mut self) -> Result<(), String> {
+        if self.cloud_transfer.is_some() {
+            return Err("Master data are being transferred: wait until that is done".into());
+        }
+        let active = self.active_directory_scheme();
+        let mirrors: Vec<String> = self
+            .directory_schemes
+            .iter()
+            .filter(|s| s.origin == SchemeOrigin::Cloud)
+            .map(|s| s.name.clone())
+            .collect();
+        if mirrors.contains(&active) {
+            return Err(
+                "Choose another directory scheme first: the one in force is local cloud data"
+                    .into(),
+            );
+        }
+        self.delete_local_cloud_parts()?;
+        let root = self.cloud_master_data_root();
+        if root.exists() {
+            std::fs::remove_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        }
+        self.directory_schemes.remove_origin(SchemeOrigin::Cloud);
+        Ok(())
+    }
+}
+
+impl SyncDialog {
+    fn compared(&mut self, files: Vec<Row>) {
+        self.rows = cmd::items(&files);
+        self.files = files;
+        self.chosen_local.clear();
+        self.chosen_cloud.clear();
     }
 }
 
@@ -491,10 +581,15 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     .id_salt("cloud_md_local")
                     .show(&mut cols[0], |ui| side_ui(ui, &i, &mut d, true));
                 cols[1].add_space(40.0);
-                if cols[1].button(i.tr("Upload")).clicked() {
+                let free = state.cloud_transfer.is_none();
+                let arrow = |ui: &mut egui::Ui, text: &str| {
+                    ui.add_enabled(free, egui::Button::new(i.tr(text)))
+                        .clicked()
+                };
+                if arrow(&mut cols[1], "Upload") {
                     up = true;
                 }
-                if cols[1].button(i.tr("Download")).clicked() {
+                if arrow(&mut cols[1], "Download") {
                     down = true;
                 }
                 cols[2].heading(i.tr("Cloud"));
@@ -504,27 +599,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             });
         });
     if up || down {
-        let paths: Vec<String> = if up {
-            d.chosen_local.iter().cloned().collect()
-        } else {
-            d.chosen_cloud.iter().cloned().collect()
-        };
+        let chosen = if up { &d.chosen_local } else { &d.chosen_cloud };
+        let paths: Vec<String> = chosen
+            .iter()
+            .flat_map(|item| cmd::files(&d.files, item, up))
+            .map(str::to_string)
+            .collect();
         let result = load_connection(&state.config.root)
             .ok_or_else(|| "Connect to the data management server first".to_string())
-            .and_then(|c| {
-                let n = state.cloud_master_data_transfer(&c, &d.scheme, &paths, up)?;
-                let (_, rows) = state.cloud_master_data_rows(&c, &d.scheme)?;
-                Ok((n, rows))
-            });
-        match result {
-            Ok((n, rows)) => {
-                d.rows = rows;
-                d.chosen_local.clear();
-                d.chosen_cloud.clear();
-                d.message = Some(format!("{n} {}", i.tr("item(s) transferred")));
-            }
-            Err(e) => d.message = Some(e),
-        }
+            .and_then(|c| state.cloud_master_data_transfer(&c, &d.scheme, &paths, up));
+        d.message = result.err();
     }
     if open {
         state.cloud_master_data_dialog = Some(d);
@@ -564,10 +648,7 @@ fn prompt(state: &mut AppState, ctx: &egui::Context) {
     let result = match a {
         0 => load_connection(&state.config.root)
             .ok_or_else(|| "Connect to the data management server first".to_string())
-            .and_then(|c| state.cloud_master_data_download_newer(&c))
-            .map(|n| {
-                state.status = format!("{n} {}", state.i18n.tr("item(s) transferred"));
-            }),
+            .and_then(|c| state.cloud_master_data_download_newer(&c)),
         1 => state.open_cloud_master_data_sync(),
         _ => Ok(()),
     };
@@ -615,7 +696,8 @@ mod tests {
             .create("Test", "", SchemeOrigin::User, values)
             .unwrap();
         // MD-004: user 1 uploads "Test"; it arrives as "Test (cloud)", at its top level.
-        assert_eq!(s.cloud_upload_scheme(&conn, "Test").unwrap(), 2);
+        s.cloud_upload_scheme(&conn, "Test").unwrap();
+        assert_eq!(s.finish_cloud_transfer().unwrap(), 2);
         let cloud = seized_cloud::Client::with(server.clone(), &token);
         let scheme = cloud.schemes().unwrap().remove(0);
         assert_eq!(scheme.name, "Test (cloud)");
@@ -630,7 +712,9 @@ mod tests {
             vec!["forms/Terminal.fmt", "symbols/Special/lib.toml"]
         );
         // User 2 downloads it: a write-protected directory scheme over the mirror.
-        let name = s.cloud_download_scheme(&conn, &scheme).unwrap();
+        s.cloud_download_scheme(&conn, &scheme).unwrap();
+        s.finish_cloud_transfer().unwrap();
+        let name = scheme.name.clone();
         let mirror = s.directory_schemes.get(&name).unwrap();
         assert_eq!(mirror.origin, SchemeOrigin::Cloud);
         assert!(s.directory_schemes.save(&name, BTreeMap::new()).is_err());
@@ -644,6 +728,7 @@ mod tests {
         // User 1 adds a plot frame and uploads again: the start check asks.
         std::fs::write(root.join("plot_frames/A3.pfr"), b"frame").unwrap();
         s.cloud_upload_scheme(&conn, "Test").unwrap();
+        s.finish_cloud_transfer().unwrap();
         s.check_cloud_master_data();
         assert_eq!(s.cloud_master_data_prompt.take(), Some(1));
         // MD-006 AC: a cloud-only item transferred appears locally as identical.
@@ -654,6 +739,7 @@ mod tests {
         let path = only.path().to_string();
         s.cloud_master_data_transfer(&conn, &name, &[path], false)
             .unwrap();
+        s.finish_cloud_transfer().unwrap();
         let (_, rows) = s.cloud_master_data_rows(&conn, &name).unwrap();
         assert!(
             rows.iter().all(|r| r.status == Status::Identical),
@@ -670,8 +756,25 @@ mod tests {
         assert_ne!(changed.status, Status::Identical);
         s.cloud_master_data_transfer(&conn, &name, &["forms/Terminal.fmt".into()], true)
             .unwrap();
+        s.finish_cloud_transfer().unwrap();
         let (_, rows) = s.cloud_master_data_rows(&conn, &name).unwrap();
         assert!(rows.iter().all(|r| r.status == Status::Identical));
+        // MD-004: a file put into the mirror by hand is chosen for the next synchronization.
+        let own = s.local_file(&name, "macros/Own.mac").unwrap();
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(own, b"macro").unwrap();
+        s.open_cloud_master_data_sync().unwrap();
+        let d = s.cloud_master_data_dialog.take().unwrap();
+        assert_eq!(
+            d.chosen_local,
+            BTreeSet::from(["macros/Own.mac".to_string()])
+        );
+        // PART-038: the local data go, but not from under the scheme in force.
+        assert!(s.delete_local_cloud_data().is_err());
+        s.activate_directory_scheme("Test").unwrap();
+        s.delete_local_cloud_data().unwrap();
+        assert!(s.directory_schemes.get(&name).is_none());
+        assert!(!s.cloud_master_data_root().exists());
     }
 
     #[test]

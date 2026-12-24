@@ -170,6 +170,66 @@ impl AppState {
         scheme: &str,
         objects: Option<Vec<ObjectId>>,
     ) -> Result<usize, String> {
+        self.parts_database()?;
+        let ran = {
+            let doc = &self.parts.as_ref().ok_or("no parts database")?.session.doc;
+            self.run_part_rules(doc, scheme, objects, seized_core::part_check::rules())?
+        };
+        self.log_failed_checks(&ran.failed);
+        self.store_part_messages(ran.changes)
+    }
+
+    /// Stores the message changes of a part check in the parts database; how many messages it
+    /// holds then.
+    pub(crate) fn store_part_messages(
+        &mut self,
+        changes: Vec<seized_core::command::Change>,
+    ) -> Result<usize, String> {
+        let label = self.i18n.tr("Check parts").to_string();
+        let db = self.parts_database()?;
+        db.session
+            .commit(&label, changes)
+            .map_err(|e| e.to_string())?;
+        Ok(db.session.doc.of_class(check::MESSAGE_CLASS).count())
+    }
+
+    /// What must be right before parts go up (PART-038): duplicates, faulty properties and
+    /// duplicate ERP/PDM numbers of `objects`, or of every part, in the parts database `doc`.
+    /// Returns the number of messages and the changes that store them.
+    pub(crate) fn upload_faults(
+        &self,
+        doc: &seized_core::object::Document,
+        objects: Option<Vec<ObjectId>>,
+    ) -> Result<(usize, Vec<seized_core::command::Change>), String> {
+        let rules: Vec<_> = seized_core::part_check::rules()
+            .iter()
+            .copied()
+            .filter(|r| seized_core::part_check::BEFORE_UPLOAD.contains(&r.number()))
+            .collect();
+        let ran = self.run_part_rules(doc, seized_core::scheme::DEFAULT_SCHEME, objects, &rules)?;
+        if let Some(n) = ran.failed.first() {
+            return Err(format!(
+                "{} {n:06}",
+                self.i18n.tr("The check could not run:")
+            ));
+        }
+        let found = ran
+            .changes
+            .iter()
+            .filter(|c| {
+                matches!(c, seized_core::command::Change::Insert(o) if o.class == check::MESSAGE_CLASS)
+            })
+            .count();
+        Ok((found, ran.changes))
+    }
+
+    fn run_part_rules(
+        &self,
+        doc: &seized_core::object::Document,
+        scheme: &str,
+        objects: Option<Vec<ObjectId>>,
+        rules: &[&'static dyn check::Rule],
+    ) -> Result<check::Ran, String> {
         let values = self
             .check_schemes
             .get(scheme)
@@ -179,37 +239,25 @@ impl AppState {
         let limit = self.settings.int(check::LIMIT_SETTING).max(1) as usize;
         let now = self.env.now();
         let completion = seized_core::device_tag::Completion::default();
-        self.parts_database()?;
-        let ran = {
-            let doc = &self.parts.as_ref().ok_or("no parts database")?.session.doc;
-            let ctx = check::CheckContext {
+        check::run_rules(
+            &check::CheckContext {
                 doc,
                 completion: &completion,
                 settings: &self.settings,
                 pages: None,
                 objects,
-            };
-            check::run_rules(
-                &ctx,
-                &check::Run {
-                    scheme_name: scheme,
-                    scheme: &values,
-                    limit,
-                    now,
-                    version: env!("CARGO_PKG_VERSION"),
-                    clock: None,
-                    contributed: &[],
-                },
-                seized_core::part_check::rules(),
-            )?
-        };
-        self.log_failed_checks(&ran.failed);
-        let label = self.i18n.tr("Check parts").to_string();
-        let db = self.parts_database()?;
-        db.session
-            .commit(&label, ran.changes)
-            .map_err(|e| e.to_string())?;
-        Ok(db.session.doc.of_class(check::MESSAGE_CLASS).count())
+            },
+            &check::Run {
+                scheme_name: scheme,
+                scheme: &values,
+                limit,
+                now,
+                version: env!("CARGO_PKG_VERSION"),
+                clock: None,
+                contributed: &[],
+            },
+            rules,
+        )
     }
 
     /// Saves the edited scheme (RPT-002) into the project's check schemes.

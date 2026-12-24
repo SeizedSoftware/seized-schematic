@@ -656,11 +656,11 @@ fn run_request(
             Ok(false)
         }
         Request::DownloadScheme(scheme) => {
-            let name = state.cloud_download_scheme(conn, &scheme)?;
-            d.notice = Some(format!(
-                "{name}: {}",
-                i.tr("downloaded; choose it in the directory settings")
-            ));
+            state.cloud_download_scheme(conn, &scheme)?;
+            d.notice = Some(
+                i.tr("The scheme is being downloaded; the status bar shows how far it is")
+                    .to_string(),
+            );
             Ok(false)
         }
         Request::NewPartsDatabase(name) => {

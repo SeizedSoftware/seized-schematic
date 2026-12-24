@@ -2048,6 +2048,12 @@ Data management…: Connect to the data management server and show its folders
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.cloud_delete_local`
+
+Delete local cloud data…: Delete the local copies of cloud parts databases and cloud master data
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `data.cloud_master_data`
 
 Synchronize cloud master data…: Compare the master data of the directory scheme in force with its cloud scheme and transfer items
@@ -5221,6 +5227,18 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `parts.catalog`
 
 Parts catalog portal…: Search manufacturers' parts and import them, place their macros or request missing ones
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `parts.cloud_sync`
+
+Synchronize cloud parts…: Compare the local copy of the cloud parts database with the cloud and ask what to transfer
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `parts.cloud_upload`
+
+Upload parts data…: Upload parts or a parts database file into a cloud parts database or the parts library
 
 Channels: menus, command line, scripts, ribbon customization.
 

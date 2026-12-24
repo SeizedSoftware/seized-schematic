@@ -54,6 +54,9 @@
 "data.plc_import" = { kind = "own", from = "a PLC rack with an import arrow" }
 "data.cloud" = { kind = "own", from = "a cloud with a folder" }
 "data.cloud_master_data" = { kind = "own", from = "a cloud with arrows up and down" }
+"data.cloud_delete_local" = { kind = "own", from = "a cloud with a cross" }
+"parts.cloud_sync" = { kind = "own", from = "a cloud with two turning arrows" }
+"parts.cloud_upload" = { kind = "own", from = "a cloud with an arrow up" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
 "parts.upload_to_library" = { kind = "own", from = "library books with an arrow up" }
