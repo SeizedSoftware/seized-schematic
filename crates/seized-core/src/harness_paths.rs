@@ -206,20 +206,17 @@ pub enum End {
     Aux(ObjectId),
 }
 
-/// Where pin `pin` of placement `placement` is in the document: the placement's position
-/// plus the pin's own; a member of a grouped pin sits at its group (HWS-002: virtual pins).
+/// Where pin `pin` of placement `placement` is in the document; a member of a grouped pin
+/// sits at its group (HWS-002: virtual pins).
 pub fn pin_position(doc: &Document, placement: &Object, pin: &Object) -> [f64; 3] {
-    let at = |o: &Object| [pn::X_KEY, pn::Y_KEY, pn::Z_KEY].map(|k| dec(o, k).unwrap_or(0.0));
-    let own = match pin
+    let shown = pin
         .parent
         .and_then(|p| doc.get(p))
         .filter(|p| p.class == pn::PIN_CLASS)
-    {
-        Some(group) => at(group),
-        None => at(pin),
-    };
-    let [x, y, z] = hd::position(placement);
-    [x + own[0], y + own[1], z + own[2]]
+        .unwrap_or(pin);
+    let own = crate::harness_window3d::pin_position(shown);
+    let p = crate::harness_part_logic::window_frame(doc, placement).apply(own);
+    [p.x, p.y, p.z]
 }
 
 /// Where end `e` is.
@@ -486,15 +483,17 @@ pub fn points(doc: &Document, o: &Object) -> Vec<ControlPoint> {
 
 /// Path `o` evaluated (ADR-0156): its polyline and the actual bending radius at each point.
 pub fn evaluate(doc: &Document, o: &Object) -> Evaluated {
-    hpath::evaluate(
-        &points(doc, o),
-        interpolation(o),
-        dec(o, RADIUS_KEY).unwrap_or(0.0),
-    )
+    evaluate_through(o, &points(doc, o))
+}
+
+/// Path `o` as it would run through `points`.
+pub fn evaluate_through(o: &Object, points: &[ControlPoint]) -> Evaluated {
+    hpath::evaluate(points, interpolation(o), dec(o, RADIUS_KEY).unwrap_or(0.0))
 }
 
 /// The changes adding a control point to path `o` at `at` (HWS-024): between the two points
-/// whose segment passes nearest, the later ones moving up one place.
+/// whose segment passes nearest, the later ones moving up one place. What runs through that
+/// segment runs through both its halves.
 pub fn add_control_point(doc: &Document, o: &Object, at: [f64; 3]) -> Vec<Change> {
     let pts = points(doc, o);
     let q = v3(at[0], at[1], at[2]);
@@ -521,7 +520,33 @@ pub fn add_control_point(doc: &Document, o: &Object, at: [f64; 3]) -> Vec<Change
         .map(|(n, c)| Change::set(c.id, CP_ORDER_KEY, Value::Int(n as i64 + 1)))
         .collect();
     out.push(Change::Insert(control_point(o.id, k, at)));
+    out.extend(crate::harness_routing::split_segment(doc, o, k));
     out
+}
+
+/// The changes taking control point `cp` out of its path, with the loop on it: what runs
+/// through the segments beside it runs through the one they become.
+pub fn remove_control_point(doc: &Document, cp: ObjectId) -> Result<Vec<Change>, String> {
+    let c = doc
+        .get(cp)
+        .filter(|o| o.class == CONTROL_POINT_CLASS)
+        .ok_or("No such control point")?;
+    let o = c.parent.and_then(|p| doc.get(p)).ok_or("No such path")?;
+    let k = control_points(doc, o.id)
+        .iter()
+        .position(|x| x.id == cp)
+        .ok_or("No such control point")?;
+    let mut out = crate::harness_routing::join_segments(doc, o, k + 1);
+    out.extend(
+        o.parent
+            .into_iter()
+            .flat_map(|d| doc.children(d))
+            .filter(|l| l.class == crate::harness_loops::CLASS)
+            .filter(|l| ObjectId::parse(l.text(crate::harness_loops::AT_KEY)) == Some(cp))
+            .map(|l| Change::Remove(l.id)),
+    );
+    out.push(Change::Remove(cp));
+    Ok(out)
 }
 
 /// The full names of the pins a wire connects (HWS-002: "Connected pins"), `X1:1` style.
@@ -628,6 +653,49 @@ pub fn add_aux_pin(doc: &Document, document: ObjectId, at: [f64; 3]) -> (ObjectI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_put_into_an_organizer_or_taken_out_keeps_what_runs_through_it() {
+        use crate::harness_routing::{Segment, routed, set_routed};
+        let mut doc = Document::new();
+        let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        let did = d.id;
+        doc.insert(d);
+        let draw = |doc: &mut Document, from: [f64; 3], to: [f64; 3]| {
+            let mut d = Draft::new(PathKind::Bundle, Interpolation::RoundedCorners);
+            d.start = Some(End::Free(from));
+            d.points.push([50.0, 0.0, 0.0]);
+            let (id, cs) = finish(doc, did, &d, End::Free(to), None).unwrap();
+            crate::command::apply_raw(doc, cs);
+            id
+        };
+        let outer = draw(&mut doc, [0.0; 3], [100.0, 0.0, 0.0]);
+        let there = draw(&mut doc, [-10.0, 0.0, 0.0], [110.0, 0.0, 0.0]);
+        let back = draw(&mut doc, [110.0, 0.0, 0.0], [-10.0, 0.0, 0.0]);
+        let run = |v: &[usize]| -> Vec<Segment> {
+            let organizer = outer;
+            v.iter()
+                .map(|index| Segment {
+                    organizer,
+                    index: *index,
+                })
+                .collect()
+        };
+        for (id, v) in [(there, [0, 1]), (back, [1, 0])] {
+            crate::command::apply_raw(&mut doc, vec![set_routed(id, &run(&v))]);
+        }
+        let cs = add_control_point(&doc, doc.get(outer).unwrap(), [20.0, 5.0, 0.0]);
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(routed(doc.get(there).unwrap()), run(&[0, 1, 2]));
+        assert_eq!(routed(doc.get(back).unwrap()), run(&[2, 1, 0]));
+        let cp = control_points(&doc, outer)[0].id;
+        let cs = remove_control_point(&doc, cp).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(points(&doc, doc.get(outer).unwrap()).len(), 3);
+        assert_eq!(routed(doc.get(there).unwrap()), run(&[0, 1]));
+        assert_eq!(routed(doc.get(back).unwrap()), run(&[1, 0]));
+    }
+
     use crate::command::apply_raw;
 
     fn bundle(
@@ -679,6 +747,32 @@ mod tests {
         e.start = Some(End::Free([0.0; 3]));
         e.backspace();
         assert_eq!(e.start, None);
+    }
+
+    #[test]
+    fn a_turned_part_has_its_pins_turned() {
+        // HPRJ-078: a quarter turn about Z brings a pin on the part's X axis onto Y.
+        let (doc, document) = document();
+        let (_, c) = hd::new_placement(
+            document,
+            "",
+            "",
+            crate::harness_library::ItemType::Connector,
+            "X1",
+            [10.0, 0.0, 5.0],
+        );
+        let Change::Insert(mut o) = c else {
+            unreachable!()
+        };
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        o.props
+            .insert_raw(hd::TRANSFORM_KEYS[3], 0, Value::Dec(half));
+        o.props
+            .insert_raw(hd::TRANSFORM_KEYS[6], 0, Value::Dec(half));
+        let mut pin = Object::new(pn::PIN_CLASS);
+        pin.props.insert_raw(pn::X_KEY, 0, Value::Dec(3.0));
+        let [x, y, z] = pin_position(&doc, &o, &pin);
+        assert!((x - 10.0).abs() < 1e-9 && (y - 3.0).abs() < 1e-9 && (z - 5.0).abs() < 1e-9);
     }
 
     #[test]

@@ -5576,6 +5576,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_place_ui::register(&mut r);
     crate::harness_draw_ui::register(&mut r);
     crate::harness_cutting_ui::register(&mut r);
+    crate::harness_menu_ui::register(&mut r);
     crate::harness_translation_ui::register(&mut r);
     crate::harness_display_ui::register(&mut r);
     crate::config_workbench_ui::register(&mut r);

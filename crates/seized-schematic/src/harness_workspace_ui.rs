@@ -5,14 +5,12 @@
 
 use std::collections::BTreeSet;
 
-use crate::harness_visibility_ui::Look;
 use eframe::egui;
 use seized_core::harness_doc::{self as hd, Category, Section};
 use seized_core::harness_prefs as prefs;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
-use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_project_ui::now;
 use crate::state::AppState;
@@ -123,161 +121,20 @@ impl AppState {
             .map(|o| o.id)
     }
 
-    /// Brings the 3D view's scene up to date with the open harness document: its placements as
-    /// boxes, selected, permanently highlighted or hovered ones in their colours, hidden ones
-    /// left out (HPRJ-026).
-    pub fn sync_harness_view(&mut self, document: ObjectId) {
-        // HPRJ-047, HPRJ-048: the drawings and images first, under everything else.
-        let (mut key, mut meshes): (Vec<_>, Vec<_>) =
-            self.harness_background_meshes(document).into_iter().unzip();
-        // HPRJ-065, HPRJ-079: hidden, ghosted, highlighted, selected or plain.
-        let looks = self.harness_looks(document);
-        let Some(s) = self.session() else { return };
-        let painter = crate::style_ui::Painter::new(&s.doc);
-        // HPRJ-069: the placements' meshes, those allowing it cut once all are known (the
-        // sliders span the whole scene).
-        let mut placed_meshes: Vec<(bool, seized_geom::view3d::Mesh)> = Vec::new();
-        for o in s
-            .doc
-            .children(document)
-            .filter(|o| o.class == hd::PLACEMENT_CLASS)
-            .filter(|o| !seized_core::harness_options::filtered_out(&s.doc, document, o))
-        {
-            let look = looks.of(o);
-            let Some(color) = look.color(looks.colors.item) else {
-                continue;
-            };
-            let plain = look == Look::Normal;
-            // ADR-0160, ADR-0161: the part's window or the imported model, else a box.
-            let drawn =
-                seized_core::harness_doc_exchange::placement_bodies(&s.doc, o, color, &|h| {
-                    self.model_by_hash(h)
-                });
-            // HPRJ-075: a placement in no other colour shows its own or assigned material,
-            // else each body's from the part's 3D window or the imported model.
-            for b in drawn {
-                let mut m = b.mesh;
-                if plain
-                    && !painter.paint(&mut m, o, &b.frame)
-                    && let Some(look) = s.doc.get(b.look)
-                {
-                    painter.paint(&mut m, look, &b.frame);
-                }
-                placed_meshes.push((seized_core::harness_doc_exchange::allow_cutting(o), m));
-            }
-        }
-        let cutting = s
-            .doc
-            .get(document)
-            .filter(|d| seized_core::harness_cutting::is_on(d))
-            .map(|d| {
-                seized_core::harness_cutting::planes(d, seized_core::harness_cutting::PLANES_KEY)
-            });
-        let bounds = placed_meshes
-            .iter()
-            .flat_map(|(_, m)| m.positions.iter().copied())
-            .fold(None, |b: Option<(Vec3, Vec3)>, p| {
-                Some(b.map_or((p, p), |(lo, hi)| {
-                    (
-                        v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                        v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-                    )
-                }))
-            });
-        for (allow, m) in placed_meshes {
-            let m = match (&cutting, bounds) {
-                (Some(planes), Some((lo, hi))) if allow => {
-                    seized_core::harness_cutting::cut(&m, planes, lo, hi)
-                }
-                _ => m,
-            };
-            key.push(crate::viewport3d::mesh_key("harness", &m));
-            meshes.push(m);
-        }
-        // HWS-020, HWS-021: auxiliary objects and annotations, unless switched off (HPRJ-081).
-        let (hide_points, hide_aux) = self.harness_panel.as_ref().map_or((false, false), |p| {
-            (p.find.hide_control_points, p.find.hide_auxiliary)
-        });
-        if !hide_aux {
-            for m in self.harness_auxiliary_meshes(document) {
-                key.push(crate::viewport3d::mesh_key("harness_auxiliary", &m));
-                meshes.push(m);
-            }
-        }
-        // HPRJ-081: every path's ends marked, and its control points unless switched off.
-        for m in crate::harness_draw_ui::point_meshes(&s.doc, document, &looks, hide_points) {
-            key.push(crate::viewport3d::mesh_key("harness_point", &m));
-            meshes.push(m);
-        }
-        // HPRJ-077, HPRJ-082: shared points and loops.
-        for m in crate::harness_organizers_ui::meshes(&s.doc, document) {
-            key.push(crate::viewport3d::mesh_key("harness_organizers", &m));
-            meshes.push(m);
-        }
-        // HWS-026: the junctions of cable trays.
-        for m in crate::harness_trays_ui::junction_meshes(&s.doc, document) {
-            key.push(crate::viewport3d::mesh_key("harness_junctions", &m));
-            meshes.push(m);
-        }
-        // HWS-028: the surface protections over their bundles.
-        for m in crate::harness_protection_ui::meshes(&s.doc, document, &painter) {
-            key.push(crate::viewport3d::mesh_key("harness_protections", &m));
-            meshes.push(m);
-        }
-        // HPRJ-087: the measurement.
-        if let Some(p) = &self.harness_panel {
-            for m in crate::harness_measure_ui::meshes(&p.measure) {
-                key.push(crate::viewport3d::mesh_key("harness_measure", &m));
-                meshes.push(m);
-            }
-        }
-        // HWS-051: the imported panel layout.
-        for m in
-            crate::harness_panel_layout_ui::meshes(&s.doc, document, &|h| self.model_by_hash(h))
-        {
-            key.push(crate::viewport3d::mesh_key("harness_panel_layout", &m));
-            meshes.push(m);
-        }
-        // T10.8: the paths as tubes of their diameters.
-        for (id, mut m) in crate::harness_draw_ui::path_meshes(&s.doc, document, &looks) {
-            // HPRJ-075: a bundle, cable or wire in its material.
-            if let Some(o) = s.doc.get(id)
-                && looks.of(o) == crate::harness_visibility_ui::Look::Normal
-            {
-                painter.paint(&mut m, o, &Default::default());
-            }
-            key.push(crate::viewport3d::mesh_key("harness_path", &m));
-            meshes.push(m);
-        }
-        if !self.view3d.shows(&key) {
-            self.view3d.set_items(key, meshes, Vec::new());
-        }
-    }
-
     /// Takes the 3D view's last click for the open harness document (HPRJ-080): a click selects
     /// the nearest selectable object, Ctrl+click adds or removes it, Alt+click lists every
     /// selectable object at the spot.
     pub fn take_harness_click(&mut self) {
-        let Some(document) = self.open_harness_document_id() else {
+        if self.open_harness_document_id().is_none() {
             return;
-        };
+        }
         let Some(c) = self.view3d.clicked.take() else {
             return;
         };
-        // HPRJ-065: what is not drawn is not picked.
-        let looks = self.harness_looks(document);
-        let Some(s) = self.session() else { return };
-        let boxes: Vec<(ObjectId, _, _)> = s
-            .doc
-            .children(document)
-            .filter(|o| o.class == hd::PLACEMENT_CLASS && hd::selectable(o))
-            .filter(|o| looks.of(o).pickable())
-            .map(|o| {
-                let (lo, hi) = self.harness_bounds(&s.doc, o);
-                (o.id, lo, hi)
-            })
-            .collect();
-        let hits = seized_geom::view3d::pick_all(c.origin, c.dir, &boxes);
+        if self.choose_harness_point(&c) {
+            return;
+        }
+        let hits = self.harness_objects_under(&c);
         if c.alt {
             if let Some(p) = &mut self.harness_panel {
                 p.pick_list = Some((hits, c.screen));
@@ -285,9 +142,15 @@ impl AppState {
             return;
         }
         // HPRJ-065: in interactive visibility a click on a hidden object shows it for good.
-        if looks.interactive
+        let interactive = self
+            .harness_panel
+            .as_ref()
+            .is_some_and(|p| p.view.interactive);
+        if interactive
             && let Some(id) = hits.first().copied()
-            && s.doc.get(id).is_some_and(hd::hidden)
+            && self
+                .project_doc()
+                .is_ok_and(|d| d.get(id).is_some_and(hd::hidden))
         {
             if let Err(e) = self.reveal_harness_object(id) {
                 self.report_error(e);
@@ -743,6 +606,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                     if row.inner {
                                         p.hovered = Some(id);
                                     }
+                                    // HPRJ-026: the commands of the object the row is of.
+                                    row.response.interact(egui::Sense::click()).context_menu(
+                                        |ui| {
+                                            crate::harness_menu_ui::menu(
+                                                state, ui, &i, id, &mut asks,
+                                            );
+                                        },
+                                    );
                                     // HPRJ-094: a wire's lengths in its tooltip.
                                     if o.class == hd::PATH_CLASS
                                         && o.text(hd::PATH_KIND_KEY) == "wire"
@@ -911,6 +782,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             p.pick_list = None;
         }
     }
+    let ran = !asks.is_empty();
     let mut message = None;
     for a in asks {
         if let Err(e) = a(state) {
@@ -920,7 +792,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     if let Some(item) = plugin_run {
         state.run_extension(&item.action);
     }
-    p.message = message;
+    // A message stands until the next command, not until the next frame.
+    if ran {
+        p.message = message;
+    }
     if open {
         state.harness_panel = Some(p);
     }

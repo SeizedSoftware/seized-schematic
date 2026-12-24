@@ -207,7 +207,9 @@ pub fn section(
                         for c in CATEGORIES {
                             ui.selectable_value(&mut d.category, Some(c), i.tr(c.label()));
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Type"));
                 let field = d.field.unwrap_or(Field::Name);
                 egui::ComboBox::from_id_salt("harness_search_field")
                     .selected_text(i.tr(field.label()))
@@ -217,7 +219,9 @@ pub fn section(
                                 d.field = Some(f);
                             }
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Property"));
                 ui.add(egui::TextEdit::singleline(&mut d.value).desired_width(100.0));
                 if ui.button(i.tr("Search")).clicked()
                     && let Ok(r) = state.harness_search(d.category, field, &d.value, d.order)

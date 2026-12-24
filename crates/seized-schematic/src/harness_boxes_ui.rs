@@ -126,7 +126,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                         for b in &boxes {
                             ui.selectable_value(&mut target, Some(b.id), b.text(hd::NAME_KEY));
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Box"));
                 if let Some(t) = target {
                     let ids = selected.clone();
                     if ui.button(i.tr("Add to box")).clicked() {

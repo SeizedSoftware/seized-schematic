@@ -78,59 +78,35 @@ impl AppState {
         self.harness_project_commit("Snap", cs)
     }
 
-    /// Adds annotation `text` at `at` (HWS-021), with a leader line to object `target`'s
-    /// origin when given.
+    /// Adds annotation `text` at `at` (HWS-021), with a leader line to a point of an object
+    /// when given.
     pub fn annotate_harness(
         &mut self,
         text: &str,
         at: [f64; 3],
-        target: Option<ObjectId>,
+        target: Option<(ObjectId, [f64; 3])>,
     ) -> Result<ObjectId, String> {
         let document = self.required_harness_document()?;
-        let doc = self.project_doc()?;
-        let target = match target {
-            Some(t) => {
-                let o = doc.get(t).ok_or("No such object")?;
-                let p = if o.class == ax::CLASS {
-                    ax::snap_targets(o)[0]
-                } else {
-                    hm::origin(doc, o)
-                };
-                Some((t, p))
-            }
-            None => None,
-        };
-        let (id, c) = ax::annotate(document, text, at, target)?;
+        let (id, c) = ax::annotate(self.project_doc()?, document, text, at, target)?;
         self.harness_project_commit("Annotation", vec![c])?;
         Ok(id)
     }
 
-    /// The meshes of document `document`'s auxiliary objects and annotation leader lines.
-    pub(crate) fn harness_auxiliary_meshes(&self, document: ObjectId) -> Vec<Mesh> {
+    /// The meshes of document `document`'s auxiliary objects, and a small cube where each
+    /// annotation's text begins: its text and leader line are drawn over the scene.
+    pub(crate) fn harness_auxiliary_meshes(&self, document: ObjectId) -> Vec<(ObjectId, Mesh)> {
         let Ok(doc) = self.project_doc() else {
             return Vec::new();
         };
-        let mut out: Vec<Mesh> = ax::auxiliaries(doc, document)
+        let own = ax::auxiliaries(doc, document)
             .into_iter()
-            .flat_map(ax::meshes)
-            .collect();
-        for a in ax::annotations(doc, document) {
-            let v = |p: [f64; 3]| v3(p[0], p[1], p[2]);
-            let at = seized_core::harness_auxiliary::TEXT_AT_KEYS.map(|k| {
-                a.get(k)
-                    .and_then(seized_core::value::Value::as_dec)
-                    .unwrap_or(0.0)
-            });
-            out.push(Mesh::cuboid(
-                v3(at[0] - 1.0, at[1] - 1.0, at[2] - 1.0),
-                v3(at[0] + 1.0, at[1] + 1.0, at[2] + 1.0),
-                LEADER_COLOR,
-            ));
-            if let Some((p, q)) = ax::leader(a) {
-                out.push(Mesh::tube(&[v(p), v(q)], 0.3, 6, LEADER_COLOR));
-            }
-        }
-        out
+            .flat_map(|o| ax::meshes(o).into_iter().map(|m| (o.id, m)));
+        let notes = ax::annotations(doc, document).into_iter().map(|a| {
+            let [x, y, z] = hm::origin(doc, a);
+            let (at, h) = (v3(x, y, z), v3(1.0, 1.0, 1.0));
+            (a.id, Mesh::cuboid(at - h, at + h, LEADER_COLOR))
+        });
+        own.chain(notes).collect()
     }
 }
 
@@ -198,7 +174,9 @@ pub fn section(
                                     d.target = 0;
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Auxiliary object"));
                     if let Some(a) = chosen.map(|k| auxes[k]) {
                         let n = ax::snap_targets(a).len();
                         ui.add(egui::DragValue::new(&mut d.target).range(0..=n.saturating_sub(1)));
@@ -229,7 +207,9 @@ pub fn section(
                 ui.checkbox(&mut d.leader, i.tr("Leader line to the selected object"));
                 if ui.button(i.tr("Annotate")).clicked() {
                     let (text, at) = (d.text.clone(), d.at.clone());
-                    let target = if d.leader { selected } else { None };
+                    let target = selected
+                        .filter(|_| d.leader)
+                        .and_then(|id| Some((id, hm::origin(doc, doc.get(id)?))));
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.annotate_harness(&text, point(&at)?, target).map(drop)
                     }));
@@ -239,7 +219,11 @@ pub fn section(
                 ui.label(format!(
                     "{}{}",
                     a.text(ax::TEXT_KEY),
-                    if ax::leader(a).is_some() { " *" } else { "" }
+                    if ax::leader(doc, a).is_some() {
+                        " *"
+                    } else {
+                        ""
+                    }
                 ));
             }
         });
@@ -297,15 +281,25 @@ mod tests {
             .unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(hd::position(doc.get(part).unwrap()), [50.0, 10.0, 0.0]);
-        s.annotate_harness("Check pin 1", [10.0, 10.0, 10.0], Some(part))
-            .unwrap();
+        s.annotate_harness(
+            "Check pin 1",
+            [10.0, 10.0, 10.0],
+            Some((part, [50.0, 10.0, 0.0])),
+        )
+        .unwrap();
         s.annotate_harness("General note", [0.0, 80.0, 0.0], None)
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let notes = ax::annotations(doc, ws);
-        assert_eq!(notes.iter().filter(|a| ax::leader(a).is_some()).count(), 1);
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|a| ax::leader(doc, a).is_some())
+                .count(),
+            1
+        );
         assert_eq!(notes.len(), 2);
-        // Planes, parts' annotations and leaders are drawn.
-        assert_eq!(s.harness_auxiliary_meshes(ws).len(), 1 + 2 + 1);
+        // The plane and both annotations can be picked.
+        assert_eq!(s.harness_auxiliary_meshes(ws).len(), 1 + 2);
     }
 }

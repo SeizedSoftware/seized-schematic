@@ -129,6 +129,22 @@ fn set_position(id: ObjectId, p: [f64; 3]) -> Vec<Change> {
         .collect()
 }
 
+/// Point `p` where document `document` lets it be put (HPRJ-038): in a workdesk on the grid
+/// (`default_step` when the workdesk has no step of its own), at `height` when it has one.
+pub fn on_grid(
+    doc: &Document,
+    document: ObjectId,
+    p: [f64; 3],
+    height: Option<f64>,
+    default_step: f64,
+) -> [f64; 3] {
+    if !is_workdesk(doc, document) {
+        return p;
+    }
+    let s = snap(p, grid_distance(doc, document, default_step));
+    [s[0], s[1], height.unwrap_or(p[2])]
+}
+
 /// The changes moving control point `cp` to `to` (HPRJ-038): in a workdesk onto the grid
 /// (`default_step` when the workdesk has no step of its own) and at its own height.
 pub fn move_control_point(
@@ -141,13 +157,9 @@ pub fn move_control_point(
         .get(cp)
         .filter(|o| o.class == hpa::CONTROL_POINT_CLASS)
         .ok_or("No such control point")?;
-    let to = match document_of(doc, cp).filter(|d| is_workdesk(doc, *d)) {
-        Some(d) => {
-            let p = snap(to, grid_distance(doc, d, default_step));
-            [p[0], p[1], position(c)[2]]
-        }
-        None => to,
-    };
+    let to = document_of(doc, cp).map_or(to, |d| {
+        on_grid(doc, d, to, Some(position(c)[2]), default_step)
+    });
     Ok(set_position(cp, to))
 }
 
@@ -408,7 +420,12 @@ pub enum Anchor {
 /// The changes moving point `k` of path `o` (0 its start, then its control points, then its
 /// end) to `to`: a control point or a free end moves; an end on a pin or auxiliary pin is
 /// fixed.
-fn move_point(doc: &Document, o: &Object, k: usize, to: [f64; 3]) -> Result<Vec<Change>, String> {
+pub fn move_point(
+    doc: &Document,
+    o: &Object,
+    k: usize,
+    to: [f64; 3],
+) -> Result<Vec<Change>, String> {
     let cps = hpa::control_points(doc, o.id);
     let last = cps.len() + 1;
     let side = match k {

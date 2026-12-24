@@ -708,6 +708,8 @@ pub struct AppState {
     pub harness_new_project: Option<crate::harness_project_ui::NewProject>,
     /// The open harness 3D document's panel (T10.6, ADR-0156).
     pub harness_panel: Option<crate::harness_workspace_ui::Panel>,
+    /// The mouse in harness 3D documents (ADR-0280).
+    pub harness_mouse: crate::harness_mouse_ui::Mouse,
     pub harness_navigator: Option<crate::harness_place_ui::PartNavigator>,
     /// The user's part bookmarks (HPRJ-030), opened on first use.
     pub harness_bookmarks: Option<seized_store::parts_store::PartsDb>,
@@ -1466,6 +1468,7 @@ impl AppState {
             harness_structure: None,
             harness_new_project: None,
             harness_panel: None,
+            harness_mouse: Default::default(),
             harness_navigator: None,
             harness_drawing: None,
             harness_add_point: None,

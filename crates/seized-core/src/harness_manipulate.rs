@@ -16,7 +16,8 @@ use crate::harness_pattern as pt;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 use seized_geom::model3d::Quat;
-use seized_geom::view3d::v3;
+use seized_geom::primitives::Placement;
+use seized_geom::view3d::{Vec3, v3};
 
 /// Whether an object is anchored (HPRJ-071): placements, imported models and control points.
 pub const ANCHORED_KEY: &str = "harness.anchored";
@@ -28,6 +29,9 @@ pub const SLAVE_KEY: &str = "harness_constraint.slave";
 /// [`SIMPLE`] or [`OFFSET`].
 pub const CONSTRAINT_KIND_KEY: &str = "harness_constraint.kind";
 pub const OFFSET_KEY: &str = "harness_constraint.offset";
+/// Out of the master's surface the slave sits on, in the master's own axes, `x y z`: what
+/// the offset is measured along.
+pub const NORMAL_KEY: &str = "harness_constraint.normal";
 pub const SIMPLE: &str = "simple";
 pub const OFFSET: &str = "offset";
 
@@ -42,6 +46,7 @@ pub fn movable(o: &Object) -> bool {
         || o.class == crate::harness_boxes::CLASS
         || o.class == crate::harness_complex::CLASS
         || o.class == crate::harness_terminal_strips::CLASS
+        || o.class == crate::harness_groups::HARNESS_CLASS
 }
 
 /// Whether `o` carries a rigid transform of its own: a placement, or an imported
@@ -111,6 +116,68 @@ pub fn with_slaves(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<
     out
 }
 
+/// The constraints object `id` is master or slave of (HPRJ-034's Constraints section).
+pub fn constraints_of(doc: &Document, document: ObjectId, id: ObjectId) -> Vec<&Object> {
+    constraints(doc, document)
+        .into_iter()
+        .filter(|c| ends(c).is_some_and(|(m, s)| m == id || s == id))
+        .collect()
+}
+
+/// A constraint of `kind` in `document` between `master` and `slave`.
+pub(crate) fn new_constraint(
+    document: ObjectId,
+    master: ObjectId,
+    slave: ObjectId,
+    kind: &str,
+    offset: f64,
+) -> Object {
+    let mut c = Object::new(CONSTRAINT_CLASS);
+    c.parent = Some(document);
+    for (k, v) in [
+        (MASTER_KEY, Value::Text(master.to_string())),
+        (SLAVE_KEY, Value::Text(slave.to_string())),
+        (CONSTRAINT_KIND_KEY, Value::Text(kind.into())),
+        (OFFSET_KEY, Value::Dec(offset)),
+    ] {
+        c.props.insert_raw(k, 0, v);
+    }
+    c
+}
+
+/// Notes on constraint `c` that its slave sits on the surface of `master` facing `normal`.
+pub(crate) fn set_normal(c: &mut Object, master: &Object, normal: Vec3) {
+    let n = orientation(master).conjugate().rotate(normal);
+    let text = format!("{} {} {}", n.x, n.y, n.z);
+    c.props.insert_raw(NORMAL_KEY, 0, Value::Text(text));
+}
+
+/// Sets offset constraint `c`'s offset (HPRJ-060): its slave moves out of the surface it
+/// sits on, or towards it.
+pub fn set_offset(
+    doc: &Document,
+    document: ObjectId,
+    c: ObjectId,
+    offset: f64,
+) -> Result<Vec<Change>, String> {
+    let c = doc.get(c).ok_or("No such constraint")?;
+    let (master, slave) = ends(c).ok_or("The constraint is broken")?;
+    let master = doc.get(master).ok_or("The constraint is broken")?;
+    let n: Vec<f64> = c
+        .text(NORMAL_KEY)
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    let [x, y, z] = n[..] else {
+        return Err("Only a part placed on a surface has an offset".into());
+    };
+    let before = c.get(OFFSET_KEY).and_then(Value::as_dec).unwrap_or(0.0);
+    let d = orientation(master).rotate(v3(x, y, z)) * (offset - before);
+    let mut out = move_objects(doc, document, &[slave], [d.x, d.y, d.z], false)?;
+    out.push(Change::set(c.id, OFFSET_KEY, Value::Dec(offset)));
+    Ok(out)
+}
+
 /// Create simple constraint (HPRJ-060): master `master` with each of `slaves`; an offset
 /// constraint (placing on another object's surface) carries `offset`. A constraint that
 /// would make an object its own master, directly or through others, is refused.
@@ -133,16 +200,7 @@ pub fn add_constraints(
         if with_slaves(doc, document, &[s]).contains(&master) {
             return Err("The constraint would go round in a circle".into());
         }
-        let mut c = Object::new(CONSTRAINT_CLASS);
-        c.parent = Some(document);
-        for (k, v) in [
-            (MASTER_KEY, Value::Text(master.to_string())),
-            (SLAVE_KEY, Value::Text(s.to_string())),
-            (CONSTRAINT_KIND_KEY, Value::Text(kind.into())),
-            (OFFSET_KEY, Value::Dec(offset)),
-        ] {
-            c.props.insert_raw(k, 0, v);
-        }
+        let c = new_constraint(document, master, s, kind, offset);
         out.push(Change::Insert(c));
     }
     Ok(out)
@@ -183,6 +241,12 @@ pub fn origin(doc: &Document, o: &Object) -> [f64; 3] {
     {
         // HWS-035: a strip turns its members about its own position.
         p
+    } else if let Some(c) = (o.class == crate::harness_groups::HARNESS_CLASS)
+        .then(|| crate::harness_groups::centre(doc, o.parent?, o.id))
+        .flatten()
+    {
+        // HWS-032: a wire harness turns about its bounding box's centre.
+        c
     } else if let Some(members) = o.parent.and_then(|d| group_members(doc, d, o)) {
         // A pattern's or a box's centre: the middle of its members' origins.
         let pts: Vec<[f64; 3]> = members
@@ -218,7 +282,6 @@ fn label(o: &Object) -> String {
     }
 }
 
-/// `ids` with each pattern node replaced by its members (HPRJ-061).
 /// The objects group `o` moves as one: a pattern's members, a box's placements
 /// (HWS-031), a complex entity's members (HWS-034), a terminal strip's members with the
 /// strip (HWS-035); `None` for anything else.
@@ -235,11 +298,52 @@ fn group_members(doc: &Document, document: ObjectId, o: &Object) -> Option<Vec<O
     } else if o.class == crate::harness_complex::CLASS {
         // HWS-034: an entity moves and turns as a whole.
         Some(crate::harness_complex::members(o))
+    } else if o.class == crate::harness_groups::HARNESS_CLASS {
+        Some(crate::harness_groups::members(doc, document, o.id))
     } else {
         None
     }
 }
 
+/// Everything that moves when `ids` do: groups as their members, and the slaves.
+pub fn moving(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
+    with_slaves(doc, document, &expand(doc, document, ids))
+}
+
+/// Where the handles of selection `ids` stand (HPRJ-078): the first object's own frame for
+/// `local` coordinates, else the middle of the objects in the document's axes.
+pub fn handle_frame(doc: &Document, ids: &[ObjectId], local: bool) -> Option<Placement> {
+    let objects: Vec<&Object> = ids.iter().filter_map(|id| doc.get(*id)).collect();
+    let first = *objects.first()?;
+    let (at, q) = if local {
+        let turned = rigid(first).then(|| orientation(first));
+        (origin(doc, first), turned.unwrap_or(Quat::IDENTITY))
+    } else {
+        let pts: Vec<[f64; 3]> = objects.iter().map(|o| origin(doc, o)).collect();
+        (centre(&pts), Quat::IDENTITY)
+    };
+    Some(Placement {
+        t: v3(at[0], at[1], at[2]),
+        q,
+        scale: 1.0,
+    })
+}
+
+/// The changes turning placement `o` so that it stands at `angles` (degrees about X, then Y,
+/// then Z), its slaves turning with it (HPRJ-034's Position section).
+pub fn set_angles(
+    doc: &Document,
+    document: ObjectId,
+    o: &Object,
+    angles: [f64; 3],
+) -> Result<Vec<Change>, String> {
+    let turn = (Quat::from_xyz(angles) * orientation(o).conjugate()).normalized();
+    let c = origin(doc, o);
+    let about = |p| rotate_about(turn, c, p);
+    transform_checked(doc, document, &[o.id], &about, Some(turn))
+}
+
+/// `ids` with each group replaced by its members (HPRJ-061).
 fn expand(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
     let mut out = Vec::new();
     for &id in ids {
@@ -436,14 +540,7 @@ pub fn rotate_about(q: Quat, centre: [f64; 3], p: [f64; 3]) -> [f64; 3] {
 
 /// Placement `o`'s orientation.
 pub fn orientation(o: &Object) -> Quat {
-    let v = |k: &str| o.get(k).and_then(Value::as_dec).unwrap_or(0.0);
-    Quat {
-        w: v(hd::TRANSFORM_KEYS[3]),
-        x: v(hd::TRANSFORM_KEYS[4]),
-        y: v(hd::TRANSFORM_KEYS[5]),
-        z: v(hd::TRANSFORM_KEYS[6]),
-    }
-    .normalized()
+    hd::frame(o).q
 }
 
 fn keys_point(o: &Object, keys: [&str; 3]) -> [f64; 3] {

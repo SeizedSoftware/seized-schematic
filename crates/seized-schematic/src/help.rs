@@ -597,6 +597,11 @@ fn shortcut_tables(c: &Commands) -> Vec<Generated> {
     [
         (KeyScope::Global, "Everywhere"),
         (KeyScope::View3d, "Over the 3D view"),
+        (
+            KeyScope::Harness3d,
+            "Over the 3D view of a harness document",
+        ),
+        (KeyScope::HarnessDrawing, "In a nailboard or cable drawing"),
     ]
     .into_iter()
     .map(|(scope, title)| {

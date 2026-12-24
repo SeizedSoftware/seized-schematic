@@ -3526,11 +3526,35 @@ Add to bookmarks: Bookmark the parts of the selected placed objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 
+## `harness.aim_free`
+
+In free space: Whether points are taken in free space
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: J (in the 3D view of a harness document).
+
+## `harness.aim_key_point`
+
+On key points: Whether points are taken on pins, mounting points and other key points
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: K (in the 3D view of a harness document).
+
+## `harness.aim_surface`
+
+On surfaces: Whether points are taken on the surfaces of parts
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: L (in the 3D view of a harness document).
+
 ## `harness.cable_drawing_create`
 
 Create cable drawing: Derive a cable drawing from the cable units of the open workspace or workdesk
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.control_point`
+
+Place control point: Add a control point to the selected path where the next click aims
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: . (in the 3D view of a harness document).
 
 ## `harness.display_configurations`
 
@@ -3562,11 +3586,41 @@ Nailboard window: Show the window of the open nailboard or cable drawing again
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.hide`
+
+Hide: Hide the selected objects of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: H (in the 3D view of a harness document).
+
+## `harness.hide_others`
+
+Hide all but selected: Hide every object of the open harness 3D document but the selected ones
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+H (in the 3D view of a harness document).
+
+## `harness.highlight`
+
+Highlight permanently: Highlight the selected objects of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+P (in the 3D view of a harness document).
+
 ## `harness.hub`
 
 Integration hub: Show the schematic data of the harness project and place it
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.interactive_visibility`
+
+Interactive visibility: Show hidden objects see-through and hide or show them with a click
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: A (in the 3D view of a harness document).
+
+## `harness.isolate`
+
+Isolation mode: Draw only the selected objects, or all again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+I (in the 3D view of a harness document).
 
 ## `harness.library_new`
 
@@ -3596,6 +3650,18 @@ Channels: menus, command line, scripts, ribbon customization.
 Harness library: Show the harness library editor's library window
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.manual_route`
+
+Manual route: Route the selected path through the segments clicked next
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+M (in the 3D view of a harness document).
+
+## `harness.move`
+
+Move: Move the selection with handles
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: M (in the 3D view of a harness document).
 
 ## `harness.nailboard_create`
 
@@ -3664,6 +3730,18 @@ New harness project…: Open the wizard creating a harness project
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.remove_highlight`
+
+Remove permanent highlight: Take the highlight off the selected objects of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+P (in the 3D view of a harness document).
+
+## `harness.remove_highlights`
+
+Remove all permanent highlights: Take the highlight off every object of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+P (in the 3D view of a harness document).
+
 ## `harness.report_create`
 
 Create report: Create a report over the harnesses of the open workspace or workdesk
@@ -3681,6 +3759,42 @@ Channels: menus, command line, scripts, ribbon customization.
 | `Name` | The report's name | no |  |  |
 | `Type` | The report type | yes | wire_list |  |
 | `Template` | A report template file to start from | yes |  |  |
+
+## `harness.rotate`
+
+Rotate: Turn the selection with handles
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: R (in the 3D view of a harness document).
+
+## `harness.scale`
+
+Scale: Scale the selected imported model with a handle
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Alt+S (in the 3D view of a harness document).
+
+## `harness.select_all`
+
+Select all: Select every object drawn in the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+A (in the 3D view of a harness document).
+
+## `harness.show`
+
+Show: Show the selected objects of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: S (in the 3D view of a harness document).
+
+## `harness.show_all`
+
+Show all: Show every object of the open harness 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+H (in the 3D view of a harness document).
+
+## `harness.show_auxiliary`
+
+Show auxiliary objects: Show or hide the auxiliary objects and annotations
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: V (in the 3D view of a harness document).
 
 ## `harness.toggle_cutting`
 
@@ -3705,6 +3819,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Propagate wire harness: Give everything connected to the selected object its wire harness
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.zoom_area`
+
+Zoom to area: Zoom to the frame drawn next
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Z (in the 3D view of a harness document).
 
 ## `help.about`
 

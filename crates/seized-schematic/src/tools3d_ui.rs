@@ -3141,8 +3141,14 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
     if state.mouse_space().is_none() {
         state.cancel_tool3d();
-        state.mark_harness_view(ui.ctx());
-        state.view3d.ui(ui, &state.settings, &i);
+        let harness = state.open_harness_document_id().is_some();
+        if harness {
+            crate::harness_mouse_ui::bar(state, ui, &i);
+        }
+        let resp = state.view3d.ui(ui, &state.settings, &i);
+        if harness {
+            state.harness_mouse_3d(&resp, &i);
+        }
         return;
     }
     bar(state, ui, &i);
