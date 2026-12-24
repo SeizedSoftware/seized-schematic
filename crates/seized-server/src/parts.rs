@@ -58,7 +58,7 @@ fn database(c: &Connection, who: &Caller, id: &str) -> Result<PartsDatabase, Api
 }
 
 fn may_change(who: &Caller) -> Result<(), ApiError> {
-    if role_allows(who.account.role, Op::Upload) {
+    if role_allows(who.role, Op::Upload) {
         Ok(())
     } else {
         Err(forbidden("change parts databases"))

@@ -19,7 +19,7 @@ fn members_teams_tokens_and_folders() {
     let admin = client(&admin_token);
     let me = admin.me().unwrap();
     assert_eq!(me.organization_name, "Acme");
-    assert_eq!(me.account.role, Role::Admin);
+    assert_eq!(me.account.role, Some(Role::Admin));
     // A wrong token is refused.
     assert!(client("nonsense").me().is_err());
     // The administrator adds a designer and a guest, each with a token.

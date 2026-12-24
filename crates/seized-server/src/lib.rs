@@ -1,8 +1,10 @@
 //! The self-hostable online services (T9.8, ADR-0146): an HTTP JSON API under `/api/v1/` with
 //! its state in `server.db` (SQLite) in a data directory. Every request carries a personal
-//! access token (`Authorization: Bearer …`); the token names the account, and the account its
-//! organization and data-management role. Permissions follow `seized_core::cloud_access`.
+//! access token or a program's sign-in (`Authorization: Bearer …`), or a browser's sign-in (a
+//! cookie); that names the member, and the member their organization and their role in the
+//! product asked for ([`accounts`]). Permissions follow `seized_core::cloud_access`.
 
+mod accounts;
 mod callbacks;
 mod catalog;
 mod downloads;
@@ -17,6 +19,11 @@ pub mod service;
 mod storage;
 mod viewer;
 
+pub use accounts::openid::{
+    Registration, Request as WebRequest, Web, register_provider, remove_provider,
+};
+pub use accounts::organizations::{CompanyCommand, company_command};
+pub use accounts::two_factor::totp;
 pub use callbacks::{Callback, Origin};
 pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
@@ -39,6 +46,7 @@ use seized_core::cloud::{
     NewToken, Team, Token,
 };
 use seized_core::cloud_access::{Op, Role, role_allows};
+use seized_core::cloud_accounts::{Product, roles_from};
 use sha2::{Digest, Sha256};
 
 /// The database file in a data directory.
@@ -48,7 +56,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, organization TEXT NOT NULL REFERENCES organizations(id),
-    email TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
+    email TEXT NOT NULL, name TEXT NOT NULL,
     UNIQUE (organization, email));
 CREATE TABLE IF NOT EXISTS tokens (
     hash TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), expires INTEGER);
@@ -61,10 +69,6 @@ CREATE TABLE IF NOT EXISTS folders (
     id TEXT PRIMARY KEY, organization TEXT NOT NULL REFERENCES organizations(id),
     parent TEXT REFERENCES folders(id), name TEXT NOT NULL, owner TEXT NOT NULL REFERENCES accounts(id));
 ";
-
-fn role_text(r: Role) -> &'static str {
-    r.label()
-}
 
 pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
@@ -89,7 +93,20 @@ pub(crate) fn hash(secret: &str) -> String {
 
 pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let c = Connection::open(dir.join(DATABASE)).map_err(|e| e.to_string())?;
+    let file = dir.join(DATABASE);
+    // It holds the secrets of sign-in providers and what people keep to themselves, so nobody
+    // else on the computer reads it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&file)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    let c = Connection::open(&file).map_err(|e| e.to_string())?;
     c.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| e.to_string())?;
     c.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
@@ -110,14 +127,22 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     c.execute_batch(orders::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(production::SCHEMA)
         .map_err(|e| e.to_string())?;
+    c.execute_batch(accounts::SCHEMA)
+        .map_err(|e| e.to_string())?;
+    accounts::upgrade(&c)?;
     Ok(c)
 }
 
-fn new_token(c: &Connection, account: &str, expires: Option<i64>) -> Result<Token, String> {
+fn new_token(
+    c: &Connection,
+    account: &str,
+    expires: Option<i64>,
+    scope: Option<Product>,
+) -> Result<Token, String> {
     let s = secret();
     c.execute(
-        "INSERT INTO tokens (hash, account, expires) VALUES (?1, ?2, ?3)",
-        params![hash(&s), account, expires],
+        "INSERT INTO tokens (hash, account, expires, product) VALUES (?1, ?2, ?3, ?4)",
+        params![hash(&s), account, expires, scope.map(Product::key)],
     )
     .map_err(|e| e.to_string())?;
     Ok(Token { secret: s, expires })
@@ -128,18 +153,19 @@ fn new_token(c: &Connection, account: &str, expires: Option<i64>) -> Result<Toke
 pub fn init(dir: &Path, org: &str, email: &str, name: &str) -> Result<Token, String> {
     let c = open(dir)?;
     let org_id = uuid::Uuid::new_v4().to_string();
-    let account = uuid::Uuid::new_v4().to_string();
     c.execute(
         "INSERT INTO organizations (id, name) VALUES (?1, ?2)",
         params![org_id, org],
     )
     .map_err(|e| e.to_string())?;
+    let account = accounts::members::add(&c, &org_id, email, name, "joined").map_err(|e| e.1)?;
+    accounts::give_roles(&c, &account, &roles_from(Role::Admin), "").map_err(|e| e.1)?;
     c.execute(
-        "INSERT INTO accounts (id, organization, email, name, role) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![account, org_id, email, name, role_text(Role::Admin)],
+        "UPDATE organizations SET main_admin = ?2 WHERE id = ?1",
+        params![org_id, account],
     )
     .map_err(|e| e.to_string())?;
-    new_token(&c, &account, None)
+    new_token(&c, &account, None, None)
 }
 
 /// The server's state: its data directory and database.
@@ -160,7 +186,21 @@ pub struct Shared {
     mail: JobMails,
     /// The folders job results lie below (ADR-0311).
     results: Vec<PathBuf>,
+    /// The address people reach the server at, without a slash at its end.
+    pub(crate) url: String,
+    /// Anyone may register (CLD-002).
+    pub(crate) open: bool,
+    /// The operator's address (CLD-007).
+    pub(crate) contact: String,
+    /// How sign-in providers are reached (ADR-0302), and what they said of themselves.
+    pub(crate) web: Web,
+    pub(crate) known: accounts::openid::Known,
+    /// The turns of [`accounts::slowly`].
+    pub(crate) slow: tokio::sync::Semaphore,
 }
+
+/// Slow steps (hashing a password, asking a provider) done at the same time.
+const SLOW: usize = 4;
 
 impl Shared {
     /// The database. A panic in an earlier request does not keep it from the later ones: a
@@ -190,7 +230,29 @@ pub struct Options {
     /// Where the callbacks of finished jobs may go (ADR-0294); a request naming another place
     /// is refused. Nowhere by default: the server reaches what its callers do not.
     pub callbacks: Vec<Origin>,
+    /// The address people reach the server at (`https://…`): links in mails and the way back
+    /// from sign-in providers use it, and browsers keep a sign-in over https only when it is
+    /// one (ADR-0301).
+    pub url: String,
+    /// Anyone may register and make organizations; otherwise invited people and holders of a
+    /// company organization's numbers only (CLD-002).
+    pub open: bool,
+    /// The operator's address, which the pages offer to write to (CLD-007).
+    pub contact: String,
+    /// The operator's relay and the sender it mails from: the server hands it the waiting
+    /// mails every few seconds. Without one, `seized-server mails` does (ADR-0152).
+    pub relay: Option<Relay>,
 }
+
+/// The command that sends mails, with its arguments, and their sender.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Relay {
+    pub command: Vec<String>,
+    pub from: String,
+}
+
+/// The address `serve` listens on without `--addr`, and where it is then reached.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8650";
 
 /// The mails a finished job sends to its definition's recipients (ECS-038, ECA-031): on
 /// success and on failure, each with a subject and an HTML body template (`{{name}}`,
@@ -313,6 +375,10 @@ impl Default for Options {
             mail: JobMails::default(),
             results: Vec::new(),
             callbacks: Vec::new(),
+            url: format!("http://{DEFAULT_ADDR}"),
+            open: false,
+            contact: String::new(),
+            relay: None,
         }
     }
 }
@@ -336,53 +402,20 @@ pub(crate) fn forbidden(what: &str) -> ApiError {
     ApiError(StatusCode::FORBIDDEN, format!("Your role may not {what}"))
 }
 
-/// The caller a token names.
+/// The caller a token or a sign-in names.
 pub(crate) struct Caller {
     pub(crate) account: Account,
+    /// Their role in the product the request is for (CLD-018); Guest where the request is for
+    /// none.
+    pub(crate) role: Role,
     pub(crate) organization: String,
+    /// They may manage the members (CLD-017).
+    pub(crate) manages: bool,
+    pub(crate) main_administrator: bool,
     /// When the token ends, in seconds since 1970; none for one without end.
     expires: Option<i64>,
-}
-
-fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    let unauthorized = || ApiError(StatusCode::UNAUTHORIZED, "A valid token is needed".into());
-    let secret = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(unauthorized)?;
-    let row = c
-        .query_row(
-            "SELECT a.id, a.email, a.name, a.role, a.organization, t.expires
-             FROM tokens t JOIN accounts a ON a.id = t.account WHERE t.hash = ?1",
-            params![hash(secret.trim())],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<i64>>(5)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(internal)?
-        .ok_or_else(unauthorized)?;
-    if row.5.is_some_and(|e| e < now()) {
-        return Err(unauthorized());
-    }
-    Ok(Caller {
-        account: Account {
-            id: row.0,
-            email: row.1,
-            name: row.2,
-            role: Role::from_label(&row.3).unwrap_or(Role::Guest),
-        },
-        organization: row.4,
-        expires: row.5,
-    })
+    /// The only product the token is for (CLD-012).
+    scope: Option<Product>,
 }
 
 /// A token for `account` asked for by `who`. It ends no later than the caller's own: else a
@@ -401,7 +434,8 @@ fn issue_token(
             format!("A token cannot outlive the one it is created with, which ends at {own}"),
         ));
     }
-    new_token(c, account, expires)
+    // Nor does it open more than the one it is created with.
+    new_token(c, account, expires, who.scope)
         .map(|t| (StatusCode::CREATED, axum::Json(t)))
         .map_err(internal)
 }
@@ -414,7 +448,7 @@ pub(crate) async fn with<T: Send + 'static>(
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(move || {
         let c = s.db();
-        let who = caller(&c, &headers)?;
+        let who = accounts::caller(&c, &headers)?;
         f(&c, who)
     })
     .await
@@ -441,15 +475,21 @@ async fn me(State(s): State<AppState>, h: HeaderMap) -> Result<axum::Json<Me>, A
 
 pub(crate) fn accounts_of(c: &Connection, org: &str) -> Result<Vec<Account>, ApiError> {
     let mut q = c
-        .prepare("SELECT id, email, name, role FROM accounts WHERE organization = ?1 ORDER BY name")
+        .prepare(
+            "SELECT a.id, a.email, a.name, r.role FROM accounts a LEFT JOIN account_roles r
+                 ON r.account = a.id AND r.product = ?2
+             WHERE a.organization = ?1 AND a.state = 'joined' ORDER BY a.name",
+        )
         .map_err(internal)?;
     let rows = q
-        .query_map(params![org], |r| {
+        .query_map(params![org, Product::DataManagement.key()], |r| {
             Ok(Account {
                 id: r.get(0)?,
                 email: r.get(1)?,
                 name: r.get(2)?,
-                role: Role::from_label(&r.get::<_, String>(3)?).unwrap_or(Role::Guest),
+                role: r
+                    .get::<_, Option<String>>(3)?
+                    .and_then(|r| Role::from_label(&r)),
             })
         })
         .map_err(internal)?;
@@ -466,38 +506,35 @@ async fn list_accounts(
     .await
 }
 
+/// `POST /accounts`: a member who is in at once, reached with tokens the caller makes for
+/// them: a machine, or a person without mail. Whoever registers with the address later takes
+/// the member over.
 async fn add_account(
     State(s): State<AppState>,
     h: HeaderMap,
     axum::Json(n): axum::Json<NewAccount>,
 ) -> Result<(StatusCode, axum::Json<Account>), ApiError> {
-    with(s, h, move |c, who| {
-        if who.account.role != Role::Admin {
+    accounts::change(&s, move |c| {
+        let who = accounts::caller(c, &h)?;
+        if !who.manages {
             return Err(forbidden("add members"));
         }
-        if n.email.trim().is_empty() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "An e-mail is needed".into()));
+        let email = n.email.trim();
+        if !seized_core::cloud_accounts::valid_email(email) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "An e-mail address is needed".into(),
+            ));
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        c.execute(
-            "INSERT INTO accounts (id, organization, email, name, role) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, who.organization, n.email.trim(), n.name, role_text(n.role)],
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(f, _)
-                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                ApiError(StatusCode::CONFLICT, format!("{} is already a member", n.email))
-            }
-            e => internal(e),
-        })?;
+        let id = accounts::members::add(c, &who.organization, email, &n.name, "joined")?;
+        accounts::give_roles(c, &id, &roles_from(n.role), "")?;
         Ok((
             StatusCode::CREATED,
             axum::Json(Account {
                 id,
-                email: n.email.trim().to_string(),
+                email: email.to_string(),
                 name: n.name,
-                role: n.role,
+                role: Some(n.role),
             }),
         ))
     })
@@ -522,19 +559,26 @@ async fn token_for(
     axum::Json(n): axum::Json<NewToken>,
 ) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
     with(s, h, move |c, who| {
-        if who.account.role != Role::Admin {
+        if !who.manages {
             return Err(forbidden("create tokens for other members"));
         }
-        let member: Option<String> = c
+        let member: Option<(String, bool)> = c
             .query_row(
-                "SELECT id FROM accounts WHERE id = ?1 AND organization = ?2",
+                "SELECT id, identity IS NOT NULL FROM accounts
+                 WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
                 params![account, who.organization],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        let member =
+        let (member, person) =
             member.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such member".into()))?;
+        // Who signs in makes their own tokens: nobody else acts in their name.
+        if person && member != who.account.id {
+            return Err(forbidden(
+                "create tokens for a member who signs in: they make their own",
+            ));
+        }
         issue_token(c, &who, &member, n.expires)
     })
     .await
@@ -581,9 +625,10 @@ async fn add_team(
     axum::Json(n): axum::Json<NewTeam>,
 ) -> Result<(StatusCode, axum::Json<Team>), ApiError> {
     with(s, h, move |c, who| {
-        if who.account.role != Role::Admin {
+        if !who.manages {
             return Err(forbidden("create teams"));
         }
+        accounts::organizations::must_company(c, &who.organization, "teams")?;
         let members: Vec<String> = accounts_of(c, &who.organization)?
             .into_iter()
             .map(|a| a.id)
@@ -605,8 +650,13 @@ async fn add_team(
         let tx = c.unchecked_transaction().map_err(internal)?;
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO teams (id, organization, name) VALUES (?1, ?2, ?3)",
-            params![id, who.organization, n.name],
+            "INSERT INTO teams (id, organization, name, short) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                id,
+                who.organization,
+                n.name,
+                seized_core::cloud_accounts::short_name(&n.name)
+            ],
         )
         .map_err(internal)?;
         for m in &n.members {
@@ -663,7 +713,7 @@ async fn add_folder(
     axum::Json(n): axum::Json<NewFolder>,
 ) -> Result<(StatusCode, axum::Json<Folder>), ApiError> {
     with(s, h, move |c, who| {
-        if !role_allows(who.account.role, Op::ManageFolders) {
+        if !role_allows(who.role, Op::ManageFolders) {
             return Err(forbidden("create folders"));
         }
         if n.name.trim().is_empty() {
@@ -718,10 +768,16 @@ pub fn router_with(dir: &Path, options: Options) -> Result<Router, String> {
 }
 
 fn shared(dir: &Path, options: Options) -> Result<AppState, String> {
-    shared_with(dir, options, callbacks::http_callback())
+    let callback = callbacks::http_callback();
+    shared_with(dir, options, callback, accounts::openid::network())
 }
 
-fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppState, String> {
+fn shared_with(
+    dir: &Path,
+    options: Options,
+    callback: Callback,
+    web: Web,
+) -> Result<AppState, String> {
     Ok(Arc::new(Shared {
         dir: dir.to_path_buf(),
         db: Mutex::new(open(dir)?),
@@ -734,6 +790,12 @@ fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppSt
         results: options.results,
         callbacks: options.callbacks,
         callback,
+        url: options.url.trim_end_matches('/').to_string(),
+        open: options.open,
+        contact: options.contact,
+        web,
+        known: Mutex::default(),
+        slow: tokio::sync::Semaphore::new(SLOW),
     }))
 }
 
@@ -1124,8 +1186,148 @@ fn routes(shared: AppState) -> Router {
             shared.exposed,
             exposed_only,
         ))
+        .merge(account_routes())
         .layer(axum::middleware::from_fn(served_versions_only))
+        .layer(axum::middleware::from_fn(accounts::mark_product))
         .with_state(shared)
+}
+
+/// People, their sign-in and their organizations (ADR-0301, ADR-0302).
+fn account_routes() -> Router<AppState> {
+    use accounts::{
+        credentials, devices, directory, identity, members, notices, openid, organizations, teams,
+        tokens,
+    };
+    let at = |path: &str| format!("{API}{path}");
+    Router::new()
+        .route(&at("/identity/entrance"), get(identity::entrance))
+        .route(&at("/identity/register"), post(identity::register))
+        .route(&at("/identity/confirm"), post(identity::confirm))
+        .route(&at("/identity/create"), post(identity::create))
+        .route(&at("/identity/reset"), post(credentials::reset_password))
+        .route(&at("/identity/sign-in"), post(identity::sign_in))
+        .route(&at("/identity/sign-in/code"), post(identity::sign_in_code))
+        .route(&at("/identity/sign-out"), post(identity::sign_out))
+        .route(&at("/identity/external"), post(openid::ask))
+        .route(&at("/identity/external/callback"), get(openid::callback))
+        .route(
+            &at("/identity/external/{id}"),
+            axum::routing::delete(credentials::unlink),
+        )
+        .route(&at("/identity/devices"), post(devices::start))
+        .route(&at("/identity/devices/poll"), post(devices::poll))
+        .route(
+            &at("/identity/devices/{code}"),
+            get(devices::show).post(devices::approve),
+        )
+        .route(
+            &at("/identity"),
+            get(identity::get).delete(credentials::delete_identity),
+        )
+        .route(&at("/identity/organization"), post(identity::choose))
+        .route(&at("/identity/prove"), post(identity::prove))
+        .route(&at("/identity/profile"), put(identity::put_profile))
+        .route(
+            &at("/identity/picture"),
+            get(identity::get_picture).put(identity::put_picture),
+        )
+        .route(&at("/identity/settings"), put(identity::put_settings))
+        .route(&at("/identity/email"), post(credentials::change_email))
+        .route(
+            &at("/identity/email/confirm"),
+            post(credentials::confirm_email),
+        )
+        .route(&at("/identity/password"), put(credentials::change_password))
+        .route(
+            &at("/identity/native"),
+            post(credentials::create_native).delete(credentials::delete_native),
+        )
+        .route(
+            &at("/identity/two-factor"),
+            post(credentials::start_two_factor),
+        )
+        .route(
+            &at("/identity/two-factor/confirm"),
+            post(credentials::confirm_two_factor),
+        )
+        .route(
+            &at("/identity/two-factor/disable"),
+            post(credentials::disable_two_factor),
+        )
+        .route(
+            &at("/identity/tokens"),
+            get(tokens::list).post(tokens::create),
+        )
+        .route(
+            &at("/identity/tokens/{id}"),
+            axum::routing::delete(tokens::delete),
+        )
+        .route(&at("/identity/invitations/accept"), post(members::accept))
+        .route(&at("/organizations"), post(organizations::create))
+        .route(&at("/organizations/join"), post(organizations::join))
+        .route(
+            &at("/organizations/{id}"),
+            axum::routing::delete(organizations::delete),
+        )
+        .route(
+            &at("/organizations/{id}/rename"),
+            post(organizations::rename),
+        )
+        .route(&at("/organizations/{id}/leave"), post(organizations::leave))
+        .route(
+            &at("/organizations/{id}/restore"),
+            post(organizations::restore),
+        )
+        .route(&at("/organization/tiles"), get(organizations::dashboard))
+        .route(
+            &at("/organization/policy"),
+            get(organizations::get_policy).put(organizations::put_policy),
+        )
+        .route(
+            &at("/organization/teams"),
+            get(teams::list).post(teams::create),
+        )
+        .route(
+            &at("/organization/teams/{id}"),
+            put(teams::edit).delete(teams::delete),
+        )
+        .route(
+            &at("/organization/teams/{id}/members"),
+            put(teams::put_members),
+        )
+        .route(
+            &at("/organization/role-templates"),
+            get(teams::list_templates).post(teams::create_template),
+        )
+        .route(
+            &at("/organization/role-templates/{id}"),
+            put(teams::edit_template).delete(teams::delete_template),
+        )
+        .route(
+            &at("/organization/directory/users"),
+            get(directory::users).post(directory::add_users),
+        )
+        .route(
+            &at("/organization/directory/groups"),
+            get(directory::groups).post(directory::invite_groups),
+        )
+        .route(
+            &at("/organization/directory/refresh"),
+            post(directory::refresh),
+        )
+        .route(
+            &at("/organization/directory/consent"),
+            get(directory::consent),
+        )
+        .route(&at("/members"), get(members::list))
+        .route(&at("/members/invite"), post(members::invite))
+        .route(&at("/members/roles"), post(members::assign))
+        .route(&at("/members/{id}"), axum::routing::delete(members::delete))
+        .route(&at("/members/{id}/invite"), post(members::invite_again))
+        .route(&at("/members/{id}/teams"), put(members::put_teams))
+        .route(&at("/members/{id}/hand-over"), post(members::hand_over))
+        .route(&at("/notices"), get(notices::list))
+        .route(&at("/notices/read"), post(notices::read))
 }
 
 /// Refuses parts data to a program of a release that is no longer served (SYS-012). A caller
@@ -1175,6 +1377,14 @@ async fn exposed_only(
     }
 }
 
+/// An answer with its headers, as [`InProcess::browse`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
 /// The server without sockets (ADR-0146): each request handed to the router in-process, with
 /// everything a request over the network goes through (routing, the token, the handlers, JSON
 /// and the error answers). Tests and embedding use it.
@@ -1215,8 +1425,59 @@ impl InProcess {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(InProcess {
-            router: shared_with(dir, options, callback).map(routes)?,
+            router: shared_with(dir, options, callback, accounts::openid::network()).map(routes)?,
             rt,
+        })
+    }
+
+    /// [`InProcess::with`], its sign-in providers (ADR-0302) answered by `web` instead of the
+    /// network.
+    pub fn with_web(dir: &Path, options: Options, web: Web) -> Result<InProcess, String> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(InProcess {
+            router: shared_with(dir, options, callbacks::http_callback(), web).map(routes)?,
+            rt,
+        })
+    }
+
+    /// Request `method` of `path` as given with `headers` and `body`, as a browser sends it:
+    /// the status, the answer's headers and its body.
+    pub fn browse(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Result<Answer, String> {
+        let mut request = axum::http::Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request
+            .body(axum::body::Body::from(body))
+            .map_err(|e| e.to_string())?;
+        self.rt.block_on(async {
+            let response = self.call(request).await?;
+            let headers = response
+                .headers()
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_string(),
+                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                    )
+                })
+                .collect();
+            let (status, body) = whole(response).await?;
+            Ok(Answer {
+                status,
+                headers,
+                body,
+            })
         })
     }
 
@@ -1388,9 +1649,14 @@ pub fn start(dir: &Path, addr: &str) -> Result<Running, String> {
 /// How often finished jobs are cleaned up (ECC-040): at start and then hourly.
 const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// How often the mails go to the relay: somebody waits for the code in one.
+const RELAY_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Serves data directory `dir` on `addr` set up with `options`, cleaning up old jobs at start
 /// and every hour.
 pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, String> {
+    let relay = options.relay.clone();
+    let mails = dir.to_path_buf();
     let state = shared(dir, options)?;
     jobs::log(
         &state.db(),
@@ -1410,13 +1676,40 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let thread = std::thread::spawn(move || {
+        if let Some(relay) = relay {
+            rt.spawn(async move {
+                let mut tick = tokio::time::interval(RELAY_EVERY);
+                // A relay that fails must not fill the log every few seconds.
+                let mut said = Vec::new();
+                loop {
+                    tick.tick().await;
+                    let (dir, relay) = (mails.clone(), relay.clone());
+                    let done = tokio::task::spawn_blocking(move || {
+                        relay_mails(&dir, &relay.command, &relay.from)
+                    })
+                    .await;
+                    let errors = match done {
+                        Ok(Ok((_, errors))) => errors,
+                        Ok(Err(e)) => vec![e],
+                        Err(e) => vec![e.to_string()],
+                    };
+                    if errors != said {
+                        for e in &errors {
+                            eprintln!("seized-server: {e}");
+                        }
+                        said = errors;
+                    }
+                }
+            });
+        }
         rt.spawn(async move {
             let mut tick = tokio::time::interval(CLEANUP_EVERY);
             loop {
                 tick.tick().await;
                 let s = state.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    jobs::cleanup(&s.db(), &s.results, s.cleanup_days, now())
+                    let _ = jobs::cleanup(&s.db(), &s.results, s.cleanup_days, now());
+                    let _ = accounts::tidy(&s);
                 })
                 .await;
             }

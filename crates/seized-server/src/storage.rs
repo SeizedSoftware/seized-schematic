@@ -206,7 +206,7 @@ pub(crate) fn checked(
     if r.organization != who.organization {
         return Err(missing());
     }
-    let role = who.account.role;
+    let role = who.role;
     let reach = reach(c, id, &r.item.owner, &who.account.id)?;
     let t = now();
     if !allowed(role, &reach, Op::ViewDetails, t) {
@@ -445,9 +445,9 @@ pub(crate) async fn list_items(
         let mut out = Vec::new();
         for r in rows {
             let reach = reach(c, &r.item.id, &r.item.owner, &who.account.id)?;
-            if allowed(who.account.role, &reach, Op::ViewDetails, t) {
+            if allowed(who.role, &reach, Op::ViewDetails, t) {
                 let mut item = r.item;
-                item.permission = effective(who.account.role, &reach, t);
+                item.permission = effective(who.role, &reach, t);
                 out.push(item);
             }
         }
@@ -538,7 +538,7 @@ fn may_upload(
     kind: ItemKind,
     name: &str,
 ) -> Result<Option<Item>, ApiError> {
-    if !role_allows(who.account.role, Op::Upload) {
+    if !role_allows(who.role, Op::Upload) {
         return Err(forbidden("upload"));
     }
     if !folder_exists(c, &who.organization, folder)? {
@@ -703,6 +703,12 @@ pub(crate) async fn older(
         )
         .map_err(internal)?;
         let (item, _) = checked(c, &who, &id, Op::ViewDetails)?;
+        crate::accounts::notices::tell(
+            c,
+            &who.account.id,
+            seized_core::cloud_accounts::NoticeKind::OlderVersion,
+            &item.name,
+        )?;
         Ok((StatusCode::CREATED, axum::Json(item)))
     })
     .await
@@ -795,7 +801,7 @@ pub(crate) async fn put_shares(
     with(s, h, move |c, who| {
         let (_, reach) = checked(c, &who, &id, Op::Share)?;
         let t = now();
-        let mine = effective(who.account.role, &reach, t).unwrap_or(Permission::View);
+        let mine = effective(who.role, &reach, t).unwrap_or(Permission::View);
         let my_until = own_period(&reach, t);
         let before = shares_of(c, &id)?;
         let members: Vec<String> = crate::accounts_of(c, &who.organization)?
@@ -913,7 +919,9 @@ pub(crate) async fn link(
         let missing = || not_found("No such link");
         let (item, access, until): (String, String, Option<i64>) = c
             .query_row(
-                "SELECT item, access, until FROM links WHERE hash = ?1",
+                "SELECT l.item, l.access, l.until FROM links l JOIN items i ON i.id = l.item
+                 JOIN organizations o ON o.id = i.organization
+                 WHERE l.hash = ?1 AND o.deleted IS NULL",
                 params![hash(secret.trim())],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -991,7 +999,7 @@ fn items_below(
 }
 
 fn folder_of(c: &Connection, who: &Caller, id: &str) -> Result<(Option<String>, String), ApiError> {
-    if !role_allows(who.account.role, Op::ManageFolders) {
+    if !role_allows(who.role, Op::ManageFolders) {
         return Err(forbidden("change folders"));
     }
     c.query_row(

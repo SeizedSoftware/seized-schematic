@@ -130,6 +130,52 @@ for it to be readable.
 version on the same data. A name that is in use is refused. **Several versions** run side by side with `--name`, a data folder and an
 address of their own.
 
+### Accounts and sign-in
+
+People sign in at `https://SERVER/account/`. The server needs to know the address they reach it at, and how to send mails:
+
+```
+sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 \
+  --url https://cloud.example.com --mail-relay "msmtp -t" --mail-from cloud@example.com --contact it@example.com
+```
+
+| Option | Effect |
+|---|---|
+| `--url` | the address in mails and links, and the way back from sign-in providers. With `https://`, browsers send the sign-in over HTTPS only. |
+| `--mail-relay`, `--mail-from` | a command that gets each mail as a MIME message on its input, and the sender. Without it, `seized-server mails` sends them when you run it. |
+| `--registration` | `invited` (the default) or `open`: anybody may register and make free organizations of their own |
+| `--contact` | whom members write to, to rename or delete a company organization |
+
+The reverse proxy must pass requests on unchanged and offer HTTPS. `server.db` in the data folder holds the client secrets
+of sign-in providers: a new one is readable for the server's user only; restrict an older one with `chmod 600`.
+
+The administrator named at `init` registers with that address and is the organization's main administrator. A further
+company organization is made for a customer number of your choice. The command shows a serial number once; the first
+person who registers with both is its main administrator and invites the others.
+
+```
+seized-server company --data DIR --org "Plant" --customer 4711
+seized-server company --data DIR --org "Plant" --rename "Works"
+seized-server company --data DIR --org "Works" --delete
+```
+
+**Other providers' accounts.** Register the server as a web application at the provider, with the way back
+`https://SERVER/api/v1/identity/external/callback`, put the client secret into a file, and:
+
+```
+seized-server provider --data DIR --key work --kind entra --name Microsoft --client ID --secret-file FILE
+seized-server provider --data DIR --key google --kind google --name Google --client ID --secret-file FILE
+seized-server provider --data DIR --key own --kind openid --name "Our sign-in" --issuer https://id.example.com \
+  --client ID --secret-file FILE
+```
+
+* Microsoft Entra ID: an app registration for accounts in any organizational directory, with the delegated permissions
+  `openid`, `profile`, `email`, `User.ReadBasic.All` and `GroupMember.Read.All`. For one tenant only, give
+  `--issuer https://login.microsoftonline.com/TENANT-ID/v2.0`. Who may sign in is set in the tenant's enterprise application.
+* Google: an OAuth client of the type web application. Only Google Workspace accounts are taken.
+
+A running server knows a new provider at once.
+
 ## The library synchronizer as a service
 
 A harness library whose master data are in another parts database is kept in step by a synchronizer (ADR-0286). List the

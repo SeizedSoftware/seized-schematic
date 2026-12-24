@@ -1,0 +1,186 @@
+//! The mails about accounts (T14.30): put into the outbox the operator relays (ADR-0152),
+//! without an organization, so that no administrator reads another person's code or link, and
+//! removed from it when they are sent.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{ApiError, internal};
+
+/// The organization of mails that belong to a person.
+pub(crate) const PERSONAL: &str = "";
+
+/// What a mail says.
+pub(crate) enum Text<'a> {
+    /// The six digits confirming an address (CLD-002).
+    Code(&'a str),
+    /// An invitation with its link (CLD-020).
+    Invitation {
+        organization: &'a str,
+        link: &'a str,
+    },
+    /// Two factors were switched on or off (CLD-011).
+    TwoFactor(bool),
+    PasswordChanged,
+    /// The address was replaced by this one: told to the old one.
+    EmailChanged(&'a str),
+    /// A token ends soon (CLD-012).
+    TokenEnds {
+        name: &'a str,
+        date: &'a str,
+    },
+    /// The recipient is the main administrator now (CLD-025), or of a new organization (CLD-016).
+    MainAdministrator(&'a str),
+    /// Somebody joined with the serial and customer number (CLD-020).
+    Joined {
+        person: &'a str,
+        organization: &'a str,
+    },
+}
+
+/// `text` for HTML content and attribute values.
+pub(crate) fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+impl Text<'_> {
+    /// The subject and the paragraphs, escaped.
+    fn render(&self, german: bool) -> (String, Vec<String>) {
+        let e = escape;
+        match (self, german) {
+            (Text::Code(code), false) => (
+                "Your confirmation code".into(),
+                vec![
+                    format!("Your confirmation code is <b>{code}</b>. It holds for 15 minutes."),
+                    "If you did not ask for it, somebody typed your address by mistake: do nothing, and give the code to nobody.".into(),
+                ],
+            ),
+            (Text::Code(code), true) => (
+                "Ihr Bestätigungscode".into(),
+                vec![
+                    format!("Ihr Bestätigungscode ist <b>{code}</b>. Er gilt 15 Minuten."),
+                    "Wenn Sie ihn nicht angefordert haben, hat jemand Ihre Adresse versehentlich eingegeben: Tun Sie nichts, und geben Sie den Code niemandem.".into(),
+                ],
+            ),
+            (Text::Invitation { organization, link }, false) => (
+                format!("Invitation to {organization}"),
+                vec![
+                    format!("You are invited to work in the organization {} on Seized Schematic's online services.", e(organization)),
+                    format!("<a href=\"{0}\">{0}</a>", e(link)),
+                    "The link holds for 14 days and is for you only.".into(),
+                ],
+            ),
+            (Text::Invitation { organization, link }, true) => (
+                format!("Einladung zu {organization}"),
+                vec![
+                    format!("Sie sind eingeladen, in der Organisation {} mit den Online-Diensten von Seized Schematic zu arbeiten.", e(organization)),
+                    format!("<a href=\"{0}\">{0}</a>", e(link)),
+                    "Der Link gilt 14 Tage und ist nur für Sie.".into(),
+                ],
+            ),
+            (Text::TwoFactor(true), false) => (
+                "Two-factor sign-in is on".into(),
+                vec!["Signing in now needs your password and a code of your authenticator app. If this was not you, change your password.".into()],
+            ),
+            (Text::TwoFactor(true), true) => (
+                "Zwei-Faktor-Anmeldung ist eingeschaltet".into(),
+                vec!["Die Anmeldung braucht jetzt Ihr Kennwort und einen Code Ihrer Authentifizierungs-App. Wenn Sie das nicht waren, ändern Sie Ihr Kennwort.".into()],
+            ),
+            (Text::TwoFactor(false), false) => (
+                "Two-factor sign-in is off".into(),
+                vec!["Signing in now needs your password only. If this was not you, change your password.".into()],
+            ),
+            (Text::TwoFactor(false), true) => (
+                "Zwei-Faktor-Anmeldung ist ausgeschaltet".into(),
+                vec!["Die Anmeldung braucht jetzt nur noch Ihr Kennwort. Wenn Sie das nicht waren, ändern Sie Ihr Kennwort.".into()],
+            ),
+            (Text::PasswordChanged, false) => (
+                "Your password was changed".into(),
+                vec!["Your password was changed, and every other sign-in was ended. If this was not you, set a new one with \"Forgot password\".".into()],
+            ),
+            (Text::PasswordChanged, true) => (
+                "Ihr Kennwort wurde geändert".into(),
+                vec!["Ihr Kennwort wurde geändert, und alle anderen Anmeldungen wurden beendet. Wenn Sie das nicht waren, setzen Sie mit „Kennwort vergessen“ ein neues.".into()],
+            ),
+            (Text::EmailChanged(new), false) => (
+                "Your address was changed".into(),
+                vec![format!("Your account now uses the address {}. If this was not you, write to the server's operator.", e(new))],
+            ),
+            (Text::EmailChanged(new), true) => (
+                "Ihre Adresse wurde geändert".into(),
+                vec![format!("Ihr Konto verwendet jetzt die Adresse {}. Wenn Sie das nicht waren, schreiben Sie dem Betreiber des Servers.", e(new))],
+            ),
+            (Text::TokenEnds { name, date }, false) => (
+                "An access token ends soon".into(),
+                vec![format!("Your access token {} ends on {date}. Create a new one in your settings if something still uses it.", e(name))],
+            ),
+            (Text::TokenEnds { name, date }, true) => (
+                "Ein Zugriffstoken läuft bald ab".into(),
+                vec![format!("Ihr Zugriffstoken {} endet am {date}. Erstellen Sie in Ihren Einstellungen einen neuen, wenn er noch gebraucht wird.", e(name))],
+            ),
+            (Text::MainAdministrator(org), false) => (
+                format!("You are the main administrator of {org}"),
+                vec![format!("You manage the members, roles and settings of the organization {}.", e(org))],
+            ),
+            (Text::MainAdministrator(org), true) => (
+                format!("Sie sind Hauptadministrator von {org}"),
+                vec![format!("Sie verwalten Mitglieder, Rollen und Einstellungen der Organisation {}.", e(org))],
+            ),
+            (Text::Joined { person, organization }, false) => (
+                format!("New member in {organization}"),
+                vec![format!("{} joined {} with its serial and customer number.", e(person), e(organization))],
+            ),
+            (Text::Joined { person, organization }, true) => (
+                format!("Neues Mitglied in {organization}"),
+                vec![format!("{} ist {} mit Serien- und Kundennummer beigetreten.", e(person), e(organization))],
+            ),
+        }
+    }
+}
+
+/// Queues `text` to `to` in `language`; the mail's number in the outbox.
+pub(crate) fn send(
+    c: &Connection,
+    to: &str,
+    language: &str,
+    text: &Text<'_>,
+) -> Result<i64, ApiError> {
+    let (subject, paragraphs) = text.render(language == "de");
+    let body: String = paragraphs.iter().map(|p| format!("<p>{p}</p>")).collect();
+    // A name with a line break must not add a header to the mail.
+    let subject = subject.replace(['\r', '\n'], " ");
+    crate::markups::queue_mail(c, PERSONAL, "", to, &subject, &body).map_err(internal)?;
+    Ok(c.last_insert_rowid())
+}
+
+/// Whether mail `id` still waits for the relay.
+pub(crate) fn waits(c: &Connection, id: i64) -> Result<bool, ApiError> {
+    c.query_row(
+        "SELECT 1 FROM mail_outbox WHERE id = ?1 AND sent = 0",
+        params![id],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+    .map_err(internal)
+}
+
+/// Removes the sent mails of persons: they hold codes and links.
+pub(crate) fn forget_sent(c: &Connection) -> Result<(), String> {
+    c.execute(
+        "DELETE FROM mail_outbox WHERE sent = 1 AND organization = ?1",
+        params![PERSONAL],
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
+}

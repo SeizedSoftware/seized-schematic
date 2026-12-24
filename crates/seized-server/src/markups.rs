@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::Subject;
 use seized_core::cloud_access::{Op, Role, allowed};
+use seized_core::cloud_accounts::Product;
 use seized_core::markup::{
     self, DeleteAll, Event, Greenlining, GreenliningEdit, Markups, NewGreenlining, NewRedlining,
     Notifiers, OutboxMail, Redlining, RedliningEdit, Settings, Status, StatusChange, Template,
@@ -117,7 +118,7 @@ impl Project {
     fn viewer<'a>(&self, who: &'a Caller) -> Viewer<'a> {
         Viewer {
             account: &who.account.id,
-            role: who.account.role,
+            role: who.role,
             permission: self.permission,
         }
     }
@@ -297,15 +298,20 @@ fn has_project(
 }
 
 fn role_of(c: &Connection, org: &str, account: &str) -> Result<Role, ApiError> {
-    c.query_row(
-        "SELECT role FROM accounts WHERE id = ?1 AND organization = ?2",
-        params![account, org],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(internal)?
-    .and_then(|r| Role::from_label(&r))
-    .ok_or_else(|| bad(format!("There is no member {account}")))
+    let there: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM accounts
+             WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
+            params![account, org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if there == 0 {
+        return Err(bad(format!("There is no member {account}")));
+    }
+    crate::accounts::role_in(c, account, Product::Viewer)?
+        .map(|r| r.access())
+        .ok_or_else(|| bad(format!("Member {account} has no role in the web viewer")))
 }
 
 /// Checks a red-lining's own recipients and assignee have the project (CLD-080).
@@ -892,7 +898,7 @@ pub(crate) async fn block(
 ) -> Result<axum::Json<Notifiers>, ApiError> {
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, None)?;
-        if !markup::may_block(who.account.role) {
+        if !markup::may_block(who.role) {
             return Err(forbidden("block notifications"));
         }
         c.execute(
@@ -914,7 +920,7 @@ pub(crate) async fn unblock(
 ) -> Result<axum::Json<Notifiers>, ApiError> {
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, None)?;
-        if !markup::may_unblock(who.account.role, p.owner == who.account.id) {
+        if !markup::may_unblock(who.role, p.owner == who.account.id) {
             return Err(forbidden(
                 "unblock members: only the project's owner or an administrator",
             ));
@@ -963,7 +969,7 @@ fn templates(c: &Connection, org: &str) -> Result<Vec<Template>, ApiError> {
 }
 
 fn check_template(who: &Caller, t: &TemplateText) -> Result<(), ApiError> {
-    if who.account.role == Role::Guest {
+    if who.role == Role::Guest {
         return Err(forbidden("edit text templates"));
     }
     let n = t.text.trim().chars().count();
@@ -1045,7 +1051,7 @@ pub(crate) async fn delete_template(
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
-        if who.account.role == Role::Guest {
+        if who.role == Role::Guest {
             return Err(forbidden("edit text templates"));
         }
         let n = c
@@ -1124,7 +1130,7 @@ pub(crate) async fn list_mails(
     h: HeaderMap,
 ) -> Result<axum::Json<Vec<OutboxMail>>, ApiError> {
     with(s, h, |c, who| {
-        if who.account.role != Role::Admin {
+        if !who.manages {
             return Err(forbidden("see the mail outbox"));
         }
         outbox(c, Some(&who.organization)).map(axum::Json)
@@ -1195,6 +1201,7 @@ pub fn relay_mails(
             Err(e) => errors.push(format!("mail {}: {program}: {e}", m.id)),
         }
     }
+    crate::accounts::mail::forget_sent(&c)?;
     Ok((sent, errors))
 }
 
@@ -1210,5 +1217,6 @@ pub fn take_mails(dir: &Path) -> Result<Vec<OutboxMail>, String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    crate::accounts::mail::forget_sent(&c)?;
     Ok(mails)
 }

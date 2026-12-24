@@ -75,8 +75,9 @@ pub fn load_downloads(dir: &Path, from: &Path) -> Result<usize, String> {
     Ok(names.len())
 }
 
-fn may_download(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role >= Role::User {
+fn may_download(c: &rusqlite::Connection, who: &Caller) -> Result<(), ApiError> {
+    crate::accounts::organizations::must_company(c, &who.organization, "downloads")?;
+    if who.role >= Role::User {
         Ok(())
     } else {
         Err(forbidden("open the downloads"))
@@ -100,8 +101,8 @@ pub(crate) async fn list(
     h: HeaderMap,
 ) -> Result<axum::Json<List>, ApiError> {
     let dir = s.dir.clone();
-    with(s, h, move |_, who| {
-        may_download(&who)?;
+    with(s, h, move |c, who| {
+        may_download(c, &who)?;
         stored(&dir).map(axum::Json)
     })
     .await
@@ -113,8 +114,8 @@ pub(crate) async fn file(
     UrlPath(name): UrlPath<String>,
 ) -> Result<Response, ApiError> {
     let dir = s.dir.clone();
-    let (file, size) = with(s, h, move |_, who| {
-        may_download(&who)?;
+    let (file, size) = with(s, h, move |c, who| {
+        may_download(c, &who)?;
         // Only what the list names: the name is never used as a path before that.
         let list = stored(&dir)?;
         let f = list

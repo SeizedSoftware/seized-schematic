@@ -140,7 +140,7 @@ fn only_an_administrators_token_runs_a_worker() {
     let private = secret_folder(&s);
     for role in [Role::Guest, Role::User, Role::Designer] {
         let e = finish(&s.client_of(role), &private, &["key"]).unwrap_err();
-        assert!(e.contains("run a worker"), "{role:?}: {e}");
+        assert!(e.contains("no role in Job worker"), "{role:?}: {e}");
     }
     assert!(s.admin.workers().unwrap().is_empty());
 }

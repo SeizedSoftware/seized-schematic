@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS library_filters (
 
 /// Library Designers are the data-management Designers and Admins (ADR-0150).
 fn designer(who: &Caller) -> bool {
-    who.account.role >= Role::Designer
+    who.role >= Role::Designer
 }
 
 fn must_design(who: &Caller, what: &str) -> Result<(), ApiError> {

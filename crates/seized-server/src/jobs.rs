@@ -22,9 +22,7 @@ use seized_core::cloud::{
 };
 use seized_core::config_job::{self as cj, Priority, Queued, Running};
 
-use seized_core::cloud_access::Role;
-
-use crate::{ApiError, AppState, Caller, Origin, forbidden, internal, now, with};
+use crate::{ApiError, AppState, Origin, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS job_workers (
@@ -146,16 +144,6 @@ async fn anonymous<T: Send + 'static>(
     })
     .await
     .map_err(internal)?
-}
-
-/// Refuses a worker's request from anyone but an administrator (ADR-0311): a worker names
-/// the definitions open to everyone, the HTML of their status pages and the results offered.
-fn worker_only(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role == Role::Admin {
-        Ok(())
-    } else {
-        Err(forbidden("run a worker"))
-    }
 }
 
 /// The result folder a worker reported, with links resolved: none unless it exists below one
@@ -302,7 +290,6 @@ pub(crate) async fn register(
     axum::Json(w): axum::Json<WorkerRegistration>,
 ) -> Result<axum::Json<WorkerInfo>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         let alias = w.alias.trim();
         if alias.is_empty() {
             return Err(bad("A worker needs an alias"));
@@ -849,7 +836,6 @@ pub(crate) async fn take(
     UrlPath(worker): UrlPath<String>,
 ) -> Result<axum::Json<Option<JobOrder>>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         let org = who.organization;
         requeue_lost(c, &org)?;
         let defs: Vec<String> = definitions(c, &org, &worker)?
@@ -969,7 +955,6 @@ pub(crate) async fn progress(
     axum::Json(p): axum::Json<JobProgress>,
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         running_on(c, &who.organization, &worker, &id)?;
         store_progress(c, &id, &p)?;
         Ok(StatusCode::NO_CONTENT)
@@ -992,7 +977,6 @@ pub(crate) async fn finish(
     let mails = s.mail.clone();
     let results = s.results.clone();
     let j = with(s, h, move |c, who| {
-        worker_only(&who)?;
         let current = running_on(c, &who.organization, &worker, &id)?;
         // ECC-041: a job stopped while it ran starts again from its first step.
         let stopped: bool = c
@@ -1160,7 +1144,6 @@ pub(crate) async fn stops(
     UrlPath(worker): UrlPath<String>,
 ) -> Result<axum::Json<Vec<String>>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         c.prepare(
             "SELECT id FROM jobs WHERE organization = ?1 AND worker = ?2 AND state = 'running'
              AND stop_requested = 1",

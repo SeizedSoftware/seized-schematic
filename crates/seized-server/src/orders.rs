@@ -32,7 +32,7 @@ fn conflict(what: impl Into<String>) -> ApiError {
 }
 
 fn may_manage(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role >= Role::Designer {
+    if who.role >= Role::Designer {
         Ok(())
     } else {
         Err(forbidden("manage orders"))
@@ -40,7 +40,7 @@ fn may_manage(who: &Caller) -> Result<(), ApiError> {
 }
 
 fn may_work(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role >= Role::User {
+    if who.role >= Role::User {
         Ok(())
     } else {
         Err(forbidden("open orders"))

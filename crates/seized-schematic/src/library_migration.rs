@@ -57,7 +57,7 @@ impl AppState {
         scheme: Option<&str>,
     ) -> Result<Migrated, String> {
         let client = self.cloud_client(c)?;
-        if client.me()?.account.role < Role::Designer {
+        if client.me()?.account.role < Some(Role::Designer) {
             return Err("Only Designers migrate: they see the drafts that migrate".into());
         }
         let parts = client.search_library(&LibrarySearch {

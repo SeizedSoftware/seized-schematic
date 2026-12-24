@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use seized_core::action::ActionRegistry;
 use seized_core::cloud::{Account, Folder, Item, Me, NewFolder, Team};
-use seized_core::cloud_access::{Op, role_allows};
+use seized_core::cloud_access::Op;
 use serde::{Deserialize, Serialize};
 
 use crate::cloud_storage::{Confirm, Opened, Request, ShareDialog};
@@ -239,14 +239,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 "{} · {} ({})",
                 o.me.organization_name,
                 o.me.account.name,
-                i.tr(o.me.account.role.label())
+                i.tr(o.me.account.role_label())
             ));
             ui.heading(i.tr("Folders"));
             if o.folders.is_empty() {
                 ui.label(i.tr("No folders"));
             }
             folder_tree(ui, &o.folders, None, &mut d.parent);
-            if role_allows(o.me.account.role, Op::ManageFolders) {
+            if o.me.account.may(Op::ManageFolders) {
                 ui.horizontal(|ui| {
                     ui.text_edit_singleline(&mut d.new_folder);
                     if ui.button(i.tr("New folder")).clicked() {
@@ -277,7 +277,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 for k in &o.collections {
                     ui.horizontal(|ui| {
                         ui.label(format!("{} ({})", k.name, k.parts.len()));
-                        if role_allows(o.me.account.role, Op::Upload)
+                        if o.me.account.may(Op::Upload)
                             && ui.small_button(i.tr("Migrate…")).clicked()
                         {
                             requests.push(Request::MigrateCollection(k.clone()));
@@ -312,7 +312,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         "{} <{}> · {}",
                         a.name,
                         a.email,
-                        i.tr(a.role.label())
+                        i.tr(a.role_label())
                     ));
                 }
             });
@@ -389,8 +389,8 @@ fn storage_ui(
     };
     ui.separator();
     ui.heading(&f.name);
-    let role = o.me.account.role;
-    if role_allows(role, Op::ManageFolders) {
+    let me = &o.me.account;
+    if me.may(Op::ManageFolders) {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(folder_name).desired_width(140.0));
             if ui.button(i.tr("Rename")).clicked() {
@@ -413,7 +413,7 @@ fn storage_ui(
             }
         });
     }
-    if role_allows(role, Op::Upload) {
+    if me.may(Op::Upload) {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(has_project, egui::Button::new(i.tr("Upload project")))
@@ -463,7 +463,7 @@ fn parts_databases_ui(
                 }
             });
         }
-        if role_allows(o.me.account.role, Op::Upload) {
+        if o.me.account.may(Op::Upload) {
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(new_name);
                 if ui.button(i.tr("New parts database")).clicked() {
