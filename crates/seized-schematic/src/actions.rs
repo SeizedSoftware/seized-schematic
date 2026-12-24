@@ -6669,8 +6669,10 @@ pub(crate) mod tests {
     use crate::state::{AppState, Dialog};
     use seized_store::project_file::FixedEnv;
 
-    /// App state that fails the test if any internal error was reported.
-    pub struct Checked(AppState);
+    /// App state that fails the test if any internal error was reported. Boxed, because an
+    /// unoptimised test keeps every copy of the large state it moves in one stack frame, and
+    /// a test's thread has 2 MB.
+    pub struct Checked(Box<AppState>);
 
     impl std::ops::Deref for Checked {
         type Target = AppState;
@@ -6714,7 +6716,7 @@ pub(crate) mod tests {
         );
         // No test opens a browser.
         s.open_page = |_, _| Ok(());
-        Checked(s)
+        Checked(Box::new(s))
     }
 
     /// A second user on another computer, with a settings folder of their own, for the
