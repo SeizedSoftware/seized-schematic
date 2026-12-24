@@ -54,6 +54,10 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 
 Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es hat Abschnitte für Kabelbinder und Etiketten, Schutzschläuche, Optionen, Maße und Aufgaben. Dichtungen, Blindstopfen und Kontakte setzen Sie mit **Anbauteile automatisch platzieren** für alle Pins auf einmal.
 
+* Ein Kontakt bringt die Crimpapplikatoren seines Teils mit. Wählen Sie einen davon unter **Anbauteile**; Berichte und Drahtlisten zeigen ihn.
+* Ein Etikett zeigt seinen Text und den Wert jeder Variablen unter **Kabelbinder, Etiketten und Zubehör**.
+* Die Enden eines leitfähigen Schirms haben **Verbinden** und **Trennen** unter **Schirmenden**, sobald sein Kabel an einem Steckverbinder hängt.
+
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen
 
@@ -140,7 +144,7 @@ Unter **Einstellungen** legen Sie fest, wie oft der Synchronisierer nach Änderu
 
 1. Wählen Sie einen Körper, zum Beispiel **Zylinder**, und klicken Sie seine Punkte in der Ansicht an. Beim Bewegen wird das Maß angezeigt. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste wiederholt den letzten Befehl, Esc verlässt ihn.
 2. Wählen Sie mit einem Klick oder einem Rahmen; Strg erweitert die Auswahl. **Verschieben** und **Drehen** bei den Griffpunkten zeigen Pfeile und Ringe zum Ziehen. Mit Strg dreht ein Ring in Schritten von 15°. Entf löscht die Auswahl.
-3. **Importieren …** liest eine oder mehrere STEP-, glTF-, STL- oder OBJ-Dateien. Eine STEP-Baugruppe behält ihre Teile als Baum. **3D-Makro importieren** übernimmt Körper, Griffpunkte und Befestigungspunkte des Makros aus den Montagedaten; beim ersten Mal geschieht das von selbst. **Anschlussbild aktualisieren** setzt die Kontakte dorthin, wo das Makro oder das Anschlussbild sie hat.
+3. **Importieren …** liest eine oder mehrere Dateien: STEP (auch komprimiert), IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS oder DXF mit 3D-Objekten. Eine Baugruppe behält ihre Teile als Baum. Was sich nicht lesen lässt, nennt die Statusleiste. **3D-Makro importieren** übernimmt Körper, Griffpunkte und Befestigungspunkte des Makros aus den Montagedaten; beim ersten Mal geschieht das von selbst. **Anschlussbild aktualisieren** setzt die Kontakte dorthin, wo das Makro oder das Anschlussbild sie hat.
 4. Setzen Sie die Pins, die Griffpunkte und die Führungspfade. **Pinzuordnung** verbindet die Pins einer Baugruppe mit den Pins der Teile darin.
 
 Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.

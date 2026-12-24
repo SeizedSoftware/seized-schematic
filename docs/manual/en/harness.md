@@ -58,6 +58,10 @@ Harness projects and libraries are files of their own, beside the schematic proj
 
 The document panel beside the view shows the properties of what is selected. It has sections for ties and labels, protections, options, dimensions and tasks. Seals, plugs and wire terminals can be placed for all pins at once with **Auto place attached parts**.
 
+* A wire terminal comes with the crimp applicators of its part. Choose one for it under **Attached parts**; reports and wire lists show it.
+* A label shows its text and the value of each variable under **Ties, labels and accessories**.
+* The ends of a conductive shield have **Connect** and **Disconnect** under **Shield ends**, once its cable is attached to a connector.
+
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->
 ### Route wires through bundles
@@ -152,7 +156,7 @@ Under **Settings** you set how often the synchronizer looks for changes, whether
 
 1. Choose a body, for example **Cylinder**, and click its points in the view. The size is shown while you move. The right mouse button ends a chain of points, Space repeats the last command, Esc leaves it.
 2. Select by a click or by a frame; Ctrl adds to the selection. **Move** and **Rotate** under the handles show arrows and rings to drag. With Ctrl a ring turns in steps of 15°. Del deletes the selection.
-3. **Import …** reads one or more STEP, glTF, STL or OBJ files. A STEP assembly keeps its parts as a tree. **Import 3D macro** takes the body, handles and mounting points of the macro named in the mounting data; the first time this happens by itself. **Update connection point pattern** puts the pins where the macro or the connection point pattern has them.
+3. **Import …** reads one or more files: STEP (also compressed), IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS, or DXF with 3D objects. An assembly keeps its parts as a tree. What cannot be read is named in the status bar. **Import 3D macro** takes the body, handles and mounting points of the macro named in the mounting data; the first time this happens by itself. **Update connection point pattern** puts the pins where the macro or the connection point pattern has them.
 4. Place the pins, the handles and the leading paths. **Pin mapping** connects the pins of an assembly with the pins of the parts inside it.
 
 Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.

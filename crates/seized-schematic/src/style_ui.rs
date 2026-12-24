@@ -403,7 +403,8 @@ fn delete(id: ObjectId) -> Ask {
 }
 
 /// Edit, Copy and Delete of style `o` of the library, beside its name and in its context
-/// menu.
+/// menu. The menu closes by itself at a click; `ui.close()` would close the panel's section
+/// for the buttons beside the name.
 fn commands(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
@@ -414,18 +415,15 @@ fn commands(
     let id = o.id;
     if ui.small_button(i.tr("Edit")).clicked() {
         p.editing = editing_for(o, Target::Library(id));
-        ui.close();
     }
     if ui.small_button(i.tr("Copy")).clicked() {
         asks.push(Box::new(move |s: &mut AppState| {
             let (_, c) = st::copy(s.library_doc()?, id)?;
             s.library_commit("Copy style", vec![c])
         }));
-        ui.close();
     }
     if ui.small_button(i.tr("Delete")).clicked() {
         asks.push(delete(id));
-        ui.close();
     }
 }
 
@@ -448,8 +446,8 @@ pub fn editing_for(o: &Object, target: Target) -> Editing {
 }
 
 fn rgb(ui: &mut egui::Ui, label: &str, c: &mut [f32; 3]) {
-    ui.label(label);
-    ui.color_edit_button_rgb(c);
+    let l = ui.label(label).id;
+    ui.color_edit_button_rgb(c).labelled_by(l);
     ui.end_row();
 }
 
@@ -473,18 +471,21 @@ pub fn editor(
             ui.separator();
             ui.strong(i.tr("Material"));
             egui::Grid::new("material_editor").show(ui, |ui| {
-                ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
+                let l = ui.label(i.tr("Name")).id;
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0))
+                    .labelled_by(l);
                 ui.end_row();
                 rgb(ui, i.tr("Diffuse color"), &mut m.diffuse);
                 rgb(ui, i.tr("Ambient color"), &mut m.ambient);
                 rgb(ui, i.tr("Emissive color"), &mut m.emissive);
                 rgb(ui, i.tr("Specular color"), &mut m.specular);
-                ui.label(i.tr("Specular exponent"));
-                ui.add(egui::DragValue::new(&mut m.exponent).range(0.0..=128.0));
+                let l = ui.label(i.tr("Specular exponent")).id;
+                ui.add(egui::DragValue::new(&mut m.exponent).range(0.0..=128.0))
+                    .labelled_by(l);
                 ui.end_row();
-                ui.label(i.tr("Transparency"));
-                ui.add(egui::Slider::new(&mut m.transparency, 0.0..=1.0));
+                let l = ui.label(i.tr("Transparency")).id;
+                ui.add(egui::Slider::new(&mut m.transparency, 0.0..=1.0))
+                    .labelled_by(l);
                 ui.end_row();
             });
             ui.label(i.tr("Textures"));
@@ -517,7 +518,7 @@ pub fn editor(
             }
             let names: Vec<String> = m.textures.iter().map(|t| t.name.clone()).collect();
             ui.horizontal(|ui| {
-                ui.label(i.tr("Diffuse map"));
+                let l = ui.label(i.tr("Diffuse map")).id;
                 egui::ComboBox::from_id_salt("diffuse_map")
                     .selected_text(m.diffuse_map.clone().unwrap_or_default())
                     .show_ui(ui, |ui| {
@@ -525,14 +526,16 @@ pub fn editor(
                         for n in &names {
                             ui.selectable_value(&mut m.diffuse_map, Some(n.clone()), n);
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(l);
             });
             ui.horizontal(|ui| {
                 for (kind, label) in [
                     (MapKind::Normal, "Normal map"),
                     (MapKind::Reflection, "Reflection map"),
                 ] {
-                    ui.label(i.tr(label));
+                    let l = ui.label(i.tr(label)).id;
                     let current = m
                         .second_map
                         .as_ref()
@@ -557,7 +560,9 @@ pub fn editor(
                                     m.second_map = Some((kind, n.clone()));
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(l);
                 }
             });
             ball(ui, i, m, &mut p.preview);
@@ -570,8 +575,9 @@ pub fn editor(
             ui.separator();
             ui.strong(i.tr("Hatch"));
             ui.horizontal(|ui| {
-                ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
+                let l = ui.label(i.tr("Name")).id;
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0))
+                    .labelled_by(l);
             });
             let mut on = h.outline.is_some();
             if ui.checkbox(&mut on, i.tr("Outline")).changed() {
@@ -593,7 +599,9 @@ pub fn editor(
                             for s in st::OutlineShape::ALL {
                                 ui.selectable_value(&mut o.shape, s, i.tr(s.label()));
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Outline"));
                     for (label, v) in [
                         ("Distance", &mut o.distance),
                         ("Width", &mut o.width),
@@ -601,8 +609,9 @@ pub fn editor(
                         ("Thickness", &mut o.thickness),
                         ("Offset", &mut o.offset),
                     ] {
-                        ui.label(i.tr(label));
-                        ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=1000.0));
+                        let l = ui.label(i.tr(label)).id;
+                        ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=1000.0))
+                            .labelled_by(l);
                     }
                     ui.checkbox(&mut o.baseline, i.tr("Baseline"));
                 });
@@ -625,8 +634,9 @@ pub fn editor(
                             ("Thickness", &mut l.thickness, 0.0, 10.0),
                             ("Offset", &mut l.offset, -1000.0, 1000.0),
                         ] {
-                            ui.label(i.tr(label));
-                            ui.add(egui::DragValue::new(v).speed(0.1).range(lo..=hi));
+                            let l = ui.label(i.tr(label)).id;
+                            ui.add(egui::DragValue::new(v).speed(0.1).range(lo..=hi))
+                                .labelled_by(l);
                         }
                     });
                 }
