@@ -189,7 +189,9 @@ pub enum Request {
     /// Migrate a library collection into data management (CLD-067).
     MigrateCollection(seized_core::cloud::Collection),
     /// Use a library collection as the parts source (CLD-065).
-    UseCollection(String),
+    /// Asks which directory scheme takes the macros of a collection (CLD-065).
+    ChooseScheme(seized_core::cloud::Collection),
+    UseCollection(UseCollection),
     /// Download a cloud master data scheme into its mirror (MD-004).
     DownloadScheme(seized_core::cloud::CloudScheme),
     /// The question was answered Yes.

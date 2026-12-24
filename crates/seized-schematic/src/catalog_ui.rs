@@ -637,6 +637,7 @@ mod tests {
             &data,
             &package(&[("ACME.V1", "CATALOG-1"), ("ACME.V2", "CATALOG-2")]),
             &[],
+            None,
         )
         .unwrap();
         let server: Arc<dyn Transport> = Arc::new(seized_server::InProcess::new(&data).unwrap());
@@ -730,7 +731,7 @@ mod tests {
         let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
             .unwrap()
             .secret;
-        seized_server::load_catalog(&data, &package(&[("ACME.V1", "CATALOG-1")]), &[]).unwrap();
+        seized_server::load_catalog(&data, &package(&[("ACME.V1", "CATALOG-1")]), &[], None).unwrap();
         let server: Arc<dyn Transport> = Arc::new(seized_server::InProcess::new(&data).unwrap());
         let mut s = test_state(tmp.path());
         s.cloud_transport = Some(server.clone());

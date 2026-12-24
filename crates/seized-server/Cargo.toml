@@ -28,6 +28,8 @@ sha2 = "0.11.1"
 # Mail through the mail server of the production settings (BLD-050, ADR-0296): the
 # certificates are the system's, because a workshop's mail server often has its own authority.
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "rustls", "ring", "rustls-native-certs"] }
+# The DXF drawings of several catalog parts (CLD-048).
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 uuid = { version = "1.29.0", features = ["v4"] }
 # HTTPS from a key store file (ECA-013); the same TLS as the other connections.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

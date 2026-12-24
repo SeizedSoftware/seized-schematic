@@ -17,12 +17,13 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 38] = [
+const FILES: [(&str, &str, &str); 41] = [
     ("/account/", HTML, include_str!("../web/account.html")),
     ("/assistant/", HTML, include_str!("../web/assistant.html")),
     ("/data/", HTML, include_str!("../web/data.html")),
     ("/data/parts/", HTML, include_str!("../web/parts.html")),
     ("/data/schemes/", HTML, include_str!("../web/schemes.html")),
+    ("/library/", HTML, include_str!("../web/library.html")),
     ("/shared/", HTML, include_str!("../web/shared.html")),
     ("/downloads", HTML, include_str!("../web/downloads.html")),
     ("/jobs/admin", HTML, include_str!("../web/jobs.html")),
@@ -40,6 +41,7 @@ const FILES: [(&str, &str, &str); 38] = [
         include_str!("../web/data-pages.js"),
     ),
     ("/web/fields.js", JS, include_str!("../web/fields.js")),
+    ("/web/library.js", JS, include_str!("../web/library.js")),
     ("/web/parts.js", JS, include_str!("../web/parts.js")),
     ("/web/schemes.js", JS, include_str!("../web/schemes.js")),
     ("/web/share.js", JS, include_str!("../web/share.js")),
@@ -67,6 +69,7 @@ const FILES: [(&str, &str, &str); 38] = [
     ("/data", "/data/", ""),
     ("/data/parts", "/data/parts/", ""),
     ("/data/schemes", "/data/schemes/", ""),
+    ("/library", "/library/", ""),
     ("/shared", "/shared/", ""),
     ("/viewer", "/viewer/", ""),
     ("/", "/account/", ""),
@@ -278,6 +281,9 @@ mod tests {
             include_str!("accounts/tokens.rs"),
             include_str!("accounts/two_factor.rs"),
             include_str!("assistant.rs"),
+            include_str!("library.rs"),
+            include_str!("library/editing.rs"),
+            include_str!("library/import.rs"),
             include_str!("program.rs"),
             include_str!("parts.rs"),
             include_str!("parts/sheet.rs"),

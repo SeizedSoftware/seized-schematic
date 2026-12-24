@@ -63,6 +63,9 @@ commands:
   viewer-form <project backup> <file.json> [--config <folder>]
         draw the project for the web viewer into the file, as the server takes it
         (ADR-0304); the server publishes stored projects with this
+  macro-form <file.json> <macro> ... [--config <folder>]
+        draw window, symbol and 3D macros into the file, for the parts catalog portal
+        (ADR-0151)
   config run <model> <command> [values ...] [--config <folder>]
         run configurator command <command> (a config.* action) on model file
         <model>, the values filling its parameters in order, a component by its
@@ -985,6 +988,23 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 None => Engine::init("").map_err(failed)?,
             };
             let result = engine.viewer_form(Path::new(backup), Path::new(file));
+            for m in engine.messages() {
+                eprintln!("seized-schematic-cli: {m}");
+            }
+            engine.exit();
+            result.map_err(failed)
+        }
+        "macro-form" => {
+            let a = Args::parse(rest, &["config"], &[])?;
+            let Some((file, macros)) = a.positional.split_first().filter(|(_, m)| !m.is_empty()) else {
+                return Err(Failure::Usage("macro-form <file.json> <macro> ...".into()));
+            };
+            let macros: Vec<PathBuf> = macros.iter().map(PathBuf::from).collect();
+            let mut engine = match a.value("config") {
+                Some(dir) => Engine::init_in(Path::new(dir)),
+                None => Engine::init("").map_err(failed)?,
+            };
+            let result = engine.macro_form(&macros, Path::new(file));
             for m in engine.messages() {
                 eprintln!("seized-schematic-cli: {m}");
             }

@@ -89,6 +89,7 @@ fn the_catalog_is_searched_paged_and_used_by_members_with_access() {
             data_sheet: Some("https://acme.example/v1".into()),
             ..Default::default()
         }],
+        None,
     )
     .unwrap();
     assert_eq!(loaded, 50);
@@ -215,7 +216,7 @@ fn the_catalog_is_searched_paged_and_used_by_members_with_access() {
         .is_err()
     );
     // Loading again replaces, it does not double.
-    seized_server::load_catalog(&data, &package(&rows[..1]), &[]).unwrap();
+    seized_server::load_catalog(&data, &package(&rows[..1]), &[], None).unwrap();
     assert_eq!(
         admin
             .search_catalog(&CatalogSearch::default())

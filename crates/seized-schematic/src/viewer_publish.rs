@@ -4,20 +4,66 @@
 //! goes to data management with it.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use seized_core::object::ObjectId;
 use seized_core::viewer::{Form, FormModel, FormPage, ViewerProject};
+use seized_geom::{Point, pt};
 use seized_io::svg;
+use seized_store::macro_file;
 
 use crate::cloud_ui::{Connection, WorkDir};
-use crate::output_ui::OutputResources;
+use crate::output_ui::{OutputResources, Prepared};
 use crate::state::AppState;
+
+/// Writes `form` into `file`, as the server takes it.
+pub(crate) fn write_form(form: &Form, file: &Path) -> Result<(), String> {
+    std::fs::write(file, serde_json::to_vec(form).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// `svg`, the drawing of page `p`, cut to what is on it, with 5 mm round it.
+fn cropped(svg: String, p: &Prepared) -> String {
+    const EDGE: f64 = 5.0;
+    let Some((min, max)) = p.content.drawn().map(|i| i.shape.bounds()).fold(
+        None,
+        |all: Option<(Point, Point)>, b| {
+            let (min, max) = all.unwrap_or((b.min, b.max));
+            Some((
+                pt(min.x.min(b.min.x), min.y.min(b.min.y)),
+                pt(max.x.max(b.max.x), max.y.max(b.max.y)),
+            ))
+        },
+    ) else {
+        return svg;
+    };
+    let (w, h) = (max.x - min.x + 2.0 * EDGE, max.y - min.y + 2.0 * EDGE);
+    let (x, y) = (min.x - EDGE, p.frame.size_mm.1 - max.y - EDGE);
+    // The writer's own head: everything up to the background.
+    let body = svg.find("/>").map_or("", |k| &svg[k + 2..]);
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x:.3} {y:.3} {w:.3} {h:.3}\" \
+         width=\"{w:.3}mm\" height=\"{h:.3}mm\"><rect x=\"{x:.3}\" y=\"{y:.3}\" \
+         width=\"{w:.3}\" height=\"{h:.3}\" fill=\"#fff\"/>{body}"
+    )
+}
 
 impl AppState {
     /// The viewer form of the open project (ADR-0147): every page as output draws it.
     pub fn viewer_form(&mut self) -> Result<Form, String> {
         let ids = self.export_pages(true, "")?;
-        let prepared = self.prepare_output(&ids, false)?;
+        let pages = self.form_pages(&ids)?;
+        Ok(Form {
+            project: self.project_name(),
+            pages: pages.into_iter().map(|(_, page)| page).collect(),
+            models: self.viewer_models()?,
+        })
+    }
+
+    /// Pages `ids` drawn for a form, each with what it was drawn from.
+    fn form_pages(&mut self, ids: &[ObjectId]) -> Result<Vec<(Prepared, FormPage)>, String> {
+        let prepared = self.prepare_output(ids, false)?;
         let project = self
             .project
             .as_ref()
@@ -37,29 +83,89 @@ impl AppState {
             progress: self.progress.clone(),
         };
         let mut writer = svg::Writer::new(&mut res)?;
-        let pages = prepared
-            .iter()
+        Ok(prepared
+            .into_iter()
             .map(|p| {
                 let page = writer.page(&p.page(), &options);
-                FormPage {
+                let form = FormPage {
                     name: p.full_name.clone(),
                     svg: page.svg,
                     texts: page.texts,
-                }
+                };
+                (p, form)
             })
-            .collect();
-        Ok(Form {
-            project: self.project_name(),
-            pages,
-            models: self.viewer_models()?,
-        })
+            .collect())
+    }
+
+    /// Macro files `files` as a form (CLD-042): every variant of a window or symbol macro is a
+    /// page as large as its drawing, every variant of a 3D macro a model.
+    pub fn macro_form(&mut self, files: &[PathBuf]) -> Result<Form, String> {
+        use seized_core::macros::Kind;
+        let work = WorkDir::new()?;
+        self.create_project(work.path(), "Macros")?;
+        let mut form = Form::default();
+        for file in files {
+            let name = file
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let kind = Kind::of_path(file)
+                .filter(|k| *k != Kind::Page)
+                .ok_or_else(|| {
+                    format!("{} is no window, symbol or 3D macro", file.display())
+                })?;
+            let variants = macro_file::variants(file)?;
+            for v in &variants {
+                let name = match v.description.trim() {
+                    "" if variants.len() == 1 => name.clone(),
+                    "" => format!("{name} {}", v.letter),
+                    description => format!("{name} {}: {description}", v.letter),
+                };
+                if kind == Kind::Layout3d {
+                    let objects = macro_file::load(file, v.letter)?.objects;
+                    let mut models = HashMap::new();
+                    for hash in seized_core::placement3d::models(&objects) {
+                        models.insert(hash.clone(), Arc::new(macro_file::model(file, &hash)?));
+                    }
+                    let model = |o: &seized_core::object::Object| {
+                        models
+                            .get(o.text(seized_core::placement3d::MODEL_KEY))
+                            .cloned()
+                    };
+                    let solids = seized_core::macro3d::solids(&name, &objects, &model)?;
+                    form.models.push(FormModel {
+                        gltf: seized_io::export3d::gltf(&name, &solids, false),
+                        name,
+                    });
+                    continue;
+                }
+                let page = self.create_page_in(
+                    &(form.pages.len() + 1).to_string(),
+                    seized_core::PageType::SchematicMultiLine,
+                    "",
+                    &[],
+                )?;
+                let middle = seized_geom::pt(200.0, 150.0);
+                self.unattended(|s| s.place_macro(file, v.letter, page, middle))?;
+                for (drawn, page) in self.form_pages(&[page])? {
+                    form.pages.push(FormPage {
+                        svg: cropped(page.svg, &drawn),
+                        name: name.clone(),
+                        texts: page.texts,
+                    });
+                }
+            }
+        }
+        let path = self.project.as_ref().map(|p| p.path.clone());
+        if let Some(path) = path {
+            self.close_path(&path);
+        }
+        Ok(form)
     }
 
     /// Writes [`AppState::viewer_form`] into `file`, as the server takes it.
     pub fn write_viewer_form(&mut self, file: &Path) -> Result<(), String> {
-        let form = self.viewer_form()?;
-        std::fs::write(file, serde_json::to_vec(&form).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("{}: {e}", file.display()))
+        write_form(&self.viewer_form()?, file)
     }
 
     /// Every layout space as glTF for the viewer's 3D area (CLD-082, ADR-0152), with the 3D
@@ -191,6 +297,21 @@ mod tests {
         assert!(form.pages[0].svg.starts_with("<svg"));
         assert!(form.pages[0].texts.iter().any(|t| t == "-X1.2"));
         assert!(form.models.is_empty(), "no layout space, no 3D area");
+        // CLD-042: a macro of the text is a page just as large as it.
+        let file = tmp.path().join("macros").join("Label.sschwm");
+        s.element_selection.page = Some(page);
+        s.select_all_elements();
+        let mut d = s.save_macro_dialog(seized_core::macros::Kind::Window).unwrap();
+        d.dir = tmp.path().join("macros").display().to_string();
+        d.name = "Label".into();
+        s.save_macro(&d, false).unwrap();
+        let mut other = crate::actions::tests::test_state(&tmp.path().join("other"));
+        let drawn = other.macro_form(std::slice::from_ref(&file)).unwrap();
+        assert_eq!(drawn.pages.len(), 1);
+        assert_eq!(drawn.pages[0].texts, ["-X1.2"]);
+        let width = drawn.pages[0].svg.split("width=\"").nth(1).unwrap();
+        let width: f64 = width.split("mm").next().unwrap().parse().unwrap();
+        assert!((11.0..60.0).contains(&width), "{width} mm");
         // CLD-082: each layout space goes to the 3D area as glTF.
         s.new_layout_space().unwrap();
         let models = s.viewer_form().unwrap().models;

@@ -195,8 +195,10 @@ const ADDRESS: Spec = Spec {
     prefix: "address.",
     renames: &[("long_name", "full_name"), ("kind", "record_type")],
 };
+/// The element of a user-defined property in a package.
+pub const DEFINITION_ELEMENT: &str = "property-definition";
 const DEFINITION: Spec = Spec {
-    element: "property-definition",
+    element: DEFINITION_ELEMENT,
     class: up::CLASS,
     prefix: "",
     renames: &[],
@@ -664,6 +666,72 @@ pub fn export(doc: &Document, ids: &[ObjectId], complete: bool, unit: LengthUnit
         root.children.push(e);
     }
     root
+}
+
+/// The user-defined properties of `doc` that `wanted` picks, as a package without parts.
+pub fn definitions(doc: &Document, wanted: impl Fn(&Object) -> bool) -> Element {
+    let unit = LengthUnit::Mm;
+    let mut root = export(doc, &[], false, unit);
+    root.children = doc
+        .of_class(up::CLASS)
+        .filter(|o| wanted(o))
+        .map(|o| element_of(&DEFINITION, o, unit))
+        .collect();
+    root
+}
+
+/// A value of a part in a package that cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub number: String,
+    pub variant: String,
+    /// The property, as a library element's content names it.
+    pub key: String,
+    pub text: String,
+}
+
+/// The values of the parts of `pkg` an import leaves out because nothing can read them, such
+/// as a number with an unknown unit (CLD-064).
+pub fn unreadable(reg: &PropertyRegistry, pkg: &Element) -> Vec<Unread> {
+    let unit = match pkg.attr("length_unit").unwrap_or("mm") {
+        "inch" | "in" => LengthUnit::Inch,
+        _ => LengthUnit::Mm,
+    };
+    let mut out = Vec::new();
+    for part in pkg.children.iter().filter(|e| e.name == PART.element) {
+        let mut read = |e: &Element, attrs: &[(String, String)]| {
+            let own = |key: &str| {
+                let named = |a: &(String, String)| key_of(&PART, &a.0) == (key.to_string(), 0);
+                attrs.iter().find(|a| named(a)).map_or("", |a| a.1.as_str())
+            };
+            let Ok((number, variant)) =
+                parts::identity(own(parts::NUMBER_KEY), own(parts::VARIANT_KEY))
+            else {
+                return;
+            };
+            for (a, text) in &e.attrs {
+                let (key, slot) = key_of(&PART, a);
+                if reg
+                    .get(parts::CLASS, &key)
+                    .is_some_and(|d| !d.read_only && decode(text, d.value_type, unit).is_err())
+                {
+                    out.push(Unread {
+                        number: number.clone(),
+                        variant: variant.clone(),
+                        key: crate::settings::index_key(&key, slot.into()),
+                        text: text.clone(),
+                    });
+                }
+            }
+        };
+        read(part, &part.attrs);
+        for v in part.children.iter().filter(|e| e.name == "variant") {
+            let mut all = v.attrs.clone();
+            all.extend(part.attrs.iter().cloned());
+            read(v, &all);
+        }
+    }
+    out
 }
 
 /// How an import treats records the database has (PART-036).

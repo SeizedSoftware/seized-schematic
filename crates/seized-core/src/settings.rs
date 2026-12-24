@@ -6370,6 +6370,15 @@ impl SettingsRegistry {
                 "The parts library collection used as the parts source, by its id (CLD-065, ADR-0150)",
             ),
             def(
+                "user.parts.library_scheme",
+                Layer::User,
+                "Parts",
+                Text,
+                t(""),
+                "Directory scheme for library macros",
+                "The directory scheme whose macros folder takes the macros of the library collection in use (CLD-065)",
+            ),
+            def(
                 "user.parts.cloud_database",
                 Layer::User,
                 "Parts",

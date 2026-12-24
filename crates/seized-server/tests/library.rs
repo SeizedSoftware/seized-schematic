@@ -326,6 +326,7 @@ fn accessories_references_documents_filters_and_settings() {
     let comma = LibrarySettings {
         comma: true,
         places: 1,
+        columns: vec!["part.type_number".into()],
     };
     d.set_library_settings(&comma).unwrap();
     assert_eq!(d.library_settings().unwrap(), comma);

@@ -441,7 +441,7 @@ const Shell = (() => {
   }
 
   /** Where to go after signing in: one of the server's own pages only. */
-  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/downloads", "/jobs/admin", "/assistant/"];
+  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/library/", "/downloads", "/jobs/admin", "/assistant/"];
   function remember() {
     if (PAGES.includes(location.pathname)) keep("next", location.pathname);
   }

@@ -931,6 +931,7 @@ pub fn page_of(p: Product) -> Option<&'static str> {
         Product::UserManagement => Some("/account/#users"),
         Product::Downloads => Some("/downloads"),
         Product::DataManagement => Some("/data/"),
+        Product::Library => Some("/library/"),
         Product::Viewer => Some("/viewer/"),
         Product::Signing => Some("/account/#sign-in"),
         _ => None,

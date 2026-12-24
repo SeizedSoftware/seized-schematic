@@ -106,6 +106,20 @@ Wer die Benutzer verwaltet, kann für eine Adresse auch **In die Organisation ei
 * {cmd:data.cloud_master_data} vergleicht Symbolbibliotheken, Formulare, [Schemata](glossary.md#scheme) und andere Stammdaten mit dem Server. Wählen Sie je Eintrag, ob herunter- oder hochgeladen wird.
 * **Bibliotheks-Sammlungen** enthalten die Artikel, die Konstrukteure Ihrer Organisation freigegeben haben. Als Artikeldatenbank verwendet ist eine Sammlung schreibgeschützt. Sie wird nur aktualisiert, wenn Sie es verlangen.
 
+<a id="library"></a>
+### Die Artikel der Organisation in der Bibliothek führen
+
+Öffnen Sie **Teilebibliothek** auf der Startseite des Servers. Konstrukteure ändern sie, alle anderen sehen, was freigegeben ist.
+
+1. Legen Sie einen Artikel an oder holen Sie Artikel herein: aus einem Artikelpaket oder aus dem Katalogportal. Eine Suche ab fünf Zeichen zeigt auch, was der Katalog hat. Vor einem Import nennt die Seite die Werte, die er ersetzt.
+2. Prüfen Sie die als ungültig markierten Artikel. Jeder nennt, was nicht stimmt, zum Beispiel eine unbekannte Einheit.
+3. Geben Sie die Artikel frei. Verweist ein Artikel auf nicht freigegebene, nennt die Seite sie, und Sie können alle zusammen freigeben. Wer einen freigegebenen Artikel bearbeitet, macht einen Entwurf, und die anderen behalten die letzte Freigabe bis zur nächsten.
+4. Nehmen Sie Artikel in eine Sammlung auf und teilen Sie sie mit allen Benutzern.
+
+Zubehörlisten, Zubehörplatzierungen und Dokumente haben eigene Register und werden genauso freigegeben. In den Einstellungen wählen Sie das Dezimaltrennzeichen und welche Eigenschaften die Artikelliste zeigt.
+
+Um im Programm mit einer Sammlung zu arbeiten, öffnen Sie {cmd:data.cloud} und klicken neben ihr auf **Als Artikeldatenbank verwenden**. Wählen Sie das Verzeichnisschema, das die Makros ihrer Artikel aufnimmt. Ein gleichnamiges Makro wird dort überschrieben, deshalb können Sie auch ein neues Schema mit eigenen Verzeichnissen anlegen lassen.
+
 <a id="migrate"></a>
 ### Eine Bibliothekssammlung in eine Artikeldatenbank übernehmen
 

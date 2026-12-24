@@ -177,6 +177,12 @@ impl Engine {
         written
     }
 
+    /// Draws macro files `files` for the parts catalog portal into `out` (CLD-042): the
+    /// variants of window and symbol macros as pages, those of 3D macros as models.
+    pub fn macro_form(&mut self, files: &[PathBuf], out: &Path) -> Result<(), String> {
+        crate::viewer_publish::write_form(&self.state.macro_form(files)?, out)
+    }
+
     /// Runs action `id` as the command line runs it (AUTO-008, ADR-0101): `project` and
     /// `mode` in `context` open a project first; no dialog is shown, and an action that
     /// needs one fails. Results come back in `context`.

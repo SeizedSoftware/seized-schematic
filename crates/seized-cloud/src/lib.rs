@@ -950,6 +950,28 @@ impl Client {
         )
     }
 
+    /// The user-defined properties of the library's parts, as a parts package (CLD-067).
+    pub fn library_properties(&self) -> Result<String, String> {
+        let (status, body) =
+            self.transport
+                .send("GET", "/library/properties", &self.token, None)?;
+        if status != 200 {
+            return Self::answer((status, body));
+        }
+        String::from_utf8(body).map_err(|e| format!("The server's answer is not understood: {e}"))
+    }
+
+    /// Adds the property definitions of parts package `package` to the library; one of a name
+    /// it has stays as it is.
+    pub fn add_library_properties(&self, package: &str) -> Result<(), String> {
+        Self::done(self.transport.send(
+            "POST",
+            "/library/properties",
+            &self.token,
+            Some(package.as_bytes().to_vec()),
+        )?)
+    }
+
     pub fn library_settings(&self) -> Result<LibrarySettings, String> {
         self.get("/library/settings")
     }

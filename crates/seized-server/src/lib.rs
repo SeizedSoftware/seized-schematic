@@ -34,7 +34,10 @@ pub use accounts::openid::{
 pub use accounts::organizations::{CompanyCommand, company_command};
 pub use accounts::two_factor::totp;
 pub use callbacks::{Callback, Origin};
-pub use catalog::{CatalogExtra, load_catalog};
+pub use catalog::load::{
+    CatalogExtra, catalog_messages, load_catalog, load_selectors, set_catalog_contact,
+    set_request_status,
+};
 pub use downloads::load_downloads;
 pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
@@ -139,8 +142,10 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     c.execute_batch(library::SCHEMA)
         .map_err(|e| e.to_string())?;
+    library::upgrade(&c)?;
     c.execute_batch(catalog::SCHEMA)
         .map_err(|e| e.to_string())?;
+    catalog::load::upgrade(&c)?;
     c.execute_batch(viewer::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(markups::SCHEMA)
         .map_err(|e| e.to_string())?;
@@ -1294,6 +1299,38 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/library/documents/{{*name}}"),
             put(library::upload_document),
         )
+        .route(
+            &format!("{API}/library/elements/{{id}}/sheet"),
+            get(library::editing::sheet).put(library::editing::change_sheet),
+        )
+        .route(
+            &format!("{API}/library/elements/{{id}}/history"),
+            get(library::editing::history),
+        )
+        .route(
+            &format!("{API}/library/elements/{{id}}/unreleased"),
+            get(library::import::unreleased),
+        )
+        .route(
+            &format!("{API}/library/properties"),
+            get(library::editing::properties).post(library::editing::add_properties),
+        )
+        .route(
+            &format!("{API}/library/fields"),
+            get(library::editing::fields),
+        )
+        .route(
+            &format!("{API}/library/packages"),
+            post(library::import::import_package),
+        )
+        .route(
+            &format!("{API}/library/portal"),
+            get(library::import::portal),
+        )
+        .route(
+            &format!("{API}/library/catalog/{{id}}"),
+            get(library::import::offer).post(library::import::import_catalog),
+        )
         .route(&format!("{API}/library/search"), post(library::search))
         .route(
             &format!("{API}/library/collections"),
@@ -1313,7 +1350,9 @@ fn routes(shared: AppState) -> Router {
         )
         .route(
             &format!("{API}/library/filters"),
-            get(library::get_filters).put(library::put_filter),
+            get(library::get_filters)
+                .put(library::put_filter)
+                .delete(library::delete_filter),
         )
         .route(&format!("{API}/viewer/projects"), get(viewer::list))
         .route(
@@ -1418,7 +1457,28 @@ fn routes(shared: AppState) -> Router {
             put(catalog::put_access),
         )
         .route(&format!("{API}/catalog/search"), post(catalog::search))
-        .route(&format!("{API}/catalog/parts/{{id}}"), get(catalog::detail))
+        .route(
+            &format!("{API}/catalog/filters"),
+            get(catalog::more::filters),
+        )
+        .route(
+            &format!("{API}/catalog/named"),
+            get(catalog::more::by_number),
+        )
+        .route(
+            &format!("{API}/catalog/parts/{{id}}/graphics"),
+            get(catalog::more::graphics),
+        )
+        .route(&format!("{API}/catalog/dxf"), get(catalog::more::drawings))
+        .route(
+            &format!("{API}/catalog/selectors"),
+            get(catalog::more::selectors),
+        )
+        .route(
+            &format!("{API}/catalog/selectors/{{id}}"),
+            post(catalog::more::narrow),
+        )
+        .route(&format!("{API}/catalog/parts/{{id}}"), get(catalog::more::detail))
         .route(
             &format!("{API}/catalog/parts/{{id}}/package"),
             get(catalog::package),
@@ -1578,6 +1638,7 @@ fn account_routes() -> Router<AppState> {
         )
         .route(&at("/assistant/chats/{id}/stop"), post(assistant::stop))
         .route(&at("/organization/tiles"), get(organizations::dashboard))
+        .route(&at("/organization/storage"), get(storage::usage))
         .route(
             &at("/organization/policy"),
             get(organizations::get_policy).put(organizations::put_policy),

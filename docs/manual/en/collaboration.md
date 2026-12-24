@@ -111,6 +111,21 @@ Open the address of the server in the browser. If you are invited, follow the li
 * {cmd:data.cloud_master_data} compares symbol libraries, forms, [schemes](glossary.md#scheme) and other master data with the server. Choose per item whether to download or upload.
 * **Library collections** hold the parts that designers of your organization have released. Used as your parts database, a collection is write-protected. It is updated only when you ask for it.
 
+<a id="library"></a>
+<!-- help: Use library collection -->
+### Keep the organization's parts in the library
+
+Open **Parts library** on the start page of the server. Designers change it, everybody else sees what is released.
+
+1. Make a part, or bring parts in: from a parts package, or from the catalog portal. A search with five characters or more also shows what the catalog has. Before an import, the page lists the values it replaces.
+2. Check the parts marked as invalid. Each names what is wrong, for example an unknown unit.
+3. Release the parts. A part that refers to parts not released names them, and you can release all together. Editing a released part makes a draft, and the others keep the last release until you release again.
+4. Put parts into a collection and share it with all users.
+
+Accessory lists, accessory placements and documents have tabs of their own and are released in the same way. In the settings you choose the decimal separator and which properties the list of parts shows.
+
+To work with a collection in the program, open {cmd:data.cloud} and click **Use as parts database** beside it. Choose the directory scheme that takes the macros of its parts. A macro of the same name is overwritten there, so you can also have a new scheme made with folders of its own.
+
 <a id="migrate"></a>
 <!-- help: Migrate to data management -->
 ### Move a library collection into a parts database

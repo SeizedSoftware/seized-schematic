@@ -123,7 +123,7 @@ impl AppState {
     }
 
     /// The local file of scheme path `path` in directory scheme `name`.
-    fn local_file(&self, name: &str, path: &str) -> Result<PathBuf, String> {
+    pub(crate) fn local_file(&self, name: &str, path: &str) -> Result<PathBuf, String> {
         let (category, rest) = path.split_once('/').ok_or("Not a master data path")?;
         let dir = self
             .scheme_dirs(name)?
@@ -344,7 +344,7 @@ impl AppState {
 }
 
 /// The file of scheme path `path` below `dir`.
-fn below(dir: &Path, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn below(dir: &Path, path: &str) -> Result<PathBuf, String> {
     let segments = path.split('/');
     if segments
         .clone()
