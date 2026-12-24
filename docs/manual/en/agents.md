@@ -9,7 +9,7 @@ An AI agent is a program outside Seized Schematic, for example a coding assistan
 
 The agent sees the project as you do: pages, devices, connections and messages. What it changes appears on your screen at once. Each call is one undo step that carries the name of the agent.
 
-The program itself contains no AI and sends nothing anywhere. What the agent reads, however, goes to the service the agent uses. Check whether your project may go there before you connect one.
+The program itself contains no AI and sends nothing anywhere, unless your organization has set up [the assistant](collaboration.md#assistant). What the agent reads, however, goes to the service the agent uses. Check whether your project may go there before you connect one.
 
 <a id="agent-rights"></a>
 ### What an agent may do

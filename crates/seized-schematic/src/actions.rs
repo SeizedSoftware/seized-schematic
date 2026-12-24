@@ -5568,6 +5568,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::plc_exchange_ui::register(&mut r);
     crate::cloud_ui::register(&mut r);
     crate::cloud_services::register(&mut r);
+    crate::assistant_ui::register(&mut r);
     crate::network_ui::register(&mut r);
     crate::cloud_library::register(&mut r);
     crate::catalog_ui::register(&mut r);
@@ -6382,6 +6383,7 @@ pub fn default_ribbon() -> Ribbon {
                         vec![
                             button("view.system_messages"),
                             button("data.dashboard"),
+                            button("tools.assistant"),
                             button("tools.network"),
                         ],
                     ),

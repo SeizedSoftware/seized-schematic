@@ -6,6 +6,7 @@ mod actions;
 mod addons;
 mod app;
 mod arrangement_ui;
+mod assistant_ui;
 mod autoconnect;
 mod automated_ui;
 mod automation;

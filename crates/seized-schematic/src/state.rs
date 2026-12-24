@@ -673,6 +673,8 @@ pub struct AppState {
     pub plc_import_dialog: Option<crate::plc_exchange_ui::PlcImportDialog>,
     /// The data-management window (CLD-027).
     pub cloud_dialog: Option<crate::cloud_ui::CloudDialog>,
+    /// The assistant's window (CLD-008).
+    pub(crate) assistant: crate::assistant_ui::Assistant,
     /// The online services of the signed-in member (UI-026).
     pub services: crate::cloud_services::Services,
     /// Opens a web page in the program named, the default browser without a name; tests put
@@ -1458,6 +1460,7 @@ impl AppState {
             plc_export_dialog: None,
             plc_import_dialog: None,
             cloud_dialog: None,
+            assistant: Default::default(),
             services: Default::default(),
             open_page: crate::session::open_page,
             network_tool: None,

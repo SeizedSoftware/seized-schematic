@@ -93,4 +93,5 @@ taken as they come from their libraries, and recorded in KNOWN-GAPS.
 ## Amendment (2026-12-24, T14.30)
 
 The program signs in through the browser, with a password or with a token, and keeps one connection for all its windows
-([ADR-0322](0322-the-program-and-the-online-services.md)). Proxy, TLS version and certificates come from the network settings.
+([ADR-0322](0322-the-program-and-the-online-services.md)). Proxy, TLS version and certificates come from the network
+settings.

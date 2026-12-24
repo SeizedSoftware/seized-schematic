@@ -41,6 +41,20 @@ The ribbon now has the tab **Online services** with a button for each service yo
 
 After the first sign-in the program asks once whether it may report how it is used. With **Yes** it sends one report to your company's server each time it ends: which commands and settings are used and how often, times, how many pages projects have, the version, the operating system and the screen. Names, addresses, paths, texts and content are never sent. With **No** nothing is sent. Change the choice in the dashboard or in your settings on the server under Privacy.
 
+<a id="assistant"></a>
+<!-- help: #assistant -->
+### Ask the assistant
+
+The assistant is there when your organization has set it up. Your messages, and what it reads for you, go to the AI service your organization chose. It can be wrong: check what it says.
+
+1. Choose {cmd:tools.assistant}, or **Assistant…** in the dashboard, in data management or in the parts catalog.
+2. Type a message, or click one of the ready-made ones. Enter sends it, Ctrl+Enter begins a new line.
+3. Read the answer. The grey lines name the tools it used to look something up or change it.
+
+It reads what your roles let you read on the server. In the open project it also makes changes, each of them one step you can undo. If it wants to delete many objects, it asks first: choose **Allow** or **Refuse**. **Stop** ends an answer.
+
+Your chats are at the left, and only you can read them. **Rename…** and **Delete…** are above the messages. The same chats are in the browser on the page `/assistant/` of the server, where the assistant only reads. There administrators also enter the service, the model and the key.
+
 <a id="network-settings"></a>
 <!-- help: #network_settings -->
 ### Get through a proxy

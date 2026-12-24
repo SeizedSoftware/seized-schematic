@@ -3,6 +3,7 @@
 //! Requests go through a [`Transport`]: [`Http`] over the network, or any other (the server's
 //! in-process transport in tests).
 
+mod assistant;
 pub mod fetch;
 mod identity;
 pub use identity::browser_step;

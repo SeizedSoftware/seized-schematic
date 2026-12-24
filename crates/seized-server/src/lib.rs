@@ -5,6 +5,7 @@
 //! product asked for ([`accounts`]). Permissions follow `seized_core::cloud_access`.
 
 mod accounts;
+mod assistant;
 mod callbacks;
 mod catalog;
 mod downloads;
@@ -144,6 +145,8 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     c.execute_batch(production::SCHEMA)
         .map_err(|e| e.to_string())?;
     c.execute_batch(usage::SCHEMA).map_err(|e| e.to_string())?;
+    c.execute_batch(assistant::SCHEMA)
+        .map_err(|e| e.to_string())?;
     c.execute_batch(accounts::SCHEMA)
         .map_err(|e| e.to_string())?;
     accounts::upgrade(&c)?;
@@ -226,6 +229,8 @@ pub struct Shared {
     pub(crate) proxies: Vec<std::net::IpAddr>,
     /// What a free organization may store, in bytes.
     pub(crate) free_storage: u64,
+    /// The AI services the assistant may use (ADR-0323).
+    pub(crate) assistants: Vec<String>,
 }
 
 impl Shared {
@@ -273,7 +278,12 @@ pub struct Options {
     pub proxies: Vec<std::net::IpAddr>,
     /// What one free organization may store, in bytes: anyone can make one on an open server.
     pub free_storage: u64,
+    /// The AI services organizations may use for the assistant with keys of their own, as
+    /// [`assistant_service`] checks them. Without any there is no assistant.
+    pub assistants: Vec<String>,
 }
+
+pub use assistant::service as assistant_service;
 
 /// [`Options::free_storage`] without another choice.
 pub const FREE_STORAGE: u64 = 1 << 30;
@@ -415,6 +425,7 @@ impl Default for Options {
             relay: None,
             proxies: Vec::new(),
             free_storage: FREE_STORAGE,
+            assistants: Vec::new(),
         }
     }
 }
@@ -898,6 +909,7 @@ fn shared_with(
         turns: accounts::Turns::default(),
         proxies: options.proxies,
         free_storage: options.free_storage,
+        assistants: options.assistants,
     }))
 }
 
@@ -1413,6 +1425,27 @@ fn account_routes() -> Router<AppState> {
             &at("/organizations/{id}/restore"),
             post(organizations::restore),
         )
+        .route(&at(seized_core::assistant::PATH), get(assistant::overview))
+        .route(
+            &at("/assistant/settings"),
+            get(assistant::get_settings).put(assistant::put_settings),
+        )
+        .route(&at("/assistant/chats"), post(assistant::create))
+        .route(
+            &at("/assistant/chats/{id}"),
+            get(assistant::get_chat)
+                .put(assistant::rename)
+                .delete(assistant::delete),
+        )
+        .route(
+            &at("/assistant/chats/{id}/messages"),
+            post(assistant::add_message),
+        )
+        .route(
+            &at("/assistant/chats/{id}/results"),
+            post(assistant::add_results),
+        )
+        .route(&at("/assistant/chats/{id}/stop"), post(assistant::stop))
         .route(&at("/organization/tiles"), get(organizations::dashboard))
         .route(
             &at("/organization/policy"),
@@ -1817,6 +1850,7 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
         "startstop",
         &format!("Job server started on {addr}"),
     );
+    assistant::interrupted(&state.db()).map_err(|e| e.1)?;
     let app = routes(state.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)

@@ -654,5 +654,6 @@
 "insert.container_connection_point" = { kind = "own", from = "container-connection-point" }
 "tools.wire_fabrication" = { kind = "own", from = "stripped wire + arrow-down" }
 "tools.wire_removal_list" = { kind = "own", from = "stripped wire + list + cross" }
+"tools.assistant" = { kind = "own", from = "a speech bubble with a spark" }
 "data.dashboard" = { kind = "own", from = "a cloud with three tiles" }
 "tools.network" = { kind = "own", from = "three computers on a line" }

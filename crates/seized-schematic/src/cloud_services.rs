@@ -9,6 +9,7 @@ use std::time::Duration;
 use eframe::egui;
 use seized_cloud::Client;
 use seized_core::action::{ActionDef, ActionError, ActionRegistry, Param};
+use seized_core::assistant::Availability;
 use seized_core::cloud::Me;
 use seized_core::cloud_accounts::{Notice, NoticeKind, Product, Session, Tile};
 use seized_core::ribbon::{Command, Entry, Group, Item, Tab};
@@ -33,6 +34,8 @@ pub struct Info {
     pub session: Option<Session>,
     /// CLD-041: the portal has something for this member.
     pub portal: bool,
+    /// CLD-008: the member can use the assistant, or set it up.
+    pub assistant: bool,
 }
 
 impl Info {
@@ -43,6 +46,12 @@ impl Info {
             notices: client.notices()?,
             session: client.session().ok(),
             portal: client.portal_access().is_ok_and(|a| a.portal),
+            // A server from before the assistant knows nothing of it.
+            assistant: client.assistant().is_ok_and(|a| match a.availability {
+                Availability::Ready => true,
+                Availability::NoKey => a.manages,
+                Availability::CompanyOnly | Availability::NotOffered => false,
+            }),
         })
     }
 
@@ -158,6 +167,7 @@ impl AppState {
             dashboard: self.services.dashboard,
             ..Services::default()
         };
+        self.assistant = Default::default();
         self.portal_allowed = None;
         if let Some(d) = &mut self.cloud_dialog {
             *d = crate::cloud_ui::CloudDialog::default();
@@ -313,6 +323,7 @@ impl SeizedSchematicApp {
                     ));
                     again = ui.button(i.tr("Refresh")).clicked();
                     out = ui.button(i.tr("Sign out")).clicked();
+                    crate::assistant_ui::button(&mut self.state, ui);
                 });
                 ui.separator();
                 match self.state.services_tab() {

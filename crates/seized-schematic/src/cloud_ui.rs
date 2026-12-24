@@ -198,6 +198,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 Some(c) => {
                     ui.label(&c.url);
                     connect = ui.button(i.tr("Refresh")).clicked();
+                    crate::assistant_ui::button(state, ui);
                 }
                 None => {
                     ui.label(i.tr("Nobody is signed in."));

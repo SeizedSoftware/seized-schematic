@@ -25,6 +25,8 @@ The first release with packages.
 * Sign in to the server from the program, through the browser or with a password; the ribbon shows the services of your
   roles, and a dashboard shows what is new.
 * "Network settings" for proxies, with a connection test; certificates are those of the operating system.
+* Assistant: chats with an AI service your organization chooses, with its own key, in the browser and in the program. It
+  reads what you may read on the server and changes the open project in steps you can undo. Off until it is set up.
 * Improvement program: only after a yes, and only to your company's own server.
 * Server: before upgrading an existing server, stop it and copy its whole data folder. The new version converts the
   database at its first start and an older version cannot read it afterwards.

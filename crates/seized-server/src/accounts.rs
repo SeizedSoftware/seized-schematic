@@ -680,6 +680,7 @@ pub(crate) struct Turns {
     pub(crate) hashing: tokio::sync::Semaphore,
     pub(crate) providers: tokio::sync::Semaphore,
     pub(crate) directories: tokio::sync::Semaphore,
+    pub(crate) assistants: tokio::sync::Semaphore,
 }
 
 impl Default for Turns {
@@ -689,6 +690,7 @@ impl Default for Turns {
             hashing: of(4),
             providers: of(16),
             directories: of(8),
+            assistants: of(32),
         }
     }
 }

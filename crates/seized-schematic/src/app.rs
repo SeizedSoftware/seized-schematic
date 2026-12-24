@@ -3052,6 +3052,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::plc_exchange_ui::import_window(&mut self.state, &ctx);
         crate::cloud_ui::window(&mut self.state, &ctx);
         self.dashboard(&ctx);
+        crate::assistant_ui::window(&mut self.state, &ctx);
         crate::improvement::question(&mut self.state, &ctx);
         crate::network_ui::window(&mut self.state, &ctx);
         crate::cloud_parts::prompt(&mut self.state, &ctx);
@@ -3181,6 +3182,7 @@ mod ui_tests {
     }
 
     mod agents;
+    mod assistant;
     mod cloud_services;
     mod configurator;
     mod exchange_files;

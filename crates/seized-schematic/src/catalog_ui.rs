@@ -261,6 +261,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 {
                     asks.push(Ask::Search);
                 }
+                crate::assistant_ui::button(state, ui);
             });
             egui::CollapsingHeader::new(i.tr("Filter")).show(ui, |ui| {
                 egui::Grid::new("portal_filter").show(ui, |ui| {

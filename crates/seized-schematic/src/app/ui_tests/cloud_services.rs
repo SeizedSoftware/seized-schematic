@@ -2,7 +2,7 @@
 //! in-process server (CLD-003, CLD-018, UI-026, NEWS-031, ADR-0322).
 
 #[path = "../../../../seized-server/tests/people/mod.rs"]
-mod people;
+pub(super) mod people;
 
 use super::*;
 use crate::cloud_services::{OPEN, SERVICES_TAB};

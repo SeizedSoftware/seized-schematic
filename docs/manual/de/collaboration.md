@@ -39,6 +39,19 @@ Das Menüband hat nun die Registerkarte **Online-Dienste** mit einer Schaltfläc
 
 Nach der ersten Anmeldung fragt das Programm einmal, ob es melden darf, wie es benutzt wird. Bei **Ja** sendet es bei jedem Beenden einen Bericht an den Server Ihrer Firma: welche Befehle und Einstellungen wie oft benutzt werden, Zeiten, wie viele Seiten Projekte haben, die Version, das Betriebssystem und den Bildschirm. Namen, Adressen, Pfade, Texte und Inhalte werden nie gesendet. Bei **Nein** wird nichts gesendet. Sie ändern die Wahl in der Übersicht oder in Ihren Einstellungen auf dem Server unter Datenschutz.
 
+<a id="assistant"></a>
+### Den Assistenten fragen
+
+Den Assistenten gibt es, wenn Ihre Organisation ihn eingerichtet hat. Ihre Nachrichten und was er für Sie liest, gehen an den KI-Dienst, den Ihre Organisation gewählt hat. Er kann sich irren: Prüfen Sie, was er sagt.
+
+1. Wählen Sie {cmd:tools.assistant} oder **Assistent…** in der Übersicht, im Datenmanagement oder im Artikelkatalog.
+2. Schreiben Sie eine Nachricht oder klicken Sie auf eine der fertigen. Die Eingabetaste sendet sie, Strg+Eingabe beginnt eine neue Zeile.
+3. Lesen Sie die Antwort. Die grauen Zeilen nennen die Werkzeuge, mit denen er etwas nachgesehen oder geändert hat.
+
+Er liest, was Ihre Rollen Sie auf dem Server lesen lassen. Im offenen Projekt nimmt er auch Änderungen vor, jede ein Schritt, den Sie rückgängig machen können. Will er viele Objekte löschen, fragt er zuerst: Wählen Sie **Zulassen** oder **Ablehnen**. **Stoppen** beendet eine Antwort.
+
+Ihre Chats stehen links, und nur Sie können sie lesen. **Umbenennen…** und **Löschen…** stehen über den Nachrichten. Dieselben Chats gibt es im Browser auf der Seite `/assistant/` des Servers, wo der Assistent nur liest. Dort geben Administratoren auch den Dienst, das Modell und den Schlüssel ein.
+
 <a id="network-settings"></a>
 ### Durch einen Proxy kommen
 

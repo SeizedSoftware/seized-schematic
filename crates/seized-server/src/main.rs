@@ -7,7 +7,7 @@
 //!                     [--mail-from ADDRESS] [--mail-templates DIR] [--results [ORG=]DIR]...
 //!                     [--callback URL]... [--url https://ADDRESS] [--registration open|invited]
 //!                     [--contact ADDRESS] [--mail-relay "COMMAND ARGS"]
-//!                     [--proxy ADDRESS]... [--free-storage MB]
+//!                     [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]...
 //! seized-server company  --data DIR --org NAME --customer NUMBER
 //! seized-server company  --data DIR --org NAME --rename NAME | --delete
 //! seized-server company  --data DIR --org NAME --main-administrator EMAIL
@@ -37,7 +37,8 @@
 //! sign-in provider (ADR-0302). `serve` needs `--url`, the address people reach it at, for
 //! links in mails and the way back from providers, and `--mail-relay` to send the mails. A
 //! reverse proxy on another computer is named with `--proxy`, so that its word about whom it
-//! speaks for counts in the limits against guessing.
+//! speaks for counts in the limits against guessing. `--assistant` names an AI service that
+//! organizations may use for the assistant with a key of their own (ADR-0323).
 //!
 //! `serve` is also the job server (ADR-0199): its workers (`seized-schematic-cli worker`)
 //! connect to it, and finished jobs are removed after the clean-up days (30 by default). Only
@@ -123,6 +124,9 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
                 .map(|m| m.saturating_mul(1 << 20))
                 .map_err(|_| format!("--free-storage {m} is no number of megabytes"))?,
         },
+        assistants: values(args, "--assistant")
+            .map(seized_server::assistant_service)
+            .collect::<Result<_, _>>()?,
         ..Default::default()
     };
     Ok((addr, options))

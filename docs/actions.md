@@ -5742,6 +5742,12 @@ Channels: menus, command line, scripts.
 | `Project` | The configurator project, by name | no |  |  |
 | `Discipline` | The text discipline, by name | no |  |  |
 
+## `tools.assistant`
+
+Assistant…: Ask the organization's AI assistant about the project and the data on the server, and have it change the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.automation_run`
 
 Automated processing…: Run the actions of an automated processing scheme on the project or the selected pages
