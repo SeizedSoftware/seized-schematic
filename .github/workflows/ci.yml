@@ -1,9 +1,9 @@
 name: CI
 
-# Linux runs on every pull request, Windows once it is no draft any more and in the merge queue. All three systems run on
-# every push to main and on demand: `gh workflow run CI --ref <branch>`. GitHub has too few macOS
-# machines to have pull requests wait for one (ADR-0312). A job that got no machine is asked for
-# again by retry.yml.
+# Linux runs on every pull request, Windows once it is no draft any more and in the merge queue. main
+# runs macOS only: the queue has tested the very same commit on the other two. All three run on
+# demand: `gh workflow run CI --ref <branch>`. GitHub has too few macOS machines to have pull
+# requests wait for one (ADR-0312). A job that got no machine is asked for again by retry.yml.
 #
 # Every job runs on GitHub's hosted runners. Never add a self-hosted one: anyone can open a pull
 # request, and its code would run on that machine.
@@ -12,8 +12,7 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # The merge queue: a pull request on top of main and of those before it. Without a queue in the
-  # repository's settings this never runs.
+  # The merge queue: a pull request on top of main and of those before it.
   merge_group:
   workflow_dispatch:
   workflow_call:
@@ -79,23 +78,35 @@ jobs:
       - name: Licences and sources of the dependencies
         run: tools/audit.sh licenses bans sources
 
-  test:
-    name: test (${{ matrix.os }})
+  # Linux and Windows are tested in parts side by side, which takes less than half the time of one
+  # after the other. macOS has too few machines for that and does all of it on one.
+  parts:
+    name: ${{ matrix.part }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os || (!contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && '["ubuntu-latest","windows-latest","macos-latest"]' || github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]')) }}
+        os: ${{ fromJSON(inputs.os || github.event_name == 'push' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        part: [clippy, app, others, all]
+        exclude:
+          - { os: ubuntu-latest, part: all }
+          - { os: windows-latest, part: all }
+          - { os: macos-latest, part: clippy }
+          - { os: macos-latest, part: app }
+          - { os: macos-latest, part: others }
     env:
       # Full debug information makes linking the test programs slow and takes more disk than the
       # runners have. Line tables keep the backtraces readable.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # The packages of this part. The two test parts together are the whole workspace, a new
+      # package included.
+      PACKAGES: ${{ matrix.part == 'app' && '-p seized-schematic' || matrix.part == 'others' && '--workspace --exclude seized-schematic' || '--workspace' }}
     runs-on: ${{ matrix.os }}
     # Four times what the slowest system needs. A job that hangs would hold up macOS on main.
     timeout-minutes: 120
     # On main one macOS job runs and only the newest commit waits behind it; the commits between
     # show it as cancelled. Everything else runs at once.
     concurrency:
-      group: test-${{ matrix.os }}-${{ github.event_name }}-${{ github.ref }}-${{ (matrix.os != 'macos-latest' || github.ref != 'refs/heads/main') && github.run_id }}
+      group: test-${{ matrix.os }}-${{ matrix.part }}-${{ github.event_name }}-${{ github.ref }}-${{ (matrix.os != 'macos-latest' || github.ref != 'refs/heads/main') && github.run_id }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -103,10 +114,12 @@ jobs:
           persist-credentials: false
       # The version and components come from rust-toolchain.toml.
       - run: rustup toolchain install
-      # Every branch reads main's cache. Saving one for each branch and system as well goes past
-      # the 10 GB a repository has, and main's is thrown out.
+      # The compiled libraries. Every branch reads main's cache, which cache.yml and the nightly run
+      # keep. Saving one for each branch and system as well goes past the 10 GB a repository has,
+      # and main's is thrown out.
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
@@ -115,24 +128,30 @@ jobs:
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: cargo clippy --workspace --all-targets
+        if: matrix.part == 'clippy' || matrix.part == 'all'
       # Every test binary runs: a failure in one must not hide those after it on a system that
       # is not tested on every pull request.
-      - run: cargo test --workspace --no-fail-fast
+      - run: cargo test $PACKAGES --no-fail-fast
+        if: matrix.part != 'clippy'
+        shell: bash
       # SYS-013: the PLC exchange files against the published AutomationML schema (ADR-0268).
-      # Ignored elsewhere, as not every machine has xmllint.
+      # Ignored elsewhere, as not every machine has xmllint. The same selection as above:
+      # another one, `--lib` too, compiles the libraries again.
       - name: PLC files are valid AutomationML
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'others'
         run: |
           sudo apt-get install -y libxml2-utils
-          cargo test -p seized-io --lib plc_aml -- --ignored
+          cargo test $PACKAGES plc_aml -- --ignored
       # Ignored elsewhere, as not every machine allows loopback sockets (ADR-0194).
       - name: Servers over loopback sockets
-        run: cargo test --workspace loopback -- --ignored
+        if: matrix.part != 'clippy'
+        run: cargo test $PACKAGES loopback -- --ignored
+        shell: bash
       # T11.53 (ECT-003 to ECT-006): the plugin SDK and the template built from it, for the
       # build machine (the harness tests) and for WebAssembly; the built template must pass
       # the conformance checklist and run in the program as a drop-in native method.
       - name: Plugin SDK and template
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'app'
         run: |
           rustup target add wasm32-unknown-unknown
           (cd plugins/sdk && cargo test && cargo clippy --all-targets && cargo clippy --target wasm32-unknown-unknown)
@@ -140,3 +159,20 @@ jobs:
           cp plugins/template/target/wasm32-unknown-unknown/release/acme_seizedplugin_template.wasm "$RUNNER_TEMP/Acme.SeizedPlugin.Template.wasm"
           cargo run -q -p seized-schematic-cli --bin seized-schematic-cli -- plugin check "$RUNNER_TEMP/Acme.SeizedPlugin.Template.wasm"
           cargo test -p seized-schematic --lib plugins::tests::the_template_plugin_built_by_the_compiler_runs -- --ignored
+
+  # What the merge queue requires, by these names (a ruleset in the repository's settings): one
+  # result for each system, whatever parts it is tested in. In the queue it has to run and fail when
+  # the run was cancelled, because GitHub takes a skipped check for a passed one. In a pull request it
+  # must not: the newer commit's run waits until the replaced one has ended.
+  test:
+    name: test (${{ matrix.os }})
+    needs: parts
+    if: ${{ !inputs.os && (github.event_name == 'merge_group' && always() || github.event_name == 'pull_request' && !cancelled()) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.parts.result }}" = success

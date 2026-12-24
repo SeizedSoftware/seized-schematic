@@ -125,7 +125,7 @@ Die Projekteinstellungen wählen das Normblatt für neue Seiten. Eine Seite kann
 
 Eine Kontur ist eine geschlossene Zeichnung in Millimetern, eine Datei des Makroverzeichnisses. Sie öffnet sich neben Ihrem Projekt wie ein Normblatt, und alle Zeichenwerkzeuge arbeiten mit ihr.
 
-1. Wählen Sie {cmd:master.new_outline}. Der Typ bleibt: **Extrusion** für das Profil einer Schiene oder eines Verdrahtungskamms, **NC-Satzgenerierung** für einen Ausbruch, den eine Maschine fräst, **Form** für den Verlauf einer [gebogenen Kupferschiene](panel.md#busbars).
+1. Wählen Sie {cmd:master.new_outline}. Der Typ bleibt: **Kontur (Extrusion)** für das Profil einer Schiene oder eines Verdrahtungskamms, **Kontur (NC-Satzgenerierung)** für einen Ausbruch, den eine Maschine fräst, **Form (Kupfer)** für den Verlauf einer [gebogenen Kupferschiene](panel.md#busbars).
 2. Zeichnen Sie sie mit Linien, Polylinien, Rechtecken, Kreisen und Bögen. Der rote Kreis ist der Ursprung: der Punkt, der auf der Linie liegt, an der Sie eine Schiene platzieren. {cmd:edit.move_outline_origin} verschiebt ihn.
 3. {cmd:master.check_outline} findet Lücken, doppelte Elemente und zu tief verschachtelte Konturen. {cmd:master.clean_up_outline} entfernt, was eine Kontur nicht haben darf, und löst Blöcke auf.
 4. {cmd:master.close_outline_editor} speichert alle offenen Konturen und kehrt zu Ihrem Projekt zurück.

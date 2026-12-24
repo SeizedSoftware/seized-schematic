@@ -1504,7 +1504,7 @@ mod tests {
         s.clean_up_outline().unwrap();
         s.close_outline_editor().unwrap();
         assert_eq!(s.project.as_ref().unwrap().path, real);
-        let files = s.outline_files();
+        let files = outline_file::list(&dir);
         let o = outline_file::load(&files[0]).unwrap();
         assert_eq!((o.elements.len(), o.points.len()), (2, 3));
         assert_eq!(o.description, "35 mm");
@@ -1565,7 +1565,7 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         assert_eq!(op::shown_record(doc, page).as_deref(), Some("perforex_bc"));
         s.close_outline_editor().unwrap();
-        let o = outline_file::load(&s.outline_files()[0]).unwrap();
+        let o = outline_file::load(&outline_file::list(&dir)[0]).unwrap();
         assert_eq!(o.records.len(), 2);
         assert_eq!((o.records[1].drills.len(), o.records[1].fins.len()), (1, 1));
     }

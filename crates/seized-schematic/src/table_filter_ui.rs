@@ -129,7 +129,7 @@ fn group(ui: &mut egui::Ui, i: &I18n, salt: egui::Id, columns: &[Column], f: &mu
 }
 
 /// The list boxes stand in a row without room for labels: their names are for screen readers.
-fn named(r: &egui::Response, name: &str, value: &str) {
+pub(crate) fn named(r: &egui::Response, name: &str, value: &str) {
     r.widget_info(|| egui::WidgetInfo {
         current_text_value: Some(value.into()),
         ..egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name)

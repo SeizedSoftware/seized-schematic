@@ -132,11 +132,11 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
    screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
-   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green. If `main` has
-   moved since that run, first merge it in on your machine: `cargo clippy --workspace --all-targets`,
-   `tools/check_i18n.py` and the plan checks must pass there. Push that merge only when there was a conflict or a repair,
-   which starts CI again. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower
-   number goes first.
+   more. Then put it in the merge queue, the only way into `main`:
+   `gh api -X PUT repos/SeizedSoftware/seized-schematic/pulls/N/merge-async -f merge_action=merge_queue -f sha=<head>`.
+   The queue tests it on top of `main` and of those before it, and merges it. Do not push meanwhile. When it was taken
+   out (`removed_from_merge_queue` in the timeline), merge `main` into the branch, repair what the queue's run shows and
+   queue it again. macOS runs on `main` after the merge: do not wait for it or start `ci.yml` by hand for it.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
@@ -687,9 +687,8 @@ T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
 T14.12: API-044~ AUTO-045~ GED-065~ MFG-034~ MFG-035~ P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051~ P3D-053~
   P3D-054~ P3D-056..058~ PAGE-045~ PAGE-046~ PART-017~
-T14.13: AUTO-036~ MD-054..056~ MD-058~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..014~ MFG-016..018~ MFG-022~
-  MFG-024..028~ MFG-030~ MFG-032~ MFG-036..038~ MFG-041~ MFG-042~ MFG-045~ MFG-047~ P3D-011~ P3D-019~ P3D-021~
-  PART-027~
+T14.13: AUTO-036~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..014~ MFG-016..018~ MFG-022~ MFG-024..028~ MFG-030~
+  MFG-032~ MFG-041~ MFG-042~ MFG-045~ MFG-047~
 T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~
@@ -723,5 +722,5 @@ T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ 
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~
 T14.32: CLD-015 ECA-017 HWS-044 SYS-018..034 AUTO-009~
 T14.33: SYS-010
-T14.35: ECA-015 MFG-044 P3D-047~ P3D-048~ RTE-033~
+T14.35: ECA-015 MFG-036~ MFG-044 P3D-047~ P3D-048~ RTE-033~
 ```

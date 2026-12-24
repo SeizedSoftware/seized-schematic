@@ -76,6 +76,7 @@
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }
 "harness.nailboard_create" = { kind = "own", from = "a board with a flattened harness" }
+"harness.drawing_window" = { kind = "own", from = "a board with a harness beside a list of settings" }
 "harness.display_configurations" = { kind = "own", from = "a board with a palette of two swatches beside its settings" }
 "harness.toggle_cutting" = { kind = "own", from = "a box with a dashed cutting line through it" }
 "harness.translation_editor" = { kind = "own", from = "a two-column table with a letter in each column" }

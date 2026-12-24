@@ -2568,10 +2568,13 @@ impl AppState {
                     self.select_3d_click(&c);
                 }
             }
-            if resp.double_clicked()
-                && let Some(id) = self.selection3d.first()
-            {
-                self.layout_space_properties(*id);
+            if resp.double_clicked() {
+                let under = self.view3d.hover.and_then(|c| self.cutout_under(&c.ray()));
+                if let Some(cutout) = under {
+                    self.open_area_properties(cutout);
+                } else if let Some(id) = self.selection3d.first() {
+                    self.layout_space_properties(*id);
+                }
             }
             if let Some(c) = self.view3d.hover.filter(|_| dragged.is_none()) {
                 marks.extend(self.hover_marks(&c));

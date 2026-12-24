@@ -1204,10 +1204,12 @@ fn rejecting_two_of_ten_agent_steps_leaves_the_checkpoint_plus_the_eight() {
         v
     };
     assert_eq!(contents(&s, page), want);
-    // Against the checkpoint: exactly the eight created, nothing else.
+    // Against the checkpoint: exactly the eight texts created, none changed or deleted.
     let d = s.checkpoint_diff("writer", "before-motor").unwrap();
     assert_eq!(d["diff"]["created"].as_array().unwrap().len(), 8);
-    assert!(d["diff"]["changed"].as_array().unwrap().is_empty());
+    // The page may be, by its modification date.
+    let changed = d["diff"]["changed"].as_array().unwrap();
+    assert!(changed.iter().all(|o| o["class"] == "page"), "{d}");
     assert!(d["diff"]["deleted"].as_array().unwrap().is_empty());
     // Each rejection is a step of its own, so the user can take it back.
     assert!(steps(&s)[0].starts_with("Reject: Agent writer"));

@@ -136,7 +136,7 @@ The project settings choose the plot frame for new pages. A page can have its ow
 
 An outline is a closed drawing in millimetres, a file of the macros folder. It opens beside your project like a plot frame, and all drawing tools work on it.
 
-1. Choose {cmd:master.new_outline}. The type stays: **extrusion** for the profile of a rail or a wiring comb, **NC record generation** for a cut-out a machine mills, **form** for the path of a [bent copper rail](panel.md#busbars).
+1. Choose {cmd:master.new_outline}. The type stays: **Outline (extrusion)** for the profile of a rail or a wiring comb, **Outline (NC record generation)** for a cut-out a machine mills, **Form (copper)** for the path of a [bent copper rail](panel.md#busbars).
 2. Draw it with lines, polylines, rectangles, circles and arcs. The red circle is the origin: the point that lies on the line you place a rail along. {cmd:edit.move_outline_origin} moves it.
 3. {cmd:master.check_outline} finds gaps, doubled elements and outlines nested too deep. {cmd:master.clean_up_outline} removes what an outline must not have and dissolves blocks.
 4. {cmd:master.close_outline_editor} saves all open outlines and returns to your project.
