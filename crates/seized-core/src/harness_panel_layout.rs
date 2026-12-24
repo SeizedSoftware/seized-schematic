@@ -646,7 +646,7 @@ mod tests {
     fn at(x: f64, y: f64, z: f64) -> Rigid {
         Rigid {
             translation: v3(x, y, z),
-            rotation: Quat::IDENTITY,
+            rotation: seized_geom::model3d::Quat::IDENTITY,
         }
     }
 

@@ -476,6 +476,26 @@ pub fn main_handle(doc: &Document, part: ObjectId) -> (Vec3, Vec<String>) {
         .unwrap_or((v3(0.0, 0.0, 0.0), Vec::new()))
 }
 
+/// The points a part being placed is held by (HPRJ-062, G), named, from its main handle: the
+/// main handle, its handles, its mounting points, its coordinate systems, its origin.
+pub fn bases(doc: &Document, part: ObjectId) -> Vec<(String, Vec3)> {
+    let home = main_handle(doc, part).0;
+    let others = [
+        points_where(doc, part, &|a| matches!(a, Aux::Handle)),
+        named_points(doc, part, true),
+        points_where(doc, part, &|a| matches!(a, Aux::CoordinateSystem { .. })),
+        vec![(String::new(), v3(0.0, 0.0, 0.0))],
+    ];
+    let mut out = vec![(String::new(), v3(0.0, 0.0, 0.0))];
+    for (name, p) in others.into_iter().flatten() {
+        let by = p - home;
+        if out.iter().all(|(_, q)| (*q - by).length() > 1e-9) {
+            out.push((name, by));
+        }
+    }
+    out
+}
+
 /// The project's copy of placement `o`'s part (ADR-0155: copied with its window).
 fn part_copy<'a>(project: &'a Document, o: &Object) -> Option<&'a Object> {
     crate::part_reference::stored(project, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
@@ -510,10 +530,14 @@ pub fn allowed_points(
         .collect()
 }
 
-/// G while placing (HLIB-054): the allowed mounting point after `current`, wrapping.
-pub fn cycle(allowed: &[usize], current: Option<usize>) -> Option<usize> {
+/// The arrows while placing (HLIB-054, HPRJ-005): the allowed mounting point after `current`,
+/// or before it (`back`), wrapping.
+pub fn cycle(allowed: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
+    let n = allowed.len().max(1);
     let next = match current.and_then(|c| allowed.iter().position(|k| *k == c)) {
-        Some(i) => (i + 1) % allowed.len().max(1),
+        Some(i) if back => (i + n - 1) % n,
+        Some(i) => (i + 1) % n,
+        None if back => n - 1,
         None => 0,
     };
     allowed.get(next).copied()
@@ -689,9 +713,10 @@ mod tests {
             .map(|(n, p)| (n, [p.x, p.y, p.z]))
             .collect();
         let all = allowed_points(&points, &[], &[], false);
-        assert_eq!(cycle(&all, None), Some(0));
-        assert_eq!(cycle(&all, Some(0)), Some(1));
-        assert_eq!(cycle(&all, Some(1)), Some(0));
+        assert_eq!(cycle(&all, None, false), Some(0));
+        assert_eq!(cycle(&all, Some(0), false), Some(1));
+        assert_eq!(cycle(&all, Some(1), false), Some(0));
+        assert_eq!(cycle(&all, Some(0), true), Some(1));
         let (_, list) = main_handle(&s.doc, con);
         assert_eq!(allowed_points(&points, &list, &[], false), vec![1]);
         assert!(allowed_points(&points, &[], &[0, 1], true).is_empty());

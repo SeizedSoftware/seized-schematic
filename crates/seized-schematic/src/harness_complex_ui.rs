@@ -203,7 +203,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                         for e in &entities {
                             ui.selectable_value(&mut target, Some(e.id), e.text(hd::NAME_KEY));
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Complex entity"));
                 if let Some(t) = target {
                     let ids = selected.clone();
                     if ui.button(i.tr("Add to complex entity")).clicked() {

@@ -89,7 +89,7 @@ pub fn duct_mesh(
 }
 
 /// The junctions of `document` (HWS-026): boxes as wide and tall as their largest trays.
-pub fn junction_meshes(doc: &Document, document: ObjectId) -> Vec<Mesh> {
+pub fn junction_meshes(doc: &Document, document: ObjectId) -> Vec<(ObjectId, Mesh)> {
     doc.children(document)
         .filter(|j| j.class == ct::JUNCTION_CLASS)
         .map(|j| {
@@ -112,11 +112,12 @@ pub fn junction_meshes(doc: &Document, document: ObjectId) -> Vec<Mesh> {
                 }
             };
             let (sx, sy, sz) = (span(0), span(1), span(2));
-            Mesh::cuboid(
+            let m = Mesh::cuboid(
                 v3(sx.0, sy.0, sz.0),
                 v3(sx.1, sy.1, sz.1),
                 [0.45, 0.5, 0.55, 0.8],
-            )
+            );
+            (j.id, m)
         })
         .collect()
 }

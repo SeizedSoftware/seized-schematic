@@ -4,19 +4,14 @@
 //! a placed part's face with the offset above it, or on its mounting point with a constraint.
 
 use eframe::egui;
-use seized_core::harness_doc as hd;
 use seized_core::harness_library as hl;
 use seized_core::harness_navigator::{self as hn, At, Condition, Op, PinType, Query};
 use seized_core::harness_pins as pn;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::parts;
-use seized_geom::view3d::{Vec3, v3};
 
 use crate::state::AppState;
-
-/// How near a click must land to a mounting point to snap to it, mm.
-const MOUNTING_SNAP: f64 = 10.0;
 
 /// A typed length in mm; a decimal comma is accepted.
 fn length(t: &str) -> Option<f64> {
@@ -51,6 +46,11 @@ pub struct PartNavigator {
     pub armed: bool,
     /// The conditions row being typed.
     pub condition: (String, usize, String),
+    /// How the part in hand is held (HPRJ-062): turned with R by `angle` degrees, and by which
+    /// of its points, `base` counting them with G.
+    pub hold: hn::Hold,
+    pub angle: f64,
+    pub base: usize,
     /// Placing on mounting points (HLIB-054): the part placed onto and the mounting point
     /// shown; single slot placement skips occupied points.
     pub mount: Option<(ObjectId, Option<usize>)>,
@@ -66,81 +66,19 @@ const OPS: [(Op, &str); 5] = [
     (Op::Less, "<"),
 ];
 
-/// Where a ray first meets one of `boxes`: the object, the point and the face's outward
-/// normal.
-pub fn surface_hit(
-    origin: Vec3,
-    dir: Vec3,
-    boxes: &[(ObjectId, Vec3, Vec3)],
-) -> Option<(ObjectId, Vec3, Vec3)> {
-    let (id, t, lo, hi) = boxes
-        .iter()
-        .filter_map(|(id, lo, hi)| {
-            seized_geom::view3d::ray_box(origin, dir, *lo, *hi).map(|t| (*id, t, *lo, *hi))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    let p = origin + dir * t;
-    // The face is the one the hit point lies nearest to.
-    let faces = [
-        ((p.x - lo.x).abs(), v3(-1.0, 0.0, 0.0)),
-        ((p.x - hi.x).abs(), v3(1.0, 0.0, 0.0)),
-        ((p.y - lo.y).abs(), v3(0.0, -1.0, 0.0)),
-        ((p.y - hi.y).abs(), v3(0.0, 1.0, 0.0)),
-        ((p.z - lo.z).abs(), v3(0.0, 0.0, -1.0)),
-        ((p.z - hi.z).abs(), v3(0.0, 0.0, 1.0)),
-    ];
-    let normal = faces
-        .iter()
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|f| f.1)?;
-    Some((id, p, normal))
-}
-
-/// Where a click places a part (HPRJ-062, HPRJ-037): a mounting point of the part hit when
-/// one is near, else that part's face with `offset`, else the ground plane z = 0.
-pub fn click_target(
-    doc: &seized_core::object::Document,
-    document: ObjectId,
-    origin: Vec3,
-    dir: Vec3,
-    offset: f64,
-    load: &seized_core::harness_doc_exchange::Loader,
-) -> Option<At> {
-    let boxes: Vec<(ObjectId, Vec3, Vec3)> = doc
-        .children(document)
-        .filter(|o| o.class == hd::PLACEMENT_CLASS && hd::selectable(o))
-        .map(|o| {
-            let (lo, hi) = seized_core::harness_doc_exchange::bounds(doc, o, load);
-            (o.id, lo, hi)
-        })
-        .collect();
-    if let Some((id, p, n)) = surface_hit(origin, dir, &boxes) {
-        let near = doc.get(id).and_then(|o| {
-            seized_core::harness_part_logic::placed_mounting_points(doc, o)
-                .into_iter()
-                .enumerate()
-                .map(|(k, (_, m))| (k, (v3(m[0], m[1], m[2]) - p).length()))
-                .filter(|(_, d)| *d <= MOUNTING_SNAP)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-        });
-        return Some(match near {
-            Some((index, _)) => At::MountingPoint { target: id, index },
-            None => At::Surface {
-                on: id,
-                point: [p.x, p.y, p.z],
-                normal: [n.x, n.y, n.z],
-                offset,
-            },
-        });
+impl PartNavigator {
+    /// Part `key` (number and variant) of `from` taken in hand, held as it comes.
+    pub fn choose(&mut self, key: (String, String), from: Source) {
+        self.chosen = Some(key);
+        self.from = from;
+        self.hold = hn::Hold::default();
+        self.base = 0;
     }
-    // The ground plane.
-    (dir.z.abs() > 1e-12)
-        .then(|| -origin.z / dir.z)
-        .filter(|t| *t >= 0.0)
-        .map(|t| {
-            let p = origin + dir * t;
-            At::Free([p.x, p.y, 0.0])
-        })
+
+    /// The offset typed, mm.
+    pub fn offset_mm(&self) -> f64 {
+        length(&self.offset).unwrap_or(0.0)
+    }
 }
 
 impl AppState {
@@ -154,6 +92,19 @@ impl AppState {
         number: &str,
         variant: &str,
         at: At,
+    ) -> Result<ObjectId, String> {
+        self.place_held_harness_part(document, from, number, variant, at, &hn::Hold::default())
+    }
+
+    /// [`Self::place_harness_part`], the part held as `hold`.
+    pub fn place_held_harness_part(
+        &mut self,
+        document: ObjectId,
+        from: Source,
+        number: &str,
+        variant: &str,
+        at: At,
+        hold: &hn::Hold,
     ) -> Result<ObjectId, String> {
         if from == Source::Bookmarks {
             self.harness_bookmarks_db()?;
@@ -174,7 +125,7 @@ impl AppState {
                 missing.join("; ")
             ));
         }
-        let (id, placed) = hn::place(project, document, part, at)?;
+        let (id, placed) = hn::place_held(project, document, part, at, hold)?;
         changes.extend(placed);
         self.harness_project_commit("Place part", changes)?;
         self.selection3d = vec![id];
@@ -219,28 +170,26 @@ impl AppState {
         let Some(document) = self.open_harness_document_id() else {
             return false;
         };
-        let Some(nav) = self.harness_navigator.as_ref().filter(|n| n.armed) else {
+        let Some((from, number, variant)) = self.harness_placing() else {
             return false;
         };
-        let Some((number, variant)) = nav.chosen.clone() else {
-            return false;
-        };
-        let from = nav.from;
-        let offset = length(&nav.offset).unwrap_or(0.0);
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let Some(s) = self.session() else {
-            return true;
-        };
-        let at = click_target(&s.doc, document, c.origin, c.dir, offset, &|h| {
-            self.model_by_hash(h)
-        });
-        let r = match at {
-            Some(at) => self
-                .place_harness_part(document, from, &number, &variant, at)
+        let nav = self.harness_navigator.as_ref();
+        let (offset, hold) = nav.map_or((0.0, hn::Hold::default()), |n| (n.offset_mm(), n.hold));
+        let r = match self.harness_aim(&c, None) {
+            Some(aim) => self
+                .place_held_harness_part(
+                    document,
+                    from,
+                    &number,
+                    &variant,
+                    aim.placed(offset),
+                    &hold,
+                )
                 .map(drop),
-            None => Err("Click on a part or the ground".to_string()),
+            None => Err("Nothing there to place on".to_string()),
         };
         if let Some(n) = &mut self.harness_navigator {
             n.message = r.err();
@@ -276,9 +225,9 @@ impl AppState {
         ))
     }
 
-    /// Starts placing on the mounting points of the selected placement, or (G) moves to
-    /// the next one it may go onto.
-    pub fn cycle_harness_mount(&mut self) -> Result<(), String> {
+    /// Starts placing on the mounting points of the selected placement, or moves to the next
+    /// one (`back`: the one before) it may go onto.
+    pub fn cycle_harness_mount(&mut self, back: bool) -> Result<(), String> {
         let current = self.harness_navigator.as_ref().and_then(|n| n.mount);
         let target = match current {
             Some((t, _)) => t,
@@ -288,8 +237,9 @@ impl AppState {
                 .ok_or("Select the part to place onto")?,
         };
         let allowed = self.harness_mount_choices(target)?;
-        let next = seized_core::harness_part_logic::cycle(&allowed, current.and_then(|c| c.1))
-            .ok_or("The part has no free mounting point this part attaches to")?;
+        let next =
+            seized_core::harness_part_logic::cycle(&allowed, current.and_then(|c| c.1), back)
+                .ok_or("The part has no free mounting point this part attaches to")?;
         if let Some(n) = &mut self.harness_navigator {
             n.mount = Some((target, Some(next)));
         }
@@ -304,22 +254,24 @@ impl AppState {
             .as_ref()
             .ok_or("Open the part navigator")?;
         let (number, variant) = nav.chosen.clone().ok_or("Choose a part to place")?;
-        let from = nav.from;
+        let (from, hold) = (nav.from, nav.hold);
         let Some((target, Some(index))) = nav.mount else {
-            return Err("Press G to choose a mounting point".into());
+            return Err("Choose a mounting point with the arrow keys".into());
         };
-        let id = self.place_harness_part(
-            document,
-            from,
-            &number,
-            &variant,
-            At::MountingPoint { target, index },
-        )?;
+        let at = At::MountingPoint { target, index };
+        let id = self.place_held_harness_part(document, from, &number, &variant, at, &hold)?;
         if let Some(n) = &mut self.harness_navigator {
             n.mount = None;
         }
         Ok(id)
     }
+}
+
+/// What the navigator does with the mounting points of the selected part.
+#[derive(Clone, Copy)]
+enum Mount {
+    Next,
+    Place,
 }
 
 /// The part navigator window (HPRJ-028, HPRT-011).
@@ -331,15 +283,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let mut open = true;
     let mut place: Option<At> = None;
     let mut asks: Vec<crate::harness_library_ui::Ask> = Vec::new();
-    // Placing on mounting points: Some(false) cycles (G), Some(true) places (Enter).
-    let mut mount_action: Option<bool> = None;
+    // Placing on mounting points: the arrows cycle, Enter places.
+    let mut mount_action: Option<Mount> = None;
     let document = state.open_harness_document_id();
     if nav.mount.is_some() && !ctx.egui_wants_keyboard_input() {
         ctx.input(|inp| {
-            if inp.key_pressed(egui::Key::G) || inp.key_pressed(egui::Key::ArrowRight) {
-                mount_action = Some(false);
-            } else if inp.key_pressed(egui::Key::Enter) {
-                mount_action = Some(true);
+            if inp.key_pressed(egui::Key::Enter) {
+                mount_action = Some(Mount::Place);
             } else if inp.key_pressed(egui::Key::Escape) {
                 nav.mount = None;
             }
@@ -483,8 +433,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                     r.on_hover_text(missing.join("\n"))
                                 };
                                 if r.clicked() {
-                                    nav.chosen = Some(key.clone());
-                                    nav.from = Source::Library;
+                                    nav.choose(key.clone(), Source::Library);
                                 }
                                 ui.label(&key.1);
                                 ui.label(i.tr(seized_core::harness_part::status(o).label()));
@@ -504,6 +453,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     ui.label(i.tr("Offset"));
                     ui.add(egui::TextEdit::singleline(&mut nav.offset).desired_width(50.0));
                     ui.toggle_value(&mut nav.armed, i.tr("Place by click"));
+                    // HPRJ-062: how far R turns the part in hand.
+                    let l = ui.label(i.tr("Angle"));
+                    ui.add(egui::DragValue::new(&mut nav.angle).suffix("°"))
+                        .labelled_by(l.id)
+                        .on_hover_text(i.tr(
+                            "R turns the part in hand by this angle, G holds it by its next point",
+                        ));
                     // HPRJ-028, HPRJ-030: the chosen library part bookmarked.
                     if nav.from == Source::Library
                         && ui.button(i.tr("Add bookmark")).clicked()
@@ -526,14 +482,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     }
                 });
             });
-            // HLIB-054: onto the selected part's mounting points; G cycles, Enter places.
+            // HLIB-054: onto the selected part's mounting points; the arrows cycle, Enter places.
             ui.horizontal(|ui| {
                 if ui
                     .button(i.tr("Place on mounting points"))
-                    .on_hover_text(i.tr("G: next mounting point, Enter: place"))
+                    .on_hover_text(i.tr("Arrow keys: next mounting point, Enter: place"))
                     .clicked()
                 {
-                    mount_action = Some(false);
+                    mount_action = Some(Mount::Next);
                 }
                 ui.checkbox(&mut nav.single_slot, i.tr("Single slot placement"));
             });
@@ -550,7 +506,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     ui.label(format!("{} {name}", i.tr("Mounting point")));
                     if ui.button(i.tr("Place")).clicked() {
-                        mount_action = Some(true);
+                        mount_action = Some(Mount::Place);
                     }
                 });
             }
@@ -562,7 +518,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             }
         });
     if let (Some(at), Some(d), Some((n, v))) = (place, document, nav.chosen.clone()) {
-        nav.message = state.place_harness_part(d, nav.from, &n, &v, at).err();
+        let hold = nav.hold;
+        nav.message = state
+            .place_held_harness_part(d, nav.from, &n, &v, at, &hold)
+            .err();
     }
     for a in asks {
         if let Err(e) = a(state) {
@@ -580,11 +539,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         return;
     }
     state.harness_navigator = Some(nav);
-    if let Some(enter) = mount_action {
-        let r = if enter {
-            state.place_harness_on_mount().map(drop)
-        } else {
-            state.cycle_harness_mount()
+    if let Some(m) = mount_action {
+        let r = match m {
+            Mount::Place => state.place_harness_on_mount().map(drop),
+            Mount::Next => state.cycle_harness_mount(false),
         };
         if let Some(n) = &mut state.harness_navigator {
             n.message = r.err();
@@ -636,6 +594,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             s.harness_navigator.get_or_insert_with(|| PartNavigator {
                 offset: "0".into(),
                 typed: ["0".into(), "0".into(), "0".into()],
+                angle: 90.0,
                 ..PartNavigator::default()
             });
             Ok(())
@@ -647,8 +606,10 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use seized_core::harness_doc as hd;
     use seized_core::harness_library::ItemType;
     use seized_core::harness_part as hp;
+    use seized_geom::view3d::{Vec3, v3};
 
     /// Connector `number` with two pins in the open harness library (its Connectors
     /// category made when missing).
@@ -729,6 +690,22 @@ pub(crate) mod tests {
         assert!(err.contains("cannot be placed"), "{err}");
     }
 
+    impl AppState {
+        /// The part navigator with C-1 in hand.
+        fn place_navigator(&mut self) {
+            self.harness_navigator = Some(PartNavigator {
+                chosen: Some(("C-1".into(), String::new())),
+                armed: true,
+                ..PartNavigator::default()
+            });
+        }
+
+        fn aimed(&mut self, origin: Vec3, dir: Vec3) -> crate::harness_aim_ui::Aim {
+            self.harness_aim(&crate::viewport3d::Click::along(origin, dir), None)
+                .unwrap()
+        }
+    }
+
     #[test]
     fn a_click_lands_on_a_face_with_the_offset_or_on_a_mounting_point() {
         let tmp = tempfile::tempdir().unwrap();
@@ -756,15 +733,8 @@ pub(crate) mod tests {
         let copy = seized_core::part_reference::stored(doc, "C-1", "").unwrap();
         assert_eq!(pn::pins(doc, copy.id).len(), 2);
         // A click from above lands on X1's top face (z = 10) and the part sits 5 above.
-        let at = click_target(
-            doc,
-            ws,
-            v3(0.0, 0.0, 100.0),
-            v3(0.0, 0.0, -1.0),
-            5.0,
-            &|_| None,
-        )
-        .unwrap();
+        s.place_navigator();
+        let at = s.aimed(v3(0.0, 0.0, 100.0), v3(0.0, 0.0, -1.0)).placed(5.0);
         let x2 = s
             .place_harness_part(ws, Source::Library, "C-1", "", at)
             .unwrap();
@@ -782,16 +752,7 @@ pub(crate) mod tests {
             .session
             .commit("mp", vec![c])
             .unwrap();
-        let doc = &s.session().unwrap().doc;
-        let at = click_target(
-            doc,
-            ws,
-            v3(0.0, -100.0, 0.0),
-            v3(0.0, 1.0, 0.0),
-            5.0,
-            &|_| None,
-        )
-        .unwrap();
+        let at = s.aimed(v3(0.0, -100.0, 3.0), v3(0.0, 1.0, 0.0)).placed(5.0);
         assert_eq!(
             at,
             At::MountingPoint {
@@ -808,19 +769,14 @@ pub(crate) mod tests {
             1
         );
         // Missing the parts lands on the ground.
-        let at = click_target(
-            doc,
-            ws,
-            v3(500.0, 0.0, 100.0),
-            v3(0.0, 0.0, -1.0),
-            0.0,
-            &|_| None,
-        );
-        assert_eq!(at, Some(At::Free([500.0, 0.0, 0.0])));
+        let at = s
+            .aimed(v3(500.0, 0.0, 100.0), v3(0.0, 0.0, -1.0))
+            .placed(0.0);
+        assert_eq!(at, At::Free([500.0, 0.0, 0.0]));
     }
 
     #[test]
-    fn g_cycles_the_mounting_points_of_the_parts_window_and_single_slot_skips_used_ones() {
+    fn the_arrows_cycle_the_mounting_points_of_the_parts_window_and_single_slot_skips_used_ones() {
         use seized_core::harness_window3d as w3;
         use seized_geom::design::Aux;
         use seized_geom::primitives::Placement;
@@ -878,13 +834,13 @@ pub(crate) mod tests {
             ..PartNavigator::default()
         });
         s.selection3d = vec![x1];
-        // T10.21 AC: G cycles MP1, MP2 and back.
+        // T10.21 AC: the arrows cycle MP1, MP2 and back.
         let shown = |s: &AppState| s.harness_navigator.as_ref().unwrap().mount;
-        s.cycle_harness_mount().unwrap();
+        s.cycle_harness_mount(false).unwrap();
         assert_eq!(shown(&s), Some((x1, Some(0))));
-        s.cycle_harness_mount().unwrap();
+        s.cycle_harness_mount(false).unwrap();
         assert_eq!(shown(&s), Some((x1, Some(1))));
-        s.cycle_harness_mount().unwrap();
+        s.cycle_harness_mount(false).unwrap();
         assert_eq!(shown(&s), Some((x1, Some(0))));
         // Enter places on MP1, with the window's position.
         let x2 = s.place_harness_on_mount().unwrap();
@@ -893,9 +849,9 @@ pub(crate) mod tests {
         // Single slot placement skips the occupied MP1.
         s.harness_navigator.as_mut().unwrap().single_slot = true;
         s.selection3d = vec![x1];
-        s.cycle_harness_mount().unwrap();
+        s.cycle_harness_mount(false).unwrap();
         assert_eq!(shown(&s), Some((x1, Some(1))));
-        s.cycle_harness_mount().unwrap();
+        s.cycle_harness_mount(false).unwrap();
         assert_eq!(shown(&s), Some((x1, Some(1))));
     }
 }

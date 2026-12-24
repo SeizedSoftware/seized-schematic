@@ -270,37 +270,6 @@ pub fn centre(doc: &Document, document: ObjectId, h: ObjectId) -> Option<[f64; 3
     Some([0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
 }
 
-/// Move (HWS-032): every member of harness `h` by `delta`.
-pub fn move_by(doc: &Document, document: ObjectId, h: ObjectId, delta: [f64; 3]) -> Vec<Change> {
-    hm::transform(
-        doc,
-        &members(doc, document, h),
-        &|p| [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]],
-        None,
-    )
-}
-
-/// Rotate (HWS-032): every member of harness `h` by `degrees` about global axis `axis`
-/// (0 = X, 1 = Y, 2 = Z) through the centre of its bounding box.
-pub fn rotate(
-    doc: &Document,
-    document: ObjectId,
-    h: ObjectId,
-    axis: usize,
-    degrees: f64,
-) -> Vec<Change> {
-    let Some(c) = centre(doc, document, h) else {
-        return Vec::new();
-    };
-    let q = hm::axis_rotation(axis, degrees);
-    hm::transform(
-        doc,
-        &members(doc, document, h),
-        &|p| hm::rotate_about(q, c, p),
-        Some(q),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,7 +397,7 @@ mod tests {
         apply_raw(&mut f.doc, vec![c]);
         let cs = assign(&f.doc, f.document, x1, Some(h), true);
         apply_raw(&mut f.doc, cs);
-        let cs = move_by(&f.doc, f.document, h, [0.0, 0.0, 10.0]);
+        let cs = hm::move_objects(&f.doc, f.document, &[h], [0.0, 0.0, 10.0], false).unwrap();
         apply_raw(&mut f.doc, cs);
         assert_eq!(hd::position(f.doc.get(x2).unwrap()), [100.0, 0.0, 10.0]);
         let cp = hpa::control_points(&f.doc, w)[0];
@@ -438,7 +407,7 @@ mod tests {
         );
         // A half turn about Z through the centre swaps the two connectors.
         let c0 = centre(&f.doc, f.document, h).unwrap();
-        let cs = rotate(&f.doc, f.document, h, 2, 180.0);
+        let cs = hm::rotate_objects(&f.doc, f.document, &[h], 2, 180.0, false).unwrap();
         apply_raw(&mut f.doc, cs);
         let p1 = hd::position(f.doc.get(x1).unwrap());
         let want = [2.0 * c0[0], 2.0 * c0[1], 10.0];

@@ -213,11 +213,11 @@ impl Keymap {
         Ok(())
     }
 
-    /// The bindings that count now (ADR-0169), as (action, key): over the 3D view its own
-    /// and the global ones it does not shadow, elsewhere the global ones. A key in conflict
-    /// within its scope counts for none (ECA-023), and neither does a sequence whose first key
-    /// is a shortcut itself.
-    pub fn active(&self, in_view3d: bool) -> Vec<(String, String)> {
+    /// The bindings that count now (ADR-0169), as (action, key): those of the environments
+    /// `open`, the narrowest first, and the global ones, each where no narrower one holds the
+    /// key. A key in conflict within its scope counts for none (ECA-023), and neither does a
+    /// sequence whose first key is a shortcut itself.
+    pub fn active(&self, open: &[KeyScope]) -> Vec<(String, String)> {
         // Each key's actions, whether it is theirs whole or begins theirs.
         let doubled = |id: &str, k: &str, scope| {
             self.bindings.iter().any(|(other, keys)| {
@@ -230,17 +230,14 @@ impl Keymap {
         let mut out = Vec::new();
         for (id, keys) in &self.bindings {
             let scope = self.scope_of(id);
+            let narrower = match open.iter().position(|s| *s == scope) {
+                Some(n) => &open[..n],
+                None if scope == KeyScope::Global => open,
+                None => continue,
+            };
             for k in keys {
-                if doubled(id, k, scope) {
-                    continue;
-                }
-                let counts = match scope {
-                    KeyScope::View3d => in_view3d,
-                    KeyScope::Global => {
-                        !(in_view3d && !self.holders(k, KeyScope::View3d).is_empty())
-                    }
-                };
-                if counts {
+                if !doubled(id, k, scope) && narrower.iter().all(|s| self.holders(k, *s).is_empty())
+                {
                     out.push((id.clone(), k.clone()));
                 }
             }
@@ -248,7 +245,7 @@ impl Keymap {
         out
     }
 
-    /// The actions of the other scope holding a key `id` holds (ADR-0169: shown in red).
+    /// The actions of other scopes holding a key `id` holds (ADR-0169: shown in red).
     pub fn shadowing(&self, id: &str) -> Vec<String> {
         let scope = self.scope_of(id);
         self.keys(id)
@@ -364,14 +361,14 @@ mod tests {
                 vec!["page.new".to_string(), "project.new".to_string()]
             )]
         );
-        assert!(!k.active(false).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(!k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
         // Kept through the stored overrides; resolved by removing one.
         let mut again = keymap();
         again.apply_overrides(&k.overrides());
         assert_eq!(again.conflicts().len(), 1);
         k.remove("page.new", "Ctrl+N");
         assert!(k.conflicts().is_empty());
-        assert!(k.active(false).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
         assert!(matches!(
             k.bind_also("page.new", "nonsense+"),
             Err(AssignError::Invalid(_))
@@ -407,7 +404,8 @@ mod tests {
         ];
         let mut k = Keymap::from_defs(defs.iter());
         let has = |k: &Keymap, over: bool, id: &str| {
-            k.active(over).iter().any(|(a, key)| a == id && key == "Z")
+            let open: &[KeyScope] = if over { &[KeyScope::View3d] } else { &[] };
+            k.active(open).iter().any(|(a, key)| a == id && key == "Z")
         };
         assert!(has(&k, false, "view.zoom") && !has(&k, false, "place.lock_z"));
         assert!(has(&k, true, "place.lock_z") && !has(&k, true, "view.zoom"));
@@ -477,7 +475,7 @@ mod tests {
         ];
         let mut k = Keymap::from_defs(defs.iter());
         assert!(k.conflicts().is_empty());
-        assert_eq!(k.active(false).len(), 2);
+        assert_eq!(k.active(&[]).len(), 2);
         assert_eq!(
             k.assign("page.new", "Alt+E", false),
             Err(AssignError::Taken("new.component".into()))
@@ -494,7 +492,7 @@ mod tests {
             )]
         );
         assert_eq!(
-            k.active(false),
+            k.active(&[]),
             [("page.new".to_string(), "Alt+E".to_string())]
         );
         // The stored form keeps a sequence, and moving the key frees it from all.

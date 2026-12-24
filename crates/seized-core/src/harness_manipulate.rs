@@ -16,6 +16,7 @@ use crate::harness_pattern as pt;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 use seized_geom::model3d::Quat;
+use seized_geom::primitives::Placement;
 use seized_geom::view3d::{Vec3, v3};
 
 /// Whether an object is anchored (HPRJ-071): placements, imported models and control points.
@@ -45,6 +46,7 @@ pub fn movable(o: &Object) -> bool {
         || o.class == crate::harness_boxes::CLASS
         || o.class == crate::harness_complex::CLASS
         || o.class == crate::harness_terminal_strips::CLASS
+        || o.class == crate::harness_groups::HARNESS_CLASS
 }
 
 /// Whether `o` carries a rigid transform of its own: a placement, or an imported
@@ -239,6 +241,12 @@ pub fn origin(doc: &Document, o: &Object) -> [f64; 3] {
     {
         // HWS-035: a strip turns its members about its own position.
         p
+    } else if let Some(c) = (o.class == crate::harness_groups::HARNESS_CLASS)
+        .then(|| crate::harness_groups::centre(doc, o.parent?, o.id))
+        .flatten()
+    {
+        // HWS-032: a wire harness turns about its bounding box's centre.
+        c
     } else if let Some(members) = o.parent.and_then(|d| group_members(doc, d, o)) {
         // A pattern's or a box's centre: the middle of its members' origins.
         let pts: Vec<[f64; 3]> = members
@@ -274,7 +282,6 @@ fn label(o: &Object) -> String {
     }
 }
 
-/// `ids` with each pattern node replaced by its members (HPRJ-061).
 /// The objects group `o` moves as one: a pattern's members, a box's placements
 /// (HWS-031), a complex entity's members (HWS-034), a terminal strip's members with the
 /// strip (HWS-035); `None` for anything else.
@@ -291,11 +298,52 @@ fn group_members(doc: &Document, document: ObjectId, o: &Object) -> Option<Vec<O
     } else if o.class == crate::harness_complex::CLASS {
         // HWS-034: an entity moves and turns as a whole.
         Some(crate::harness_complex::members(o))
+    } else if o.class == crate::harness_groups::HARNESS_CLASS {
+        Some(crate::harness_groups::members(doc, document, o.id))
     } else {
         None
     }
 }
 
+/// Everything that moves when `ids` do: groups as their members, and the slaves.
+pub fn moving(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
+    with_slaves(doc, document, &expand(doc, document, ids))
+}
+
+/// Where the handles of selection `ids` stand (HPRJ-078): the first object's own frame for
+/// `local` coordinates, else the middle of the objects in the document's axes.
+pub fn handle_frame(doc: &Document, ids: &[ObjectId], local: bool) -> Option<Placement> {
+    let objects: Vec<&Object> = ids.iter().filter_map(|id| doc.get(*id)).collect();
+    let first = *objects.first()?;
+    let (at, q) = if local {
+        let turned = rigid(first).then(|| orientation(first));
+        (origin(doc, first), turned.unwrap_or(Quat::IDENTITY))
+    } else {
+        let pts: Vec<[f64; 3]> = objects.iter().map(|o| origin(doc, o)).collect();
+        (centre(&pts), Quat::IDENTITY)
+    };
+    Some(Placement {
+        t: v3(at[0], at[1], at[2]),
+        q,
+        scale: 1.0,
+    })
+}
+
+/// The changes turning placement `o` so that it stands at `angles` (degrees about X, then Y,
+/// then Z), its slaves turning with it (HPRJ-034's Position section).
+pub fn set_angles(
+    doc: &Document,
+    document: ObjectId,
+    o: &Object,
+    angles: [f64; 3],
+) -> Result<Vec<Change>, String> {
+    let turn = (Quat::from_xyz(angles) * orientation(o).conjugate()).normalized();
+    let c = origin(doc, o);
+    let about = |p| rotate_about(turn, c, p);
+    transform_checked(doc, document, &[o.id], &about, Some(turn))
+}
+
+/// `ids` with each group replaced by its members (HPRJ-061).
 fn expand(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
     let mut out = Vec::new();
     for &id in ids {

@@ -49,14 +49,13 @@ impl Look {
 }
 
 /// Everything that decides how the objects of the open document are drawn.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Looks {
     /// Isolation (HPRJ-065): only these are drawn.
     pub isolated: Option<Vec<ObjectId>>,
     /// Interactive visibility (HPRJ-065): hidden objects drawn see-through.
     pub interactive: bool,
     pub selected: Vec<ObjectId>,
-    pub hovered: Option<ObjectId>,
     pub highlighted: Vec<(ObjectId, Option<[u8; 3]>)>,
 }
 
@@ -85,9 +84,6 @@ impl Looks {
                 ]
             }));
         }
-        if self.hovered == Some(o.id) {
-            return Look::Highlighted(HIGHLIGHT_COLOR);
-        }
         Look::Normal
     }
 }
@@ -110,9 +106,6 @@ impl AppState {
             isolated: panel.and_then(|p| p.view.isolated.clone()),
             interactive: panel.is_some_and(|p| p.view.interactive),
             selected: self.selection3d.clone(),
-            hovered: panel
-                .and_then(|p| p.hovered)
-                .filter(|_| self.settings.bool(vis::HOVER_SETTING)),
             highlighted: self
                 .project_doc()
                 .map(|doc| {

@@ -35,7 +35,8 @@ pub const TEXT_AT_KEYS: [&str; 3] = [
     "harness_annotation.y",
     "harness_annotation.z",
 ];
-/// The object the leader line points at, and the key point on it; none without a line.
+/// The object the leader line points at, and the point on it, from the object's origin in
+/// its own axes, so that the line follows the object; none without a line.
 pub const TARGET_KEY: &str = "harness_annotation.target";
 pub const TARGET_AT_KEYS: [&str; 3] = [
     "harness_annotation.target_x",
@@ -129,10 +130,42 @@ pub fn add(
     Ok((o.id, Change::Insert(o)))
 }
 
-/// The points other objects snap to on auxiliary object `o` (HWS-020): a point; a line's
-/// ends and centre; a plane's corners, centre and edge midpoints; a coordinate system's
-/// origin.
-pub fn snap_targets(o: &Object) -> Vec<[f64; 3]> {
+/// What an object snaps onto (HWS-020).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    Point([f64; 3]),
+    /// A coordinate system's plane through a point, square to an axis.
+    Plane([f64; 3], usize),
+}
+
+impl Target {
+    /// Where an object at `from` lands: on the point, or straight onto the plane.
+    pub fn from(self, from: [f64; 3]) -> [f64; 3] {
+        match self {
+            Target::Point(p) => p,
+            Target::Plane(at, axis) => {
+                let mut p = from;
+                p[axis] = at[axis];
+                p
+            }
+        }
+    }
+}
+
+/// What other objects snap to on auxiliary object `o` (HWS-020): its [`snap_points`], and a
+/// coordinate system's planes XY, YZ and XZ.
+pub fn snap_targets(o: &Object) -> Vec<Target> {
+    let mut out: Vec<Target> = snap_points(o).into_iter().map(Target::Point).collect();
+    if Kind::of(o.text(KIND_KEY)) == Some(Kind::CoordinateSystem) {
+        let at = point(o, AT_KEYS);
+        out.extend([2, 0, 1].map(|axis| Target::Plane(at, axis)));
+    }
+    out
+}
+
+/// The points to snap to on auxiliary object `o`: a point; a line's ends and centre; a
+/// plane's corners, centre and edge midpoints; a coordinate system's origin.
+pub fn snap_points(o: &Object) -> Vec<[f64; 3]> {
     let a = point(o, AT_KEYS);
     let b = point(o, END_KEYS);
     match Kind::of(o.text(KIND_KEY)) {
@@ -185,6 +218,7 @@ pub fn snap_to(
     } else {
         return Err("Only parts and auxiliary objects snap".into());
     };
+    let to = to.from(from);
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let mut out = if o.class == CLASS {
         let mut cs: Vec<Change> = AT_KEYS
@@ -217,9 +251,19 @@ pub fn snap_to(
     Ok(out)
 }
 
-/// A new annotation `text` at `at` (HWS-021), with a leader line to key point `target_at`
-/// of object `target` when given.
+/// Point `p` on object `o`, from its origin in its own axes: what a leader line keeps.
+fn on_object(doc: &Document, o: &Object, p: [f64; 3]) -> [f64; 3] {
+    let c = hm::origin(doc, o);
+    let d = hm::orientation(o)
+        .conjugate()
+        .rotate(v3(p[0] - c[0], p[1] - c[1], p[2] - c[2]));
+    [d.x, d.y, d.z]
+}
+
+/// A new annotation `text` at `at` (HWS-021), with a leader line to point `p` of object
+/// `target` when given.
 pub fn annotate(
+    doc: &Document,
     document: ObjectId,
     text: &str,
     at: [f64; 3],
@@ -236,6 +280,7 @@ pub fn annotate(
         o.props.insert_raw(k, 0, Value::Dec(v));
     }
     if let Some((t, p)) = target {
+        let p = on_object(doc, doc.get(t).ok_or("No such object")?, p);
         o.props
             .insert_raw(TARGET_KEY, 0, Value::Text(t.to_string()));
         for (k, v) in TARGET_AT_KEYS.iter().zip(p) {
@@ -253,9 +298,12 @@ pub fn annotations(doc: &Document, document: ObjectId) -> Vec<&Object> {
 }
 
 /// Annotation `o`'s leader line, text end first, when it has one.
-pub fn leader(o: &Object) -> Option<([f64; 3], [f64; 3])> {
-    ObjectId::parse(o.text(TARGET_KEY))?;
-    Some((point(o, TEXT_AT_KEYS), point(o, TARGET_AT_KEYS)))
+pub fn leader(doc: &Document, o: &Object) -> Option<([f64; 3], [f64; 3])> {
+    let target = doc.get(ObjectId::parse(o.text(TARGET_KEY))?)?;
+    let c = hm::origin(doc, target);
+    let [x, y, z] = point(o, TARGET_AT_KEYS);
+    let d = hm::orientation(target).rotate(v3(x, y, z));
+    Some((point(o, TEXT_AT_KEYS), [c[0] + d.x, c[1] + d.y, c[2] + d.z]))
 }
 
 const AUX_COLOR: [f32; 4] = [0.2, 0.55, 0.9, 0.6];
@@ -304,24 +352,62 @@ mod tests {
         let Change::Insert(p) = c else { panic!() };
         let t = snap_targets(&p);
         assert_eq!(t.len(), 9);
-        assert!(t.contains(&[50.0, 25.0, 5.0]), "centre");
-        assert!(t.contains(&[50.0, 0.0, 5.0]), "an edge midpoint");
+        assert!(t.contains(&Target::Point([50.0, 25.0, 5.0])), "centre");
+        assert!(
+            t.contains(&Target::Point([50.0, 0.0, 5.0])),
+            "an edge midpoint"
+        );
         assert!(add(doc, Kind::Line, [1.0; 3], Some([1.0; 3])).is_err());
         assert!(add(doc, Kind::Plane, [0.0; 3], None).is_err());
         let (_, c) = add(doc, Kind::Line, [0.0; 3], Some([10.0, 0.0, 0.0])).unwrap();
         let Change::Insert(l) = c else { panic!() };
         assert_eq!(
-            snap_targets(&l),
+            snap_points(&l),
             vec![[0.0; 3], [10.0, 0.0, 0.0], [5.0, 0.0, 0.0]]
         );
         assert!(!meshes(&l)[0].triangles.is_empty());
+        // A coordinate system's planes take the part straight onto them.
+        let (_, c) = add(doc, Kind::CoordinateSystem, [1.0, 2.0, 3.0], None).unwrap();
+        let Change::Insert(k) = c else { panic!() };
+        let t = snap_targets(&k);
+        assert_eq!(t[0].from([9.0; 3]), [1.0, 2.0, 3.0]);
+        assert_eq!(t[1].from([9.0; 3]), [9.0, 9.0, 3.0], "XY");
+        assert_eq!(t[2].from([9.0; 3]), [1.0, 9.0, 9.0], "YZ");
+        assert_eq!(t[3].from([9.0; 3]), [9.0, 2.0, 9.0], "XZ");
+    }
+
+    #[test]
+    fn a_leader_line_follows_the_part_it_points_at() {
         // HWS-021: with and without a leader line.
-        let (_, c) = annotate(doc, "Check", [1.0, 2.0, 3.0], None).unwrap();
-        let Change::Insert(free) = c else { panic!() };
-        assert!(leader(&free).is_none());
-        let (_, c) = annotate(doc, "Here", [1.0, 2.0, 3.0], Some((doc, [0.0; 3]))).unwrap();
-        let Change::Insert(led) = c else { panic!() };
-        assert_eq!(leader(&led), Some(([1.0, 2.0, 3.0], [0.0; 3])));
-        assert!(annotate(doc, " ", [0.0; 3], None).is_err());
+        let mut doc = Document::new();
+        let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        let document = d.id;
+        doc.insert(d);
+        let (part, c) = crate::harness_doc::new_placement(
+            document,
+            "",
+            "",
+            crate::harness_library::ItemType::Part,
+            "P1",
+            [10.0, 0.0, 0.0],
+        );
+        crate::command::apply_raw(&mut doc, vec![c]);
+        let mut add = |target| {
+            let (id, c) = annotate(&doc, document, "Here", [1.0, 2.0, 3.0], target).unwrap();
+            crate::command::apply_raw(&mut doc, vec![c]);
+            id
+        };
+        let free = add(None);
+        let led = add(Some((part, [15.0, 0.0, 0.0])));
+        assert!(leader(&doc, doc.get(free).unwrap()).is_none());
+        let end = |doc: &Document| leader(doc, doc.get(led).unwrap()).unwrap().1;
+        assert_eq!(end(&doc), [15.0, 0.0, 0.0]);
+        let cs = hm::rotate_objects(&doc, document, &[part], 2, 90.0, true).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        let cs = hm::move_objects(&doc, document, &[part], [0.0, 0.0, 7.0], false).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        let e = end(&doc);
+        assert!((e[0] - 10.0).abs() < 1e-9 && (e[1] - 5.0).abs() < 1e-9 && e[2] == 7.0);
+        assert!(annotate(&doc, document, " ", [0.0; 3], None).is_err());
     }
 }

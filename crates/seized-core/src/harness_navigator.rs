@@ -6,7 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use seized_geom::view3d::v3;
+use seized_geom::model3d::Quat;
+use seized_geom::primitives::Placement;
+use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
 use crate::harness_doc as hd;
@@ -242,39 +244,82 @@ pub enum At {
     MountingPoint { target: ObjectId, index: usize },
 }
 
-/// The changes placing part `part` (the project's copy) in document `document` (HPRJ-062):
-/// the placement, named after the item type's next free designation, and on another part the
-/// offset constraint making that part its master (HPRJ-060).
+/// How a part being placed is held (HPRJ-062): turned, and by which of its points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hold {
+    pub turn: Quat,
+    /// The point put where the part goes, from its main handle, in the part's own axes.
+    pub by: Vec3,
+}
+
+impl Default for Hold {
+    fn default() -> Self {
+        Hold {
+            turn: Quat::IDENTITY,
+            by: v3(0.0, 0.0, 0.0),
+        }
+    }
+}
+
+/// [`place_held`] unturned and by the main handle.
 pub fn place(
     doc: &Document,
     document: ObjectId,
     part: &Object,
     at: At,
 ) -> Result<(ObjectId, Vec<Change>), String> {
+    place_held(doc, document, part, at, &Hold::default())
+}
+
+/// Where a part held as `hold` stands when it goes to `at`: on another part it is turned
+/// with that part.
+pub fn pose(doc: &Document, at: At, hold: &Hold) -> Result<Placement, String> {
+    let (point, on) = match at {
+        At::Free(p) => (v3(p[0], p[1], p[2]), None),
+        At::Surface {
+            point: p,
+            normal: n,
+            offset,
+            on,
+        } => {
+            let n = v3(n[0], n[1], n[2]);
+            (v3(p[0], p[1], p[2]) + n * offset, Some(on))
+        }
+        At::MountingPoint { target, index } => {
+            let o = doc.get(target).ok_or("No such part to mount on")?;
+            let [x, y, z] = crate::harness_part_logic::placed_mounting_points(doc, o)
+                .get(index)
+                .ok_or("The part has no such mounting point")?
+                .1;
+            (v3(x, y, z), Some(target))
+        }
+    };
+    let under = on
+        .and_then(|id| doc.get(id))
+        .map_or(Quat::IDENTITY, hm::orientation);
+    let q = (under * hold.turn).normalized();
+    Ok(Placement {
+        t: point - q.rotate(hold.by),
+        q,
+        scale: 1.0,
+    })
+}
+
+/// The changes placing part `part` (the project's copy) in document `document` (HPRJ-062):
+/// the placement, named after the item type's next free designation, and on another part the
+/// offset constraint making that part its master (HPRJ-060).
+pub fn place_held(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    at: At,
+    hold: &Hold,
+) -> Result<(ObjectId, Vec<Change>), String> {
     let t = hl::item_type(part).ok_or("The harness library does not support this part")?;
     if !PLACEABLE.contains(&t) {
         return Err(format!("{} parts are not placed this way", t.label()));
     }
-    let point = match at {
-        At::Free(p) => p,
-        At::Surface {
-            point,
-            normal,
-            offset,
-            ..
-        } => [
-            point[0] + normal[0] * offset,
-            point[1] + normal[1] * offset,
-            point[2] + normal[2] * offset,
-        ],
-        At::MountingPoint { target, index } => {
-            let o = doc.get(target).ok_or("No such part to mount on")?;
-            crate::harness_part_logic::placed_mounting_points(doc, o)
-                .get(index)
-                .ok_or("The part has no such mounting point")?
-                .1
-        }
-    };
+    let pose = pose(doc, at, hold)?;
     let (name, counter) = next_designation(doc, document, t);
     let (id, c) = hd::new_placement(
         document,
@@ -282,9 +327,15 @@ pub fn place(
         parts::Part(part).variant(),
         t,
         &name,
-        point,
+        [pose.t.x, pose.t.y, pose.t.z],
     );
     let mut out = vec![c];
+    if pose.q != Quat::IDENTITY {
+        let q = [pose.q.w, pose.q.x, pose.q.y, pose.q.z];
+        for (k, v) in hd::TRANSFORM_KEYS[3..].iter().zip(q) {
+            out.push(Change::set(id, k, Value::Dec(v)));
+        }
+    }
     out.extend(counter);
     let master = match at {
         At::Free(_) => None,

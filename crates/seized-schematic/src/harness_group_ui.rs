@@ -55,25 +55,6 @@ impl AppState {
         self.selection3d.retain(|x| *x != h);
         Ok(())
     }
-
-    /// Move (HWS-032): harness `h` by `delta`.
-    pub fn move_wire_harness(&mut self, h: ObjectId, delta: [f64; 3]) -> Result<(), String> {
-        self.wire_harness_commit("Move wire harness", |doc, d| {
-            Ok(hg::move_by(doc, d, h, delta))
-        })
-    }
-
-    /// Rotate (HWS-032): harness `h` about global axis `axis` by `degrees`.
-    pub fn rotate_wire_harness(
-        &mut self,
-        h: ObjectId,
-        axis: usize,
-        degrees: f64,
-    ) -> Result<(), String> {
-        self.wire_harness_commit("Rotate wire harness", |doc, d| {
-            Ok(hg::rotate(doc, d, h, axis, degrees))
-        })
-    }
 }
 
 /// The Wire harness row of the General section (HWS-032).
@@ -99,7 +80,9 @@ pub fn harness_row(
             for h in &list {
                 ui.selectable_value(&mut chosen, Some(h.id), h.text(hd::NAME_KEY));
             }
-        });
+        })
+        .response
+        .accessible_name(i.tr("Wire harness"));
     if chosen != current {
         let id = o.id;
         asks.push(Box::new(move |s: &mut AppState| {
@@ -158,7 +141,9 @@ pub fn harness_section(
         }
         if ui.button(i.tr("Move")).clicked() {
             let d = [0, 1, 2].map(|k| num(&v[k]).unwrap_or(0.0));
-            asks.push(Box::new(move |s: &mut AppState| s.move_wire_harness(h, d)));
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.move_harness_objects(&[h], d, false)
+            }));
         }
     });
     ui.horizontal(|ui| {
@@ -173,14 +158,16 @@ pub fn harness_section(
                 for (k, n) in ["X", "Y", "Z"].iter().enumerate() {
                     ui.selectable_value(&mut v[3], k.to_string(), *n);
                 }
-            });
+            })
+            .response
+            .accessible_name(i.tr("Axis"));
         ui.add(egui::TextEdit::singleline(&mut v[4]).desired_width(45.0));
         ui.label("°");
         if ui.button(i.tr("Rotate")).clicked() {
             let axis = v[3].parse().unwrap_or(2);
             let deg = num(&v[4]).unwrap_or(0.0);
             asks.push(Box::new(move |s: &mut AppState| {
-                s.rotate_wire_harness(h, axis, deg)
+                s.rotate_harness_objects(&[h], axis, deg, false)
             }));
         }
     });
@@ -287,7 +274,8 @@ mod tests {
         s.assign_wire_harness(x1, Some(h)).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(hg::members(doc, ws, h).len(), 3);
-        s.move_wire_harness(h, [0.0, 0.0, 5.0]).unwrap();
+        s.move_harness_objects(&[h], [0.0, 0.0, 5.0], false)
+            .unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(hd::position(doc.get(x1).unwrap())[2], 5.0);
         s.delete_wire_harness(h).unwrap();

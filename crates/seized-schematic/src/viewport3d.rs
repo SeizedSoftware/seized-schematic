@@ -203,6 +203,19 @@ pub struct Click {
 }
 
 impl Click {
+    /// A click along a line of sight, for tests without a window.
+    #[cfg(test)]
+    pub fn along(origin: Vec3, dir: Vec3) -> Click {
+        Click {
+            origin,
+            dir,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            screen: egui::Pos2::ZERO,
+        }
+    }
+
     pub fn ray(&self) -> Ray {
         Ray {
             origin: self.origin,
@@ -329,6 +342,18 @@ const SNAP_POINTS: f64 = 8.0;
 
 /// Wheel scroll points per zoom step.
 const SCROLL_PER_STEP: f64 = 50.0;
+
+/// The views of harness documents on the number keys (HPRJ-003). The spec has them on the
+/// keypad, which egui does not tell from the number row.
+const HARNESS_VIEW_KEYS: [(egui::Key, Viewpoint); 7] = [
+    (egui::Key::Num1, Viewpoint::Front),
+    (egui::Key::Num3, Viewpoint::Rear),
+    (egui::Key::Num4, Viewpoint::Left),
+    (egui::Key::Num5, Viewpoint::SouthWest),
+    (egui::Key::Num6, Viewpoint::Right),
+    (egui::Key::Num7, Viewpoint::Top),
+    (egui::Key::Num9, Viewpoint::Bottom),
+];
 
 impl Viewport3d {
     /// Applies a navigation input (P3D-008, GED-050): the middle button pans and Shift
@@ -782,7 +807,14 @@ impl Viewport3d {
         // view: 7 top, 1 front, 3 right, with Ctrl the opposite side, 5 or 0 isometric.
         self.hovered = resp.hovered();
         if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() {
+            let harness = self.nearest_cube;
             let key = ui.input(|inp| {
+                if harness {
+                    return HARNESS_VIEW_KEYS
+                        .into_iter()
+                        .find(|(k, _)| inp.key_pressed(*k))
+                        .map(|(_, v)| v);
+                }
                 let ctrl = inp.modifiers.command;
                 [
                     (egui::Key::Num7, Viewpoint::Top, Viewpoint::Bottom),
@@ -797,6 +829,23 @@ impl Viewport3d {
             });
             if let Some(p) = key {
                 self.go_to(p.view(), animate);
+            }
+            if harness {
+                // HPRJ-003: 0 fits all, 8 and 2 turn the view a quarter.
+                let (fit, turn) = ui.input(|inp| {
+                    let pressed = |k| inp.key_pressed(k);
+                    let quarter =
+                        f64::from(pressed(egui::Key::Num8)) - f64::from(pressed(egui::Key::Num2));
+                    (pressed(egui::Key::Num0), quarter * 90.0)
+                });
+                if fit {
+                    self.fit_all();
+                }
+                if turn != 0.0 {
+                    let mut v = self.camera.view;
+                    v.roll = seized_geom::view3d::wrap(v.roll + turn);
+                    self.go_to(v, animate);
+                }
             }
         }
         // Navigation (P3D-008, GED-050): pixels, as the camera counts them.

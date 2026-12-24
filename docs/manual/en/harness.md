@@ -56,6 +56,15 @@ Harness projects and libraries are files of their own, beside the schematic proj
 3. {cmd:harness.draw_bundle}: draw the bundle from connector to connector. {cmd:harness.draw_wire} draws a wire between two pins.
 4. {cmd:harness.wire_harness_create} makes a harness of the connected objects.
 
+Above the view are the handles and what your clicks aim at.
+
+* Click an object to select it. Ctrl+click adds one. Alt+click lists all objects at that spot. Drag a frame to the right to select what lies inside it, or to the left to select what it touches too.
+* **Move**, **Rotate** and **Scale** show handles on the selection. Drag one. The outline shows where the objects go, with everything that is mounted on them.
+* Click a selected path's points and drag them. Drop the end of a wire on a pin to connect it there. {cmd:harness.control_point} adds a point.
+* While you draw or place, the next point goes where the mark is. **On surfaces**, **In free space** and **On key points** choose what it may take. X, Y and Z hold it to an axis, with Shift to a plane.
+* While you place a part, R turns it and G holds it by its next point.
+* The right button finishes what you draw. Otherwise it opens the commands of the object under it.
+
 The document panel beside the view shows the properties of what is selected. It has sections for ties and labels, protections, options, dimensions and tasks. Seals, plugs and wire terminals can be placed for all pins at once with **Auto place attached parts**.
 
 * A wire terminal comes with the crimp applicators of its part. Choose one for it under **Attached parts**; reports and wire lists show it.
@@ -226,5 +235,26 @@ A part with pins has the tab **Function definitions**. Its number says how many 
 | P | {cmd:harness.part_navigator} |
 | W | {cmd:harness.draw_wire} |
 | B | {cmd:harness.draw_bundle} |
+| M | {cmd:harness.move} |
+| R | {cmd:harness.rotate} |
+| Ctrl+Alt+S | {cmd:harness.scale} |
+| . | {cmd:harness.control_point} |
+| Ctrl+M | {cmd:harness.manual_route} |
+| Ctrl+A | {cmd:harness.select_all} |
+| H | {cmd:harness.hide} |
+| S | {cmd:harness.show} |
+| Ctrl+H | {cmd:harness.hide_others} |
+| Alt+H | {cmd:harness.show_all} |
+| A | {cmd:harness.interactive_visibility} |
+| Ctrl+I | {cmd:harness.isolate} |
+| Ctrl+P | {cmd:harness.highlight} |
+| Shift+P | {cmd:harness.remove_highlight} |
+| Ctrl+Shift+P | {cmd:harness.remove_highlights} |
+| V | {cmd:harness.show_auxiliary} |
+| Z | {cmd:harness.zoom_area} |
+| L, J, K | {cmd:harness.aim_surface}, {cmd:harness.aim_free}, {cmd:harness.aim_key_point} |
 | Shift+C | {cmd:harness.toggle_cutting} |
 | Ctrl+B | {cmd:harness.add_bookmark} |
+| 1, 3, 4, 6, 7, 9 | Views from the front, rear, left, right, top and bottom |
+| 5, 0 | Isometric view, whole document |
+| 8, 2 | Turn the view clockwise or back |

@@ -60,7 +60,9 @@ pub fn document_panel(
                     let n = c.text(op::NAME_KEY).to_string();
                     pick(n.clone(), n);
                 }
-            });
+            })
+            .response
+            .accessible_name(i.tr("Configuration"));
     });
     let id = egui::Id::unique(("harness_options_draft", document));
     let mut draft: Draft = ui.data_mut(|m| m.get_temp(id)).unwrap_or_default();

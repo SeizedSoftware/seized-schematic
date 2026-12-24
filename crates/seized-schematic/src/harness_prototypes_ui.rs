@@ -195,7 +195,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     for (label, t) in KINDS {
                         ui.selectable_value(&mut s.kind, t, i.tr(label));
                     }
-                });
+                })
+                .response
+                .accessible_name(i.tr("Type"));
             ui.checkbox(&mut s.show, i.tr("Show before placing"));
             if s.show {
                 egui::Grid::new("harness_prototype_settings").show(ui, |ui| {

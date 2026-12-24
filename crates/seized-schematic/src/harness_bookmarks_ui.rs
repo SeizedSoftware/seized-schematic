@@ -135,8 +135,7 @@ fn rows(
             let on = nav.from == from && nav.chosen.as_ref() == Some(key);
             let r = ui.selectable_label(on, &key.0);
             if r.clicked() || r.double_clicked() {
-                nav.from = from;
-                nav.chosen = Some(key.clone());
+                nav.choose(key.clone(), from);
                 picked = Some(key.clone());
             }
             if r.double_clicked() {

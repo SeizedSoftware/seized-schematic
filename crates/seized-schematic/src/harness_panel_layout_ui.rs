@@ -133,7 +133,7 @@ pub fn meshes(
     doc: &Document,
     document: ObjectId,
     model: &dyn Fn(&str) -> Option<std::sync::Arc<Model>>,
-) -> Vec<Mesh> {
+) -> Vec<(ObjectId, Mesh)> {
     let mut out = Vec::new();
     for space in hpl::spaces(doc, document) {
         for o in hpl::items(doc, space.id) {
@@ -144,7 +144,7 @@ pub fn meshes(
             if k == Kind::Wire {
                 let pts = hpl::world_points(doc, o);
                 if pts.len() >= 2 {
-                    out.push(Mesh::tube(&pts, 1.0, 6, WIRE_COLOR));
+                    out.push((o.id, Mesh::tube(&pts, 1.0, 6, WIRE_COLOR)));
                 }
                 continue;
             }
@@ -155,11 +155,12 @@ pub fn meshes(
                 _ => ITEM_COLOR,
             };
             let t = hpl::world(doc, o);
-            out.push(match model(o.text(hpl::MODEL_KEY)) {
+            let mesh = match model(o.text(hpl::MODEL_KEY)) {
                 Some(m) => m.to_mesh(&t, color),
                 None => Model::cuboid(v3(-MARKER, -MARKER, -MARKER), v3(MARKER, MARKER, MARKER))
                     .to_mesh(&t, color),
-            });
+            };
+            out.push((o.id, mesh));
         }
     }
     out
@@ -362,7 +363,7 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         let ms = meshes(doc, ws, &|h| s.model_by_hash(h));
         assert_eq!(ms.len(), 1);
-        let (lo, hi) = ms[0].bounds().unwrap();
+        let (lo, hi) = ms[0].1.bounds().unwrap();
         assert_eq!((lo.x, hi.x), (1000.0, 1600.0));
         // Hiding the enclosure parts hides its body; Remove takes the layout space away.
         let e = hpl::items(doc, hpl::spaces(doc, ws)[0].id)[0].id;

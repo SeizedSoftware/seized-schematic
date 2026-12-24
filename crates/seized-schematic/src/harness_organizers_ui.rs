@@ -13,7 +13,7 @@ use seized_core::harness_path_parts as pp;
 use seized_core::harness_paths as hpa;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
-use seized_geom::view3d::{Mesh, v3};
+use seized_geom::view3d::{Mesh, Vec3, v3};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
@@ -200,21 +200,24 @@ impl AppState {
     }
 }
 
-/// The meshes of document `document`'s shared points (HPRJ-077) in its shared point colour,
-/// and its loops (HPRJ-082) as rings around their control points.
-pub fn meshes(doc: &seized_core::object::Document, document: ObjectId) -> Vec<Mesh> {
-    let c = ho::shared_color(doc, document);
-    let color = [
-        c[0] as f32 / 255.0,
-        c[1] as f32 / 255.0,
-        c[2] as f32 / 255.0,
-        1.0,
-    ];
-    let h = 2.0;
-    let mut out: Vec<Mesh> = ho::shared_points(doc, document)
+/// Document `document`'s shared points (HPRJ-077): where, how large (half, mm), in its
+/// shared point colour.
+pub fn shared_marks(
+    doc: &seized_core::object::Document,
+    document: ObjectId,
+) -> impl Iterator<Item = (Vec3, f64, [f32; 4])> {
+    let [r, g, b] = ho::shared_color(doc, document).map(|c| f32::from(c) / 255.0);
+    ho::shared_points(doc, document)
         .into_iter()
-        .map(|p| Mesh::cuboid(p - v3(h, h, h), p + v3(h, h, h), color))
-        .collect();
+        .map(move |p| (p, 2.0, [r, g, b, 1.0]))
+}
+
+/// The meshes of its loops (HPRJ-082): rings around their control points.
+pub fn loop_meshes(
+    doc: &seized_core::object::Document,
+    document: ObjectId,
+) -> Vec<(ObjectId, Mesh)> {
+    let mut out = Vec::new();
     for l in doc.children(document).filter(|o| o.class == lp::CLASS) {
         let Some(cp) = ObjectId::parse(l.text(lp::AT_KEY)).and_then(|id| doc.get(id)) else {
             continue;
@@ -232,7 +235,7 @@ pub fn meshes(doc: &seized_core::object::Document, document: ObjectId) -> Vec<Me
                 v3(at[0] + r * a.sin(), at[1], at[2] + r - r * a.cos())
             })
             .collect();
-        out.push(Mesh::tube(&ring, 0.8, 6, LOOP_COLOR));
+        out.push((l.id, Mesh::tube(&ring, 0.8, 6, LOOP_COLOR)));
     }
     out
 }
@@ -407,7 +410,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                                         }));
                                     }
                                 }
-                            });
+                            })
+                            .response
+                            .accessible_name(i.tr("Fold"));
                         let salt = egui::Id::unique(("harness_branch_wires", cp));
                         let mut n: usize = ui.data_mut(|x| x.get_temp(salt)).unwrap_or(1);
                         ui.add(egui::DragValue::new(&mut n).range(1..=64))
@@ -523,7 +528,7 @@ mod tests {
         // The split point is shared and drawn.
         let doc = &s.session().unwrap().doc;
         assert_eq!(ho::shared_points(doc, ws).len(), 1);
-        assert_eq!(meshes(doc, ws).len(), 1);
+        assert_eq!(shared_marks(doc, ws).count(), 1);
         s.merge_harness_bundles(b, n).unwrap();
         let doc = &s.session().unwrap().doc;
         assert!(doc.get(n).is_none());
@@ -545,7 +550,7 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         let o = doc.get(b).unwrap();
         assert!((lp::embedded(doc, o) - lp::turns_length(20.0, 3)).abs() < 1e-9);
-        assert_eq!(meshes(doc, ws).len(), 1);
+        assert_eq!(loop_meshes(doc, ws).len(), 1);
     }
 
     #[test]

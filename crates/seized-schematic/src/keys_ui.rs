@@ -1,7 +1,6 @@
 //! Keyboard shortcuts dialog (T0.8, spec UI-030).
 
 use eframe::egui::{self, Event, KeyboardShortcut};
-use seized_core::action::KeyScope;
 use seized_core::value::Value;
 
 use crate::shortcut::{canonical, is_modifier};
@@ -64,12 +63,7 @@ fn rows(state: &AppState, search: &str, sort: Option<(Column, bool)>) -> Vec<Row
             command: i.tr(d.label).to_string(),
             description: d.description,
             keys: state.keymap.keys(d.id).join(", "),
-            context: i
-                .tr(match d.scope {
-                    KeyScope::Global => "Windows",
-                    KeyScope::View3d => "3D view",
-                })
-                .to_string(),
+            context: i.tr(d.scope.label()).to_string(),
         })
         .filter(|r| {
             q.is_empty()

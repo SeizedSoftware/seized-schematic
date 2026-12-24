@@ -480,15 +480,17 @@ pub fn points(doc: &Document, o: &Object) -> Vec<ControlPoint> {
 
 /// Path `o` evaluated (ADR-0156): its polyline and the actual bending radius at each point.
 pub fn evaluate(doc: &Document, o: &Object) -> Evaluated {
-    hpath::evaluate(
-        &points(doc, o),
-        interpolation(o),
-        dec(o, RADIUS_KEY).unwrap_or(0.0),
-    )
+    evaluate_through(o, &points(doc, o))
+}
+
+/// Path `o` as it would run through `points`.
+pub fn evaluate_through(o: &Object, points: &[ControlPoint]) -> Evaluated {
+    hpath::evaluate(points, interpolation(o), dec(o, RADIUS_KEY).unwrap_or(0.0))
 }
 
 /// The changes adding a control point to path `o` at `at` (HWS-024): between the two points
-/// whose segment passes nearest, the later ones moving up one place.
+/// whose segment passes nearest, the later ones moving up one place. What runs through that
+/// segment runs through both its halves.
 pub fn add_control_point(doc: &Document, o: &Object, at: [f64; 3]) -> Vec<Change> {
     let pts = points(doc, o);
     let q = v3(at[0], at[1], at[2]);
@@ -515,7 +517,33 @@ pub fn add_control_point(doc: &Document, o: &Object, at: [f64; 3]) -> Vec<Change
         .map(|(n, c)| Change::set(c.id, CP_ORDER_KEY, Value::Int(n as i64 + 1)))
         .collect();
     out.push(Change::Insert(control_point(o.id, k, at)));
+    out.extend(crate::harness_routing::split_segment(doc, o, k));
     out
+}
+
+/// The changes taking control point `cp` out of its path, with the loop on it: what runs
+/// through the segments beside it runs through the one they become.
+pub fn remove_control_point(doc: &Document, cp: ObjectId) -> Result<Vec<Change>, String> {
+    let c = doc
+        .get(cp)
+        .filter(|o| o.class == CONTROL_POINT_CLASS)
+        .ok_or("No such control point")?;
+    let o = c.parent.and_then(|p| doc.get(p)).ok_or("No such path")?;
+    let k = control_points(doc, o.id)
+        .iter()
+        .position(|x| x.id == cp)
+        .ok_or("No such control point")?;
+    let mut out = crate::harness_routing::join_segments(doc, o, k + 1);
+    out.extend(
+        o.parent
+            .into_iter()
+            .flat_map(|d| doc.children(d))
+            .filter(|l| l.class == crate::harness_loops::CLASS)
+            .filter(|l| ObjectId::parse(l.text(crate::harness_loops::AT_KEY)) == Some(cp))
+            .map(|l| Change::Remove(l.id)),
+    );
+    out.push(Change::Remove(cp));
+    Ok(out)
 }
 
 /// The full names of the pins a wire connects (HWS-002: "Connected pins"), `X1:1` style.
@@ -623,6 +651,49 @@ pub fn add_aux_pin(doc: &Document, document: ObjectId, at: [f64; 3]) -> (ObjectI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_put_into_an_organizer_or_taken_out_keeps_what_runs_through_it() {
+        use crate::harness_routing::{Segment, routed, set_routed};
+        let mut doc = Document::new();
+        let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        let did = d.id;
+        doc.insert(d);
+        let draw = |doc: &mut Document, from: [f64; 3], to: [f64; 3]| {
+            let mut d = Draft::new(PathKind::Bundle, Interpolation::RoundedCorners);
+            d.start = Some(End::Free(from));
+            d.points.push([50.0, 0.0, 0.0]);
+            let (id, cs) = finish(doc, did, &d, End::Free(to), None).unwrap();
+            crate::command::apply_raw(doc, cs);
+            id
+        };
+        let outer = draw(&mut doc, [0.0; 3], [100.0, 0.0, 0.0]);
+        let there = draw(&mut doc, [-10.0, 0.0, 0.0], [110.0, 0.0, 0.0]);
+        let back = draw(&mut doc, [110.0, 0.0, 0.0], [-10.0, 0.0, 0.0]);
+        let run = |v: &[usize]| -> Vec<Segment> {
+            let organizer = outer;
+            v.iter()
+                .map(|index| Segment {
+                    organizer,
+                    index: *index,
+                })
+                .collect()
+        };
+        for (id, v) in [(there, [0, 1]), (back, [1, 0])] {
+            crate::command::apply_raw(&mut doc, vec![set_routed(id, &run(&v))]);
+        }
+        let cs = add_control_point(&doc, doc.get(outer).unwrap(), [20.0, 5.0, 0.0]);
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(routed(doc.get(there).unwrap()), run(&[0, 1, 2]));
+        assert_eq!(routed(doc.get(back).unwrap()), run(&[2, 1, 0]));
+        let cp = control_points(&doc, outer)[0].id;
+        let cs = remove_control_point(&doc, cp).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(points(&doc, doc.get(outer).unwrap()).len(), 3);
+        assert_eq!(routed(doc.get(there).unwrap()), run(&[0, 1]));
+        assert_eq!(routed(doc.get(back).unwrap()), run(&[1, 0]));
+    }
+
     use crate::command::apply_raw;
 
     fn bundle(
