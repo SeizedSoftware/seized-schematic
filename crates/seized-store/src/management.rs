@@ -440,22 +440,15 @@ mod tests {
         directories_are_managed(m, tmp.path());
     }
 
-    /// PRJ-016 against a real server: `SEIZED_TEST_SQL_SERVER` names it as a connection
-    /// string with user and password; the test creates its database and leaves it there.
+    /// PRJ-016 against a real server.
     #[test]
     fn directories_are_managed_on_a_server() {
-        use crate::sql_server::{Kind, Login, Server};
-        let Ok(connection_string) = std::env::var("SEIZED_TEST_SQL_SERVER") else {
+        use crate::sql_server::{Kind, Server, test_server};
+        let Some(server) = test_server("Projects") else {
             return;
         };
         let tmp = tempfile::tempdir().unwrap();
         plants(tmp.path());
-        let server = Server {
-            catalog: format!("Projects_{}", std::process::id()),
-            login: Login::Server,
-            connection_string,
-            ..Server::default()
-        };
         server.create(Kind::Management, "").unwrap();
         directories_are_managed(Management::on_server(&server), tmp.path());
         let parts = Server {

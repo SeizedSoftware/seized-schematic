@@ -20,10 +20,11 @@ use seized_geom::view3d::{Vec3, v3};
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
-    aid_marks, box_marks, line, surface_marks,
+    aid_marks, box_marks, line, on_grid, surface_marks,
 };
 use crate::state::AppState;
 use crate::viewport3d::{Click, Mark3d, Only};
+use crate::wiring_commands3d_ui::{self as wc, Wiring, WiringTools};
 
 /// A command that picks in the 3D view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub enum Command {
     PathProperties,
     DefinePoint,
     PointDirection,
+    /// Route control, routing aids and pipe bending (T14.10, ADR-0243).
+    Wiring(Wiring),
     /// Assign a segment to an item (PRE-021); started in the pre-planning navigator.
     AssignSegment,
 }
@@ -78,6 +81,9 @@ const QUARTER: f64 = 90.0;
 impl Command {
     /// Whether `options_ui` has fields for it.
     fn has_options(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.has_options();
+        }
         matches!(
             self,
             Command::Devices
@@ -88,6 +94,7 @@ impl Command {
                 | Command::InsertMacro
                 | Command::Cutout
                 | Command::CutoutPattern
+                | Command::Move
                 | Command::Copy
                 | Command::Rotate
                 | Command::Measure
@@ -100,6 +107,9 @@ impl Command {
 
     /// Whether the offset of the options counts for its point `n`.
     fn has_offset(self, n: usize) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.has_offset();
+        }
         matches!(
             (self, n),
             (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
@@ -110,6 +120,7 @@ impl Command {
     fn steps(self) -> &'static [(Want, &'static str)] {
         use Want::*;
         match self {
+            Command::Wiring(w) => w.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
             Command::Length(_) => &[
                 (Surface, "Pick the start point"),
@@ -190,6 +201,9 @@ impl Command {
 
     /// Whether it starts again when it is done, until it is cancelled.
     fn repeats(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.repeats();
+        }
         matches!(
             self,
             Command::Length(_)
@@ -217,7 +231,8 @@ impl Command {
         matches!(
             self,
             Command::Length(_) | Command::LockedArea | Command::RestrictedArea
-        ) || self.moves_sides()
+        ) || matches!(self, Command::Wiring(w) if w.stays_on_surface())
+            || self.moves_sides()
     }
 
     /// Whether it moves the sides of a rectangle on the surface picked first, one after
@@ -236,10 +251,13 @@ impl Command {
                 | Command::Fit
                 | Command::LineUpEnd
                 | Command::Unite
-        )
+        ) || matches!(self, Command::Wiring(w) if w.needs_selection())
     }
 
     fn edits(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.edits();
+        }
         !matches!(
             self,
             Command::Measure | Command::Activate | Command::PathProperties
@@ -268,7 +286,7 @@ pub struct Running {
     /// The devices still to place.
     devices: Vec<ObjectId>,
     /// The items it works on.
-    items: Vec<ObjectId>,
+    pub(crate) items: Vec<ObjectId>,
     /// The auxiliary lines and mounting aids moved, duplicated or turned with them.
     aids: Vec<ObjectId>,
     held: Held,
@@ -293,6 +311,12 @@ pub struct Tools3d {
     /// Extended handle logic is switched off: devices whose handle permits certain mounting
     /// points only are placed freely as well (P3D-013).
     pub free_handles: bool,
+    /// The mounting surface with grids that was clicked, and the grid to whose crossings
+    /// devices on it are kept; none to place them freely (P3D-030).
+    pub snap_on: Option<(ObjectId, Option<ObjectId>)>,
+    /// Panels and enclosures are hung below the item they are put on, else they stand free in
+    /// the layout space (P3D-013).
+    pub in_hierarchy: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
     /// How far a handle, mounting point or base point being defined is turned about the
@@ -319,6 +343,8 @@ pub struct Tools3d {
     pub(crate) measured: Option<(Pick, Pick)>,
     /// The window with its values was closed; measuring goes on.
     measure_hidden: bool,
+    /// Of the commands for routes and routing aids (ADR-0243).
+    pub wiring: WiringTools,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -642,6 +668,132 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::PointDirection,
     ),
+    (
+        "view3d.change_route",
+        "Change route",
+        "Move connections from one routing path to another: source path, target path, connections",
+        None,
+        Command::Wiring(Wiring::ChangeRoute),
+    ),
+    (
+        "view3d.entry_point",
+        "Entry point into routing path network",
+        "Choose where the connections of the selected devices enter the network",
+        None,
+        Command::Wiring(Wiring::EntryPoint),
+    ),
+    (
+        "view3d.routing_connection",
+        "Routing connection",
+        "Connect two connection points with a routing connection",
+        None,
+        Command::Wiring(Wiring::Connection),
+    ),
+    (
+        "view3d.track_network",
+        "Track routing path network",
+        "Show everything wires can reach from a wire duct, routing path or curve",
+        None,
+        Command::Wiring(Wiring::Track),
+    ),
+    (
+        "view3d.curve",
+        "Curve",
+        "Draw a curve by its control points; the space bar ends it",
+        None,
+        Command::Wiring(Wiring::Curve),
+    ),
+    (
+        "view3d.routing_range",
+        "Routing range",
+        "Draw a cuboid in which wires run freely by two corners of a mounting surface",
+        None,
+        Command::Wiring(Wiring::Range),
+    ),
+    (
+        "view3d.wiring_cutout",
+        "Wiring cut-out",
+        "Draw an opening wires run through by two corners of a mounting surface",
+        None,
+        Command::Wiring(Wiring::Cutout),
+    ),
+    (
+        "view3d.clamp",
+        "Clamp",
+        "Place a clamp that holds wires on a mounting surface",
+        None,
+        Command::Wiring(Wiring::Clamp),
+    ),
+    (
+        "view3d.tie",
+        "Tie",
+        "Place a tie around the wires of a routing path or curve",
+        None,
+        Command::Wiring(Wiring::Tie),
+    ),
+    (
+        "view3d.protection",
+        "Protection",
+        "Place a protection around the wires between two points of routing paths and curves",
+        None,
+        Command::Wiring(Wiring::Protection),
+    ),
+    (
+        "view3d.control_point",
+        "New control point",
+        "Add a control point to a curve",
+        None,
+        Command::Wiring(Wiring::ControlPoint),
+    ),
+    (
+        "view3d.curve_run",
+        "Change curve run",
+        "Move a control point of a curve along an axis",
+        None,
+        Command::Wiring(Wiring::CurveRun),
+    ),
+    (
+        "view3d.align_curve",
+        "Align curve run tangentially",
+        "Make an end of a curve leave parallel to an edge",
+        None,
+        Command::Wiring(Wiring::AlignCurve),
+    ),
+    (
+        "view3d.aid_size",
+        "Change size of range or cut-out",
+        "Move a corner of a routing range or wiring cut-out along an axis",
+        None,
+        Command::Wiring(Wiring::AidSize),
+    ),
+    (
+        "view3d.move_bend",
+        "Change bending positions",
+        "Move a segment of a piping run with the elbows at its ends",
+        None,
+        Command::Wiring(Wiring::MoveBend),
+    ),
+    (
+        "view3d.new_bend",
+        "New bending position",
+        "Pull a new bend out of a segment of a piping run",
+        None,
+        Command::Wiring(Wiring::NewBend),
+    ),
+    (
+        "view3d.delete_bend",
+        "Delete bending position",
+        "Take an elbow out of a piping run",
+        None,
+        Command::Wiring(Wiring::DeleteBend),
+    ),
+    (
+        "view3d.bend_radius",
+        "Change bend radius",
+        "Give an elbow of a piping run a radius of its own",
+        None,
+        Command::Wiring(Wiring::BendRadius),
+    ),
 ];
 
 /// The commands on the selected items.
@@ -746,6 +898,39 @@ const MENUS: &[(&str, &[&str])] = &[
             "view.connection_points_3d",
             "view.connection_directions_3d",
             "view.routing_network_3d",
+            "view.routing_paths_3d",
+            "view.fill_3d",
+            "routing3d.fill",
+        ],
+    ),
+    (
+        "Routes",
+        &[
+            "view3d.routing_connection",
+            "view3d.change_route",
+            "view3d.entry_point",
+            "view3d.track_network",
+            "routing3d.filter",
+            "view3d.move_bend",
+            "view3d.new_bend",
+            "view3d.delete_bend",
+            "view3d.bend_radius",
+        ],
+    ),
+    (
+        "Routing aids",
+        &[
+            "view3d.curve",
+            "view3d.control_point",
+            "view3d.curve_run",
+            "view3d.align_curve",
+            "view3d.routing_range",
+            "view3d.wiring_cutout",
+            "view3d.aid_size",
+            "view3d.clamp",
+            "view3d.tie",
+            "view3d.protection",
+            "routing3d.check_bundles",
         ],
     ),
     (
@@ -787,19 +972,24 @@ fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// Whether item `id` stands in the layout space itself and stays there when it is moved.
-fn stands_free(doc: &Document, id: ObjectId) -> bool {
-    doc.get(id).is_some_and(|o| {
+fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
+    ids.iter().filter_map(|id| doc.get(*id)).any(|o| {
         let d = o.text(seized_core::function::DEFINITION_KEY);
-        (d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION)
-            && !o.parent.and_then(|p| doc.get(p)).is_some_and(p3::is_item)
+        d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION
     })
+}
+
+/// Whether item `id` hangs below another item.
+fn hangs(doc: &Document, id: ObjectId) -> bool {
+    let above = doc.get(id).and_then(|o| doc.get(o.parent?));
+    above.is_some_and(p3::is_item)
 }
 
 /// How many mm the pointer's reach may be for designations of connection points to be drawn.
 const LEGIBLE_REACH: f64 = 2.5;
 
 /// A connection point as `plug:designation`, without a plug its designation.
-fn designation_of(p: &r3::Point) -> String {
+pub(crate) fn designation_of(p: &r3::Point) -> String {
     if p.plug.is_empty() {
         p.designation.clone()
     } else {
@@ -911,6 +1101,9 @@ impl AppState {
         let handle = moves
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
             .flatten();
+        if let Command::Wiring(w) = command {
+            self.wiring_started(w);
+        }
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
             r.aids = aids;
@@ -929,6 +1122,11 @@ impl AppState {
         self.tools3d.measured = None;
         self.tools3d.measure_hidden = false;
         self.tools3d.free_handles = false;
+        self.tools3d.snap_on = None;
+        self.tools3d.in_hierarchy = matches!(command, Command::Move | Command::Copy)
+            && self
+                .session()
+                .is_some_and(|s| items.iter().any(|id| hangs(&s.doc, *id)));
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -943,14 +1141,49 @@ impl AppState {
         });
     }
 
+    /// Moves or duplicates what the running command holds by the offset from where it is,
+    /// without a click (P3D-013: with reference to the original position).
+    fn move_by_offset_3d(&mut self) -> Result<(), String> {
+        let Some(r) = self.tools3d.running.clone() else {
+            return Ok(());
+        };
+        let (x, y, z) = self.tools3d.offset;
+        let by = Pick::at(v3(x, y, z));
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let from = Running {
+            picks: vec![Pick::at(Vec3::default())],
+            ..r
+        };
+        let (base, target) = self.drop_target(doc, &from, &by).ok_or("Pick the target")?;
+        if from.command == Command::Move {
+            self.move_3d(&from.items, &from.aids, base, target)?;
+        } else {
+            let total = self.edit3d_ui.total;
+            self.duplicate_3d(&from.items, &from.aids, base, target, total)?;
+        }
+        // Points and paths defined next use the same fields.
+        self.tools3d.offset = (0.0, 0.0, 0.0);
+        self.cancel_tool3d();
+        Ok(())
+    }
+
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
         self.tools3d.coinciding = None;
         self.tools3d.typed.clear();
+        self.wiring_cancelled();
+    }
+
+    /// The step the running command `r` is at: what it picks, and its prompt.
+    fn step_3d(&self, r: &Running) -> Option<(Want, &'static str)> {
+        match r.command {
+            Command::Wiring(w) => self.wiring_step(w, r),
+            c => c.steps().get(r.picks.len()).copied(),
+        }
     }
 
     /// What limits the next pick of the running command.
-    fn limits_3d(&self, r: &Running) -> Limits {
+    pub(crate) fn limits_3d(&self, r: &Running) -> Limits {
         let mut l = Limits::default();
         if r.command.stays_on_surface() {
             l.surface = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
@@ -975,7 +1208,11 @@ impl AppState {
 
     /// What the mouse at `c` picks for the running command's step.
     fn under_mouse(&self, r: &Running, c: &Click) -> Option<Pick> {
-        let (want, _) = *r.command.steps().get(r.picks.len())?;
+        let (mut want, _) = self.step_3d(r)?;
+        let hangs = self.tools3d.in_hierarchy;
+        if hangs && want == Want::Ground {
+            want = Want::Surface;
+        }
         let doc = &self.session()?.doc;
         if let Some(names) = self.permitted(r) {
             let ray = c.ray();
@@ -986,9 +1223,15 @@ impl AppState {
                 .min_by(|((_, a), _), ((_, b), _)| a.total_cmp(b))
                 .map(|(_, p)| p);
         }
-        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
-        if want == Want::Drop && r.items.iter().any(|id| stands_free(doc, *id)) {
-            // An enclosure is not hung on another one's panel: it stays on the ground.
+        let mut p = match want {
+            Want::Wiring(target) => self.wiring_pick(r, target, c)?,
+            _ => self.pick_3d(want, c, &self.limits_3d(r))?,
+        };
+        if let Command::Wiring(w) = r.command {
+            p = self.wiring_adjust(w, r, p, c);
+        }
+        if want == Want::Drop && !hangs && has_structure(doc, &r.items) {
+            // A panel or enclosure is hung on another one only when asked to.
             let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
             p = Pick {
                 at: v3(at.x, at.y, r.picks.first()?.at.z),
@@ -1008,6 +1251,12 @@ impl AppState {
         }
         if let Some(half) = &r.half {
             p = half.half_way(&p);
+        }
+        if let (Command::Devices, Some((surface, Some(grid))), Some((s, _))) =
+            (r.command, self.tools3d.snap_on, p.surface)
+            && s == surface
+        {
+            p = on_grid(doc, doc.get(grid)?, &p, f64::INFINITY)?;
         }
         Some(p)
     }
@@ -1036,13 +1285,11 @@ impl AppState {
             Some(p) => {
                 let p = self.offset_3d(&r, p);
                 r.half = None;
-                // Only while the command or the user has not settled the surface.
-                let settled = self.limits_3d(&r).surface.or(self.view3d.active_surface);
-                let picks = match settled {
-                    None => self.coinciding_3d(&p),
-                    Some(_) => vec![p],
-                };
+                let picks = self.coinciding_3d(&r, &p);
                 self.tools3d.running = Some(r);
+                if self.list_points(&p, c.screen) {
+                    return;
+                }
                 if picks.len() > 1 {
                     self.tools3d.coinciding = Some(Coinciding {
                         picks,
@@ -1071,7 +1318,11 @@ impl AppState {
             r.held = Held::Not;
         }
         self.tools3d.typed.clear();
-        if r.picks.len() < r.command.steps().len() {
+        let complete = match r.command {
+            Command::Wiring(w) => self.wiring_complete(w, &r),
+            c => r.picks.len() >= c.steps().len(),
+        };
+        if !complete {
             self.tools3d.running = Some(r);
             return;
         }
@@ -1108,7 +1359,10 @@ impl AppState {
     pub(crate) fn tool3d_type(&mut self, text: &str) -> Result<(), String> {
         use crate::coord_input::{Entry, parse_entry};
         let r = self.tools3d.running.clone().ok_or("No command runs")?;
-        let (want, _) = r.command.steps()[r.picks.len()];
+        if self.wiring_type(&r, text)? {
+            return Ok(());
+        }
+        let (want, _) = self.step_3d(&r).ok_or("No command runs")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         if let Some(p) = xyz(text).filter(|_| matches!(want, Want::Point | Want::PathPoint)) {
             // A connection point's in its item's coordinates, others from the first pick.
@@ -1254,7 +1508,15 @@ impl AppState {
     fn drop_target(&self, doc: &Document, r: &Running, to: &Pick) -> Option<(Vec3, Target)> {
         let base = r.picks.first()?.at;
         let Some((id, mut at)) = to.surface else {
-            return Some((base, Target::By(to.at - base)));
+            let by = to.at - base;
+            let taken_off = !self.tools3d.in_hierarchy
+                && has_structure(doc, &r.items)
+                && r.items.iter().any(|id| hangs(doc, *id));
+            let space = self.view3d.layout_space.filter(|_| taken_off);
+            return Some((
+                base,
+                space.map_or(Target::By(by), |space| Target::Free(space, by)),
+            ));
         };
         // Across a rail the item is held by its middle, wherever it was picked up.
         if let Some(centre) = ar::centre_line(doc, doc.get(id)?)
@@ -1268,9 +1530,21 @@ impl AppState {
         Some((base, Target::Surface(id, at)))
     }
 
-    /// The arrangement of what is placed on `surface`: on a rail, held by its middle.
-    fn arrangement_on(&self, doc: &Document, r: &Running, surface: ObjectId) -> ar::Arrangement {
+    /// The arrangement of what is placed on `surface`: on a rail, held by its middle; by `aid`,
+    /// turned as it is.
+    fn arrangement_on(
+        &self,
+        doc: &Document,
+        r: &Running,
+        surface: ObjectId,
+        aid: Option<ObjectId>,
+    ) -> ar::Arrangement {
         let mut a = self.tools3d.arrangement;
+        if let (Some(aid), Some(s)) = (aid.and_then(|id| doc.get(id)), doc.get(surface)) {
+            let x = lg::world(doc, aid).apply_direction(v3(1.0, 0.0, 0.0));
+            let on = lg::world(doc, s).inverse().apply_direction(x);
+            a.angle += on.y.atan2(on.x).to_degrees();
+        }
         a.graphical |= self.permitted(r).is_some();
         if !a.graphical
             && doc
@@ -1311,6 +1585,7 @@ impl AppState {
                     surface: Some((surface.id, (on.x, on.y))),
                     normal,
                     snap: Some(SnapKind::Aid),
+                    aid: Some(o.id),
                     ..Pick::at(w.translation)
                 })
             })
@@ -1352,6 +1627,28 @@ impl AppState {
         axes.then_inner(&lg::about_z(self.tools3d.point_angle))
     }
 
+    /// What a panel or enclosure put down at `p` belongs to, and where it stands there: the
+    /// item of the mounting surface picked, else layout space `space`.
+    fn standing_at(&self, space: ObjectId, p: &Pick) -> Result<(ObjectId, Rigid), String> {
+        let at = |v: Vec3| Rigid {
+            translation: v,
+            rotation: Quat::IDENTITY,
+        };
+        let Some((surface, (x, y))) = p.surface else {
+            return Ok((space, at(p.at)));
+        };
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let s = doc
+            .get(surface)
+            .ok_or("the mounting surface no longer exists")?;
+        let item = s
+            .parent
+            .and_then(|id| doc.get(id))
+            .ok_or("The mounting surface is not on an item")?;
+        let on = lg::world(doc, s).then_inner(&at(v3(x, y, 0.0)));
+        Ok((item.id, p3::world(doc, item).inverse().then_inner(&on)))
+    }
+
     /// Carries out command `r` with all its picks.
     fn finish_tool3d(&mut self, r: &Running) -> Result<(), String> {
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
@@ -1360,6 +1657,7 @@ impl AppState {
         let on = |p: &Pick| p.surface.ok_or("Pick a point of a mounting surface");
         let item_of = |p: &Pick| p.item.ok_or("Pick a point of an item");
         match r.command {
+            Command::Wiring(w) => self.finish_wiring(w, r)?,
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -1368,7 +1666,7 @@ impl AppState {
                     .iter()
                     .map(|d| d.function)
                     .collect();
-                let a = self.arrangement_on(doc, r, surface);
+                let a = self.arrangement_on(doc, r, surface, last.aid);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
                 self.mounting_nav
                     .selected
@@ -1390,10 +1688,12 @@ impl AppState {
             Command::Enclosure => {
                 let m = &self.logic_ui.mechanics;
                 let (size, kind) = (m.enclosure, m.enclosure_type());
-                self.place_enclosure_at(space, last.at, size, kind)?;
+                let (parent, t) = self.standing_at(space, &last)?;
+                self.place_enclosure_at(parent, &t, size, kind)?;
             }
             Command::Panel => {
-                self.place_free_panel_at(space, last.at, self.logic_ui.mechanics.panel)?;
+                let (parent, t) = self.standing_at(space, &last)?;
+                self.place_free_panel_at(parent, &t, self.logic_ui.mechanics.panel)?;
             }
             Command::Busbars => {
                 let (surface, at) = on(&last)?;
@@ -1587,10 +1887,10 @@ impl AppState {
         match (r.command, surface, world) {
             (Command::Devices, Some(s), Some(w)) => {
                 let devices = self.next_devices(doc, r);
-                let sizes: Vec<_> = devices.iter().map(d3::ToPlace::footprint).collect();
+                let sizes: Vec<_> = devices.iter().map(|d| d.footprint(doc)).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
                 let boxes: Vec<(Rigid, Vec3, Vec3)> =
-                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id))
+                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id, p.aid))
                         .iter()
                         .zip(&devices)
                         .map(|(t, d)| {
@@ -1646,11 +1946,11 @@ impl AppState {
             }
             (Command::Enclosure, _, _) => {
                 let (w, d, h) = self.logic_ui.mechanics.enclosure;
-                out.extend(self.standing_marks(doc, p.at, v3(w, d, h)));
+                out.extend(self.standing_marks(doc, p, v3(w, d, h)));
             }
             (Command::Panel, _, _) => {
                 let (w, h, d) = self.logic_ui.mechanics.panel;
-                out.extend(self.standing_marks(doc, p.at, v3(w, h, d)));
+                out.extend(self.standing_marks(doc, p, v3(w, h, d)));
             }
             (Command::Busbars, _, Some(w)) => {
                 let b = &self.place_ui.busbars;
@@ -1865,17 +2165,14 @@ impl AppState {
     }
 
     /// A box of `size` standing at `at` in the layout space.
-    fn standing_marks(&self, doc: &Document, at: Vec3, size: Vec3) -> Vec<Mark3d> {
-        let t = Rigid {
-            translation: at,
-            rotation: Quat::IDENTITY,
+    fn standing_marks(&self, doc: &Document, p: &Pick, size: Vec3) -> Vec<Mark3d> {
+        let space = self.view3d.layout_space;
+        let Some(Ok((parent, t))) = space.map(|s| self.standing_at(s, p)) else {
+            return Vec::new();
         };
-        self.placed_marks(
-            doc,
-            &[(t, Vec3::default(), size)],
-            self.view3d.layout_space,
-            &[],
-        )
+        let above = doc.get(parent).filter(|o| p3::is_item(o));
+        let world = above.map_or(t, |o| p3::world(doc, o).then_inner(&t));
+        self.placed_marks(doc, &[(world, Vec3::default(), size)], Some(parent), &[])
     }
 
     /// The boxes of the drawn items `ids` and of all mounted on them.
@@ -2019,6 +2316,7 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut ids = to_move(doc, &self.selected_items_3d());
         ids.extend(self.selected_aids_3d());
+        ids.extend(self.selected_routing_aids_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
         }
@@ -2029,6 +2327,10 @@ impl AppState {
     /// selecting and moving the selection by dragging it.
     fn mouse_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
         let typing = ui.ctx().egui_wants_keyboard_input();
+        self.refresh_wiring();
+        if !typing && resp.hovered() {
+            self.wiring_keys(ui);
+        }
         if self.tools3d.running.is_some()
             && !typing
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -2081,8 +2383,15 @@ impl AppState {
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
             r.under = listed.or(r.under);
+            if let (Some(aid), Some(s)) = (r.under.and_then(|p| p.aid), self.session())
+                && let Some(o) = s.doc.get(aid)
+            {
+                marks.extend(aid_marks(&s.doc, o, &Rigid::IDENTITY, HOVER_COLOR));
+            }
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            let hinted = r.under.filter(|_| at.is_some() || listed.is_some());
+            marks.extend(self.wiring_marks(Some(&r), hinted.as_ref()));
             if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
                 let points = self.points_named(&s.doc, &names).into_iter();
                 marks.extend(points.map(|p| Mark3d::Point {
@@ -2162,6 +2471,9 @@ impl AppState {
             if let Some(c) = self.view3d.hover.filter(|_| dragged.is_none()) {
                 marks.extend(self.hover_marks(&c));
             }
+        }
+        if self.tools3d.running.is_none() {
+            marks.extend(self.wiring_marks(None, None));
         }
         self.point_tooltip(resp);
         marks.extend(self.marked_routes());
@@ -2278,7 +2590,7 @@ impl AppState {
     /// The axes of the mounting aids while an edge or a line is to be picked (P3D-023);
     /// auxiliary lines are always drawn.
     fn axis_marks(&self, r: &Running) -> Vec<Mark3d> {
-        let step = r.command.steps().get(r.picks.len());
+        let step = self.step_3d(r);
         let (Some((Want::Edge, _)), Some(space), Some(s)) =
             (step, self.view3d.layout_space, self.session())
         else {
@@ -2514,6 +2826,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
+    wc::windows(state, ui.ctx());
     state.measure_window(ui.ctx(), resp.rect);
     context_menu(state, &resp, &i);
 }
@@ -2634,6 +2947,9 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
 }
 
 fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    if state.view3d.show_paths {
+        wc::path_filter_menu(state, ui, i);
+    }
     if let Some(only) = state.view3d.only {
         if ui.button(i.tr("Show all")).clicked() {
             state.view3d.only = None;
@@ -2675,7 +2991,16 @@ fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
         state.cancel_tool3d();
         return;
     }
-    if let Some((_, prompt)) = r.command.steps().get(r.picks.len()) {
+    if state.wiring_open_ended(r)
+        && ui
+            .button(i.tr("Finish"))
+            .on_hover_text(i.tr("What is picked so far is all (space bar)"))
+            .clicked()
+        && let Err(e) = state.wiring_confirm()
+    {
+        state.status = i.tr(&e).to_string();
+    }
+    if let Some((_, prompt)) = state.step_3d(r) {
         // Cut off, whole under the mouse, where the view is narrow: a line wider than the view
         // would widen it in the middle of a command, and the scene would not fit it any more.
         let room = (ui.available_width() - VALUE_WIDTH - 60.0).max(80.0);
@@ -2727,6 +3052,42 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
 
 /// Which drilling pattern the devices the next click places use, for each part among them
 /// that has one for each way of mounting it (P3D-018).
+/// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
+fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    ui.checkbox(
+        &mut state.tools3d.in_hierarchy,
+        i.tr("Integrate into enclosure hierarchy"),
+    );
+}
+
+/// Whether the devices in hand keep to the crossings of a grid on the surface clicked last or
+/// go anywhere on it (P3D-030).
+fn grid_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let (Some((surface, chosen)), Some(s)) = (state.tools3d.snap_on, state.session()) else {
+        return;
+    };
+    let name = |grid: Option<ObjectId>| {
+        let Some(o) = grid.and_then(|id| s.doc.get(id)) else {
+            return i.tr("Mounting surface").to_string();
+        };
+        let label = i.tr("Mounting grid");
+        match o.text(lg::NAME_KEY) {
+            "" => label.to_string(),
+            name => format!("{label}: {name}"),
+        }
+    };
+    let grids = lg::grids_on(&s.doc, surface);
+    let mut picked = chosen;
+    egui::ComboBox::from_label(i.tr("Snap to"))
+        .selected_text(name(chosen))
+        .show_ui(ui, |ui| {
+            for g in std::iter::once(None).chain(grids.into_iter().map(Some)) {
+                ui.selectable_value(&mut picked, g, name(g));
+            }
+        });
+    state.tools3d.snap_on = Some((surface, picked));
+}
+
 fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     let mut choices: Vec<Vec<String>> = Vec::new();
     if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
@@ -2798,6 +3159,9 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                         }
                     });
             });
+            ui.add_enabled_ui(!graphical, |ui| {
+                ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
+            });
             egui::ComboBox::from_label(i.tr("Placing mode"))
                 .selected_text(i.tr(a.mode.label()))
                 .show_ui(ui, |ui| {
@@ -2823,6 +3187,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add(egui::DragValue::new(v));
             }
             pattern_options(state, ui, i);
+            grid_options(state, ui, i);
         }
         Command::Length(kind) => {
             let m = &mut state.logic_ui.mechanics;
@@ -2848,6 +3213,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add(egui::DragValue::new(v).range(60.0..=10_000.0));
             }
             ui.checkbox(&mut m.component_type, i.tr("Component-type enclosure"));
+            hierarchy_option(state, ui, i);
         }
         Command::Panel => {
             let m = &mut state.logic_ui.mechanics;
@@ -2855,6 +3221,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut m.panel.0, &mut m.panel.1, &mut m.panel.2] {
                 ui.add(egui::DragValue::new(v).range(0.5..=10_000.0));
             }
+            hierarchy_option(state, ui, i);
         }
         Command::Busbars => {
             let p = &mut state.place_ui;
@@ -2882,10 +3249,28 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             ui.add(egui::TextEdit::singleline(&mut state.cutout_ui.pattern).desired_width(100.0))
                 .labelled_by(l.id);
         }
-        Command::Copy => {
-            let l = ui.label(i.tr("Total"));
-            ui.add(egui::DragValue::new(&mut state.edit3d_ui.total).range(2..=100))
-                .labelled_by(l.id);
+        Command::Move | Command::Copy => {
+            if command == Command::Copy {
+                let l = ui.label(i.tr("Total"));
+                ui.add(egui::DragValue::new(&mut state.edit3d_ui.total).range(2..=100))
+                    .labelled_by(l.id);
+            }
+            offset_fields(state, ui, i);
+            let label = match command {
+                Command::Copy => "Duplicate by offset",
+                _ => "Move by offset",
+            };
+            if ui.button(i.tr(label)).clicked()
+                && let Err(e) = state.move_by_offset_3d()
+            {
+                state.status = e;
+            }
+            let items = state.tools3d.running.as_ref().map(|r| &r.items[..]);
+            if let (Some(items), Some(s)) = (items, state.session())
+                && has_structure(&s.doc, items)
+            {
+                hierarchy_option(state, ui, i);
+            }
         }
         Command::Rotate => number(ui, i, "Angle", &mut state.edit3d_ui.angle, "°"),
         Command::Measure => {
@@ -2918,6 +3303,12 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
         }
         Command::RoutingPath => offset_fields(state, ui, i),
+        Command::Wiring(w) => {
+            wc::options_ui(state, ui, i, w);
+            if w.has_offset() {
+                offset_fields(state, ui, i);
+            }
+        }
         Command::DefinePoint => {
             let next = state.next_designation_3d();
             let l = ui.label(i.tr("Designation"));
@@ -2969,10 +3360,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             .scope(KeyScope::View3d)
     };
     for (id, label, description, key, command) in COMMANDS.iter().copied() {
-        r.register(
-            def(id, label, description, key),
-            move |s: &mut AppState, _| s.start_tool3d(command).map_err(crate::actions::fail),
-        );
+        let mut def = def(id, label, description, key);
+        // They wait for clicks in the view; ADR-0298 lists the older ones.
+        def.ui_only = matches!(command, Command::Wiring(_));
+        r.register(def, move |s: &mut AppState, _| {
+            s.start_tool3d(command).map_err(crate::actions::fail)
+        });
         r.enabled_when(id, move |s| {
             s.mouse_space().is_some()
                 && (!command.edits() || s.can_edit())

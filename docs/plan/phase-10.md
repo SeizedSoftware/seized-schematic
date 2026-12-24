@@ -66,8 +66,8 @@ licensing rules of the data exchange (below).
 * **Master-data synchronizer** (HLIB-024, HLIB-025): an integrated, background or Windows-service process with a
   controller that keeps a separate harness library in step with the master data. Under ADR-0153 the harness library
   *is* the parts database, so there is nothing to synchronize; the part-type and property mapping it would apply is
-  built as a view of the shared parts (T10.79, T10.80). A synchronizer for a separately stored library goes to
-  Phase 12 with the governance server.
+  built as a view of the shared parts (T10.79, T10.80). A synchronizer for a separately stored library was built in
+  Phase 14 (T14.25, ADR-0286).
 * **Licensing** (HWS-044): license types, the Select license dialog and co-installation rules belong to seat and
   rights governance (P12.3). The file-based exchange needs no license in our build.
 * **3D mouse** (HLIB-047 and the 3D-mouse parts of HLIB-040 and HPRJ-024): six-degree-of-freedom devices are read
@@ -312,8 +312,7 @@ T10.81: HLIB-073
 T10.82: HPRJ-050 HPRJ-051 HPRJ-068 HPRJ-069
 T10.83: HDOC-039 HDOC-049 HDOC-051 HDOC-052
 Phase 14 (services: the harness module's interactive and unattended installer, with the installer and update work,
-P12; a master-data synchronizer process or service with its controller, for a library stored apart from the parts
-database, P12.3; license types and the license dialog of the schematic data exchange, P12.3; 3D mouse devices through
-the vendor's driver SDK): HLIB-001 HLIB-024 HLIB-025
+P12; the synchronizer of a library stored apart from the parts database, T14.25; license types and the license dialog
+of the schematic data exchange, P12.3; 3D mouse devices through the vendor's driver SDK): HLIB-001 HLIB-024 HLIB-025
 HWS-044 HLIB-047 HLIB-040~ HPRJ-024~
 ```

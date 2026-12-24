@@ -91,10 +91,11 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
-* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
+* {cmd:view3d.next_handle} changes the handle the item hangs on. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
-* Where several mounting surfaces lie on the same spot, a list opens. Choose one with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click.
+* Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+* A mounting panel or an enclosure stands free in the layout space. Tick **Integrate into enclosure hierarchy** above the view to hang it below the item you put it on, so that both move together. To change this later, start {cmd:view3d.move}, tick or untick the option and put it down again.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
 
@@ -117,7 +118,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 
 | Command | What it does |
 |---|---|
-| {cmd:view3d.move} | Moves the selection from a base point to a target. An item put down on another surface belongs to it from then on |
+| {cmd:view3d.move} | Moves the selection from a base point to a target. **Move by offset** above the view moves it by **Offset X**, **Offset Y** and **Offset Z** without a click. An item put down on another surface belongs to it from then on |
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
@@ -172,6 +173,39 @@ In {cmd:settings.open}, the project settings **Routing connections** add an extr
 Wires show the display colour that {cmd:data.connection_tables} gives their colour code.
 
 {cmd:view3d.routing_path_properties} gives a path a length of its own, for the slack at a door for example.
+
+<a id="routes"></a>
+<!-- help: #wiring_connections -->
+### Change where wires run
+
+The menu **Routes** above the 3D view has the commands. Paths you can pick show a small ring in their middle.
+
+* {cmd:view3d.change_route} moves wires from one path to another. Click the source path, then the target path. The window **Connections** lists the wires on the source path: tick those to move. With **Several paths** you pick any number of each, and the space bar ends the choice. An unrouted wire has a ring too and can be put on a path. A moved wire keeps to the path you gave it, whatever the connection filters say.
+* {cmd:view3d.entry_point} makes the wires of the selected devices enter the network at the duct, path or cut-out you click.
+* {cmd:view3d.routing_connection} connects two connection points that no page connects. Click a point, or a device and then one of its points in the list. **Route connection freely** leads it outside the ducts. Draw it in the schematic later: the project check reports it until then.
+* {cmd:routing3d.filter} says which wires may use the selected ducts and paths. The values come from the project settings.
+* {cmd:view3d.track_network} colours all that wires can reach from a duct or path. A click on another one switches to it.
+* {cmd:view.routing_paths_3d} shows only what wires may run through and makes the rest see-through. **Connection filter** limits it to some values.
+* {cmd:routing3d.fill} shows how full ducts and paths are: green, yellow near the limit, red above it. Call it again after a change. {cmd:view.fill_3d} hides it.
+
+A click on a wire selects its connection.
+
+Pipes have straight segments and elbows. {cmd:view3d.move_bend} moves a segment, {cmd:view3d.new_bend} pulls a new bend out of one, {cmd:view3d.delete_bend} takes an elbow out, and {cmd:view3d.bend_radius} gives an elbow a radius of its own. Click the ring, then one of the arrows, then the new place, or type the distance. An elbow tighter than the part allows is bright blue.
+
+<a id="routing-aids"></a>
+<!-- help: #routing_aid_properties; #routing_accessory_part -->
+### Lead wires outside ducts
+
+The menu **Routing aids** places what guides wires where there are no ducts. {cmd:routing3d.generate} takes them into the network.
+
+* {cmd:view3d.curve} draws a curve through the points you click, and the space bar ends it. O holds the next point to one axis or plane. G turns the direction at the last point, B bends the curve more there, Shift+B less.
+* {cmd:view3d.control_point} adds a point to a curve, {cmd:view3d.curve_run} moves one, and {cmd:view3d.align_curve} makes an end leave parallel to an edge. With Shift it leaves the other way.
+* {cmd:view3d.routing_range} draws a space in which wires take the direct way, behind a mounting panel for example.
+* {cmd:view3d.wiring_cutout} draws an opening through a panel. Each wire through it gets the **Extra length**.
+* {cmd:view3d.aid_size} moves a corner of a range or cut-out along an arrow.
+* {cmd:view3d.clamp}, {cmd:view3d.tie} and {cmd:view3d.protection} hold and protect wires. **Part selection…** gives them a part, which then counts in the bill of materials. {cmd:routing3d.check_bundles} reports ties and protections whose wires are too thin or too thick for them.
+
+Double-click a curve, range or cut-out to change its points or its size as numbers. The layout space navigator lists all routing aids.
 
 <a id="connection-points"></a>
 ### Set where wires leave a device

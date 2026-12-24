@@ -37,6 +37,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     w.behind = false;
     w.locked = state.harness_locked_parts();
+    w.waiting = state.harness_waiting_parts();
     if let Ok(doc) = state.library_doc() {
         w.open.retain(|id| doc.get(*id).is_some());
         w.selected.retain(|id| doc.get(*id).is_some());
@@ -62,6 +63,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .show(ctx, |ui| contents(state, ui, &i, &mut w, &mut ask));
     view::dialogs(state, ctx, &i, &mut w, &mut ask);
     crate::harness_chooser_ui::window(state, ctx, &i, &mut w.chooser, &mut ask);
+    crate::library_sync_ui::master_dialog(state, ctx, &i, &mut w.master, &mut ask);
     // The window is back in its place before the request runs: requests open parts, show
     // results and close their own dialogs in it.
     state.harness_window = open.then_some(w);
@@ -154,6 +156,19 @@ fn menus(
             ui.close();
         }
         ui.menu_button(i.tr("Recent libraries"), |ui| recent(state, ui, i, ask));
+        ui.separator();
+        let writable = state.harness_library.as_ref().is_some_and(|l| !l.read_only);
+        if ui
+            .add_enabled(writable, egui::Button::new(i.tr("Master data…")))
+            .clicked()
+        {
+            w.master = Some(crate::library_sync_ui::MasterForm::of(state));
+            ui.close();
+        }
+        if ui.button(i.tr("Synchronizer…")).clicked() {
+            *ask = Some(Box::new(|s: &mut AppState| s.open_synchronizer()));
+            ui.close();
+        }
     });
     if let Some(l) = &state.harness_library {
         let connection = l.connection.display().to_string();
@@ -528,6 +543,13 @@ fn categories(
         }
     }
     ui.separator();
+    if ui
+        .button(i.tr("Reload categories"))
+        .on_hover_text(i.tr("Shows what others changed and files parts without a category under their type and supplier"))
+        .clicked()
+    {
+        *ask = Some(Box::new(|s: &mut AppState| s.reload_harness_categories()));
+    }
     if ui.button(i.tr("New category…")).clicked() {
         w.new_category = Some(NewCategory {
             name: String::new(),

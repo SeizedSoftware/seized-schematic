@@ -505,7 +505,7 @@ pub fn mounting_grid(
 /// The intersections of grid `o` in its own coordinates; unlimited directions run to the
 /// surface's end.
 pub fn grid_points(doc: &Document, o: &Object) -> Vec<(f64, f64)> {
-    let (dx, dy) = (dec(o, GRID_DX_KEY), dec(o, GRID_DY_KEY));
+    let (dx, dy) = grid_step(o);
     if dx <= 0.0 || dy <= 0.0 {
         return Vec::new();
     }
@@ -528,6 +528,19 @@ pub fn grid_points(doc: &Document, o: &Object) -> Vec<(f64, f64)> {
         }
     }
     out
+}
+
+/// The increments of grid `o` in X and Y.
+pub fn grid_step(o: &Object) -> (f64, f64) {
+    (dec(o, GRID_DX_KEY), dec(o, GRID_DY_KEY))
+}
+
+/// The mounting grids on mounting surface `surface`.
+pub fn grids_on(doc: &Document, surface: ObjectId) -> Vec<ObjectId> {
+    doc.children(surface)
+        .filter(|o| kind(o) == Some(Kind::MountingGrid))
+        .map(|o| o.id)
+        .collect()
 }
 
 /// The world frame of the grid intersection nearest `p` (world), when within `tol` of it

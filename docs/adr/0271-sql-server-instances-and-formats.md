@@ -41,4 +41,5 @@ format could be upgraded in a file but not on a server. The integrity check look
 
 * Integrated login exists on Windows only, and a server login's password is asked for once per session (ADR-0105).
 * A part that already used an added category by the number 27 or 28 now shows a built-in one and has to be set again.
-* No test reaches a real server; T14.34 runs one.
+* The parts database, its upgrade and the connection test pass against SQL Server 2022 (ADR-0313). Named instances and
+  the operating system's login do not run there: its Linux container has neither.

@@ -686,6 +686,8 @@ pub struct AppState {
     pub harness_library: Option<crate::harness_library_ui::OpenLibrary>,
     pub harness_window: Option<crate::harness_library_ui::LibraryWindow>,
     pub harness_dialog: Option<crate::harness_library_ui::Dialog>,
+    /// The synchronizer inside the program and the controller's window (ADR-0286).
+    pub library_sync: crate::library_sync_ui::Synchronizer,
     /// A library part's open 3D window (T10.19, ADR-0160).
     pub harness_w3d: Option<crate::harness_window3d_ui::Window3d>,
     /// A library part's 2D windows (T10.23, ADR-0160).
@@ -956,7 +958,8 @@ pub struct AppState {
     /// The matching results of Automatic interpretation (P3D-034).
     pub interpret_results: Vec<seized_core::interpret3d::Ranked>,
     /// The routing aids inputs of the layout space navigator (ADR-0133).
-    pub aids_ui: crate::routing_aids_ui::AidsUi,
+    /// The shape of the routing aid whose properties are open.
+    pub aid_properties: Option<crate::routing_aids_ui::AidProperties>,
     /// T8.19: phase busbars, net optimisation and bundling.
     pub wiring_tools: crate::wiring_tools3d_ui::WiringToolsUi,
     /// T8.23: the cut-out dialog's values (P3D-019).
@@ -1387,7 +1390,7 @@ impl AppState {
             layout_copy_ui: Default::default(),
             macro3d_ui: Default::default(),
             interpret_results: Vec::new(),
-            aids_ui: Default::default(),
+            aid_properties: None,
             wiring_tools: Default::default(),
             cutout_ui: Default::default(),
             machine_ui: Default::default(),
@@ -1419,6 +1422,7 @@ impl AppState {
             harness_w3d: None,
             harness_w2d: None,
             harness_dialog: None,
+            library_sync: Default::default(),
             harness_backup: None,
             harness_structure: None,
             harness_new_project: None,

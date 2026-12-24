@@ -70,3 +70,10 @@ the application through `config_formula::Host` (T11.23).
   the model.
 * **Applying image transformations when the formula runs.** That would mean decoding and re-encoding pixels on every
   evaluation, for values that are often only compared or passed on.
+
+## Amended 2026-12-24: SQL Server values (T14.34)
+
+The first run against a real SQL Server showed that dates, times, XML and binary values came as the driver's debug text,
+also for NULL, whole decimals with `.0`, an empty result without its columns, and that the source's user and password were
+ignored. They now come as from the other databases: dates as `2026-12-24 10:20:30`, binary values as `<binary>`. A
+user given next to a connection string logs in instead of the string's own.

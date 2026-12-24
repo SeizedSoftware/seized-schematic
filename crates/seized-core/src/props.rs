@@ -1303,6 +1303,19 @@ impl PropertyRegistry {
                 ValueType::Text,
             )
             .category("Harness"),
+            // RTE-007: what a cable tie or a protection takes.
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MIN_BUNDLE_KEY,
+                "Minimum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
+            PropertyDef::new(
+                crate::routing_aids3d::PART_MAX_BUNDLE_KEY,
+                "Maximum bundle diameter",
+                ValueType::Dec,
+            )
+            .category("Fluid power, process, mechanical and measuring data"),
             PropertyDef::new("part.harness_strands", "Wire strands", ValueType::Int)
                 .category("Harness"),
             PropertyDef::new(pn::STRIPE_COLOR_KEY, "Stripe color", ValueType::Text)
@@ -1966,6 +1979,7 @@ impl PropertyRegistry {
             (w3::SELECTABLE_KEY, "Selectable"),
             (w3::HIGHLIGHTABLE_KEY, "Highlightable"),
             (w3::VISIBLE_KEY, "Visible"),
+            (crate::harness_master::FROM_MACRO_KEY, "From the 3D macro"),
         ] {
             self.define(w3::CLASS, PropertyDef::new(k, n, ValueType::Bool));
         }
@@ -2156,6 +2170,19 @@ impl PropertyRegistry {
             crate::parts::DATABASE_CLASS,
             PropertyDef::new(lo::COLUMNS_KEY, "Visible properties", ValueType::Text).internal(),
         );
+        // T14.25: a library kept apart from the master data (ADR-0286).
+        use crate::harness_sync as sync;
+        self.define(
+            crate::parts::DATABASE_CLASS,
+            PropertyDef::new(sync::MASTER_KEY, "Master data", ValueType::Text).internal(),
+        );
+        for (k, n, t) in [
+            (sync::LIBRARY_PART_KEY, "Library part", ValueType::Text),
+            (sync::MASTER_PART_KEY, "Master data part", ValueType::Text),
+            (sync::STAMP_KEY, "Synchronized", ValueType::DateTime),
+        ] {
+            self.define(sync::RECORD_CLASS, PropertyDef::new(k, n, t).internal());
+        }
         // T10.13: reports (ADR-0159).
         use crate::harness_reports as rep;
         for (k, n) in [

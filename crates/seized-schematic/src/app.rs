@@ -158,6 +158,11 @@ impl SeizedSchematicApp {
                 Err(e) => s.report_error(format!("Command line: /Library: {e}")),
             }
         }
+        if cmd.synchronizer_controller
+            && let Err(e) = s.open_synchronizer()
+        {
+            s.report_error(e);
+        }
         self.start_minimized = cmd.frame == crate::cmdline::Frame::Minimized;
         self.start_hidden = cmd.frame == crate::cmdline::Frame::Hidden;
         let s = &mut self.state;
@@ -501,7 +506,9 @@ impl SeizedSchematicApp {
         for (id, key) in keys {
             // A command that cannot run leaves its key to the view under the mouse: Del in a
             // 3D window deletes there while the page editor has nothing selected.
+            // ADR-0243: nor while the running 3D command has a use of its own for it.
             if let Some(sc) = shortcut::parse(&key)
+                && !(self.state.view3d.hovered && self.state.wiring_uses(sc.logical_key))
                 && ctx.input(|i| i.key_pressed(sc.logical_key))
                 && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -611,6 +618,8 @@ impl SeizedSchematicApp {
                     .unwrap_or(&self.state.status),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // HLIB-024: how the open library stands with its master data.
+                crate::library_sync_ui::status_icon(&mut self.state, ui, &i);
                 // MCP-001: the agents' server, its address and the connected sessions.
                 if let Some(status) = self.state.mcp_status() {
                     if ui
@@ -2906,6 +2915,7 @@ impl eframe::App for SeizedSchematicApp {
         self.customize_window(&ctx);
         self.system_messages(&ctx);
         crate::routing3d_ui::report_window(&mut self.state, &ctx);
+        crate::routing_aids_ui::properties_window(&mut self.state, &ctx);
         crate::workspace_ui::show(&mut self.state, &ctx, &mut self.workspace_name);
         crate::identifier_ui::show(&mut self.state, &ctx);
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
@@ -2917,6 +2927,7 @@ impl eframe::App for SeizedSchematicApp {
             // HLIB-008: the harness library is shared too, or waited for.
             self.state.refresh_harness_library();
         }
+        self.state.poll_library_sync(&ctx);
         if self.state.project.is_some() {
             if refresh {
                 self.state.refresh_shared();
@@ -2987,6 +2998,7 @@ impl eframe::App for SeizedSchematicApp {
             crate::catalog_ui::window(&mut self.state, &ctx);
         }
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
+        crate::library_sync_ui::controller(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
         crate::harness_place_ui::window(&mut self.state, &ctx);
@@ -3127,6 +3139,7 @@ mod ui_tests {
     mod projects;
     mod property_model;
     mod routing3d;
+    mod routing_mouse;
     mod sequence;
     mod standard_change;
     mod translation;

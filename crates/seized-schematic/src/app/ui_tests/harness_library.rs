@@ -174,3 +174,57 @@ fn every_tab_of_every_kind_of_part_draws_with_named_fields() {
         }
     }
 }
+
+#[test]
+fn master_data_are_chosen_and_the_synchronizer_is_set_up_in_the_windows() {
+    // HLIB-024, HLIB-025: the link in the library's menu, the icon only with the integrated
+    // synchronizer on, the controller's list.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_parts_database(&tmp.path().join("Company"))
+        .unwrap();
+    s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label("Synchronizer").is_none());
+    h.get_by_label("Library").click();
+    h.run_steps(4);
+    h.get_by_label("Master data…").click();
+    h.run_steps(4);
+    h.get_by_label("The master data are in another parts database")
+        .click();
+    h.run_steps(4);
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    let s = &mut h.state_mut().state;
+    assert!(s.harness_master().is_some());
+    s.set_setting(
+        seized_core::harness_sync::INTEGRATED_SETTING,
+        seized_core::value::Value::Bool(true),
+    )
+    .unwrap();
+    s.harness_window = None;
+    h.run_steps(4);
+    // The status bar's icon opens the controller.
+    h.get_by_label("Synchronizer").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("No synchronizer is running.").is_none());
+    h.get_by_label("Settings").click();
+    h.run_steps(4);
+    let config = h.state().state.config.root.clone();
+    let listed = || {
+        seized_store::library_sync::Settings::load(&config)
+            .unwrap()
+            .libraries
+            .len()
+    };
+    assert_eq!(listed(), 1);
+    h.get_by_label("Remove Lib").click();
+    h.run_steps(4);
+    assert_eq!(listed(), 0);
+    h.get_by_label("Add library").click();
+    h.run_steps(4);
+    h.get_by_label("Lib").click();
+    h.run_steps(4);
+    assert_eq!(listed(), 1);
+}

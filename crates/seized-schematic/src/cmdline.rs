@@ -70,6 +70,9 @@ pub struct CommandLine {
     /// `/Library:file` (HLIB-007): the harness library of this connection file opened at
     /// start.
     pub library: Option<String>,
+    /// `/SynchronizerController` (HLIB-025): the library synchronizer's controller opened at
+    /// start, as after login.
+    pub synchronizer_controller: bool,
     /// A project file opened at start (HPRJ-011).
     pub project: Option<String>,
     /// The document of [`Self::project`] opened in it (HPRJ-011).
@@ -236,6 +239,7 @@ impl CommandLine {
                     c.log_to_csv = Some(value.ok_or("/LogToCsv needs a file")?.to_string())
                 }
                 "library" => c.library = Some(value.ok_or("/Library needs a file")?.to_string()),
+                "synchronizercontroller" => c.synchronizer_controller = true,
                 "nosplash" => {}
                 n if NOT_YET.contains(&n) => c
                     .notes

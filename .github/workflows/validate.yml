@@ -73,6 +73,19 @@ jobs:
         ports:
           - 5432:5432
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+      # The owner of the repository accepted Microsoft's licence terms for this container
+      # (Developer edition, for tests only) on 2026-12-24.
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Only-for-tests-1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Only-for-tests-1 -Q 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,10 +94,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - name: PostgreSQL as a data source
+      - name: Data sources, parts, dictionary and project management on the servers
         env:
           SEIZED_TEST_POSTGRES_URL: postgres://postgres:test@localhost:5432/postgres
-        run: cargo test -p seized-store --lib postgres
+          SEIZED_TEST_SQL_SERVER: Server=tcp:localhost,1433;User Id=sa;Password=Only-for-tests-1;TrustServerCertificate=true
+        run: cargo test -p seized-store --lib -- server postgres
 
   report:
     needs: [files, databases]
