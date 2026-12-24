@@ -132,13 +132,16 @@ fn moved(by: Vec3) -> Rigid {
     }
 }
 
+/// The part of each door or mounting panel, for those that have one.
+type PartsOf = Vec<Option<Row>>;
+
 /// The doors and mounting panels enclosure part `part` of `db` has in its tables, with the
 /// parts they are.
 fn fittings(
     db: &Document,
     part: ObjectId,
     size: (f64, f64, f64),
-) -> Result<(Fittings, Vec<Option<Row>>, Vec<Option<Row>>), String> {
+) -> Result<(Fittings, PartsOf, PartsOf), String> {
     let (w, d, h) = size;
     let (mut doors, mut door_parts) = (Vec::new(), Vec::new());
     for row in ps::DOORS.of(db, part) {
@@ -879,7 +882,7 @@ pub(crate) mod tests {
         let (ids, c) = d3::place_devices_at(
             &s.doc,
             surface,
-            &[device.clone()],
+            std::slice::from_ref(&device),
             &[moved(v3(100.0, 100.0, 0.0))],
             &mut store(),
         )
