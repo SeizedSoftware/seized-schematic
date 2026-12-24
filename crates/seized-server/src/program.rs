@@ -108,8 +108,12 @@ fn run(program: &Path, args: &[OsString], work: &Path, longest: Duration) -> Res
         .unwrap_or("it ended without a message")
         .trim_start_matches("seized-schematic-cli: ")
         .to_string();
-    // Where the server keeps its files is not for whoever uploaded the project.
-    Err(last.replace(&*work.to_string_lossy(), "…"))
+    // Where the server keeps its files is not for whoever uploaded the project. The program may
+    // name the folder as the system does, past the links on the way to it.
+    let real = work.canonicalize().map_err(failed)?;
+    Err(last
+        .replace(&*real.to_string_lossy(), "…")
+        .replace(&*work.to_string_lossy(), "…"))
 }
 
 /// The program and what it is doing.
@@ -255,11 +259,15 @@ mod tests {
     use super::*;
 
     fn sh(script: &str, longest: u64) -> Result<(), String> {
-        let work = tempfile::tempdir().unwrap();
+        // Through a link, as the temporary folder of macOS and many a data directory are.
+        let dir = tempfile::tempdir().unwrap();
+        let (real, work) = (dir.path().join("real"), dir.path().join("work"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &work).unwrap();
         run(
             Path::new("/bin/sh"),
             &["-c".into(), script.into()],
-            work.path(),
+            &work,
             Duration::from_millis(longest),
         )
     }
@@ -267,11 +275,13 @@ mod tests {
     #[test]
     fn a_run_is_ended_when_it_takes_too_long_and_says_why_it_failed() {
         assert_eq!(sh("exit 0", 5000), Ok(()));
-        let e = sh(
-            "echo first >&2; echo \"$PWD/x: no project\" >&2; exit 1",
-            5000,
-        );
-        assert_eq!(e.unwrap_err(), "…/x: no project");
+        for folder in ["$(pwd -P)", "${HOME%/home}"] {
+            let e = sh(
+                &format!("echo first >&2; echo \"{folder}/x: no project\" >&2; exit 1"),
+                5000,
+            );
+            assert_eq!(e.unwrap_err(), "…/x: no project");
+        }
         assert_eq!(sh("sleep 30", 100).unwrap_err(), "It took too long");
     }
 
@@ -280,6 +290,6 @@ mod tests {
         // Cargo sets this for the tests: here it stands for a secret of the operator.
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
         assert_eq!(sh("test -z \"$CARGO_MANIFEST_DIR\"", 5000), Ok(()));
-        assert_eq!(sh("test \"$HOME\" = \"$PWD/home\"", 5000), Ok(()));
+        assert_eq!(sh("test \"$HOME\" -ef home", 5000), Ok(()));
     }
 }
