@@ -10,6 +10,7 @@ use seized_core::value::Value;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::file_lock::FileLock;
 use crate::parts_store::PartsDb;
 use crate::sql_server::{Login, Server};
 
@@ -215,7 +216,7 @@ pub struct Opened {
     pub db: PartsDb,
     pub read_only: bool,
     /// Holds a file library for its first user while open.
-    pub guard: Option<std::fs::File>,
+    pub guard: Option<FileLock>,
 }
 
 /// The file a file library's first user holds (HLIB-008: first come, first served).
@@ -234,14 +235,14 @@ pub fn backup_file(path: &Path) -> PathBuf {
 
 /// Claims file library `path` for writing (HLIB-008): the held guard, or none when another
 /// user has it.
-pub fn claim(path: &Path) -> Result<Option<std::fs::File>, String> {
+pub fn claim(path: &Path) -> Result<Option<FileLock>, String> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(guard_file(path))
         .map_err(|e| e.to_string())?;
-    Ok(file.try_lock().is_ok().then_some(file))
+    Ok(FileLock::exclusive(file).ok())
 }
 
 /// Whether library `db` is shared (HLIB-008).
@@ -257,7 +258,7 @@ pub fn is_shared(db: &PartsDb) -> bool {
 /// Joins shared file library `file`, open as `db`, for user `name` (HLIB-008): parts are locked
 /// one by one while the returned presence file is held. None where there is nothing to join: a
 /// library on a server, or one opened as a copy.
-pub fn join(db: &mut PartsDb, file: &Path, name: &str) -> Result<Option<std::fs::File>, String> {
+pub fn join(db: &mut PartsDb, file: &Path, name: &str) -> Result<Option<FileLock>, String> {
     let mut users = file.as_os_str().to_owned();
     users.push(".users");
     let users = PathBuf::from(users);
@@ -268,7 +269,7 @@ pub fn join(db: &mut PartsDb, file: &Path, name: &str) -> Result<Option<std::fs:
     std::fs::create_dir_all(&users).map_err(failed)?;
     let lease = uuid::Uuid::new_v4().to_string();
     let presence = std::fs::File::create(users.join(format!("{lease}.lock"))).map_err(failed)?;
-    presence.try_lock().map_err(|e| failed(e.into()))?;
+    let presence = FileLock::exclusive(presence).map_err(|e| failed(e.into()))?;
     let who = seized_core::command::Holder {
         sign_in: lease.clone(),
         name: name.to_string(),

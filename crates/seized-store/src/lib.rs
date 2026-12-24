@@ -16,6 +16,7 @@ pub mod dictionary_server;
 pub mod dictionary_store;
 pub mod documents;
 pub mod favorites_xml;
+pub mod file_lock;
 pub mod forms_store;
 pub mod harness_bookmarks;
 pub mod harness_files;

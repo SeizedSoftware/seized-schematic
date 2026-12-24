@@ -10,6 +10,7 @@ use seized_core::config_component::Datum;
 use seized_core::config_formula as cf;
 use seized_core::config_job::{self as cj, Job};
 use seized_core::object::Document;
+use seized_store::file_lock::FileLock;
 
 use crate::state::AppState;
 
@@ -167,8 +168,7 @@ pub fn ready(p: &Path) -> bool {
         return false;
     }
     match std::fs::OpenOptions::new().read(true).write(true).open(p) {
-        // The lock is released when the file is closed at the end of this block.
-        Ok(f) => f.try_lock().is_ok(),
+        Ok(f) => FileLock::exclusive(f).is_ok(),
         Err(_) => false,
     }
 }

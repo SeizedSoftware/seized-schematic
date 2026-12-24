@@ -11,6 +11,7 @@ use seized_core::props::{PropertyRegistry, class};
 use seized_core::value::Value;
 use serde::{Deserialize, Serialize};
 
+use crate::file_lock::FileLock;
 use crate::{ProjectDb, StoreError};
 
 pub const PROJECT_EXT: &str = "ssch";
@@ -272,7 +273,7 @@ fn validate_name(name: &str) -> Result<()> {
 /// Holds the OS lock on the project's lock file for as long as the project is open.
 #[derive(Debug)]
 pub struct LockGuard {
-    _file: fs::File,
+    _file: FileLock,
     /// `lock.info` written by an exclusive holder; removed on close.
     info_path: Option<PathBuf>,
 }
@@ -467,15 +468,15 @@ fn would_block(e: &fs::TryLockError) -> bool {
 fn take_lock(data: &Path, mode: OpenMode, env: &dyn Environment) -> Result<Option<LockGuard>> {
     let file = open_lock_file(data)?;
     let attempt = match mode {
-        OpenMode::Exclusive => file.try_lock(),
-        OpenMode::Default | OpenMode::ReadOnly => file.try_lock_shared(),
+        OpenMode::Exclusive => FileLock::exclusive(file),
+        OpenMode::Default | OpenMode::ReadOnly => FileLock::shared(file),
     };
-    match attempt {
-        Ok(()) => {}
+    let file = match attempt {
+        Ok(lock) => lock,
         Err(e) if would_block(&e) => return Err(ProjectError::Locked(read_lock_info(data))),
         Err(fs::TryLockError::Error(e)) => return Err(ProjectError::Io(e)),
         Err(_) => unreachable!("TryLockError has two variants"),
-    }
+    };
     if mode == OpenMode::ReadOnly {
         return Ok(None); // probe only; dropping `file` releases the shared lock
     }
@@ -567,7 +568,7 @@ const USERS_DIR: &str = "users";
 /// without closing (a crash), so readers can tell stale entries apart on any platform and
 /// network share. The entry itself stays unlocked: on Windows a locked file cannot be read.
 struct PresenceGuard {
-    _lock: fs::File,
+    _lock: FileLock,
     entry: PathBuf,
 }
 
@@ -613,7 +614,7 @@ impl OpenProject {
             .truncate(false)
             .write(true)
             .open(presence_lock_path(&entry))?;
-        lock.try_lock().map_err(|e| match e {
+        let lock = FileLock::exclusive(lock).map_err(|e| match e {
             fs::TryLockError::Error(e) => ProjectError::Io(e),
             fs::TryLockError::WouldBlock => ProjectError::Locked(None),
         })?;
@@ -682,13 +683,12 @@ fn ensure_closed(data: &Path) -> Result<()> {
 
 /// Takes the exclusive lock of a closed project's data folder `data` and returns it (none
 /// when the folder does not exist); [`ProjectError::Locked`] while anyone has it open.
-fn lock_closed(data: &Path) -> Result<Option<fs::File>> {
+fn lock_closed(data: &Path) -> Result<Option<FileLock>> {
     if !data.exists() {
         return Ok(None);
     }
-    let lock = open_lock_file(data)?;
-    match lock.try_lock() {
-        Ok(()) => Ok(Some(lock)),
+    match FileLock::exclusive(open_lock_file(data)?) {
+        Ok(lock) => Ok(Some(lock)),
         Err(e) if would_block(&e) => Err(ProjectError::Locked(read_lock_info(data))),
         Err(fs::TryLockError::Error(e)) => Err(ProjectError::Io(e)),
         Err(_) => unreachable!("TryLockError has two variants"),
@@ -698,7 +698,7 @@ fn lock_closed(data: &Path) -> Result<Option<fs::File>> {
 /// Keeps the project at `path` closed for as long as the returned guard lives (backup and
 /// restore, PRJ-047): nobody can open it meanwhile. Refused while anyone has it open, also
 /// write-protected (which takes no lock but announces itself).
-pub(crate) fn hold_closed(path: &Path) -> Result<Option<fs::File>> {
+pub(crate) fn hold_closed(path: &Path) -> Result<Option<FileLock>> {
     let file = read_project_file(path)?;
     let guard = lock_closed(&data_dir_named(path, &file))?;
     if !present_users(path)?.is_empty() {
