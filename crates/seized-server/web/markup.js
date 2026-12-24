@@ -5,10 +5,13 @@
 "use strict";
 
 const Markup = (() => {
+  const { T, L } = Shell;
   const NS = "http://www.w3.org/2000/svg";
-  const STATUSES = ["Draft", "Review", "Approved", "Done", "Rejected"];
-  const TOOLS = [["Sketch", "Sketch"], ["Line", "Line"], ["Rectangle", "Rectangle"],
-    ["Polygon", "Polygon"], ["Text", "Text"], ["Attachment", "Attachment"], ["Check", "Check mark"]];
+  /** The statuses as the server names them, and as they are shown. */
+  const STATUSES = [L("Draft"), L("Review"), L("Approved"), L("Done"), L("Rejected")];
+  const TOOLS = [["Sketch", L("Sketch")], ["Line", L("Line")], ["Rectangle", L("Rectangle")],
+    ["Polygon", L("Polygon")], ["Text", L("Text")], ["Attachment", L("Attachment")], ["Check", L("Check mark")]];
+  const KINDS = { Description: L("Description"), Comment: L("Comment") };
   let ctx = null; // { api, project, version, page(), goPage(n), me, el(id) }
   let data = { redlinings: [], greenlinings: [] };
   let settings = { pen: "None", templates: false, green_private: false };
@@ -16,9 +19,12 @@ const Markup = (() => {
   let pen = "None", tool = null, active = null, shown = true, drawing = null;
 
   const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  /** `text` in the page's language, for HTML. */
+  const t9n = (text, ...values) => esc(T(text, ...values));
   const base = () => "/viewer/projects/" + ctx.project + "/versions/" + ctx.version;
-  const name = (id) => (ctx.names[id] || (id ? id.slice(0, 8) : "(left)"));
+  const name = (id) => (ctx.names[id] || (id ? id.slice(0, 8) : T("(left)")));
   const mine = (m) => m.creator === ctx.me.id;
 
   async function reload() {
@@ -48,13 +54,13 @@ const Markup = (() => {
       return x;
     };
     const items = [
-      b("Red pen", pen === "Red", () => { pen = pen === "Red" ? "None" : "Red"; tools(); }, "Red-lining (R)"),
-      b("Green pen", pen === "Green", () => { pen = pen === "Green" ? "None" : "Green"; tools(); }, "Green-lining"),
+      b(T("Red pen"), pen === "Red", () => { pen = pen === "Red" ? "None" : "Red"; tools(); }, T("Red-lining (R)")),
+      b(T("Green pen"), pen === "Green", () => { pen = pen === "Green" ? "None" : "Green"; tools(); }, T("Green-lining")),
     ];
     const allowed = pen === "Green" ? ["Sketch", "Check"] : TOOLS.map((t) => t[0]).filter((t) => t !== "Check");
     for (const [t, label] of TOOLS) {
       if (!allowed.includes(t) && pen !== "None") continue;
-      items.push(b(label, tool === t, () => {
+      items.push(b(T(label), tool === t, () => {
         // CLD-080: a tool clicked without a pen takes the default pen, red when none is set.
         if (pen === "None") pen = settings.pen === "Green" ? "Green" : "Red";
         if (pen === "Green" && !["Sketch", "Check"].includes(t)) pen = "Red";
@@ -62,12 +68,12 @@ const Markup = (() => {
         tools();
       }));
     }
-    if (active) items.push(b("Complete", false, () => { active = null; tools(); list(); }, "Close the active red-lining"));
-    items.push(b(shown ? "Hide markups" : "Show markups", false, () => { shown = !shown; tools(); draw(); }));
+    if (active) items.push(b(T("Complete"), false, () => { active = null; tools(); list(); }, T("Close the active red-lining")));
+    items.push(b(shown ? T("Hide markups") : T("Show markups"), false, () => { shown = !shown; tools(); draw(); }));
     const act = data.redlinings.find((r) => r.id === active);
     const label = document.createElement("span");
     label.className = "muted";
-    label.textContent = act ? "Active: " + act.description : "";
+    label.textContent = act ? T("Active: {}", act.description) : "";
     items.push(label);
     bar.replaceChildren(...items);
   }
@@ -83,14 +89,14 @@ const Markup = (() => {
       const dot = document.createElement("span");
       const unread = !r.read_by.includes(me);
       dot.className = "dot" + (unread ? " unread" : "");
-      dot.title = unread ? "Unread" : "Mark unread";
+      dot.title = unread ? T("Unread") : T("Mark unread");
       dot.onclick = async (e) => {
         e.stopPropagation();
         await ctx.api(base() + "/redlinings/" + r.id + "/read", "POST", { read: unread });
         reload();
       };
       const text = document.createElement("span");
-      text.innerHTML = "<b class='red'>" + esc(r.status) + "</b> " + esc(r.description);
+      text.innerHTML = "<b class='red'>" + t9n(r.status) + "</b> " + esc(r.description);
       row.append(dot, text);
       row.onclick = () => select(r);
       rows.push(row);
@@ -98,11 +104,11 @@ const Markup = (() => {
     for (const g of data.greenlinings) {
       const row = document.createElement("div");
       row.className = "mk";
-      row.innerHTML = "<b class='green'>" + (g.private ? "Private" : "Public") + "</b> " + esc(name(g.creator));
+      row.innerHTML = "<b class='green'>" + (g.private ? t9n("Private") : t9n("Public")) + "</b> " + esc(name(g.creator));
       row.onclick = () => greenProperties(g);
       rows.push(row);
     }
-    if (!rows.length) rows.push(Object.assign(document.createElement("div"), { className: "muted", textContent: "No markups" }));
+    if (!rows.length) rows.push(Object.assign(document.createElement("div"), { className: "muted", textContent: T("No markups") }));
     box.replaceChildren(...rows);
   }
 
@@ -194,7 +200,7 @@ const Markup = (() => {
       ev.preventDefault();
       const p = toPage(ev);
       if (tool === "Text" || tool === "Attachment") {
-        const text = prompt(tool === "Text" ? "Text:" : "Attachment name:");
+        const text = prompt(tool === "Text" ? T("Text") : T("Name of the attachment"));
         if (text) finish({ shape: tool, page: ctx.page(), points: [p], text });
         return;
       }
@@ -244,7 +250,7 @@ const Markup = (() => {
         active = r.id;
       }
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     shown = true;
     await reload();
@@ -255,7 +261,7 @@ const Markup = (() => {
   function templateOptions(kind, chosen) {
     if (!settings.templates) return "";
     const own = templates.filter((t) => t.kind === kind);
-    return "<select data-template><option value=''>Template…</option>" + own.map((t) =>
+    return "<select data-template><option value=''>" + t9n("Template…") + "</option>" + own.map((t) =>
       "<option value='" + esc(t.id) + "'" + (t.id === chosen ? " selected" : "") + ">" + esc(t.text.slice(0, 60)) + "</option>").join("") + "</select>";
   }
   function fillFromTemplate(dlg, area) {
@@ -264,7 +270,8 @@ const Markup = (() => {
   }
   function ask(html) {
     const dlg = $("markup-dialog");
-    dlg.innerHTML = "<form method='dialog'>" + html + "<p class='actions'><button value='cancel'>Cancel</button> <button value='ok'>OK</button></p></form>";
+    dlg.innerHTML = "<form method='dialog'>" + html + "<p class='actions'><button value='cancel'>" + t9n("Cancel") +
+      "</button> <button value='ok'>OK</button></p></form>";
     dlg.showModal();
     return dlg;
   }
@@ -273,8 +280,8 @@ const Markup = (() => {
   async function describe() {
     const def = settings.description_template;
     const text = templates.find((t) => t.id === def)?.text || "";
-    const dlg = ask("<h3>New red-lining</h3>" + templateOptions("Description", def) +
-      "<p><textarea id='mk-desc' rows='4' cols='48' placeholder='Description'>" + esc(text) + "</textarea></p>");
+    const dlg = ask("<h3>" + t9n("New red-lining") + "</h3>" + templateOptions("Description", def) +
+      "<p><textarea id='mk-desc' rows='4' cols='48' placeholder='" + t9n("Description") + "'>" + esc(text) + "</textarea></p>");
     fillFromTemplate(dlg, $("mk-desc"));
     return (await closed(dlg)) === "ok" ? $("mk-desc").value : null;
   }
@@ -282,27 +289,27 @@ const Markup = (() => {
   // --- properties (CLD-078, CLD-079) ---
   async function redProperties(r) {
     const editable = mine(r) && r.status === "Draft";
-    const history = r.history.map((h) => "<li>" + new Date(h.at * 1000).toLocaleString() + " " +
-      esc(h.by ? name(h.by) : "") + ": " + esc(h.status) + (h.comment ? " — " + esc(h.comment) : "") + "</li>").join("");
-    const options = STATUSES.map((s) => "<option" + (s === r.status ? " selected" : "") + ">" + s + "</option>").join("");
+    const history = r.history.map((h) => "<li>" + esc(Shell.date(h.at, true)) + " " +
+      esc(h.by ? name(h.by) : "") + ": " + t9n(h.status) + (h.comment ? " — " + esc(h.comment) : "") + "</li>").join("");
+    const options = STATUSES.map((s) => "<option value='" + s + "'" + (s === r.status ? " selected" : "") + ">" + t9n(s) + "</option>").join("");
     const members = Object.entries(ctx.names).map(([id, n]) => "<option value='" + esc(id) + "'" +
       (id === r.assignee ? " selected" : "") + ">" + esc(n) + "</option>").join("");
-    const dlg = ask("<h3>Red-lining</h3>" +
+    const dlg = ask("<h3>" + t9n("Red-lining") + "</h3>" +
       "<p><textarea id='mk-desc' rows='3' cols='48'" + (editable ? "" : " readonly") + ">" + esc(r.description) + "</textarea></p>" +
-      "<p>Created by " + esc(name(r.creator)) + " · " + r.elements.length + " element(s)</p>" +
-      (editable ? "<p>Assignee <select id='mk-assignee'><option value=''>(none)</option>" + members + "</select></p>" : "") +
-      "<p>Status <select id='mk-status'>" + options + "</select></p>" +
+      "<p>" + t9n("Created by {}, {} elements", name(r.creator), r.elements.length) + "</p>" +
+      (editable ? "<p><label>" + t9n("Assignee") + " <select id='mk-assignee'><option value=''>" + t9n("(none)") + "</option>" + members + "</select></label></p>" : "") +
+      "<p><label>" + t9n("Status") + " <select id='mk-status'>" + options + "</select></label></p>" +
       templateOptions("Comment", settings.comment_template) +
-      "<p><textarea id='mk-comment' rows='2' cols='48' placeholder='Comment on the status change'></textarea></p>" +
-      "<details><summary>History</summary><ul>" + history + "</ul></details>" +
-      (editable ? "<p><button value='delete' class='danger'>Delete</button></p>" : ""));
+      "<p><textarea id='mk-comment' rows='2' cols='48' placeholder='" + t9n("Comment on the status change") + "'></textarea></p>" +
+      "<details><summary>" + t9n("History") + "</summary><ul>" + history + "</ul></details>" +
+      (editable ? "<p><button value='delete' class='danger'>" + t9n("Delete") + "</button></p>" : ""));
     fillFromTemplate(dlg, $("mk-comment"));
     const def = templates.find((t) => t.id === settings.comment_template);
     if (def && settings.templates) $("mk-comment").value = def.text;
     const answer = await closed(dlg);
     try {
       if (answer === "delete") {
-        if (confirm("Delete this red-lining?")) await ctx.api(base() + "/redlinings/" + r.id, "DELETE");
+        if (confirm(T("Delete this red-lining?"))) await ctx.api(base() + "/redlinings/" + r.id, "DELETE");
       } else if (answer === "ok") {
         if (editable) {
           const assignee = $("mk-assignee").value || null;
@@ -318,7 +325,7 @@ const Markup = (() => {
         }
       }
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     await reload();
     tools();
@@ -326,12 +333,12 @@ const Markup = (() => {
 
   async function greenProperties(g) {
     const own = mine(g);
-    const dlg = ask("<h3>Green-lining</h3>" +
-      "<p>Created by " + esc(name(g.creator)) + " on " + new Date(g.created * 1000).toLocaleString() + "</p>" +
-      "<p>Last changed by " + esc(name(g.editor)) + " on " + new Date(g.modified * 1000).toLocaleString() + "</p>" +
+    const dlg = ask("<h3>" + t9n("Green-lining") + "</h3>" +
+      "<p>" + t9n("Created by {}, {}", name(g.creator), Shell.date(g.created, true)) + "</p>" +
+      "<p>" + t9n("Changed by {}, {}", name(g.editor), Shell.date(g.modified, true)) + "</p>" +
       "<p><label><input type='checkbox' id='mk-private'" + (g.private ? " checked" : "") + (own ? "" : " disabled") +
-      "> Private (you and administrators)</label></p>" +
-      (own ? "<p><button value='delete' class='danger'>Delete</button></p>" : ""));
+      "> " + t9n("Private: for you and administrators") + "</label></p>" +
+      (own ? "<p><button value='delete' class='danger'>" + t9n("Delete") + "</button></p>" : ""));
     const answer = await closed(dlg);
     try {
       if (answer === "delete") {
@@ -340,18 +347,18 @@ const Markup = (() => {
         await ctx.api(base() + "/greenlinings/" + g.id, "PUT", { private: $("mk-private").checked });
       }
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     reload();
   }
 
   // --- the status overview: drag a red-lining between columns (CLD-079) ---
   function overview() {
-    const dlg = ask("<h3>Red-linings by status</h3><div class='board'>" + STATUSES.map((s) =>
-      "<div class='col' data-status='" + s + "'><h4>" + s + "</h4>" + data.redlinings.filter((r) => r.status === s).map((r) =>
-        "<div class='card' draggable='true' data-id='" + esc(r.id) + "'>" + esc(r.description) + "</div>").join("") +
+    const dlg = ask("<h3>" + t9n("Red-linings by status") + "</h3><div class='board'>" + STATUSES.map((s) =>
+      "<div class='col' data-status='" + s + "'><h4>" + t9n(s) + "</h4>" + data.redlinings.filter((r) => r.status === s).map((r) =>
+        "<div class='ticket' draggable='true' data-id='" + esc(r.id) + "'>" + esc(r.description) + "</div>").join("") +
       "</div>").join("") + "</div>");
-    dlg.querySelectorAll(".card").forEach((c) => {
+    dlg.querySelectorAll(".ticket").forEach((c) => {
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", c.dataset.id);
     });
     dlg.querySelectorAll(".col").forEach((col) => {
@@ -361,11 +368,11 @@ const Markup = (() => {
         const id = e.dataTransfer.getData("text/plain");
         const r = data.redlinings.find((x) => x.id === id);
         if (!r || r.status === col.dataset.status) return;
-        const comment = prompt("Comment on the status change (optional):", "") ?? "";
+        const comment = prompt(T("Comment on the status change"), "") ?? "";
         try {
           await ctx.api(base() + "/redlinings/" + id + "/status", "POST", { status: col.dataset.status, comment });
         } catch (err) {
-          alert(err.message);
+          Shell.lost(err);
         }
         dlg.close();
         await reload();
@@ -376,19 +383,20 @@ const Markup = (() => {
 
   // --- personal defaults and the template library (CLD-080, CLD-081) ---
   async function settingsDialog() {
-    const opt = (kind, chosen) => "<option value=''>(none)</option>" + templates.filter((t) => t.kind === kind).map((t) =>
+    const opt = (kind, chosen) => "<option value=''>" + t9n("(none)") + "</option>" + templates.filter((t) => t.kind === kind).map((t) =>
       "<option value='" + esc(t.id) + "'" + (t.id === chosen ? " selected" : "") + ">" + esc(t.text.slice(0, 60)) + "</option>").join("");
-    const dlg = ask("<h3>Markup settings</h3>" +
-      "<p>Default pen <select id='st-pen'>" + ["None", "Red", "Green"].map((p) =>
-        "<option" + (p === settings.pen ? " selected" : "") + ">" + p + "</option>").join("") + "</select></p>" +
-      "<p><label><input type='checkbox' id='st-tpl'" + (settings.templates ? " checked" : "") + "> Use text templates</label></p>" +
-      "<p>Default description <select id='st-desc'>" + opt("Description", settings.description_template) + "</select></p>" +
-      "<p>Default status comment <select id='st-comm'>" + opt("Comment", settings.comment_template) + "</select></p>" +
-      "<p><label><input type='checkbox' id='st-green'" + (settings.green_private ? " checked" : "") + "> New green-linings are private</label></p>" +
-      "<h4>Organization templates</h4><ul>" + templates.map((t) => "<li>" + esc(t.kind) + ": " + esc(t.text) +
-        " <button value='del:" + esc(t.id) + "'>Delete</button></li>").join("") + "</ul>" +
-      "<p><select id='st-kind'><option>Description</option><option>Comment</option></select> " +
-      "<input id='st-new' size='36' placeholder='New template text'> <button value='add'>Add</button></p>");
+    const dlg = ask("<h3>" + t9n("Markup settings") + "</h3>" +
+      "<p>" + t9n("Default pen") + " <select id='st-pen'>" + [["None", L("None")], ["Red", L("Red")], ["Green", L("Green")]].map(([p, label]) =>
+        "<option value='" + p + "'" + (p === settings.pen ? " selected" : "") + ">" + t9n(label) + "</option>").join("") + "</select></p>" +
+      "<p><label><input type='checkbox' id='st-tpl'" + (settings.templates ? " checked" : "") + "> " + t9n("Use text templates") + "</label></p>" +
+      "<p>" + t9n("Default description") + " <select id='st-desc'>" + opt("Description", settings.description_template) + "</select></p>" +
+      "<p>" + t9n("Default comment on a status") + " <select id='st-comm'>" + opt("Comment", settings.comment_template) + "</select></p>" +
+      "<p><label><input type='checkbox' id='st-green'" + (settings.green_private ? " checked" : "") + "> " + t9n("New green-linings are private") + "</label></p>" +
+      "<h4>" + t9n("Templates of the organization") + "</h4><ul>" + templates.map((t) => "<li>" + t9n(KINDS[t.kind]) + ": " + esc(t.text) +
+        " <button value='del:" + esc(t.id) + "'>" + t9n("Delete") + "</button></li>").join("") + "</ul>" +
+      "<p><select id='st-kind'>" + Object.entries(KINDS).map(([k, label]) =>
+        "<option value='" + k + "'>" + t9n(label) + "</option>").join("") + "</select> " +
+      "<input id='st-new' size='36' placeholder='" + t9n("Text of a new template") + "'> <button value='add'>" + t9n("Add") + "</button></p>");
     const answer = await closed(dlg);
     try {
       if (answer === "add" && $("st-new").value.trim()) {
@@ -406,7 +414,7 @@ const Markup = (() => {
         return;
       }
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     templates = await ctx.api("/viewer/templates");
     settingsDialog();
@@ -416,19 +424,20 @@ const Markup = (() => {
   async function notifyDialog() {
     const path = "/viewer/projects/" + ctx.project;
     let n;
-    try { n = await ctx.api(path + "/notifiers"); } catch (e) { alert(e.message); return; }
+    try { n = await ctx.api(path + "/notifiers"); } catch (e) { Shell.lost(e); return; }
     let teams = [];
     try { teams = await ctx.api("/teams"); } catch { /* not listed for this role */ }
     const teamName = (id) => teams.find((t) => t.id === id)?.name || id;
-    const dlg = ask("<h3>Notifications</h3><p class='muted'>Mailed when any red-lining enters Review.</p><ul>" +
-      n.accounts.map((a) => "<li>" + esc(name(a)) + " <button value='rma:" + esc(a) + "'>Remove</button></li>").join("") +
-      n.teams.map((t) => "<li>Team " + esc(teamName(t)) + " <button value='rmt:" + esc(t) + "'>Remove</button></li>").join("") +
-      "</ul><p>Add <select id='nt-add'>" +
+    const dlg = ask("<h3>" + t9n("Notifications") + "</h3><p class='muted'>" +
+      t9n("These get a mail when a red-lining comes to review.") + "</p><ul>" +
+      n.accounts.map((a) => "<li>" + esc(name(a)) + " <button value='rma:" + esc(a) + "'>" + t9n("Remove") + "</button></li>").join("") +
+      n.teams.map((t) => "<li>" + t9n("Team {}", teamName(t)) + " <button value='rmt:" + esc(t) + "'>" + t9n("Remove") + "</button></li>").join("") +
+      "</ul><p><select id='nt-add'>" +
       Object.entries(ctx.names).map(([id, nm]) => "<option value='a:" + esc(id) + "'>" + esc(nm) + "</option>").join("") +
-      teams.map((t) => "<option value='t:" + esc(t.id) + "'>Team " + esc(t.name) + " (" + t.members.length + ")</option>").join("") +
-      "</select> <button value='add'>Notify</button></p>" +
-      "<h4>Blocked</h4><ul>" + n.blocked.map((a) => "<li>" + esc(name(a)) + " <button value='unb:" + esc(a) + "'>Unblock</button></li>").join("") + "</ul>" +
-      (n.blocked.includes(ctx.me.id) ? "" : "<p><button value='block'>Block notifications for me</button></p>"));
+      teams.map((t) => "<option value='t:" + esc(t.id) + "'>" + t9n("Team {}", t.name) + " (" + t.members.length + ")</option>").join("") +
+      "</select> <button value='add'>" + t9n("Add") + "</button></p>" +
+      "<h4>" + t9n("Blocked") + "</h4><ul>" + n.blocked.map((a) => "<li>" + esc(name(a)) + " <button value='unb:" + esc(a) + "'>" + t9n("Unblock") + "</button></li>").join("") + "</ul>" +
+      (n.blocked.includes(ctx.me.id) ? "" : "<p><button value='block'>" + t9n("Block notifications for me") + "</button></p>"));
     const answer = await closed(dlg);
     const subject = (v) => (v.startsWith("a:") || v.startsWith("rma:") ? { Account: v.split(":")[1] } : { Team: v.split(":")[1] });
     try {
@@ -438,22 +447,22 @@ const Markup = (() => {
       else if (answer === "block") await ctx.api(path + "/block", "POST", {});
       else return;
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     notifyDialog();
   }
 
   // --- delete all (administrators; CLD-078, CLD-081) ---
   async function deleteAll() {
-    const dlg = ask("<h3>Delete markups of this version</h3>" +
-      "<p><label><input type='checkbox' id='da-red' checked> Red-linings</label></p>" +
-      "<p><label><input type='checkbox' id='da-green'> Green-linings</label></p>");
+    const dlg = ask("<h3>" + t9n("Delete the markups of this version") + "</h3>" +
+      "<p><label><input type='checkbox' id='da-red' checked> " + t9n("Red-linings") + "</label></p>" +
+      "<p><label><input type='checkbox' id='da-green'> " + t9n("Green-linings") + "</label></p>");
     if ((await closed(dlg)) !== "ok") return;
     try {
       const n = await ctx.api(base() + "/delete-markups", "POST", { redlinings: $("da-red").checked, greenlinings: $("da-green").checked });
-      alert(n + " markup(s) deleted");
+      Shell.toast(T("{} markups deleted", n));
     } catch (e) {
-      alert(e.message);
+      Shell.lost(e);
     }
     reload();
   }

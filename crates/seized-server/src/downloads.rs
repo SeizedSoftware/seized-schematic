@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::HeaderMap;
-use axum::response::{Html, Response};
+use axum::response::Response;
 use seized_core::cloud_access::Role;
 use seized_core::releases::{File, List};
 
@@ -127,8 +127,4 @@ pub(crate) async fn file(
     })
     .await?;
     Ok(send_blob(file.0, size, &file.1, false))
-}
-
-pub(crate) async fn page() -> Html<&'static str> {
-    Html(include_str!("downloads.html"))
 }

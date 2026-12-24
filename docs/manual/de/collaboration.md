@@ -51,6 +51,17 @@ Gespeicherte Projekte werden nicht gemeinsam bearbeitet. Wer zuletzt hochlädt, 
 
 {cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
 
+<a id="account"></a>
+### Ihr Konto im Browser
+
+Öffnen Sie die Adresse des Servers im Browser. Wenn Sie eingeladen sind, folgen Sie dem Link in der E-Mail. Registrieren Sie sich mit Ihrer E-Mail-Adresse: Der Server schickt Ihnen einen Code, danach wählen Sie ein Kennwort. Verwendet Ihre Organisation Konten von Microsoft oder Google, melden Sie sich stattdessen mit Ihrem an.
+
+* Die Startseite zeigt die Produkte, in denen Sie eine Rolle haben. Die Glocke nennt Neuigkeiten, zum Beispiel ein Projekt, das für Sie veröffentlicht wurde.
+* Das Menü an Ihrem Namen führt zu Ihren Einstellungen und Ihren anderen Organisationen.
+* In den Einstellungen unter Anmeldung richten Sie zwei Faktoren mit einer Authentifizierungs-App ein, verknüpfen andere Konten und erstellen Zugriffstoken für Skripte. Bewahren Sie die Wiederherstellungscodes auf: Mit ihnen kommen Sie hinein, wenn Sie das Telefon verlieren.
+* Wer die Benutzer verwaltet, lädt unter Benutzerverwaltung Personen ein, gibt jeder eine Rolle in jedem Produkt und fasst sie in Teams zusammen. Eine Rollenvorlage gibt neuen Benutzern ihre Rollen.
+* Im Betrachter behält Offline ein Projekt in diesem Browser. Beim Abmelden wird es dort gelöscht.
+
 <a id="cloud-parts"></a>
 ### Artikel und Stammdaten teilen
 

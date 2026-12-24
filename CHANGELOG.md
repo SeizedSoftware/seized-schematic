@@ -18,6 +18,8 @@ The first release with packages.
 * The parameter "/Frame:0" hides the window.
 * Server: people register and sign in with a password, two factors, or an account at Microsoft, Google or another
   OpenID Connect provider, belong to several organizations and have a role in each product.
+* Server: pages for the account, the users and their roles, in English and German; the viewer, the downloads and the
+  jobs use the same sign-in.
 * Server: before upgrading an existing server, stop it and copy its whole data folder. The new version converts the
   database at its first start and an older version cannot read it afterwards.
 * Server: tokens made for a member end when that member registers. Workers need the role "Worker", and with several

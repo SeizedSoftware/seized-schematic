@@ -1316,10 +1316,3 @@ pub(crate) async fn settings(
     })
     .await
 }
-
-/// The administration page (ECC-041 to ECC-045, ECT-037): workers with their status and
-/// definitions, the jobs with their actions, and the log. Static: it asks for a token and
-/// reads the API with it, so the token never appears in a URL.
-pub(crate) async fn admin_page() -> Html<&'static str> {
-    Html(include_str!("job_admin.html"))
-}

@@ -14,6 +14,7 @@ mod mailer;
 mod markups;
 mod models;
 mod orders;
+mod pages;
 mod parts;
 mod production;
 mod revisions;
@@ -939,7 +940,6 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/jobs/workers/{{id}}/stops"),
             get(jobs::stops),
         )
-        .route("/jobs/admin", get(jobs::admin_page))
         .route(
             &format!("{API}/jobs/workers/{{id}}/progress/{{job}}"),
             post(jobs::progress),
@@ -1258,7 +1258,6 @@ fn routes(shared: AppState) -> Router {
         .route(&format!("{API}/viewer/cube"), get(viewer::cube))
         .route(&format!("{API}/viewer/tier"), get(viewer::get_tier))
         .route(&format!("{API}/viewer/shortcuts"), get(viewer::shortcuts))
-        .route("/downloads", get(downloads::page))
         .route(
             &format!("{API}/downloads/releases.json"),
             get(downloads::list),
@@ -1267,12 +1266,6 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/downloads/files/{{name}}"),
             get(downloads::file),
         )
-        .route("/viewer", get(viewer::app_redirect))
-        .route("/viewer/", get(viewer::app))
-        .route("/viewer/sw.js", get(viewer::service_worker))
-        .route("/viewer/manifest.json", get(viewer::manifest))
-        .route("/viewer/model3d.js", get(viewer::model3d_script))
-        .route("/viewer/markup.js", get(viewer::markup_script))
         .route(&format!("{API}/catalog/access"), get(catalog::get_access))
         .route(
             &format!("{API}/accounts/{{id}}/portal"),
@@ -1314,11 +1307,13 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/schemes/by-name/{{name}}/files/{{*path}}"),
             put(schemes::upload),
         )
+        .merge(pages::routes(false))
         .layer(axum::middleware::from_fn_with_state(
             shared.exposed,
             exposed_only,
         ))
         .merge(account_routes())
+        .merge(pages::routes(true))
         .layer(axum::middleware::from_fn(served_versions_only))
         .layer(axum::middleware::from_fn_with_state(
             shared.clone(),

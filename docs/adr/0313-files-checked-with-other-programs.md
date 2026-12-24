@@ -57,3 +57,8 @@ share stays hidden that way, and nothing noticed when a file that was once good 
 
 * A new exchange format needs its files in the export test and a check in `validate.py`.
 * Transparent parts of a picture hide what lies below it in PDF/A.
+
+## Amendment (2026-12-24, T14.30)
+
+The weekly run also signs in to the server with an account of Keycloak, an OpenID Connect provider
+(`tools/validate/openid.py`, [ADR-0302](0302-openid-connect.md)).
