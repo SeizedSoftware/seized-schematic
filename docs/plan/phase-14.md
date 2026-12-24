@@ -156,7 +156,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
-| [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
+| [x] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [x] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
 | [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
