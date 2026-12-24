@@ -96,5 +96,16 @@ fn members_teams_tokens_and_folders() {
         })
         .is_err()
     );
+    // Its name is one a file could have, as a renamed folder's is.
+    for name in ["", " ", "..", "a/b", "a\\b", "a\nb"] {
+        assert!(
+            d.add_folder(&NewFolder {
+                parent: None,
+                name: name.into(),
+            })
+            .is_err(),
+            "{name:?}"
+        );
+    }
     assert_eq!(g.folders().unwrap().len(), 2);
 }

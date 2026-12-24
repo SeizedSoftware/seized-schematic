@@ -42,7 +42,7 @@ fn may_manage(who: &Caller) -> Result<(), ApiError> {
     }
 }
 
-fn may_work(who: &Caller) -> Result<(), ApiError> {
+pub(crate) fn may_work(who: &Caller) -> Result<(), ApiError> {
     if who.role >= Role::User {
         Ok(())
     } else {
@@ -159,6 +159,7 @@ async fn data_of(s: &AppState, h: &HeaderMap, source: OrderSource) -> Result<Ord
             .await
             .map_err(internal)??;
             with(s.clone(), h.clone(), move |c, who| {
+                may_manage(&who)?;
                 kept.iter().try_for_each(|sha| own_model(c, &who, sha))
             })
             .await?;
@@ -520,6 +521,7 @@ pub(crate) async fn update(
     let data = data_of(&s, &h, u.source).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
+        may_manage(&who)?;
         let mut o = load(c, &who, &id)?;
         let sum = o.update(&data).map_err(conflict)?;
         if u.preview {
