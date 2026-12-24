@@ -16186,7 +16186,7 @@ mod ui_tests {
             .state()
             .state
             .ribbon
-            .layout
+            .layout()
             .entries()
             .map(|(_, _, e)| e.clone())
             .find(|e| e.look.image.is_some())
