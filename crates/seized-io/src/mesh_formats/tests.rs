@@ -12,6 +12,7 @@ fn cube() -> Solid {
         enclosure: false,
         positions: m.positions,
         triangles: m.triangles,
+        colors: Vec::new(),
     }
 }
 

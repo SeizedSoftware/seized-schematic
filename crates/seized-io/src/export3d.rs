@@ -502,16 +502,64 @@ fn by_columns(at: &Rigid) -> Mat {
     ]
 }
 
+/// Triangles of a solid and their colour, none for the solid's own.
+type Colored = (Option<[u8; 4]>, Vec<[u32; 3]>);
+
+/// The triangles of `s` by their faces' colour, those without one first; a solid without
+/// triangles has one empty group.
+fn by_color(s: &Solid) -> Vec<Colored> {
+    let mut color = vec![None; s.triangles.len()];
+    for f in &s.colors {
+        let faces = color.iter_mut().skip(f.first as usize);
+        faces.take(f.count as usize).for_each(|c| *c = Some(f.rgba));
+    }
+    let mut groups = std::collections::BTreeMap::new();
+    if s.triangles.is_empty() {
+        groups.insert(None, Vec::new());
+    }
+    for (c, t) in color.into_iter().zip(&s.triangles) {
+        groups.entry(c).or_insert_with(Vec::new).push(*t);
+    }
+    groups.into_iter().collect()
+}
+
+/// A plain material in colour `c` (sRGB), as glTF has it: linear, see-through where the colour
+/// is.
+fn gltf_material(c: [u8; 4]) -> serde_json::Value {
+    let linear = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let factor = [
+        linear(c[0]),
+        linear(c[1]),
+        linear(c[2]),
+        f64::from(c[3]) / 255.0,
+    ];
+    let mut material = serde_json::json!({"doubleSided": true, "pbrMetallicRoughness": {
+        "baseColorFactor": factor, "metallicFactor": 0.0, "roughnessFactor": 0.6}});
+    if c[3] < 255 {
+        material["alphaMode"] = "BLEND".into();
+    }
+    material
+}
+
 /// The glTF 2.0 file of `solids` (P3D-047): one mesh per solid, the buffer embedded. The
 /// meshes stay in the project's coordinates, which our own viewers read; each node's matrix
 /// turns them into those of glTF. With `shared` a solid repeating another's shape is a node
-/// placing that one's mesh (HLIB-069).
+/// placing that one's mesh (HLIB-069). Faces in a colour of their own are a primitive with its
+/// material.
 pub fn gltf(name: &str, solids: &[Solid], shared: bool) -> String {
     let mut buffer: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
     let mut meshes = Vec::new();
     let mut nodes = Vec::new();
+    let mut materials: Vec<[u8; 4]> = Vec::new();
     let repeated = if shared {
         crate::mesh_formats::repeats(solids)
     } else {
@@ -538,21 +586,31 @@ pub fn gltf(name: &str, solids: &[Solid], shared: bool) -> String {
             }
         }
         let pos_len = buffer.len() - start;
-        let istart = buffer.len();
-        for t in &s.triangles {
-            for i in t {
+        let position = accessors.len();
+        accessors.push(serde_json::json!({"bufferView": views.len(), "componentType": 5126, "count": s.positions.len(), "type": "VEC3", "min": lo, "max": hi}));
+        views.push(serde_json::json!({"buffer": 0, "byteOffset": start, "byteLength": pos_len, "target": 34962}));
+        let mut primitives = Vec::new();
+        for (color, triangles) in by_color(s) {
+            let start = buffer.len();
+            for i in triangles.iter().flatten() {
                 buffer.extend_from_slice(&i.to_le_bytes());
             }
+            let mut primitive = serde_json::json!({"attributes": {"POSITION": position}, "indices": accessors.len()});
+            if let Some(c) = color {
+                let at = materials.iter().position(|m| *m == c).unwrap_or_else(|| {
+                    materials.push(c);
+                    materials.len() - 1
+                });
+                primitive["material"] = at.into();
+            }
+            primitives.push(primitive);
+            accessors.push(serde_json::json!({"bufferView": views.len(), "componentType": 5125, "count": triangles.len() * 3, "type": "SCALAR"}));
+            views.push(serde_json::json!({"buffer": 0, "byteOffset": start, "byteLength": buffer.len() - start, "target": 34963}));
         }
-        let idx_len = buffer.len() - istart;
-        views.push(serde_json::json!({"buffer": 0, "byteOffset": start, "byteLength": pos_len, "target": 34962}));
-        views.push(serde_json::json!({"buffer": 0, "byteOffset": istart, "byteLength": idx_len, "target": 34963}));
-        accessors.push(serde_json::json!({"bufferView": 2 * k, "componentType": 5126, "count": s.positions.len(), "type": "VEC3", "min": lo, "max": hi}));
-        accessors.push(serde_json::json!({"bufferView": 2 * k + 1, "componentType": 5125, "count": s.triangles.len() * 3, "type": "SCALAR"}));
-        meshes.push(serde_json::json!({"name": s.name, "primitives": [{"attributes": {"POSITION": 2 * k}, "indices": 2 * k + 1}]}));
+        meshes.push(serde_json::json!({"name": s.name, "primitives": primitives}));
         nodes.push(serde_json::json!({"name": s.name, "mesh": k, "matrix": TO_GLTF}));
     }
-    let doc = serde_json::json!({
+    let mut doc = serde_json::json!({
         "asset": {"version": "2.0", "generator": "Seized Schematic"},
         "scene": 0,
         "scenes": [{"name": name, "nodes": (0..nodes.len()).collect::<Vec<_>>()}],
@@ -562,6 +620,10 @@ pub fn gltf(name: &str, solids: &[Solid], shared: bool) -> String {
         "bufferViews": views,
         "buffers": [{"byteLength": buffer.len(), "uri": format!("data:application/octet-stream;base64,{}", seized_core::base64::encode(&buffer))}],
     });
+    // An empty list is not allowed.
+    if !materials.is_empty() {
+        doc["materials"] = materials.iter().map(|c| gltf_material(*c)).collect();
+    }
     serde_json::to_string_pretty(&doc).unwrap_or_default()
 }
 
@@ -664,6 +726,7 @@ mod tests {
             enclosure,
             positions: m.positions,
             triangles: m.triangles,
+            colors: Vec::new(),
         }
     }
 
@@ -740,5 +803,46 @@ mod tests {
         );
         let g: serde_json::Value = serde_json::from_str(&gltf("BR1", &solids, false)).unwrap();
         assert_eq!(g["meshes"].as_array().unwrap().len(), 2);
+        assert!(g["materials"].is_null());
+    }
+
+    #[test]
+    fn coloured_faces_are_primitives_with_a_material() {
+        let color = |first, rgba| seized_core::export3d::FaceColor {
+            first,
+            count: 2,
+            rgba,
+        };
+        let mut s = solid("K1", 0.0, false);
+        s.colors = vec![
+            color(0, [255, 0, 0, 255]),
+            color(4, [0, 0, 255, 128]),
+            color(8, [255, 0, 0, 255]),
+        ];
+        let text = gltf("BR1", &[s, solid("K2", 200.0, false)], false);
+        let g: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let of = |p: &serde_json::Value| {
+            let k = usize::try_from(p["indices"].as_u64().unwrap()).unwrap();
+            (g["accessors"][k]["count"].clone(), p["material"].clone())
+        };
+        let parts: Vec<_> = g["meshes"][0]["primitives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(of)
+            .collect();
+        let expected = [
+            (18.into(), serde_json::Value::Null),
+            (6.into(), 0.into()),
+            (12.into(), 1.into()),
+        ];
+        assert_eq!(parts, expected);
+        assert_eq!(g["materials"][0]["alphaMode"], "BLEND");
+        let red = &g["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"];
+        assert_eq!(*red, serde_json::json!([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(g["meshes"][1]["primitives"].as_array().unwrap().len(), 1);
+        // Every triangle is there when it is read back.
+        let n = crate::mesh_formats::read_gltf("BR1", text.as_bytes()).unwrap();
+        assert_eq!(n.parts()[0].triangles.len(), 12);
     }
 }

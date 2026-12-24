@@ -370,7 +370,12 @@ pub(crate) async fn feedback(
                 "Feedback needs a kind and the consent to data protection",
             ));
         }
-        crate::accounts::limit(c, &format!("catalog mail:{}", who.account.id), 30, 24 * 3600)?;
+        crate::accounts::limit(
+            c,
+            &format!("catalog mail:{}", who.account.id),
+            30,
+            24 * 3600,
+        )?;
         c.execute(
             "INSERT INTO catalog_feedback (id, part, account, kind, text, created)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -426,7 +431,12 @@ pub(crate) async fn request(
                 "A request needs the manufacturer and a part, type or order number",
             ));
         }
-        crate::accounts::limit(c, &format!("catalog mail:{}", who.account.id), 30, 24 * 3600)?;
+        crate::accounts::limit(
+            c,
+            &format!("catalog mail:{}", who.account.id),
+            30,
+            24 * 3600,
+        )?;
         let forwarded = more::forward(
             c,
             &who,

@@ -59,6 +59,7 @@ fn frame() -> FrameView {
         rows: Vec::new(),
         path_texts,
         fields: Vec::new(),
+        hidden: false,
     }
 }
 

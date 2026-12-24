@@ -652,6 +652,10 @@ fn run_request(
             );
             Ok(false)
         }
+        Request::ShowInViewer(item) => {
+            state.show_in_viewer(&item.id)?;
+            Ok(false)
+        }
         Request::Older(item, format) => {
             d.confirm = Some(Confirm::Older(item, format));
             Ok(false)

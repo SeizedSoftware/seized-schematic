@@ -118,9 +118,14 @@ Werte werden in die Einheit der Artikeleigenschaft umgerechnet, zum Beispiel cm 
 <a id="catalog"></a>
 ### Artikel aus einem Katalog holen
 
-1. Wählen Sie {cmd:parts.catalog} und suchen Sie nach Nummer, Hersteller oder Produktgruppe.
-2. Haken Sie die Artikel an und wählen Sie **Importieren**, oder **Makro einfügen**, um ein Makro auf der Seite zu platzieren.
-3. Fehlt ein Artikel, sendet **Diesen Artikel anfragen…** eine Anfrage.
+1. Wählen Sie {cmd:parts.catalog} und suchen Sie nach einer Nummer oder einem Wort. `+sicherung` muss vorkommen, `-blau` darf nicht. **Filter** grenzt nach Hersteller, Produktgruppe, Katalog, Klassifikation und Art der Daten ein.
+2. **Artikel einfügen** importiert einen Artikel und platziert ihn auf der offenen Seite, **Makro einfügen** platziert nur sein Makro.
+3. Für mehrere Artikel haken Sie sie an, wählen **Zur Downloadliste hinzufügen** und dann in der Liste **Importieren**.
+4. Fehlt ein Artikel, sendet **Diesen Artikel anfragen…** eine Anfrage. Alle in Ihrer Organisation sehen, was daraus wird.
+
+Unter **Auswahlhilfen** steht, was die Hersteller anbieten: Eine Auswahlhilfe fragt nach Werten und zeigt die Artikel, die sie haben. Ein Name mit einem Pfeil ist ein Konfigurator. Er öffnet sich auf der Seite des Herstellers im Browser, und die dort konfigurierten Artikel kommen in Ihre Downloadliste, sobald Sie sie bestätigen.
+
+Derselbe Katalog steht auf der Startseite des Servers, zum Ansehen im Browser: mit den Bildern eines Artikels in 2D und 3D, seinen Zeichnungen als DXF und der Liste der Anfragen.
 
 Das Portal braucht eine Verbindung zu einem Katalogserver, die in den Einstellungen steht.
 

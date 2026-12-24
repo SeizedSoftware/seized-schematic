@@ -458,6 +458,7 @@ mod verification_ui;
 mod view_history;
 mod view_windows3d_ui;
 mod viewer_publish;
+mod viewer_window;
 mod viewport3d;
 mod widgets;
 mod wirefab_machine_ui;

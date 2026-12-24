@@ -1,5 +1,5 @@
-// The share dialog of projects and files (T14.31; spec CLD-029, CLD-037), for data management
-// and the viewer.
+// What data management and the viewer do with projects alike (T14.31): the share dialog (spec
+// CLD-029, CLD-037, CLD-075) and publishing (CLD-033, CLD-074).
 "use strict";
 
 const Share = (() => {
@@ -163,5 +163,21 @@ const Share = (() => {
     }, { cancel: T("Close"), className: "wide" });
   }
 
-  return { open: (item, may) => attempt(() => open(item, may)) };
+  /** The ending of a project's archive. */
+  const PROJECT = ".sschbak";
+
+  /** Publishes project `item` and waits until the server has drawn it; fails with its reason. */
+  function publish(item) {
+    const path = "/items/" + item.id + "/publish";
+    return Shell.task(T("Publish {}", item.name), (async () => {
+      let state = await json("POST", path);
+      while (state === "Running") {
+        await new Promise((done) => setTimeout(done, 1500));
+        state = await json("GET", path);
+      }
+      if (state.Failed) throw new Error(Shell.said(state.Failed));
+    })());
+  }
+
+  return { open: (item, may) => attempt(() => open(item, may)), publish, PROJECT };
 })();

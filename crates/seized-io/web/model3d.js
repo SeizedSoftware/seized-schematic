@@ -54,31 +54,49 @@ const Model3d = (() => {
         : a.componentType === 5125 ? new Uint32Array(bin, off, n)
         : new Uint16Array(bin, off, n);
     };
+    // A material's colour as the screen shows it, and how opaque it is; null: none.
+    const material = (m) => {
+      const f = g.materials?.[m]?.pbrMetallicRoughness?.baseColorFactor;
+      const shown = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+      return f ? [shown(f[0]), shown(f[1]), shown(f[2]), f[3]] : null;
+    };
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     const objects = (g.nodes || []).filter((n) => n.mesh !== undefined).map((n) => {
-      const prim = g.meshes[n.mesh].primitives[0];
-      const pos = view(prim.attributes.POSITION), idx = view(prim.indices);
+      const parts = g.meshes[n.mesh].primitives.map((prim) => ({ pos: view(prim.attributes.POSITION),
+        idx: view(prim.indices), color: prim.material === undefined ? null : material(prim.material) }));
+      // What is seen through is drawn after the rest.
+      const clear = (part) => (part.color?.[3] ?? 1) < 1;
+      parts.sort((a, b) => clear(a) - clear(b));
+      const count = parts.reduce((sum, part) => sum + part.idx.length, 0);
+      const opaque = parts.reduce((sum, part) => sum + (clear(part) ? 0 : part.idx.length), 0);
       // Flat shading: every triangle its own three vertices and its face normal.
-      const p = new Float32Array(idx.length * 3), nrm = new Float32Array(idx.length * 3);
-      for (let t = 0; t < idx.length; t += 3) {
+      const p = new Float32Array(count * 3), nrm = new Float32Array(count * 3);
+      // Four numbers a vertex, the last 0 where the object's own colour stands.
+      const colors = new Float32Array(count * 4);
+      let at = 0;
+      for (const { pos, idx, color } of parts) for (let t = 0; t < idx.length; t += 3) {
         const v = [0, 1, 2].map((k) => [pos[idx[t + k] * 3], pos[idx[t + k] * 3 + 1], pos[idx[t + k] * 3 + 2]]);
         const fn = norm(cross(sub(v[1], v[0]), sub(v[2], v[0])));
-        for (let k = 0; k < 3; k++) {
-          p.set(v[k], (t + k) * 3);
-          nrm.set(fn, (t + k) * 3);
+        for (let k = 0; k < 3; k++, at++) {
+          p.set(v[k], at * 3);
+          nrm.set(fn, at * 3);
+          if (color) colors.set(color, at * 4);
           for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], v[k][i]); hi[i] = Math.max(hi[i], v[k][i]); }
         }
       }
-      return { name: n.name || "", positions: p, normals: nrm };
+      return { name: n.name || "", positions: p, normals: nrm, colors, opaque };
     });
     if (!objects.length) { lo.fill(0); hi.fill(1); }
     return { objects, lo, hi };
   }
 
-  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 m; varying float l;
-    void main() { gl_Position = m * vec4(p, 1.0); l = 0.35 + 0.65 * abs(dot(normalize(n), normalize(vec3(0.4, 0.3, 0.85)))); }`;
-  const FS = `precision mediump float; uniform vec3 c; uniform float pick; varying float l;
-    void main() { gl_FragColor = vec4(pick > 0.5 ? c : c * l, 1.0); }`;
+  const VS = `attribute vec3 p; attribute vec3 n; attribute vec4 k; uniform mat4 m; varying float l; varying vec4 own;
+    void main() { own = k; gl_Position = m * vec4(p, 1.0); l = 0.35 + 0.65 * abs(dot(normalize(n), normalize(vec3(0.4, 0.3, 0.85)))); }`;
+  const FS = `precision mediump float; uniform vec3 c; uniform float plain; uniform float pick; varying float l; varying vec4 own;
+    void main() {
+      vec4 s = plain > 0.5 || own.a == 0.0 ? vec4(c, 1.0) : own;
+      gl_FragColor = pick > 0.5 ? vec4(c, 1.0) : vec4(s.rgb * l, s.a);
+    }`;
 
   function program(gl) {
     const sh = (type, src) => {
@@ -100,10 +118,16 @@ const Model3d = (() => {
     if (!gl) throw new Error("This browser cannot draw 3D (WebGL is off)");
     const pr = program(gl);
     const loc = { p: gl.getAttribLocation(pr, "p"), n: gl.getAttribLocation(pr, "n"),
+      k: gl.getAttribLocation(pr, "k"), plain: gl.getUniformLocation(pr, "plain"),
       m: gl.getUniformLocation(pr, "m"), c: gl.getUniformLocation(pr, "c"),
       pick: gl.getUniformLocation(pr, "pick") };
     const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
-    const buffers = objects.map((o) => ({ p: buffer(o.positions), n: buffer(o.normals) }));
+    const buffers = objects.map((o) => ({ p: buffer(o.positions), n: buffer(o.normals), k: buffer(o.colors) }));
+    const attribute = (at, size, from) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, from);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
+    };
     function draw(m, pick) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(pick ? 0 : 0.95, pick ? 0 : 0.96, pick ? 0 : 0.97, 1);
@@ -112,15 +136,27 @@ const Model3d = (() => {
       gl.useProgram(pr);
       gl.uniformMatrix4fv(loc.m, false, m);
       gl.uniform1f(loc.pick, pick ? 1 : 0);
-      objects.forEach((o, k) => {
-        if (o.hidden) return;
-        // The pick pass colours each object by its number plus one.
-        const id = k + 1;
-        gl.uniform3fv(loc.c, pick ? [(id & 255) / 255, ((id >> 8) & 255) / 255, ((id >> 16) & 255) / 255] : o.color);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k].p); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k].n); gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLES, 0, o.positions.length / 3);
-      });
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      for (const clear of [false, true]) {
+        // What is seen through hides nothing behind it.
+        const blend = clear && !pick;
+        gl[blend ? "enable" : "disable"](gl.BLEND);
+        gl.depthMask(!blend);
+        objects.forEach((o, k) => {
+          const first = clear ? o.opaque : 0, count = (clear ? o.positions.length / 3 : o.opaque) - first;
+          if (o.hidden || !count) return;
+          // The pick pass colours each object by its number plus one.
+          const id = k + 1;
+          gl.uniform3fv(loc.c, pick ? [(id & 255) / 255, ((id >> 8) & 255) / 255, ((id >> 16) & 255) / 255]
+            : o.marked ? MARKED : o.color);
+          gl.uniform1f(loc.plain, o.marked ? 1 : 0);
+          attribute(loc.p, 3, buffers[k].p);
+          attribute(loc.n, 3, buffers[k].n);
+          attribute(loc.k, 4, buffers[k].k);
+          gl.drawArrays(gl.TRIANGLES, first, count);
+        });
+      }
+      gl.depthMask(true);
     }
     function pick(x, y, m) {
       draw(m, true);
@@ -150,10 +186,10 @@ const Model3d = (() => {
       near.fill(0);
       owner.fill(-1);
       const x = [0, 0, 0], y = [0, 0, 0], z = [0, 0, 0];
-      objects.forEach((o, k) => {
+      for (const clear of [false, true]) objects.forEach((o, k) => {
         if (o.hidden) return;
-        const p = o.positions, n = o.normals;
-        for (let t = 0; t < p.length; t += 9) {
+        const p = o.positions, n = o.normals, own = o.colors;
+        for (let t = clear ? o.opaque * 3 : 0; t < (clear ? p.length : o.opaque * 3); t += 9) {
           let behind = false;
           for (let i = 0; i < 3; i++) {
             const v = t + 3 * i;
@@ -167,7 +203,9 @@ const Model3d = (() => {
           const area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
           if (behind || Math.abs(area) < 1e-9) continue;
           const shade = 255 * (0.35 + 0.65 * Math.abs(n[t] * light[0] + n[t + 1] * light[1] + n[t + 2] * light[2]));
-          const c = o.color.map((v) => Math.round(v * shade));
+          const a = (t / 3) * 4, alpha = o.marked || !own[a + 3] ? 1 : own[a + 3];
+          const c = (o.marked ? MARKED : own[a + 3] ? [own[a], own[a + 1], own[a + 2]] : o.color)
+            .map((v) => Math.round(v * shade));
           const rgb = (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
           const x0 = Math.max(0, Math.ceil(Math.min(...x) - 0.5)), x1 = Math.min(w - 1, Math.floor(Math.max(...x) - 0.5));
           const y0 = Math.max(0, Math.ceil(Math.min(...y) - 0.5)), y1 = Math.min(h - 1, Math.floor(Math.max(...y) - 0.5));
@@ -177,7 +215,12 @@ const Model3d = (() => {
             const g = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / area;
             if (b < 0 || g < 0 || b + g > 1) continue;
             const d = z[0] + b * (z[1] - z[0]) + g * (z[2] - z[0]), at = j * w + i;
-            if (d > near[at]) { near[at] = d; pixels[at] = rgb; owner[at] = k; }
+            if (d <= near[at]) continue;
+            owner[at] = k;
+            if (alpha === 1) { near[at] = d; pixels[at] = rgb; continue; }
+            const under = pixels[at];
+            const mix = (from) => Math.round(((under >> from) & 255) * (1 - alpha) + c[from / 8] * alpha) << from;
+            pixels[at] = (0xff000000 | mix(16) | mix(8) | mix(0)) >>> 0;
           }
         }
       });
@@ -207,6 +250,12 @@ const Model3d = (() => {
     const i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
     return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i % 6];
   };
+
+  /** The colour of a marked object. */
+  const MARKED = [1, 0.62, 0.15];
+
+  /** What stands on the navigation cube's faces; a page in another language replaces it. */
+  const labels = { "1,0,0": "Right", "-1,0,0": "Left", "0,1,0": "Back", "0,-1,0": "Front", "0,0,1": "Top", "0,0,-1": "Bottom" };
 
   /** Opens the 3D area on `canvas` with glTF text `gltf`, the cube drawn on `cubeCanvas`. */
   function open(canvas, cubeCanvas, gltf, cubeTable, onPick, useFlat) {
@@ -249,7 +298,6 @@ const Model3d = (() => {
     function drawCube() {
       ctx.clearRect(0, 0, cubeCanvas.width, cubeCanvas.height);
       cells = [];
-      const labels = { "1,0,0": "Right", "-1,0,0": "Left", "0,1,0": "Back", "0,-1,0": "Front", "0,0,1": "Top", "0,0,-1": "Bottom" };
       for (const n of FACES) {
         if (dot(n, cam.dir) <= 1e-6) continue;
         const [u, v] = axes(n);
@@ -323,7 +371,7 @@ const Model3d = (() => {
         const r = canvas.getBoundingClientRect();
         const o = pickAt(e.clientX - r.left, e.clientY - r.top);
         if (o && hideMode) { o.hidden = true; render(); }
-        else if (onPick) onPick(o ? o.name : null);
+        else if (!hideMode && onPick) onPick(o ? o.name : null, objects.indexOf(o));
       }
       drag = null;
     });
@@ -362,10 +410,12 @@ const Model3d = (() => {
       reset() { cam.dir = initial; cam.target = center; cam.distance = size * 1.6; objects.forEach((o) => (o.hidden = false)); render(); },
       showAll() { objects.forEach((o) => (o.hidden = false)); render(); },
       setHideMode(on) { hideMode = on; canvas.style.cursor = on ? "crosshair" : "grab"; },
+      /** Marks the object of number `k` alone, none with -1. */
+      mark(k) { objects.forEach((o, i) => { o.marked = i === k; }); render(); },
       close() { observer.disconnect(); cancelAnimationFrame(anim); },
       count: objects.length,
     };
   }
 
-  return { open, parse };
+  return { open, parse, labels };
 })();

@@ -1404,6 +1404,12 @@ fn routes(shared: AppState) -> Router {
             post(markups::mark_read),
         )
         .route(
+            &format!(
+                "{API}/viewer/projects/{{id}}/versions/{{number}}/redlinings/{{mid}}/attachments/{{file}}"
+            ),
+            get(markups::attachments::attached).put(markups::attachments::attach),
+        )
+        .route(
             &format!("{API}/viewer/projects/{{id}}/versions/{{number}}/greenlinings"),
             post(markups::create_greenlining),
         )
@@ -1471,6 +1477,10 @@ fn routes(shared: AppState) -> Router {
         )
         .route(&format!("{API}/catalog/dxf"), get(catalog::more::drawings))
         .route(
+            &format!("{API}/catalog/commercial"),
+            get(catalog::more::commercial),
+        )
+        .route(
             &format!("{API}/catalog/selectors"),
             get(catalog::more::selectors),
         )
@@ -1478,7 +1488,10 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/catalog/selectors/{{id}}"),
             post(catalog::more::narrow),
         )
-        .route(&format!("{API}/catalog/parts/{{id}}"), get(catalog::more::detail))
+        .route(
+            &format!("{API}/catalog/parts/{{id}}"),
+            get(catalog::more::detail),
+        )
         .route(
             &format!("{API}/catalog/parts/{{id}}/package"),
             get(catalog::package),

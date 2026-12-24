@@ -86,7 +86,13 @@ Wer die Benutzer verwaltet, kann für eine Adresse auch **In die Organisation ei
 <a id="publish"></a>
 ### Ein Projekt im Webbrowser zeigen
 
-{cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Ein gespeichertes Projekt wird auch im Browser veröffentlicht: Wählen Sie es in der **Datenverwaltung**, und klicken Sie auf **Veröffentlichen**. Der Server zeichnet dann seine Seiten, was eine Weile dauert. Ein Projekt, das erneut veröffentlicht wird, bekommt eine neue Version, und alle, mit denen es geteilt ist, eine Mail. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
+{cmd:file.publish_viewer} lädt die Seiten und 3D-Aufbauten des geöffneten Projekts hoch. Im Browser veröffentlichen Sie ein gespeichertes Projekt: Wählen Sie es in der **Datenverwaltung** und klicken Sie auf **Veröffentlichen**. Oder fügen Sie ein Archiv im Viewer selbst hinzu, mit Projekt hinzufügen… oder Neue Version…. Der Server zeichnet dann die Seiten, was eine Weile dauert. Ein erneut veröffentlichtes Projekt bekommt eine neue Version, und alle, mit denen es geteilt ist, erhalten eine E-Mail. Die älteren Versionen bleiben in der Liste oben.
+
+Andere öffnen das Projekt im Browser, suchen und sehen sich die 3D-Aufbauten an. Ein Klick auf ein Betriebsmittel rahmt es ein und nennt die Seiten, auf denen es steht (Umschalt+R). Ein in mehrere Sprachen übersetztes Projekt lässt sich in jeder davon lesen. Ein Klick auf ein 3D-Objekt markiert es und zeigt seinen Namen. Wenn etwas nicht stimmt, zeichnen sie ein Red-Lining: Wählen Sie den roten Stift und ein Werkzeug, zeichnen Sie auf der Seite, und beschreiben Sie es. Eine Datei hängen Sie mit dem Werkzeug für Anhänge an. Beim Status Prüfung erhält der Eigentümer des Projekts eine E-Mail mit einem Link, bei Abgelehnt der Ersteller.
+
+{cmd:view.web_viewer} zeigt das veröffentlichte Projekt mit seinen Red-Linings in einem Fenster des Programms. Dort lesen Sie sie, öffnen Anhänge und setzen den Status. Gezeichnet wird im Browser: Klicken Sie auf **Im Browser öffnen**. Wo das System im Fenster keine Webseiten zeigen kann, steht dort ein Link. Beim ersten Mal melden Sie sich im Fenster an.
+
+Die Red-Linings bleiben im Viewer. Um Kommentare ins Projekt zu bringen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
 
 <a id="account"></a>
 ### Ihr Konto im Browser

@@ -13,13 +13,60 @@ pub struct FormPage {
 }
 
 /// A published project version (ADR-0147): its pages in order and its 3D layout as glTF.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Form {
     pub project: String,
     pub pages: Vec<FormPage>,
     /// The 3D layouts, one glTF document per layout space (ADR-0152).
     #[serde(default)]
     pub models: Vec<FormModel>,
+    /// The devices on the pages, by device tag (CLD-073).
+    #[serde(default)]
+    pub devices: Vec<FormDevice>,
+    /// The languages the pages are drawn in, as codes.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// The pages in the project's other languages (CLD-074).
+    #[serde(default)]
+    pub translations: Vec<Translation>,
+}
+
+impl Form {
+    /// Page `k` in `language`; as it is published where the form has no other.
+    fn page_in(&self, k: usize, language: &str) -> Option<&FormPage> {
+        self.translations
+            .iter()
+            .find(|t| t.language == language)
+            .and_then(|t| t.pages.iter().find(|(at, _)| *at == k))
+            .map(|(_, page)| page)
+            .or_else(|| self.pages.get(k))
+    }
+}
+
+/// The pages of a form in one more language: those that differ, with their places in the form.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Translation {
+    pub language: String,
+    pub pages: Vec<(usize, FormPage)>,
+}
+
+/// A device of a published version and where it is represented.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FormDevice {
+    pub name: String,
+    /// Its main function first, then in page order.
+    pub places: Vec<DevicePlace>,
+}
+
+/// A representation of a device: the page's place in the form and the area on it, in mm from the
+/// upper left corner.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DevicePlace {
+    pub page: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// A layout space of a published version as glTF (CLD-082, ADR-0152).
@@ -70,16 +117,16 @@ pub struct Hit {
 }
 
 /// Full-text search (CLD-072): pages only, a substring, case-insensitive, no wildcards.
-/// Every page with a match, in page order, so the search can go on after the first.
-pub fn search(form: &Form, text: &str) -> Vec<Hit> {
+/// Every page with a match, in page order, so the search can go on after the first; the pages
+/// as they are in `language`, empty for as they are published.
+pub fn search(form: &Form, text: &str, language: &str) -> Vec<Hit> {
     let wanted = text.trim().to_lowercase();
     if wanted.is_empty() {
         return Vec::new();
     }
-    form.pages
-        .iter()
-        .enumerate()
-        .filter_map(|(k, p)| {
+    (0..form.pages.len())
+        .filter_map(|k| {
+            let p = form.page_in(k, language)?;
             let texts: Vec<String> = p
                 .texts
                 .iter()
@@ -149,8 +196,12 @@ pub enum Command {
     FullScreen,
     Undo,
     Redo,
+    Cut,
+    Copy,
+    Paste,
     RedArea,
     GreenArea,
+    Representations,
 }
 
 /// A key and its modifiers, as the browser names keys (`KeyboardEvent.key`).
@@ -161,6 +212,8 @@ pub struct Shortcut {
     pub alt: bool,
     #[serde(default)]
     pub ctrl: bool,
+    #[serde(default)]
+    pub shift: bool,
     pub command: Command,
 }
 
@@ -170,6 +223,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         key: key.into(),
         alt: false,
         ctrl: false,
+        shift: false,
         command,
     };
     let alt = |key: &str, command| Shortcut {
@@ -200,13 +254,21 @@ pub fn shortcuts() -> Vec<Shortcut> {
         k("f", Command::FullScreen),
         ctrl("z", Command::Undo),
         ctrl("y", Command::Redo),
+        ctrl("x", Command::Cut),
+        ctrl("c", Command::Copy),
+        ctrl("v", Command::Paste),
         alt("r", Command::RedArea),
         alt("g", Command::GreenArea),
+        Shortcut {
+            shift: true,
+            ..k("r", Command::Representations)
+        },
     ]
 }
 
 /// The command `key` runs with `alt` and `ctrl` held, if any (CLD-073).
-pub fn command_for(key: &str, alt: bool, ctrl: bool) -> Option<Command> {
+#[cfg(test)]
+fn command_for(key: &str, alt: bool, ctrl: bool) -> Option<Command> {
     shortcuts()
         .into_iter()
         .find(|s| s.key.eq_ignore_ascii_case(key) && s.alt == alt && s.ctrl == ctrl)
@@ -235,15 +297,23 @@ mod tests {
                 page("2", &["-Q1"]),
                 page("3", &["Terminal X1"]),
             ],
-            models: Vec::new(),
+            translations: vec![Translation {
+                language: "de".into(),
+                pages: vec![(2, page("3", &["Klemme X1"]))],
+            }],
+            ..Form::default()
         };
-        let hits = search(&form, "x1");
+        // CLD-074: another language is searched in the pages it has.
+        assert_eq!(search(&form, "klemme", "de")[0].page, 2);
+        assert_eq!(search(&form, "x1", "de").len(), 2);
+        assert!(search(&form, "klemme", "").is_empty());
+        let hits = search(&form, "x1", "");
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].texts, vec!["-X1.2"]);
         assert_eq!(hits[1].page, 2);
         // No wildcards: a star is a character like any other.
-        assert!(search(&form, "x*").is_empty());
-        assert!(search(&form, " ").is_empty());
+        assert!(search(&form, "x*", "").is_empty());
+        assert!(search(&form, " ", "").is_empty());
     }
 
     #[test]
@@ -258,7 +328,8 @@ mod tests {
         for (k, a) in all.iter().enumerate() {
             for b in &all[k + 1..] {
                 assert!(
-                    !(a.key.eq_ignore_ascii_case(&b.key) && a.alt == b.alt && a.ctrl == b.ctrl),
+                    !(a.key.eq_ignore_ascii_case(&b.key)
+                        && (a.alt, a.ctrl, a.shift) == (b.alt, b.ctrl, b.shift)),
                     "{a:?} and {b:?}"
                 );
             }

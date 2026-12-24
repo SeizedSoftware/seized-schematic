@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use seized_core::object::ObjectId;
-use seized_core::viewer::{Form, FormModel, FormPage, ViewerProject};
-use seized_geom::{Point, pt};
+use seized_core::translation::Display;
+use seized_core::viewer::{
+    DevicePlace, Form, FormDevice, FormModel, FormPage, Translation, ViewerProject,
+};
 use seized_io::svg;
 use seized_store::macro_file;
 
 use crate::cloud_ui::{Connection, WorkDir};
-use crate::output_ui::{OutputResources, Prepared};
+use crate::output_ui::OutputResources;
 use crate::state::AppState;
 
 /// Writes `form` into `file`, as the server takes it.
@@ -23,47 +25,98 @@ pub(crate) fn write_form(form: &Form, file: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// `svg`, the drawing of page `p`, cut to what is on it, with 5 mm round it.
-fn cropped(svg: String, p: &Prepared) -> String {
-    const EDGE: f64 = 5.0;
-    let Some((min, max)) = p.content.drawn().map(|i| i.shape.bounds()).fold(
-        None,
-        |all: Option<(Point, Point)>, b| {
-            let (min, max) = all.unwrap_or((b.min, b.max));
-            Some((
-                pt(min.x.min(b.min.x), min.y.min(b.min.y)),
-                pt(max.x.max(b.max.x), max.y.max(b.max.y)),
-            ))
-        },
-    ) else {
-        return svg;
-    };
-    let (w, h) = (max.x - min.x + 2.0 * EDGE, max.y - min.y + 2.0 * EDGE);
-    let (x, y) = (min.x - EDGE, p.frame.size_mm.1 - max.y - EDGE);
-    // The writer's own head: everything up to the background.
-    let body = svg.find("/>").map_or("", |k| &svg[k + 2..]);
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x:.3} {y:.3} {w:.3} {h:.3}\" \
-         width=\"{w:.3}mm\" height=\"{h:.3}mm\"><rect x=\"{x:.3}\" y=\"{y:.3}\" \
-         width=\"{w:.3}\" height=\"{h:.3}\" fill=\"#fff\"/>{body}"
-    )
-}
-
 impl AppState {
     /// The viewer form of the open project (ADR-0147): every page as output draws it.
     pub fn viewer_form(&mut self) -> Result<Form, String> {
         let ids = self.export_pages(true, "")?;
-        let pages = self.form_pages(&ids)?;
+        let shown = self.display_languages();
+        let pages = self.form_pages(&ids, true, &shown)?;
+        let codes = |d: &Display| d.languages.iter().map(|l| l.0.clone()).collect::<Vec<_>>();
+        let languages = codes(&shown);
+        // CLD-074: the project's other languages one by one, as far as they change a page.
+        let mut others = vec![shown.source.0.clone()];
+        others.extend(self.translation_languages());
+        let mut translations: Vec<Translation> = Vec::new();
+        for language in others {
+            if languages == [language.clone()]
+                || translations.iter().any(|t| t.language == language)
+            {
+                continue;
+            }
+            let lang = seized_core::value::Lang::new(&language);
+            let display = Display {
+                languages: vec![lang.clone()],
+                variable: lang,
+                ..shown.clone()
+            };
+            let pages: Vec<(usize, FormPage)> = self
+                .form_pages(&ids, true, &display)?
+                .into_iter()
+                .enumerate()
+                .filter(|(k, page)| pages.get(*k) != Some(page))
+                .collect();
+            if !pages.is_empty() {
+                translations.push(Translation { language, pages });
+            }
+        }
         Ok(Form {
             project: self.project_name(),
-            pages: pages.into_iter().map(|(_, page)| page).collect(),
+            devices: self.form_devices(&ids)?,
+            pages,
             models: self.viewer_models()?,
+            languages,
+            translations,
         })
     }
 
-    /// Pages `ids` drawn for a form, each with what it was drawn from.
-    fn form_pages(&mut self, ids: &[ObjectId]) -> Result<Vec<(Prepared, FormPage)>, String> {
+    /// The devices drawn on pages `ids` (CLD-073), by tag.
+    fn form_devices(&mut self, ids: &[ObjectId]) -> Result<Vec<FormDevice>, String> {
         let prepared = self.prepare_output(ids, false)?;
+        let c = self.completion();
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut areas = HashMap::new();
+        for (page, p) in prepared.iter().enumerate() {
+            let top = p.frame.size_mm.1;
+            for (id, lo, hi) in crate::output_ui::component_areas(doc, p) {
+                let mm = |v: f64| (v * 100.0).round() / 100.0;
+                let place = DevicePlace {
+                    page,
+                    x: mm(lo.x),
+                    y: mm(top - hi.y),
+                    width: mm(hi.x - lo.x),
+                    height: mm(hi.y - lo.y),
+                };
+                areas.insert(id, place);
+            }
+        }
+        Ok(seized_core::function::devices(doc, &c)
+            .into_iter()
+            .filter(|d| !d.tag.is_empty())
+            .filter_map(|d| {
+                let mut places: Vec<(bool, DevicePlace)> = d
+                    .functions
+                    .iter()
+                    .filter_map(|id| Some((d.main != Some(*id), areas.remove(id)?)))
+                    .collect();
+                places.sort_by_key(|(other, p)| (*other, p.page));
+                (!places.is_empty()).then(|| FormDevice {
+                    name: d.tag,
+                    places: places.into_iter().map(|(_, p)| p).collect(),
+                })
+            })
+            .collect())
+    }
+
+    /// Pages `ids` drawn for a form in `languages`: whole with their plot frames, or without one and
+    /// as large as what is on them.
+    fn form_pages(
+        &mut self,
+        ids: &[ObjectId],
+        frames: bool,
+        languages: &Display,
+    ) -> Result<Vec<FormPage>, String> {
+        let scheme = crate::pdf_ui::PdfScheme::default();
+        let prepared = self.prepare_output_in(ids, false, languages, &scheme)?;
         let project = self
             .project
             .as_ref()
@@ -85,14 +138,18 @@ impl AppState {
         let mut writer = svg::Writer::new(&mut res)?;
         Ok(prepared
             .into_iter()
-            .map(|p| {
-                let page = writer.page(&p.page(), &options);
-                let form = FormPage {
-                    name: p.full_name.clone(),
+            .map(|mut p| {
+                p.frame.hidden = !frames;
+                let page = if frames {
+                    writer.page(&p.page(), &options)
+                } else {
+                    writer.drawing(&p.page(), 5.0, &options)
+                };
+                FormPage {
+                    name: p.full_name,
                     svg: page.svg,
                     texts: page.texts,
-                };
-                (p, form)
+                }
             })
             .collect())
     }
@@ -111,9 +168,7 @@ impl AppState {
                 .unwrap_or_default();
             let kind = Kind::of_path(file)
                 .filter(|k| *k != Kind::Page)
-                .ok_or_else(|| {
-                    format!("{} is no window, symbol or 3D macro", file.display())
-                })?;
+                .ok_or_else(|| format!("{} is no window, symbol or 3D macro", file.display()))?;
             let variants = macro_file::variants(file)?;
             for v in &variants {
                 let name = match v.description.trim() {
@@ -147,11 +202,11 @@ impl AppState {
                 )?;
                 let middle = seized_geom::pt(200.0, 150.0);
                 self.unattended(|s| s.place_macro(file, v.letter, page, middle))?;
-                for (drawn, page) in self.form_pages(&[page])? {
+                let shown = self.display_languages();
+                for page in self.form_pages(&[page], false, &shown)? {
                     form.pages.push(FormPage {
-                        svg: cropped(page.svg, &drawn),
                         name: name.clone(),
-                        texts: page.texts,
+                        ..page
                     });
                 }
             }
@@ -206,6 +261,14 @@ impl AppState {
             self.i18n.tr("published as version"),
             project.current().map_or(0, |v| v.number)
         );
+        // CLD-078: a window showing it goes on to the new version, its markups seen again.
+        if self
+            .viewer_window
+            .as_ref()
+            .is_some_and(|w| w.item == item.id)
+        {
+            self.view_version(&project)?;
+        }
         Ok(project)
     }
 }
@@ -274,15 +337,14 @@ mod tests {
         let page = s
             .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
             .unwrap();
-        let lang = s.lang.clone();
+        let mut words = seized_core::value::MlText::single(s.lang.clone(), "-X1.2");
+        words.set(seized_core::value::Lang::new("de_DE"), "-X1.2 Klemme");
         let (_, text) = seized_core::text::new_text(
             page,
             seized_geom::pt(50.0, 50.0),
             [(
                 seized_core::text::CONTENT_KEY,
-                seized_core::value::Value::MlText(seized_core::value::MlText::single(
-                    lang, "-X1.2",
-                )),
+                seized_core::value::Value::MlText(words),
             )],
         );
         s.project
@@ -297,12 +359,28 @@ mod tests {
         assert!(form.pages[0].svg.starts_with("<svg"));
         assert!(form.pages[0].texts.iter().any(|t| t == "-X1.2"));
         assert!(form.models.is_empty(), "no layout space, no 3D area");
+        assert!(form.translations.is_empty(), "one language");
+        // CLD-074: another language of the project brings the pages it changes.
+        s.set_setting(
+            seized_core::translation::LANGUAGES_SETTING,
+            seized_core::value::Value::Text("de_DE".into()),
+        )
+        .unwrap();
+        let form = s.viewer_form().unwrap();
+        assert_eq!(form.translations.len(), 1, "{:?}", form.languages);
+        assert_eq!(form.translations[0].language, "de_DE");
+        let (at, german) = &form.translations[0].pages[0];
+        assert_eq!(*at, 0);
+        assert!(german.texts.iter().any(|t| t == "-X1.2 Klemme"));
         // CLD-042: a macro of the text is a page just as large as it.
         let file = tmp.path().join("macros").join("Label.sschwm");
-        s.element_selection.page = Some(page);
-        s.select_all_elements();
-        let mut d = s.save_macro_dialog(seized_core::macros::Kind::Window).unwrap();
-        d.dir = tmp.path().join("macros").display().to_string();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        s.select_all_elements(page);
+        s.ask_save_macro().unwrap();
+        let Some(crate::state::Dialog::SaveMacro(mut d)) = s.dialog.take() else {
+            panic!("the dialog of saving a macro");
+        };
+        d.dir = file.parent().unwrap().display().to_string();
         d.name = "Label".into();
         s.save_macro(&d, false).unwrap();
         let mut other = crate::actions::tests::test_state(&tmp.path().join("other"));
@@ -318,6 +396,10 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert!(models[0].gltf.contains("\"version\": \"2.0\""));
         let published = s.publish_to_viewer(&conn, &folder).unwrap();
+        crate::cloud_ui::save_connection(&s.config.root, &conn).unwrap();
+        let mut c = seized_core::action::ActionContext::default();
+        s.run_action(None, "view.web_viewer", &mut c).unwrap();
+        assert_eq!(s.viewer_window.as_ref().unwrap().version, 1);
         assert_eq!(published.current().unwrap().number, 1);
         let client = s.cloud_client(&conn).unwrap();
         // CLD-072 AC through the published form: "x1" finds "X1.2".
@@ -331,5 +413,7 @@ mod tests {
         // CLD-074: publishing again adds a version, keeping the first.
         let again = s.publish_to_viewer(&conn, &folder).unwrap();
         assert_eq!(again.older().len(), 1);
+        let shown = s.viewer_window.as_ref().unwrap();
+        assert_eq!(shown.version, 2, "the window goes on with it");
     }
 }

@@ -109,3 +109,29 @@ Two things already exist and should be reused:
 
 The portal is offered by the roles of the signed-in member, asked once for all services in the background
 ([ADR-0322](0322-the-program-and-the-online-services.md)), not by a request of its own.
+
+## Amendment (2026-12-24, T14.31)
+
+The portal has a page in the browser, `/catalog/`, and what was left as a gap is there:
+
+* **More filters:** the manufacturer's catalog and the classes of standard classifications. The extras name them,
+  because the parts package has no place for them. `GET /catalog/filters` lists what the catalog has.
+* **Pictures (CLD-044):** the extras name macros as `graphics`. When a part is loaded, the command line program draws
+  them (`macro-form`) into the same form the web viewer shows (ADR-0147): each variant of a window or symbol macro is a
+  page, each variant of a 3D macro a glTF model. The browser shows them with the viewer's own 3D code. The desktop opens
+  this page rather than having a second viewer. The flags `graphics_2d` and `graphics_3d` stay for catalogs whose
+  pictures are elsewhere.
+* **Selectors (CLD-043)** are data of the operator, in two kinds:
+  * A *guide* narrows the manufacturer's parts by the values of some of their properties. Each question offers the
+    values that fit the other answers. No program of the manufacturer's runs on the server.
+  * A *configurator* is an https address with places for the part's number and the way back. It opens in the browser,
+    and returns to `/catalog/#configured=NUMBERS`. The page names the parts and adds them to the download list only when
+    the user confirms, so that a link from anywhere cannot fill the list. The list belongs to the account, so the
+    desktop's window has them too.
+* **Feedback and requests** go by mail to the contact the operator set for the manufacturer, at most 30 a day from one
+  account. Without a contact they stay with the operator, who reads them and sets the status of a request on the
+  command line.
+* **Files (CLD-048):** commercial data as CSV, and the DXF drawings of up to 200 parts as a ZIP with a readme.
+* **Insert part (CLD-046)** imports the part and puts it on the cursor: as the catalog's macro when there is one, else as
+  the parts database inserts it.
+* **The insert center (DEV-012)** has a portal window of its own, beside the one of the ribbon.

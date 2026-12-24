@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use seized_core::cloud::{
-    CatalogPage, CatalogPart, CatalogSearch, Feedback, PartRequest, PartRequestRow, PortalAccess,
+    Answers, CatalogFilters, CatalogPage, CatalogPart, CatalogSearch, Feedback, Narrowed,
+    PartRequest, PartRequestRow, PortalAccess, Selector,
 };
 use seized_core::cloud::{
     Collection, CollectionEdit, Duplicate, ElementContent, LibraryElement, LibrarySearch,
@@ -1004,6 +1005,21 @@ impl Client {
         a: &PortalAccess,
     ) -> Result<PortalAccess, String> {
         self.put(&format!("/accounts/{}/portal", segment(account)), a)
+    }
+
+    /// What the catalog's filters offer (CLD-042).
+    pub fn catalog_filters(&self) -> Result<CatalogFilters, String> {
+        self.get("/catalog/filters")
+    }
+
+    /// The manufacturers' selection aids and configurators (CLD-043).
+    pub fn catalog_selectors(&self) -> Result<Vec<Selector>, String> {
+        self.get("/catalog/selectors")
+    }
+
+    /// The parts selection aid `id` leads to with `answers` (CLD-043).
+    pub fn narrow_catalog(&self, id: &str, answers: &Answers) -> Result<Narrowed, String> {
+        self.post(&format!("/catalog/selectors/{}", segment(id)), answers)
     }
 
     /// Searches the catalog (CLD-042).

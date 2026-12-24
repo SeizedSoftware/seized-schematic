@@ -202,7 +202,9 @@ pub fn load_catalog(
                 dxf_sha,
                 extra.catalog,
                 json(&extra.classes)?,
-                json(&seized_core::cloud_library::content_of(doc, &session.registry, o).properties)?,
+                json(
+                    &seized_core::cloud_library::content_of(doc, &session.registry, o).properties
+                )?,
                 drawn.map(|d| d.sha)
             ],
         )

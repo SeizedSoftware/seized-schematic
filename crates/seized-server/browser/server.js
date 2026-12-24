@@ -1,4 +1,5 @@
-// A real server with its own data directory for each test file, and people signed in to it.
+// A real server with its own data directory, and people signed in to it. Test files share the
+// one of their worker: each uses names and addresses of its own.
 "use strict";
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -71,17 +72,18 @@ class Server {
       return text ? JSON.parse(text) : null;
     };
     const { request } = await ask("POST", "/identity/register", { email });
-    const code = this.mail(email).body.match(/<b>(\d+)<\/b>/)[1];
+    const code = this.mail(email).body.match(/<b>(\w+)<\/b>/)[1];
     const { ticket } = await ask("POST", "/identity/confirm", { request, email, code });
     await ask("POST", "/identity/create", { ticket, password: PASSWORD, start });
     return ask;
   }
 
-  /** Company organization `name` with `email` as its administrator. */
-  async company(context, name, email) {
+  /** Company organization `name` with `email` as its administrator, also in `products`. */
+  async company(context, name, email, products = []) {
     const serial = this.command("company", "--org", name, "--customer", name).trim().split(" ").pop();
     const ask = await this.register(context, email, { Company: { serial, customer: name } });
     await give(ask, email, "Admin");
+    for (const p of products) await give(ask, email, p === "Library" ? "Designer" : "User", [p]);
     return ask;
   }
 
@@ -97,27 +99,44 @@ class Server {
     return ask;
   }
 
+  /** Runs the command line program with a home of its own. */
+  cli(...args) {
+    const home = { ...process.env, HOME: this.dir, USERPROFILE: this.dir, APPDATA: this.dir };
+    return execFileSync(CLI, args, { cwd: this.dir, env: home, encoding: "utf8" });
+  }
+
+  /** The desktop program's sample content: where its files are, below the server's folder. */
+  samples() {
+    if (!fs.existsSync(path.join(this.dir, "Empty.ssch"))) {
+      const config = path.join(this.dir, "config");
+      this.cli("new", this.dir, "Empty");
+      this.cli("run", "--project", path.join(this.dir, "Empty.ssch"), "--config", config, "--action", "master.install_examples");
+    }
+    return fs.readdirSync(this.dir, { recursive: true });
+  }
+
+  /** Two window macros of the samples. */
+  macros() {
+    return this.samples().filter((f) => f.endsWith(".sschwm")).slice(0, 2).map((f) => path.join(this.dir, f));
+  }
+
   /** A backup of a project of the desktop program's samples: its file, and its name in it. */
   backup() {
-    const home = { ...process.env, HOME: this.dir, USERPROFILE: this.dir, APPDATA: this.dir };
-    const cli = (...args) => execFileSync(CLI, args, { cwd: this.dir, env: home, encoding: "utf8" });
-    const config = path.join(this.dir, "config");
-    cli("new", this.dir, "Empty");
-    const run = (project, action, ...args) => cli("run", "--project", path.join(this.dir, project + ".ssch"),
-      "--config", config, "--action", action, ...args);
-    run("Empty", "master.install_examples");
-    const sample = fs.readdirSync(this.dir, { recursive: true }).find((f) => f.endsWith("IEC structure.sschb"));
-    cli("new", this.dir, "Plant", "--from", path.join(this.dir, sample));
     const file = path.join(this.dir, "Plant.sschbak");
-    run("Plant", "project.backup", "/target:" + file);
+    if (fs.existsSync(file)) return file;
+    const config = path.join(this.dir, "config");
+    const files = this.samples();
+    const sample = files.find((f) => f.endsWith("IEC structure.sschb"));
+    this.cli("new", this.dir, "Plant", "--from", path.join(this.dir, sample));
+    this.cli("run", "--project", path.join(this.dir, "Plant.ssch"), "--config", config, "--action", "project.backup", "/target:" + file);
     return file;
   }
 }
 
-/** Gives member `email` `role` in the products the pages are for. */
-async function give(admin, email, role) {
+/** Gives member `email` `role` in `products`. */
+async function give(admin, email, role, products = ["DataManagement", "Viewer"]) {
   const member = (await admin("GET", "/members")).find((m) => m.email === email);
-  const roles = Object.fromEntries(["DataManagement", "Viewer"].map((p) => [p, role]));
+  const roles = Object.fromEntries(products.map((p) => [p, role]));
   await admin("POST", "/members/roles", { members: [member.id], roles });
 }
 

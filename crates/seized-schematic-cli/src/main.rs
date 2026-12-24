@@ -996,7 +996,8 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
         }
         "macro-form" => {
             let a = Args::parse(rest, &["config"], &[])?;
-            let Some((file, macros)) = a.positional.split_first().filter(|(_, m)| !m.is_empty()) else {
+            let Some((file, macros)) = a.positional.split_first().filter(|(_, m)| !m.is_empty())
+            else {
                 return Err(Failure::Usage("macro-form <file.json> <macro> ...".into()));
             };
             let macros: Vec<PathBuf> = macros.iter().map(PathBuf::from).collect();

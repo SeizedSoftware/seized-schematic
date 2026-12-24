@@ -134,6 +134,8 @@ const GUESTS: &str = "
     DELETE /viewer/projects/{id}/versions/{number}/redlinings/{mid}
     POST /viewer/projects/{id}/versions/{number}/redlinings/{mid}/status
     POST /viewer/projects/{id}/versions/{number}/redlinings/{mid}/read
+    GET /viewer/projects/{id}/versions/{number}/redlinings/{mid}/attachments/{file}
+    PUT /viewer/projects/{id}/versions/{number}/redlinings/{mid}/attachments/{file}
     POST /viewer/projects/{id}/versions/{number}/greenlinings
     PUT /viewer/projects/{id}/versions/{number}/greenlinings/{mid}
     DELETE /viewer/projects/{id}/versions/{number}/greenlinings/{mid}
@@ -197,6 +199,7 @@ const USERS: &str = "
     GET /catalog/filters
     GET /catalog/named
     GET /catalog/dxf
+    GET /catalog/commercial
     GET /catalog/parts/{id}/graphics
     GET /catalog/selectors
     POST /catalog/selectors/{id}
@@ -522,6 +525,7 @@ const QUERIES: &[(&str, &str)] = &[
     ("DELETE /library/filters", "name=x"),
     ("GET /catalog/named", "parts=x"),
     ("GET /catalog/dxf", "parts=x"),
+    ("GET /catalog/commercial", "parts=x"),
     ("GET /viewer/projects/{id}/search", "q=x"),
     ("GET /organization/directory/users", "q=x"),
     ("GET /organization/directory/groups", "q=x"),

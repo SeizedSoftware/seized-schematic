@@ -182,6 +182,15 @@ pub fn request_from_search(query: &str) -> PartRequest {
     }
 }
 
+/// What feedback can be about (CLD-049).
+pub const FEEDBACK_KINDS: [&str; 5] = [
+    "Wrong data",
+    "Missing data",
+    "Wrong graphics or macro",
+    "Question",
+    "Other",
+];
+
 /// Whether feedback may be submitted (CLD-049): with consent and something to say.
 pub fn can_submit(f: &Feedback) -> bool {
     f.consent && !f.kind.trim().is_empty()

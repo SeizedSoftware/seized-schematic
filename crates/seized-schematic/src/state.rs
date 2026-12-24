@@ -715,6 +715,10 @@ pub struct AppState {
     pub library_migration: Option<crate::library_migration::MigrationDialog>,
     /// The parts catalog portal window (CLD-041).
     pub portal_dialog: Option<crate::catalog_ui::PortalDialog>,
+    /// The insert center's portal window (DEV-012).
+    pub center_portal: Option<crate::catalog_ui::PortalDialog>,
+    /// The web viewer inside the program (CLD-070).
+    pub viewer_window: Option<crate::viewer_window::ViewerWindow>,
     /// The open harness library (T10.1, ADR-0153), its window and its New or Connect dialog.
     pub harness_library: Option<crate::harness_library_ui::OpenLibrary>,
     pub harness_window: Option<crate::harness_library_ui::LibraryWindow>,
@@ -1512,6 +1516,8 @@ impl AppState {
             cloud_master_data_dialog: None,
             library_migration: None,
             portal_dialog: None,
+            center_portal: None,
+            viewer_window: None,
             harness_library: None,
             harness_bookmarks: None,
             harness_window: None,

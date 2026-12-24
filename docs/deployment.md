@@ -113,6 +113,46 @@ seized-server downloads --data DIR --from FOLDER
 which offers them to the server's signed-in users at `/downloads`; the setting is then
 `https://SERVER/api/v1/downloads/releases.json`, and the program uses its connection to that server.
 
+## The parts catalog
+
+The operator of a server fills the parts catalog portal that all its organizations see (ADR-0151):
+
+```
+seized-server catalog --data DIR --package FILE [--extras FILE]
+seized-server catalog --data DIR --selectors FILE
+seized-server catalog --data DIR --manufacturer NAME --contact ADDRESS
+seized-server catalog --data DIR --messages
+seized-server catalog --data DIR --request ID --status TEXT
+```
+
+* **`--package`** is a parts package as the program exports it. A part loaded again is replaced. `--extras` is a JSON
+  list that adds files and flags to a part:
+
+  ```json
+  [{"number": "ACME.V1", "variant": "1", "macro_file": "v1.sschwm", "dxf_file": "v1.dxf",
+    "graphics": ["v1.sschwm", "v1.sschlm"], "catalog": "Valves 2026",
+    "classes": ["ECLASS 27-37-10-03"], "conformant": true, "data_sheet": "https://acme.example/v1"}]
+  ```
+
+  `graphics` names window, symbol and 3D macros to show in the browser. The command line program beside the server
+  draws them (`--program FILE` names another one).
+* **`--selectors`** replaces the manufacturers' selection aids and configurators:
+
+  ```json
+  [{"id": "valves", "manufacturer": "ACME", "name": "Find a valve",
+    "way": {"Guide": [{"name": "Pressure", "property": "part.type_number"}]}},
+   {"id": "builder", "manufacturer": "ACME", "name": "Valve builder",
+    "way": {"Configurator": "https://acme.example/build?part={part}&back={return}"}}]
+  ```
+
+  A guide narrows the manufacturer's parts by the values of these properties. A configurator is a page of the
+  manufacturer's. It gets the part's number and the address to go back to, and appends the numbers of the parts it
+  found, percent-encoded and separated by `;`.
+* **`--contact`** is the address that gets the feedback on a manufacturer's parts and the requests for them, by mail and
+  with the sender's name, address and organization. An empty one stops that.
+* **`--messages`** prints feedback and requests, one line of JSON each. **`--status`** says what became of a request; its
+  organization sees it. `In progress`, `Delivered` and `Declined` are shown in the reader's language.
+
 ## The server as a service
 
 ```

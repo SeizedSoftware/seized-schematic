@@ -12,6 +12,7 @@ use seized_core::cloud_access::{External, Op, Permission, permission_allows};
 use seized_store::backup::{self, BACKUP_EXT, BackupOptions};
 use seized_store::project_file::PROJECT_EXT;
 
+use crate::cloud_ui::UseCollection;
 use crate::cloud_ui::{Connection, Overview};
 use crate::state::AppState;
 
@@ -173,6 +174,8 @@ pub enum Request {
     /// View a file with the system's viewer (CLD-036).
     View(Item),
     Publish(Item),
+    /// Show it in the web viewer (CLD-070).
+    ShowInViewer(Item),
     Older(Item, i64),
     Delete(Item),
     Share(Item),
@@ -386,6 +389,12 @@ pub fn items_ui(
                 if current && may(o, it, Op::Publish) && ui.small_button(i.tr("Publish")).clicked()
                 {
                     requests.push(Request::Publish(it.clone()));
+                }
+                if it.viewer
+                    && may(o, it, Op::OpenInViewer)
+                    && ui.small_button(i.tr("Show in web viewer")).clicked()
+                {
+                    requests.push(Request::ShowInViewer(it.clone()));
                 }
                 if current && !formats.is_empty() && may(o, it, Op::GenerateOlderVersion) {
                     if !formats.contains(older) {

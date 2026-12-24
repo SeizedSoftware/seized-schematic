@@ -270,6 +270,7 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
                   + (SELECT COUNT(*) FROM scheme_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM viewer_attachments WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM order_models WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM library_elements
                      WHERE instr(coalesce(draft, ''), ?1) > 0
@@ -417,6 +418,10 @@ const KEPT: [(Product, &str); 5] = [
     (
         Product::Viewer,
         "SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.organization = ?1
+         UNION SELECT a.sha256 FROM viewer_attachments a
+             JOIN viewer_markups m ON m.id = a.markup
+             JOIN viewer_projects p ON p.id = m.project
              WHERE p.organization = ?1",
     ),
     (
@@ -823,7 +828,7 @@ pub(crate) async fn view(
         Ok((f, item, kind))
     })
     .await?;
-    Ok(send_shown(file, &item, kind))
+    Ok(send_shown(file, item.size, &item.name, kind))
 }
 
 /// The type a browser shows `item` as, refused for what it cannot show.
@@ -839,8 +844,16 @@ fn shown_as(item: &Item) -> Result<&'static str, ApiError> {
     })
 }
 
-fn send_shown(file: std::fs::File, item: &Item, kind: &'static str) -> Response {
-    let mut r = send_blob(file, item.size, &item.name, true);
+/// File `name` that somebody uploaded: shown by the browser where it can, else to save.
+pub(crate) fn send_stored(file: std::fs::File, size: u64, name: &str) -> Response {
+    match crate::shown::kind_of(name) {
+        Some(kind) => send_shown(file, size, name, kind),
+        None => send_blob(file, size, name, false),
+    }
+}
+
+fn send_shown(file: std::fs::File, size: u64, name: &str, kind: &'static str) -> Response {
+    let mut r = send_blob(file, size, name, true);
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
     // What somebody uploaded runs nothing, opened by itself as well.
@@ -909,11 +922,16 @@ fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> 
     files.iter().try_for_each(|sha| collect(c, dir, sha))
 }
 
-/// The hashes of the files that belong to `item`: its content and its published versions.
+/// The hashes of the files that belong to `item`: its content, its published versions and what
+/// is attached to their red-linings.
 fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
     c.prepare(
         "SELECT sha256 FROM items WHERE id = ?1
          UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.item = ?1
+         UNION SELECT a.sha256 FROM viewer_attachments a
+             JOIN viewer_markups m ON m.id = a.markup
+             JOIN viewer_projects p ON p.id = m.project
              WHERE p.item = ?1",
     )
     .and_then(|mut q| q.query_map(params![item.id], |r| r.get(0))?.collect())

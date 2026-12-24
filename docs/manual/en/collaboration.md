@@ -89,9 +89,16 @@ Stored projects are not edited together. Whoever uploads last replaces the copy 
 Whoever manages the users can also choose **Invite into the organization** for an address. That person gets an invitation to the organization and a mail about what you share.
 
 <a id="publish"></a>
+<!-- help: #web_viewer -->
 ### Show a project in the web browser
 
-{cmd:file.publish_viewer} uploads the pages of the open project. A stored project is also published in the browser: choose it in **Data management** and click **Publish**. The server then draws its pages, which takes a while. A project that is published again gets a new version, and everybody it is shared with a mail. Others open them in the browser, follow the jumps between devices, search, and add comments. The comments stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
+{cmd:file.publish_viewer} uploads the pages and 3D layouts of the open project. In the browser you publish a stored project: choose it in **Data management** and click **Publish**. Or add an archive in the viewer itself, with Add project… or New version…. The server then draws the pages, which takes a while. A project that is published again gets a new version, and everybody it is shared with gets a mail. The older versions stay in the list at the top.
+
+Others open the project in the browser, search, and look at the 3D layouts. A click on a device frames it and lists the pages it is on (Shift+R). A project translated into several languages can be read in each of them. A click on a 3D object marks it and shows its name. To say that something is wrong, they draw a red-lining: choose the red pen and a tool, draw on the page, and describe it. A file is attached with the tool for attachments. With the status Review the project's owner gets a mail with a link, and with Rejected its creator gets one.
+
+{cmd:view.web_viewer} shows the published project with its red-linings in a window of the program. There you read them, open attachments and set the status. Drawing them is for the browser: click **Open in the browser**. Where the system cannot show web pages in the window, it has a link instead. The first time, sign in in the window.
+
+The red-linings stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
 
 <a id="account"></a>
 ### Your account in the browser

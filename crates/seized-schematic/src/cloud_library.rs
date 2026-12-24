@@ -164,7 +164,12 @@ impl AppState {
     pub fn new_library_scheme(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
         let root = below(
-            Path::new(&self.project_path_vars().expand("$(DOCUMENTS)")?),
+            Path::new(
+                &self
+                    .project_path_vars()
+                    .expand("$(DOCUMENTS)")
+                    .map_err(|e| e.to_string())?,
+            ),
             name,
         )?;
         let mut values: BTreeMap<String, Value> = CATEGORIES
@@ -544,7 +549,7 @@ mod tests {
             .unwrap();
         {
             let db = s.parts_database().unwrap();
-            let own = seized_core::user_properties::UserProperty::for_parts("coating");
+            let own = seized_core::user_properties::UserProperty::for_parts("acme.coating");
             let (_, made) =
                 seized_core::user_properties::create(&db.session.doc, db.root, &own).unwrap();
             db.session.commit("property", vec![made]).unwrap();
@@ -561,7 +566,7 @@ mod tests {
                 .commit(
                     "values",
                     vec![
-                        set("coating", 0, text("zinc")),
+                        set("acme.coating", 0, text("zinc")),
                         set(
                             seized_core::part_data::DOCUMENT_KEY,
                             1,
@@ -594,7 +599,7 @@ mod tests {
         assert_eq!(std::fs::read(folder.join("coil.sschwm")).unwrap(), b"macro");
         let db = s.parts_database().unwrap();
         let part = parts::find(&db.session.doc, "P.1", "1").unwrap();
-        assert_eq!(part.text("coating"), "zinc");
+        assert_eq!(part.text("acme.coating"), "zinc");
         let here = part
             .props
             .get(seized_core::part_data::DOCUMENT_KEY, 1)

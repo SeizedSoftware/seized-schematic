@@ -203,6 +203,34 @@ pub(crate) async fn graphics(
     Ok(r)
 }
 
+/// `GET /catalog/commercial?parts=…`: the commercial data of parts, by id, as CSV (CLD-048).
+pub(crate) async fn commercial(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Query(n): Query<Named>,
+) -> Result<Response, ApiError> {
+    let parts = with(s, h, move |c, who| {
+        must_portal(c, &who)?;
+        n.list()?
+            .into_iter()
+            .map(|id| part_row(c, id))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await?;
+    // The mark makes spreadsheets read the text as what it is.
+    let text = format!("\u{feff}{}", seized_core::catalog::commercial_csv(&parts));
+    let mut r = Response::new(axum::body::Body::from(text));
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    r.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"commercial-data.csv\""),
+    );
+    Ok(r)
+}
+
 /// What goes with the drawings, in the two languages of the pages.
 const README: &str = "DXF drawings of catalog parts\r\n\r\n\
 Each file shows the outline of one part, to scale in millimetres, without any logic: no\r\n\
@@ -229,7 +257,8 @@ pub(crate) async fn drawings(
         let file = std::fs::File::create(&path).map_err(internal)?;
         let mut zip = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
-        let (mut readme, mut names, mut lacking) = (README.to_string(), BTreeSet::new(), Vec::new());
+        let (mut readme, mut names, mut lacking) =
+            (README.to_string(), BTreeSet::new(), Vec::new());
         for id in n.list()? {
             let p = part_row(c, id)?;
             let sha: Option<String> = c
@@ -330,10 +359,11 @@ pub(crate) async fn narrow(
             .and_then(|mut q| {
                 q.query_map(params![selector.manufacturer], |r| {
                     let properties: String = r.get("properties")?;
-                    Ok((
-                        row(r)?,
-                        serde_json::from_str(&properties).unwrap_or_default(),
-                    ))
+                    let mut properties: BTreeMap<String, String> =
+                        serde_json::from_str(&properties).unwrap_or_default();
+                    // An empty value says nothing.
+                    properties.retain(|_, v| !v.trim().is_empty());
+                    Ok((row(r)?, properties))
                 })?
                 .collect()
             })
@@ -436,7 +466,11 @@ pub(super) fn forward(
         ("E-mail", who.account.email.as_str()),
         ("Organization", organization.as_str()),
     ];
-    for (name, value) in rows.iter().chain(&from).filter(|(_, v)| !v.trim().is_empty()) {
+    for (name, value) in rows
+        .iter()
+        .chain(&from)
+        .filter(|(_, v)| !v.trim().is_empty())
+    {
         body.push_str(&format!(
             "<tr><td>{name}</td><td>{}</td></tr>",
             escape(value).replace('\n', "<br>")
@@ -444,7 +478,11 @@ pub(super) fn forward(
     }
     body.push_str("</table>");
     // What somebody typed must not add a header to the mail.
-    let subject: String = subject.chars().filter(|c| !c.is_control()).take(200).collect();
+    let subject: String = subject
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
     crate::markups::queue_mail(c, &who.organization, "", &contact, &subject, &body)
         .map_err(internal)?;
     Ok(true)

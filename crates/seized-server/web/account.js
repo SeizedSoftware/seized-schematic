@@ -267,8 +267,8 @@ const ABOUT = {
   Documentation: L("Machine documentation, in the desktop program"),
   Viewer: L("Published projects with markups, in the browser"),
   Library: L("The organization's own parts"),
-  Portal: L("Parts of the manufacturers, in the desktop program"),
-  PartRequests: L("Ask for parts that are missing, in the desktop program"),
+  Portal: L("Find parts of the manufacturers and their data"),
+  PartRequests: L("Ask for parts the catalog lacks"),
   Signing: L("Create access tokens for the signing service"),
   Typicals: L("Configure projects from typicals, in the desktop program"),
 };

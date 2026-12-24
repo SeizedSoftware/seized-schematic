@@ -11,7 +11,7 @@
     ["AccessoryList", L("Accessory lists")], ["Placement", L("Accessory placements")], ["Settings", L("Settings")]];
   const DESCRIPTION = "library.description", ORIGIN = "library.origin", ACCESSORY = "part.part_is_accessory";
   /** What is known of the part when it is made (CLD-062). */
-  const FIRST = ["part.generic_product_group", "part.record_type", "part.manufacturer", "part.designation_1", "part.description"];
+  const FIRST = ["part.generic_product_group", "part.record_type", "part.manufacturer", "part.type_number", "part.description"];
 
   let designs = false, portal = null, settings = null, filters = [], collections = [];
   let tab = "Part", chosen = "", variant = "", editing = false, found = [], hits = null, marked = new Set();
