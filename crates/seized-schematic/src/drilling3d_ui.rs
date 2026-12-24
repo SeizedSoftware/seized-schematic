@@ -442,7 +442,7 @@ fn cutout_fields(
     }
     // The diameters the project uses, and the latest.
     if !c.kind.turns() && !diameters.is_empty() {
-        let shown = |d: f64| format!("⌀ {:.2} {}", unit.from_base(d), unit.symbol);
+        let shown = |d: f64| format!("Ø {:.2} {}", unit.from_base(d), unit.symbol);
         let l = ui.label(i.tr("Used diameters"));
         crate::widgets::choice(ui, "used_diameters", &shown(c.dimensions[0]), |ui| {
             for d in diameters {

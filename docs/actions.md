@@ -2973,6 +2973,12 @@ Move: Move the selected elements: base point, target; Ctrl copies
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: V.
 
+## `edit.move_outline_origin`
+
+Move outline origin: Pick where the origin of the outline goes
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `edit.multi_level_terminal`
 
 Generate multi-level terminal: Make the selected terminals of a strip one multi-level terminal; the first becomes its main terminal
@@ -4027,9 +4033,69 @@ Mounting panel (2D): Draw a free mounting panel on a panel layout page; its DT f
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.nc_drill`
+
+Generate drill hole…: Add drill holes of the machine's diameters to the NC record shown
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.nc_fin`
+
+Generate fin…: Add bridges left in the cut to the NC record shown
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.nc_record`
+
+Generate NC record…: Generate a machine's milling program for the NC outline from a start point
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.net_definition_point`
 
 Net definition point: Place a net definition point on a connection line: the net's data and its daisy chains
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_comb_front`
+
+Wiring comb front: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_comb_rear`
+
+Wiring comb rear: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_field_size`
+
+Field size: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_guide_rail`
+
+Guide rail: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_guide_rail_aligned`
+
+Guide rail with alignment: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_mounting_surface`
+
+Mounting surface: Place outline definition points of this kind
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.outline_mounting_surface_nc`
+
+Mounting surface NC: Place outline definition points of this kind
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4413,15 +4479,33 @@ Check form: Check the form being edited and list what is wrong
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.check_outline`
+
+Check outline: Check that the outline is closed, without duplicates, illegal elements and nesting
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.check_symbols`
 
 Check symbols: Repair connection point numbers and overlaps, and report what differs
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.clean_up_outline`
+
+Clean up outline: Remove what an outline must not have (splines, ellipses) and dissolve blocks
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.close_form_editor`
 
 Close form editor: Save the open forms, close them and return to the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.close_outline_editor`
+
+Close outline editor: Save the open outlines, close them and return to the project
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4446,6 +4530,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.copy_form`
 
 Copy form…: Copy a form under a new name and open the copy
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.copy_outline`
+
+Copy outline…: Copy an outline under a new name and open the copy
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4491,6 +4581,12 @@ Function definitions: Browse the function definitions and add your own
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.import_nc_file`
+
+Generate drilling patterns/outlines…: Read a Perforex/Secarex file as a user outline or a drilling pattern
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.import_symbol`
 
 Import symbol…: Add a symbol exchange file to a library
@@ -4512,6 +4608,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.new_form`
 
 New form…: Create a form of a report type and open it
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.new_outline`
+
+New outline…: Create an outline of a type that stays and open it
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4551,9 +4653,15 @@ Number connection points…: Number the connection points of the selected varian
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `master.outline_properties`
+
+Outline properties…: The file, type and description of the outline being edited
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `master.outlines`
 
-Outlines…: Create, open and edit extrusion and NC outlines of the macros folder
+Open outline…: Open extrusion outlines, NC outlines and copper forms of the macros folder
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4608,6 +4716,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `master.save_forms`
 
 Save forms: Check the open forms and write them into the forms folder
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `master.save_outlines`
+
+Save outlines: Write the open outlines into their files
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5960,6 +6074,12 @@ Net tracking: Click a connection line: its net is highlighted on every page
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.next_nc_record`
+
+Next NC record: Show the NC record of the next machine
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.next_panel`
 
 Next panel: Move focus to the next docked panel
@@ -5981,6 +6101,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `view.preview`
 
 Graphical preview: Show or hide page thumbnails
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.previous_nc_record`
+
+Previous NC record: Show the NC record of the previous machine
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6135,6 +6261,12 @@ Channels: menus, command line, scripts.
 ## `view3d.align_vertical`
 
 Align vertically: Put the middles of the selected items on one vertical line of their surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.area_size`
+
+Change size of locked area: Move the sides of a locked area or a restricted cut-out area
 
 Channels: menus, command line, scripts.
 

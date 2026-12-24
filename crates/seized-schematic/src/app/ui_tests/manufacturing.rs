@@ -42,7 +42,7 @@ fn an_outline_is_drawn_with_the_mouse_and_given_its_points() {
         h.run_steps(8);
     };
     h.state_mut()
-        .run("insert.rectangle", &mut ActionContext::new());
+        .run("draw.rectangle", &mut ActionContext::new());
     h.run_steps(8);
     click(&mut h, 0.0, 0.0);
     click(&mut h, 100.0, 48.0);
@@ -71,10 +71,12 @@ fn an_outline_is_drawn_with_the_mouse_and_given_its_points() {
     h.get_by_label("Subcounter");
     h.key_press(egui::Key::Escape);
     h.run_steps(8);
+    // Closing reads the project's settings again, the macros folder with them.
+    let macros = h.state().state.macros_dir.clone();
     h.state_mut()
         .run("master.close_outline_editor", &mut ActionContext::new());
     h.run_steps(8);
-    let files = h.state().state.outline_files();
+    let files = seized_store::outline_file::list(&macros);
     assert_eq!(files.len(), 1);
     assert!(files[0].ends_with("Profile.sscho2"));
 }
