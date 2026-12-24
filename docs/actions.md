@@ -3817,6 +3817,12 @@ Busbar (bending): Place a bent copper busbar from a busbar part and a form on a 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.cut_out_legends`
+
+Place cut-out legends: Place the cut-out legend of each drilling view of the page, one after the other
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.device_box`
 
 Device box: Draw a device box: its DT goes to what lies inside it
