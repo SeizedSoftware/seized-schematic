@@ -32,7 +32,7 @@ pub const DEFAULT_TEMPLATE: &str = "WH{n}";
 /// Auto propagate wire harness affiliation (HWS-032: on unless switched off).
 pub const AUTO_PROPAGATE_KEY: &str = "harness_document.auto_propagate_harness";
 
-fn id_text(id: ObjectId) -> String {
+pub(crate) fn id_text(id: ObjectId) -> String {
     id.0.to_string()
 }
 

@@ -395,9 +395,7 @@ impl AppState {
             n.armed = false;
             return Ok(true);
         }
-        if let Some(w) = self.harness_hub_window.as_mut()
-            && w.placing.take().is_some()
-        {
+        if self.end_hub_placing() {
             return Ok(true);
         }
         let under = self.harness_objects_under(c).first().copied();
@@ -510,6 +508,7 @@ impl AppState {
             | self.harness_attaching.take().is_some()
             | self.harness_points.take().is_some()
             | self.harness_reconnect.take().is_some()
+            | self.end_hub_placing()
             | self.end_harness_prototype()
     }
 

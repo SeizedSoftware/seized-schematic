@@ -8,29 +8,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::harness_attached as at;
 use crate::harness_doc as hd;
-use crate::harness_exchange::File;
-use crate::harness_hub::{self as hh, Item, Kind};
+use crate::harness_hub::{self as hh, Item, Kind, Source};
+use crate::harness_hub_placed::Placed;
 use crate::harness_hub_views::HubFilter;
-use crate::harness_paths as hpa;
 use crate::harness_pins as pn;
 use crate::harness_tags::{Group, Scheme, Shown};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::{DisplayFormat, Value};
 
-/// `file` without the connection points no connection of it ends on (HDOC-071: export
-/// unconnected pins, off).
-pub fn connected_only(file: &mut File) {
+/// `source` without the connection points no connection of it ends on and nothing is on
+/// (HDOC-071: export unconnected pins, off).
+pub fn connected_only(source: &mut Source) {
     // A terminal's point counts whichever side of it a connection leaves on.
-    let used: BTreeSet<(String, String)> = file
+    let used: BTreeSet<(String, String)> = source
         .connections
         .iter()
         .filter(|k| !k.delete)
         .flat_map(|k| [&k.source, &k.target])
         .map(|e| (e.dt.clone(), e.point.clone()))
         .collect();
-    for f in &mut file.functions {
-        let dt = &f.dt;
-        f.points.retain(|p| used.contains(&(dt.clone(), p.clone())));
+    for f in source.functions.iter_mut().filter(|f| f.strip.is_none()) {
+        let (dt, pins) = (&f.file.dt, &f.pins);
+        f.file.points.retain(|p| {
+            used.contains(&(dt.clone(), p.clone())) || pins.get(p).is_some_and(|v| !v.is_empty())
+        });
     }
 }
 
@@ -39,28 +40,29 @@ pub fn connected_only(file: &mut File) {
 fn object(doc: &Document, it: &Item) -> Object {
     let placed = it.object.and_then(|id| doc.get(id)).cloned();
     let class = match it.kind {
-        Kind::Connection(_) => hd::PATH_CLASS,
+        Kind::Connection(_) | Kind::Cable(_) => hd::PATH_CLASS,
         _ => hd::PLACEMENT_CLASS,
     };
     let mut o = placed.unwrap_or_else(|| Object::new(class));
+    let class = o.class.clone();
     let mut set = |key: &str, text: &str| {
         if !text.is_empty() {
             o.props.insert_raw(key, 0, Value::Text(text.into()));
         }
     };
+    if let Some((number, variant)) = it.part() {
+        let (n, v) = hh::part_keys(&class);
+        set(n, number);
+        set(v, variant);
+    }
     match &it.kind {
         Kind::Function(f) => {
-            set(hd::NAME_KEY, &f.dt);
-            set(hd::PART_KEY, &f.part);
-            set(hd::VARIANT_KEY, &f.variant);
-            set(
-                crate::harness_report_cells::FUNCTION_TEXT_KEY,
-                f.properties
-                    .get(crate::harness_exchange::FUNCTION_KEYS[0])
-                    .map_or("", String::as_str),
-            );
+            set(hd::NAME_KEY, &it.key);
+            set(crate::harness_report_cells::FUNCTION_TEXT_KEY, &f.file.text);
         }
-        Kind::Connection(_) if it.object.is_none() => set(hd::NAME_KEY, &it.label),
+        Kind::Connection(_) | Kind::Cable(_) | Kind::Strip(_) if it.object.is_none() => {
+            set(hd::NAME_KEY, &it.label)
+        }
         _ => {}
     }
     o
@@ -76,14 +78,10 @@ pub fn tags(
 ) -> Vec<Shown> {
     let o = object(doc, it);
     let path = o.class == hd::PATH_CLASS;
-    let (number, variant) = if path {
-        (o.text(hpa::PART_KEY), o.text(hpa::VARIANT_KEY))
-    } else {
-        (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-    };
+    let (number, variant) = hh::part_of(&o);
     let part = crate::part_reference::stored(doc, number, variant);
     let t = it
-        .item_type()
+        .item_type(doc)
         .or_else(|| part.and_then(crate::harness_library::item_type));
     let Some(d) = doc.get(document) else {
         return Vec::new();
@@ -104,6 +102,7 @@ pub fn pins(doc: &Document, document: ObjectId, it: &Item, accessories_only: boo
     let Kind::Function(f) = &it.kind else {
         return Vec::new();
     };
+    let now = Placed::of(doc, document);
     let placed = it.object.and_then(|id| doc.get(id));
     let on_pin = |pin: &Object| -> Vec<String> {
         doc.children(document)
@@ -115,12 +114,13 @@ pub fn pins(doc: &Document, document: ObjectId, it: &Item, accessories_only: boo
             .map(|a| a.text(at::PART_KEY).to_string())
             .collect()
     };
-    f.points
+    f.file
+        .points
         .iter()
         .map(|p| PinRow {
             name: p.clone(),
             accessories: placed
-                .and_then(|o| hh::pin_of(doc, o, p))
+                .and_then(|o| now.pin(o, p))
                 .map(on_pin)
                 .unwrap_or_default(),
         })
@@ -161,13 +161,13 @@ pub fn merge<T>(have: &mut Vec<T>, new: Vec<T>, name: impl Fn(&T) -> &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness_exchange::{FileConnection, FileEnd, FileFunction};
+    use crate::harness_exchange::{File, FileConnection, FileEnd, FileFunction};
     use crate::harness_tags::{Piece, Template};
 
     #[test]
     fn pins_without_a_connection_stay_out_and_an_unplaced_function_has_tags() {
         // HDOC-071.
-        let mut file = File {
+        let file = File {
             functions: vec![FileFunction {
                 dt: "=A+B-X1".into(),
                 part: "PLUG".into(),
@@ -181,8 +181,9 @@ mod tests {
             }],
             ..Default::default()
         };
-        connected_only(&mut file);
-        assert_eq!(file.functions[0].points, ["2"]);
+        let mut source = Source::new(file, Vec::new());
+        connected_only(&mut source);
+        assert_eq!(source.functions[0].file.points, ["2"]);
 
         let mut doc = Document::default();
         let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
@@ -193,7 +194,7 @@ mod tests {
             unassigned: true,
             ..Default::default()
         };
-        let items = hh::items(&file, &f, &doc, document);
+        let items = hh::items(&source, &f, &doc, document);
         let mut s = Scheme::default();
         s.templates.insert(
             Group::Part,

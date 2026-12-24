@@ -35,7 +35,13 @@ moved the enclosure in the harness, and new parts must land where they belong re
   * the hub key (its full device tag), so the hub shows it placed;
   * a simple constraint making it a slave of its enclosure (HWS-051), so the enclosure moves it too.
 
-  A device whose part is missing is reported and not placed.
+  A part the project lacks is stored from the open library first. A device whose part is in neither is reported and
+  not placed. What the source says of a placed device (its name, function text, harness and accessories without
+  graphics) is set as for one placed from the hub; labels stay unplaced.
+* **Wires follow their devices** (amended 2026-12-24, T14.23). The first and last control points of a wire or cable
+  between devices a layout space placed are slaves of those devices, so moving the enclosure takes them along.
+* **One import.** The layout spaces are chosen on a tab of the hub's data filter, beside the wire harnesses, and both
+  come in with one step for Undo.
 * **Re-import works by source id, per layout space.** An item already there stays where it is. A new one is placed
   through the enclosure's current transform, composed with its transform relative to the enclosure in the layout.
   An item the layout no longer has, or whose kind is no longer imported, is removed. An enclosure never is.

@@ -13,6 +13,7 @@ use crate::device_tag::Completion;
 use crate::format::Choice;
 use crate::function::{self, Function};
 use crate::harness::Kind;
+use crate::harness_exchange_parts::{self as xp, FileGroup, FilePart};
 use crate::identifier::{Block, DEVICE_BLOCKS};
 use crate::object::{Document, Object, ObjectId};
 use crate::sync::{Action, Status};
@@ -21,14 +22,19 @@ use crate::value::{DisplayFormat, Lang, Value};
 
 /// In [`Row::changed`] of a connection: the DT of its cable.
 pub const CABLE: &str = "cable";
+/// In [`Row::changed`]: the parts of a function or connection.
+pub const PARTS: &str = "parts";
 
 /// The connection properties the exchange carries.
-pub const CONNECTION_KEYS: [&str; 5] = [
+pub const CONNECTION_KEYS: [&str; 7] = [
     cd::DESIGNATION_KEY,
     cd::COLOR_KEY,
     cd::CROSS_SECTION_KEY,
     cd::CROSS_SECTION_UNIT_KEY,
     cd::LENGTH_KEY,
+    // HWS-046: what a harness runs its wires in.
+    cd::BUNDLE_KEY,
+    cd::BUNDLE_GROUP_KEY,
 ];
 /// The function properties the exchange carries.
 pub const FUNCTION_KEYS: [&str; 2] = ["function_text", crate::cable::ENGRAVING_KEY];
@@ -72,6 +78,16 @@ pub struct FileFunction {
     /// apart (MFG-034); empty for the function a DT names by itself.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub terminal: String,
+    /// Its other parts (HWS-048): those of a pin are its seals, plugs and terminals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<FilePart>,
+    /// The function text the harness shows (HWS-046): its own, else that of the device. The
+    /// synchronisation does not set it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Drawn in a single-line diagram (HWS-047: the hub leaves such devices out unless asked).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub single_line: bool,
 }
 
 impl FileFunction {
@@ -131,6 +147,13 @@ pub struct FileConnection {
     /// Its function definition; empty: that of its source's connection point.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub definition: String,
+    /// The part of the wire itself, and the wire terminals at its ends (HWS-048).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub part: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub variant: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<FilePart>,
 }
 
 /// The exchange file (CAB-072, CAB-074).
@@ -142,6 +165,9 @@ pub struct File {
     pub functions: Vec<FileFunction>,
     #[serde(default)]
     pub connections: Vec<FileConnection>,
+    /// The data of the harnesses and cable units themselves (HWS-046).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<FileGroup>,
 }
 
 impl File {
@@ -156,7 +182,11 @@ impl File {
     /// CAB-074 supplement: `other`'s items merged in by key, `other` winning.
     pub fn supplement(&mut self, other: File) {
         for f in other.functions {
-            match self.functions.iter_mut().find(|x| x.dt == f.dt) {
+            match self
+                .functions
+                .iter_mut()
+                .find(|x| x.dt == f.dt && x.terminal == f.terminal)
+            {
                 Some(x) => *x = f,
                 None => self.functions.push(f),
             }
@@ -165,6 +195,16 @@ impl File {
             match self.connections.iter_mut().find(|x| same_ends(x, &k)) {
                 Some(x) => *x = k,
                 None => self.connections.push(k),
+            }
+        }
+        for g in other.groups {
+            match self
+                .groups
+                .iter_mut()
+                .find(|x| x.kind() == g.kind() && x.name == g.name)
+            {
+                Some(x) => *x = g,
+                None => self.groups.push(g),
             }
         }
         if !other.source.is_empty() {
@@ -288,7 +328,7 @@ impl Row {
     }
 }
 
-fn full_dt(o: &Object, c: &Completion) -> String {
+pub(crate) fn full_dt(o: &Object, c: &Completion) -> String {
     crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax)
 }
 
@@ -320,38 +360,63 @@ fn end_of(doc: &Document, e: End, c: &Completion) -> Option<FileEnd> {
     Some(FileEnd::new(full_dt(f, c), designation_of(f, e.point)))
 }
 
+/// The DT of the cable each conductor belongs to.
+fn cable_of_connection(doc: &Document, c: &Completion) -> BTreeMap<ObjectId, String> {
+    crate::cable::cables(doc, c)
+        .into_iter()
+        .flat_map(|k| {
+            let dt = k.dt;
+            k.connections.into_iter().map(move |id| (id, dt.clone()))
+        })
+        .collect()
+}
+
+/// Marked for deletion, on a function (HWS-046).
+pub const DELETE_KEY: &str = "marked_for_deletion";
+
+/// End `e` as the exchange names it: on a terminal or pin by its designation, and by the side
+/// of it when its sides are told apart.
+pub(crate) fn exported_end(doc: &Document, e: End, c: &Completion) -> Option<FileEnd> {
+    let f = doc.get(e.function)?;
+    if !designated(f) || terminal::designation(f).is_empty() {
+        return end_of(doc, e, c);
+    }
+    let sides = terminal::internal_sides(doc, f);
+    let told_apart = sides.contains(&true) && sides.contains(&false);
+    Some(FileEnd {
+        dt: full_dt(f, c),
+        point: terminal::designation(f).to_string(),
+        internal: told_apart
+            .then(|| sides.get(e.point.checked_sub(1)?).copied())
+            .flatten(),
+    })
+}
+
+/// The function text the harness shows of `o` (HWS-046): its automatic one, else the text the
+/// functions of its device have in common.
+fn shown_text(ctx: &crate::derived::Context<'_>, o: &Object) -> String {
+    ["function_text_automatic", "function_text_common"]
+        .iter()
+        .filter_map(|k| crate::derived::value(ctx, o, k, 0))
+        .map(|v| v.display(&ctx.display))
+        .find(|t| !t.trim().is_empty())
+        .unwrap_or_default()
+}
+
 /// Function `f`'s main part and connection points as the exchange carries them (ADR-0157).
 fn part_data(doc: &Document, f: &Object) -> FileFunction {
-    let main = crate::part_reference::references(doc, f.id)
-        .into_iter()
-        .next();
-    let (part, variant) = main
-        .map(|r| {
-            (
-                r.text(crate::part_reference::NUMBER_KEY).to_string(),
-                r.text(crate::part_reference::VARIANT_KEY).to_string(),
-            )
-        })
-        .unwrap_or_default();
-    let classification = crate::part_reference::stored(doc, &part, &variant)
-        .map(|p| {
-            [
-                crate::parts::GENERIC_GROUP_KEY,
-                crate::parts::GROUP_KEY,
-                crate::parts::SUBGROUP_KEY,
-            ]
-            .map(|k| p.text(k).to_string())
-        })
-        .unwrap_or_default();
+    let (main, accessories) = xp::function_parts(doc, f);
+    let main = main.unwrap_or_default();
     let n = Function(f).point_count();
     let points = (1..=n)
         .map(|k| designation_of(f, k))
         .filter(|d| !d.is_empty())
         .collect();
     FileFunction {
-        part,
-        variant,
-        classification,
+        part: main.part,
+        variant: main.variant,
+        classification: main.classification,
+        accessories,
         points,
         ..FileFunction::default()
     }
@@ -530,6 +595,7 @@ pub fn compare(
     scope: Scope,
 ) -> Vec<Row> {
     let functions = Functions::of(doc, c);
+    let cables = cable_of_connection(doc, c);
     let new_dts: BTreeSet<&str> = file
         .functions
         .iter()
@@ -540,6 +606,8 @@ pub fn compare(
     let mut seen: BTreeSet<ObjectId> = Default::default();
     for f in &file.functions {
         let (status, project, changed) = match functions.find(f) {
+            // Without a definition there is nothing to make it as.
+            None if f.definition.is_empty() => (Status::Invalid, None, Vec::new()),
             None => (Status::New, None, Vec::new()),
             Some(o) => {
                 seen.insert(o.id);
@@ -548,7 +616,7 @@ pub fn compare(
                     let rest = functions.named(&f.dt).iter().filter(|o| !designated(o));
                     seen.extend(rest.map(|o| o.id));
                 }
-                let ch = changes_of(
+                let mut ch = changes_of(
                     o,
                     &f.properties,
                     [
@@ -557,6 +625,11 @@ pub fn compare(
                     ],
                     fmt,
                 );
+                if let Some((theirs, mine)) =
+                    xp::difference(doc, o.id, (&f.part, &f.variant), &f.accessories)
+                {
+                    ch.push((PARTS.into(), theirs, mine));
+                }
                 let st = if ch.is_empty() && !f.delete {
                     Status::Identical
                 } else {
@@ -627,9 +700,14 @@ pub fn compare(
                     ],
                     fmt,
                 );
-                let cable = full_dt(o, c);
+                let cable = cables.get(&o.id).cloned().unwrap_or_else(|| full_dt(o, c));
                 if !k.cable.is_empty() && k.cable != cable {
                     ch.push((CABLE.into(), k.cable.clone(), cable));
+                }
+                if let Some((theirs, mine)) =
+                    xp::difference(doc, o.id, (&k.part, &k.variant), &k.accessories)
+                {
+                    ch.push((PARTS.into(), theirs, mine));
                 }
                 let st = if ch.is_empty() && !k.delete {
                     Status::Identical
@@ -820,6 +898,12 @@ pub fn apply_rows(
                     for (k, v) in &f.properties {
                         sets.extend(set_text(&o, k, v, lang)?);
                     }
+                    sets.extend(xp::set_parts(
+                        &scratch,
+                        id,
+                        (&f.part, &f.variant),
+                        &f.accessories,
+                    )?);
                     push(&mut scratch, &mut out, sets);
                 }
                 (Action::Import, Item::Connection(Some(k))) => {
@@ -875,6 +959,12 @@ pub fn apply_rows(
                     for (key, v) in &k.properties {
                         sets.extend(set_text(&o, key, v, lang)?);
                     }
+                    sets.extend(xp::set_parts(
+                        &scratch,
+                        id,
+                        (&k.part, &k.variant),
+                        &k.accessories,
+                    )?);
                     push(&mut scratch, &mut out, sets);
                 }
                 (Action::Change, _) => {
@@ -885,6 +975,19 @@ pub fn apply_rows(
                     for (k, v, _) in &r.changed {
                         if k == CABLE && !r.is_function() {
                             sets.extend(into_cable(&scratch, o.id, v)?);
+                            continue;
+                        }
+                        if k == PARTS {
+                            let (main, others) = match &r.item {
+                                Item::Function(Some(f)) => {
+                                    ((f.part.as_str(), f.variant.as_str()), &f.accessories)
+                                }
+                                Item::Connection(Some(k)) => {
+                                    ((k.part.as_str(), k.variant.as_str()), &k.accessories)
+                                }
+                                _ => continue,
+                            };
+                            sets.extend(xp::set_parts(&scratch, o.id, main, others)?);
                             continue;
                         }
                         sets.extend(set_text(&o, k, v, lang)?);
@@ -939,6 +1042,7 @@ pub fn export(
             .filter_map(shown)
             .collect::<Vec<_>>()
     };
+    let cables = cable_of_connection(doc, c);
     let functions = doc
         .of_class(function::CLASS)
         .filter(|o| !o.text(Block::Device.key()).is_empty())
@@ -948,7 +1052,14 @@ pub fn export(
             definition: Function(o).definition_key().to_string(),
             wire_harness_name: o.text(Kind::Harness.name_key()).to_string(),
             cable_unit_name: o.text(Kind::CableUnit.name_key()).to_string(),
-            delete: false,
+            delete: o.get(DELETE_KEY).and_then(Value::as_bool) == Some(true),
+            terminal: if designated(o) {
+                terminal::designation(o).to_string()
+            } else {
+                String::new()
+            },
+            text: shown_text(ctx, o),
+            single_line: Function(o).representation() == function::Representation::SingleLine,
             properties: props(o, &FUNCTION_KEYS)
                 .into_iter()
                 .chain(cable_props(o))
@@ -959,17 +1070,25 @@ pub fn export(
     let connections = crate::connection::connections(doc)
         .filter(|k| wanted(k.0))
         .filter_map(|k| {
+            let (main, accessories) = xp::parts_of(doc, k.0.id);
+            let (part, variant) = main.map(|m| (m.part, m.variant)).unwrap_or_default();
             Some(FileConnection {
-                source: end_of(doc, k.source()?, c)?,
-                target: end_of(doc, k.target()?, c)?,
+                source: exported_end(doc, k.source()?, c)?,
+                target: exported_end(doc, k.target()?, c)?,
                 wire_harness_name: k.0.text(Kind::Harness.name_key()).to_string(),
                 cable_unit_name: k.0.text(Kind::CableUnit.name_key()).to_string(),
                 delete: false,
                 properties: props(k.0, &CONNECTION_KEYS),
-                ..Default::default()
+                cable: cables.get(&k.0.id).cloned().unwrap_or_default(),
+                part,
+                variant,
+                accessories,
+                definition: String::new(),
             })
         })
         .collect();
+    // The harnesses and cable units themselves (HWS-046).
+    let groups = xp::groups(doc, |k, n| entire || names.contains(&(k, n.to_string())));
     File {
         source: if entire {
             String::new()
@@ -978,6 +1097,7 @@ pub fn export(
         },
         functions,
         connections,
+        groups,
     }
 }
 
@@ -1040,6 +1160,7 @@ mod tests {
                 wire(("-K1", "A1"), ("-K2", "A1"), "BK"),
                 wire(("-K1", "A2"), ("-K9", "A1"), "BN"),
             ],
+            ..File::default()
         };
         let rows = compare(&s.doc, &file, &c, &fmt(), Scope::Harnesses);
         assert_eq!(rows.len(), 2);
@@ -1096,6 +1217,7 @@ mod tests {
             source: "Harness".into(),
             functions: Vec::new(),
             connections: vec![wire(("-K1", "A1"), ("-K2", "A1"), "BK")],
+            ..File::default()
         };
         let rows = compare(&s.doc, &file, &c, &fmt(), Scope::Harnesses);
         let options = crate::connection::Options::default();
@@ -1201,6 +1323,7 @@ mod tests {
             source: "Tool".into(),
             functions: Vec::new(),
             connections: vec![wire(("-K1", "A1"), ("-K2", "A1"), "BK")],
+            ..File::default()
         };
         let rows = compare(&s.doc, &file, &c, &fmt(), Scope::Harnesses);
         let ch = apply(

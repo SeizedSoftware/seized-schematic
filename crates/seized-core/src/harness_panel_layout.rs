@@ -194,7 +194,12 @@ pub fn read(doc: &Document, c: &Completion) -> Vec<SourceSpace> {
             for o in p3::items_in(doc, space.id) {
                 let Some(kind) = kind_of(o) else { continue };
                 let enclosure = enclosure_of(doc, o).map(|e| e.to_string());
-                let dt = crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax);
+                let mut dt = crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax);
+                // A terminal is named as the hub names it, with its designation.
+                let designation = crate::terminal::designation(o);
+                if !dt.is_empty() && crate::terminal::is_terminal(o) && !designation.is_empty() {
+                    dt = format!("{dt}:{designation}");
+                }
                 let (part, variant) = parts.get(&o.id).cloned().unwrap_or_default();
                 items.push(SourceItem {
                     key: o.id.to_string(),
@@ -355,6 +360,55 @@ fn points_text(points: &[Vec3]) -> String {
         .map(|p| format!("{},{},{}", p.x, p.y, p.z))
         .collect::<Vec<_>>()
         .join(";")
+}
+
+/// Where the layout has placement `o` now (HWS-043's position mismatch), relative to its
+/// enclosure as that stands in the document; none for a part no layout space places.
+pub fn layout_place(
+    doc: &Document,
+    document: ObjectId,
+    source: &[SourceSpace],
+    o: &Object,
+) -> Option<Rigid> {
+    let space = source.iter().find(|s| s.key == o.text(SPACE_KEY))?;
+    let item = space.items.iter().find(|i| i.key == o.text(SOURCE_KEY))?;
+    let Some(key) = item.enclosure.as_deref() else {
+        return Some(item.world);
+    };
+    let e = space.items.iter().find(|i| i.key == key)?;
+    let relative = e.world.inverse().then_inner(&item.world);
+    let there = spaces(doc, document)
+        .into_iter()
+        .filter(|s| s.text(SOURCE_KEY) == space.key)
+        .flat_map(|s| items(doc, s.id))
+        .find(|x| x.text(SOURCE_KEY) == key)?;
+    Some(transform_of(there).then_inner(&relative))
+}
+
+/// Whether two places are one, but for what the arithmetic leaves.
+pub fn same_place(a: &Rigid, b: &Rigid) -> bool {
+    let (p, q) = (a.rotation, b.rotation);
+    let turned = (p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z).abs();
+    (a.translation - b.translation).length() < 1e-3 && turned > 1.0 - 1e-9
+}
+
+/// The changes putting placement `id` at `t`.
+pub fn move_to(id: ObjectId, t: &Rigid) -> Vec<Change> {
+    let q = t.rotation;
+    let values = [
+        t.translation.x,
+        t.translation.y,
+        t.translation.z,
+        q.w,
+        q.x,
+        q.y,
+        q.z,
+    ];
+    hd::TRANSFORM_KEYS
+        .iter()
+        .zip(values)
+        .map(|(k, v)| Change::set(id, k, Value::Dec(v)))
+        .collect()
 }
 
 /// Whether `o` is an imported enclosure: the one panel item that moves (HWS-051).

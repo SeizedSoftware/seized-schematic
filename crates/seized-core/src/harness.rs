@@ -224,7 +224,7 @@ pub fn accessories(doc: &Document, id: ObjectId) -> Vec<(&'static str, ObjectId)
                     .is_some_and(crate::part_structure::is_accessory)
             };
             match allocation {
-                Allocation::Part => accessory().then_some(("Accessory", r.id)),
+                Allocation::Part => accessory().then_some((Allocation::Accessory.name(), r.id)),
                 end => Some((end.name(), r.id)),
             }
         })

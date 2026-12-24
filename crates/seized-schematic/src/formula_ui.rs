@@ -7,7 +7,7 @@
 //! a visibility, a number for a line thickness (HPRT-039).
 
 use eframe::egui;
-use seized_core::formula::{Formula, Opener, Step, Type};
+use seized_core::formula::{Formula, Opener, Scope, Step, Type};
 use seized_core::value::ValueType;
 
 use crate::widgets::text_field;
@@ -109,7 +109,12 @@ pub fn editor(
                                 scope,
                                 key: d.key.clone(),
                                 name: d.name.clone(),
-                                ty: type_of(d.value_type),
+                                // The electrical project's values are kept as texts.
+                                ty: if scope == Scope::Platform {
+                                    Type::Text
+                                } else {
+                                    type_of(d.value_type)
+                                },
                             });
                         }
                         if ui.button(i.tr("Free property")).clicked() && !lit.is_empty() {

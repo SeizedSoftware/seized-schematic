@@ -93,6 +93,8 @@ pub enum FileKind {
     HoseLines,
     /// A wire harness exchange file (CAB-072, CAB-074).
     HarnessExchange,
+    /// What the integration hub reads: an exchange file or a project (HWS-047).
+    HubSource,
     /// A complex entity of a harness document (HWS-034).
     ComplexEntity,
     /// Task filter configurations (HWS-037).
@@ -203,6 +205,10 @@ impl FileKind {
             ),
             FileKind::HoseLines => ("Hose lines (tab-separated Unicode text)", &["txt"]),
             FileKind::HarnessExchange => ("Wire harness exchange", &["json"]),
+            FileKind::HubSource => (
+                "Project or exchange file",
+                &[seized_store::project_file::PROJECT_EXT, "json"],
+            ),
             FileKind::ComplexEntity => (
                 "Complex entity",
                 &[seized_core::harness_complex::FILE_EXTENSION],

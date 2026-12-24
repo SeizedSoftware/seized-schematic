@@ -43,12 +43,9 @@ impl AppState {
         self.set_setting(pp::DEFAULT_SCHEME_SETTING, Value::Text(default.into()))
     }
 
-    /// Writes the schemes, and the open document's filters, to `path`.
+    /// Writes the schemes, and the project's filters, to `path`.
     pub fn export_hub_schemes(&self, path: &std::path::Path) -> Result<(), String> {
-        let filters = self
-            .open_harness_document_id()
-            .and_then(|d| Some(hv::filters(self.project_doc().ok()?, d)))
-            .unwrap_or_default();
+        let filters = self.project_doc().map(hv::filters).unwrap_or_default();
         let all = ht::Exported {
             schemes: self.hub_schemes(),
             filters,
@@ -67,12 +64,9 @@ impl AppState {
         let default = self.settings.text(pp::DEFAULT_SCHEME_SETTING);
         self.set_hub_schemes(&schemes, &default)?;
         if !new.filters.is_empty() {
-            let document = self.required_harness_document()?;
-            let doc = self.project_doc()?;
-            let mut filters = hv::filters(doc, document);
-            let active = hv::active(doc, document).map_or(String::new(), |f| f.name);
+            let mut filters = hv::filters(self.project_doc()?);
             ht::merge(&mut filters, new.filters, |f| &f.name);
-            self.set_hub_filters(&filters, &active)?;
+            self.set_hub_filters(&filters)?;
         }
         Ok(())
     }
@@ -87,7 +81,8 @@ pub fn scheme(state: &AppState, w: &Tags) -> Option<Scheme> {
     state.hub_schemes().into_iter().find(|s| s.name == name)
 }
 
-/// The tags of item `it`, with a click that copies one, and the pins under it.
+/// The tags of item `it`, with a click that copies one; those the cell has no room for are
+/// listed by an ellipsis (HWS-043).
 pub fn item_tags(
     state: &AppState,
     ui: &mut egui::Ui,
@@ -98,7 +93,23 @@ pub fn item_tags(
 ) {
     let Some(s) = scheme else { return };
     let shown = ht::tags(doc, document, s, it, &state.display_format());
-    for t in &shown {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let width = |ui: &egui::Ui, t: &str| {
+        let g = ui
+            .painter()
+            .layout_no_wrap(t.to_string(), font.clone(), egui::Color32::WHITE);
+        g.size().x + ui.spacing().item_spacing.x
+    };
+    let more = width(ui, "…");
+    for (k, t) in shown.iter().enumerate() {
+        let last = k + 1 == shown.len();
+        let room = ui.available_width() - if last { 0.0 } else { more };
+        // The first tag is cut off rather than left out.
+        if k > 0 && width(ui, &t.text) > room {
+            let all: Vec<&str> = shown.iter().map(|t| t.text.as_str()).collect();
+            ui.weak("…").on_hover_text(all.join("\n"));
+            return;
+        }
         let text = egui::RichText::new(&t.text).small();
         let text = match t.color {
             Some([r, g, b]) => text.color(egui::Color32::from_rgb(r, g, b)),
@@ -110,23 +121,6 @@ pub fn item_tags(
         if r.clicked() {
             ui.ctx().copy_text(t.text.clone());
         }
-    }
-}
-
-/// The pins under item `it` (HDOC-071: show only pins with accessories).
-pub fn item_pins(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    (doc, document): (&Document, ObjectId),
-    it: &Item,
-    depth: usize,
-) {
-    let only = state.settings.bool(pp::ACCESSORY_PINS_SETTING);
-    for p in ht::pins(doc, document, it, only) {
-        ui.horizontal(|ui| {
-            ui.add_space(14.0 * (depth + 1) as f32);
-            ui.weak(format!(":{} {}", p.name, p.accessories.join(", ")));
-        });
     }
 }
 
@@ -240,7 +234,7 @@ fn manage(
         let path = dir.join(typed);
         if ui
             .add_enabled(some, egui::Button::new(i.tr("Export")))
-            .on_hover_text(i.tr("The schemes and the open document's filters"))
+            .on_hover_text(i.tr("The schemes and the project's filters"))
             .clicked()
         {
             let path = path.clone();
@@ -413,7 +407,8 @@ mod tests {
             .unwrap();
         s.load_harness_hub(&path, all.clone()).unwrap();
         assert!(
-            s.harness_hub.as_ref().unwrap().file.functions[0]
+            s.harness_hub.as_ref().unwrap().source.functions[0]
+                .file
                 .points
                 .is_empty()
         );

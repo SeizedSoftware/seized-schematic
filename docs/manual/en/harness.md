@@ -46,12 +46,20 @@ For machine cabling choose **Cable assembly (machine cabling in cablespaces)** i
 3. Route the cables, then look at the tasks list for bending radii, missing attached parts and contradictions.
 
 <a id="hub"></a>
-<!-- help: #harness_hub -->
+<!-- help: #harness_hub; #harness_hub_sources; #harness_hub_progress; #harness_hub_filter; #harness_hub_export -->
 ### Take over schematic data
 
-1. Open {cmd:harness.hub} and choose the project or exchange file under **Manage sources**.
-2. Place parts from the list into the 3D document. With automatic connections on, their wires are drawn as well.
-3. After changes in the schematic click **Update**. The list marks new, changed and deleted items.
+1. Open {cmd:harness.hub} and click **Import project**. Choose a schematic project or an exchange file, then the wire harnesses and cable units to show. For a project the **Layout spaces** tab brings its enclosures, rails and ducts along.
+2. Click an item's **Place** and then its position in the 3D view. **Place all** places what is selected, a cable with its connectors. Wires and cables whose ends are placed follow by themselves.
+3. After changes in the schematic click **Update**. Yellow items differ from the document, and each offers what puts it right: **Replace**, **Reconnect**, **Reposition**, **Delete**, **Reset nesting** or **Assign wire harness**.
+
+Placed items are grey. The context menu excludes an item, marks it for deletion in the schematic or selects its object in the document. **Place setting** says how it is placed the next time: as its library part, as a rapid prototype, or as an accessory with or without graphics. The heading's context menu hides columns.
+
+**Filter editor** builds filters from conditions and keeps them with the document or for the whole project. **Manage sources** changes what is shown, and **Disconnect** makes room for another source.
+
+**Export to schematic** writes the selected parts, wires and cables with their lengths to an exchange file. In the schematic, synchronize the wire harnesses with that file.
+
+Under **Schematic platform properties** the document panel shows the values the schematic gives a selected object. They can stand in labels and property tags.
 
 <a id="harness-3d"></a>
 <!-- help: #harness_document_panel; #harness_part_navigator; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
