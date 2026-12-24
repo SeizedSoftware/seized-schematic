@@ -13,8 +13,11 @@ it. They have to agree on what a click on a rail means, what happens after a ref
 * **A command is a list of steps.** `tools3d_ui::Command` names what each step picks and its prompt; one loop runs them
   all, draws the preview and calls the function that already did the work for typed values. After a refusal, a collision
   say, the last pick is given back and the command goes on. Commands usually used several times start again until Esc.
-* **The surface under the mouse is used at once.** The spec's rest of a second before a surface becomes active is left
-  out: the preview shows at every moment where a click would place. An item in front that has no mounting surface, such
+* **The surface under the mouse is used at once, and kept once the mouse rests on it.** The preview shows at every
+  moment where a click would place. After a second of rest while something is placed the surface is framed and the
+  mouse stays on it (P3D-012), until the command ends, **Go to (graphic)** goes to another node or **Release surface**
+  above the view lets it go. Right after a click the rest counts only once the mouse has moved: it now lies on what
+  was just placed. Where several surfaces meet nothing is kept, since a click asks for one of them. An item in front that has no mounting surface, such
   as a door, is looked through. **Activate directly** shows one surface with what stands on it and places only there.
 * **A rail holds what stands on it by the middle.** On a mounting rail or a busbar the point across the rail is its
   centre line, whatever handle is chosen.

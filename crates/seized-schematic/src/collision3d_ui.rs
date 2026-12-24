@@ -21,7 +21,7 @@ use crate::viewport3d::Mark3d;
 /// (P3D-042).
 const SOURCE_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 225, 120);
 const SOURCE_ITEMS_COLOR: egui::Color32 = egui::Color32::from_rgb(50, 170, 70);
-const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
+pub(crate) const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
 
 impl AppState {
     /// The local bounds of item `o` (ADR-0123): its loaded model's, else its stored

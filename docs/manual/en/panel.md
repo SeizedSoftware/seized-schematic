@@ -101,6 +101,8 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
+* When the mouse rests on a surface for a second, the surface gets a frame and the mouse stays on it. For another surface, choose **Release surface** above the view, or right-click an item in the layout space navigator and choose **Go to (graphic)**.
+* A device or rail needs a mounting surface. If the item has none, start {cmd:view3d.mounting_surface} without ending the placement, and click a face. Then the placement goes on.
 * {cmd:view3d.next_handle} changes the handle the item hangs on, for an enclosure or a mounting panel its corner. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
@@ -133,7 +135,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 Saved views are not copied.
 
 <a id="edit-3d"></a>
-<!-- help: #view3d_measurement; Update part placement; #enclosure_part; Choose the macro variant -->
+<!-- help: #view3d_measurement; Update part placement; Merge surfaces; #enclosure_part; Choose the macro variant -->
 ### Change a 3D layout
 
 1. Select the items in the 3D view.
@@ -158,6 +160,7 @@ Saved views are not copied.
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
 | {cmd:view3d.parallel_line} | Draws a line parallel to an edge or another line, through the point you pick. A click selects a line. Drag it or use {cmd:view3d.move} and {cmd:view3d.duplicate} as for items, and {cmd:view3d.delete} to remove it |
 | {cmd:view3d.mounting_point} | Defines a point that catches items when they are placed. The red line shows its X axis: {cmd:view3d.rotate_90} turns it by a right angle, **Angle** by any other. **Offset X**, **Offset Y** and **Offset Z** move it away from the spot you click. Handles and base points work in the same way. While {cmd:view.mounting_aids} shows them, click one to select it, then drag, turn or delete it as an item |
+| {cmd:view3d.mounting_surface} | Makes a mounting surface of the face you click and opens its properties. When other faces lie in the same plane, they are framed in yellow and the program asks whether to merge them into one surface. While {cmd:view.mounting_aids} shows the surfaces, click the edge of one to select it |
 | {cmd:view3d.surface_size} | Sets the usable area of a mounting surface. Click the surface, then drag its sides or type by how much a side moves out. What stands on it stays where it is. The space bar ends the command |
 | {cmd:view3d.field_size} | Sets in the same way the area of a mounting surface that is machined. Without it the whole surface counts |
 | {cmd:view3d.locked_area} | Keeps a rectangle of a mounting surface free. {cmd:view3d.restricted_area} keeps only cut-outs away. **Offset X** and **Offset Y** move the corners away from where you click. {cmd:view3d.area_size} moves the sides as for a mounting surface; the properties of the area in the layout space navigator have its **Width** and **Height** |
@@ -351,7 +354,7 @@ The values come from the parts. A part without a value counts as nothing. An ass
 2. Click where the hole goes. {cmd:view3d.next_handle} changes the corner or side that sits on the mouse, and several cut-outs can be placed in a row at one distance.
 3. Double-click a cut-out to change its type, its size or its place as numbers.
 
-{cmd:view3d.area_size} moves the sides of a locked area. A locked area takes no devices, a restricted cut-out area takes no holes.
+{cmd:view3d.area_size} moves the sides of a locked area. A locked area takes no devices, a restricted cut-out area takes no holes. A hole of a rail or duct that would lie in it moves along the item to the nearest free place.
 
 <a id="machining"></a>
 <!-- help: Machining export; #export3d; Production planning -->

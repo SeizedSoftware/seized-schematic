@@ -67,3 +67,7 @@
 "Pick the rail or duct on the other side" = "Die Schiene oder den Kanal auf der anderen Seite wählen"
 "Place a rail or duct as long as another one, half way between that one and a second" = "Eine Schiene oder einen Kanal so lang wie eine andere platzieren, mittig zwischen dieser und einer zweiten"
 "The two items are not parallel on one surface" = "Die beiden Objekte liegen nicht parallel auf einer Fläche"
+"Release surface" = "Fläche freigeben"
+"The mouse rested on this mounting surface and stays on it; choose another one" = "Die Maus hat auf dieser Montagefläche geruht und bleibt auf ihr; eine andere wählen"
+"Merge surfaces" = "Flächen zusammenführen"
+"{n} surfaces framed in yellow lie in the same plane. Merge them into one mounting surface?" = "{n} gelb umrahmte Flächen liegen in derselben Ebene. Zu einer Montagefläche zusammenführen?"

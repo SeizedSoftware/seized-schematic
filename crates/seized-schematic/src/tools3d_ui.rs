@@ -18,6 +18,7 @@ use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
+use crate::collision3d_ui::TARGET_COLOR;
 use crate::copper_commands3d_ui::{self as cc, Copper, CopperTools};
 use crate::i18n::I18n;
 use crate::mechanics3d_ui::{Corner, FromPart, part_option};
@@ -258,6 +259,19 @@ impl Command {
         )
     }
 
+    /// Whether it puts something new on the mounting surface under the mouse, which the mouse
+    /// activates by resting on it (P3D-012).
+    fn places(self) -> bool {
+        matches!(
+            self,
+            Command::Devices
+                | Command::Length(_)
+                | Command::Busbars
+                | Command::Enclosure
+                | Command::Panel
+        )
+    }
+
     /// Whether every step is on the surface of the first.
     fn stays_on_surface(self) -> bool {
         matches!(
@@ -383,6 +397,13 @@ pub struct Tools3d {
     /// The input box with the value typed for the current step, and where the mouse was last.
     pub input: Option<crate::coord_input::InputBox>,
     input_at: Option<egui::Pos2>,
+    resting: Option<Rest>,
+    /// The mounting surface the mouse activated by resting on it: it stays on that one until
+    /// the command ends, another node is gone to or it is released (P3D-012).
+    pub held_surface: Option<ObjectId>,
+    /// The placing command that waits while a mounting surface is defined (P3D-027).
+    suspended: Option<Running>,
+    pub merging: Option<Merging>,
     /// The mounting surface chosen with Tab for an exchange (P3D-042).
     pub(crate) previewed: Option<ObjectId>,
     /// The Alt+click list: the items at a spot, and where on the screen.
@@ -402,6 +423,25 @@ pub struct Tools3d {
     pub wiring: WiringTools,
     /// Of the commands for copper busbars (ADR-0252).
     pub copper: CopperTools,
+}
+
+/// The mounting surface the mouse rests on while something is placed (P3D-012).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rest {
+    /// None right after a click, until the mouse moves: it now lies on what was just placed.
+    surface: Option<ObjectId>,
+    /// Where on the screen, and since when (s).
+    at: egui::Pos2,
+    since: f64,
+}
+
+/// The question before a mounting surface is defined on a face that shares its plane with
+/// others (P3D-027).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merging {
+    pub item: ObjectId,
+    /// The face picked, then the others.
+    pub faces: Vec<usize>,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -1198,6 +1238,25 @@ impl AppState {
     pub fn start_tool3d(&mut self, command: Command) -> Result<(), String> {
         self.mouse_space()
             .ok_or("Open a layout space in the layout space navigator")?;
+        if command == Command::Surface
+            && let Some(r) = self
+                .tools3d
+                .running
+                .take_if(|r| r.command.places() && r.held == Held::Not)
+        {
+            // P3D-027: defined in the middle of placing, which goes on afterwards.
+            self.tools3d.input = None;
+            self.tools3d.running = Some(Running {
+                command,
+                picks: Vec::new(),
+                half: None,
+                devices: Vec::new(),
+                under: None,
+                ..r.clone()
+            });
+            self.tools3d.suspended = Some(r);
+            return Ok(());
+        }
         let moves = matches!(command, Command::Move | Command::Copy);
         let aids = if moves || command == Command::Rotate {
             self.selected_aids_3d()
@@ -1338,11 +1397,78 @@ impl AppState {
 
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
+        self.tools3d.suspended = None;
+        self.tools3d.merging = None;
+        self.release_surface_3d();
         self.tools3d.asking = None;
         self.tools3d.coinciding = None;
         self.tools3d.input = None;
         self.tools3d.previewed = None;
         self.wiring_cancelled();
+    }
+
+    /// Ends the running command; the placing command it interrupted goes on.
+    pub(crate) fn end_tool3d(&mut self) {
+        let waiting = self.tools3d.suspended.take();
+        self.cancel_tool3d();
+        self.tools3d.running = waiting;
+    }
+
+    /// Whether a placing command waits for the running one.
+    pub(crate) fn placing_waits_3d(&self) -> bool {
+        self.tools3d.suspended.is_some()
+    }
+
+    /// The mouse is free again to choose a mounting surface (P3D-012).
+    pub(crate) fn release_surface_3d(&mut self) {
+        self.tools3d.held_surface = None;
+        self.tools3d.resting = None;
+    }
+
+    /// P3D-012: the mounting surface the mouse has rested on for a second while something is
+    /// placed is activated: the mouse stays on it.
+    fn rest_3d(&mut self, ui: &egui::Ui, r: &Running) {
+        /// How long the mouse rests, s, and how far it may tremble meanwhile, points.
+        const REST: f64 = 1.0;
+        const TREMBLE: f32 = 3.0;
+        let was = self.tools3d.resting.take();
+        let waits = r.command.places()
+            && r.held == Held::Not
+            && self.tools3d.held_surface.is_none()
+            && self.view3d.active_surface.is_none()
+            && self.tools3d.coinciding.is_none()
+            && self.permitted(r).is_none();
+        let (Some(c), Some(p), Some(s)) =
+            (self.view3d.hover.filter(|_| waits), r.under, self.session())
+        else {
+            return;
+        };
+        let was = was.filter(|w| w.at.distance(c.screen) <= TREMBLE);
+        if was.is_some_and(|w| w.surface.is_none()) {
+            self.tools3d.resting = was;
+            return;
+        }
+        let Some((surface, _)) = p.surface else {
+            return;
+        };
+        // Where several lie the list asks for one (P3D-018).
+        if self.surfaces_there(&s.doc, &p).len() > 1 {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let rest = was.filter(|w| w.surface == Some(surface)).unwrap_or(Rest {
+            surface: Some(surface),
+            at: c.screen,
+            since: now,
+        });
+        let left = rest.since + REST - now;
+        if left <= 0.0 {
+            self.tools3d.held_surface = Some(surface);
+        } else {
+            self.tools3d.resting = Some(rest);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
     }
 
     /// The step the running command `r` is at: what it picks, and its prompt.
@@ -1356,8 +1482,13 @@ impl AppState {
     /// What limits the next pick of the running command.
     pub(crate) fn limits_3d(&self, r: &Running) -> Limits {
         let mut l = Limits::default();
-        if r.command.stays_on_surface() {
-            l.surface = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        if r.command.places() {
+            l.surface = self.tools3d.held_surface;
+        }
+        if r.command.stays_on_surface()
+            && let Some((surface, _)) = r.picks.first().and_then(|p| p.surface)
+        {
+            l.surface = Some(surface);
         }
         let (Command::Move | Command::Copy, Some(base), Some(s)) =
             (r.command, r.picks.first(), self.session())
@@ -1490,6 +1621,11 @@ impl AppState {
                         at: c.screen,
                     });
                 } else {
+                    self.tools3d.resting = Some(Rest {
+                        surface: None,
+                        at: c.screen,
+                        since: 0.0,
+                    });
                     self.tool3d_pick(p);
                 }
                 return;
@@ -1531,6 +1667,9 @@ impl AppState {
             return;
         }
         match self.finish_tool3d(&r) {
+            Ok(()) if self.tools3d.suspended.is_some() && self.tools3d.merging.is_none() => {
+                self.end_tool3d();
+            }
             Ok(()) => {
                 let placed = match r.command {
                     Command::Devices => self.devices_per_click(&r),
@@ -2065,7 +2204,15 @@ impl AppState {
                 let face = last
                     .face
                     .ok_or("The item's model has no planar face there")?;
-                self.mounting_surface_on(item_of(&last)?, face)?;
+                let item = item_of(&last)?;
+                let model = self.item_model(item)?;
+                let mut faces = seized_geom::pick3d::coplanar(&model, face);
+                if faces.len() > 1 {
+                    faces.sort_by_key(|f| *f != face);
+                    self.tools3d.merging = Some(Merging { item, faces });
+                } else {
+                    self.define_surface_3d(item, &[face])?;
+                }
             }
             Command::Area => {
                 let face = last
@@ -2412,19 +2559,15 @@ impl AppState {
         let (Some(body), Some(face)) = (body, p.face) else {
             return Vec::new();
         };
-        let faces = if coplanar {
-            seized_geom::pick3d::coplanar(&body.model, face)
+        if coplanar {
+            outlines(
+                body,
+                &seized_geom::pick3d::coplanar(&body.model, face),
+                SNAP_COLOR,
+            )
         } else {
-            vec![face]
-        };
-        faces
-            .into_iter()
-            .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, f))
-            .map(|(a, b)| {
-                let points = vec![body.at.apply(a), body.at.apply(b)];
-                line(points, SNAP_COLOR, 3.0)
-            })
-            .collect()
+            outlines(body, &[face], SNAP_COLOR)
+        }
     }
 
     /// The routing paths with their snap points, drawn while a path is drawn or picked
@@ -2615,6 +2758,8 @@ impl AppState {
             .collect();
         self.open_layout_space(space)?;
         self.sync_view3d();
+        // P3D-012: the next surface is chosen anew.
+        self.release_surface_3d();
         if let Some((lo, hi)) = self.bounds_3d(&here) {
             self.view3d.zoom_to(lo, hi);
         }
@@ -2660,6 +2805,7 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut ids = to_move(doc, &self.selected_items_3d());
         ids.extend(self.selected_aids_3d());
+        ids.extend(self.selected_surfaces_3d());
         ids.extend(self.selected_routing_aids_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
@@ -2686,7 +2832,7 @@ impl AppState {
             // The list closes first, the command goes on.
             && self.tools3d.coinciding.take().is_none()
         {
-            self.cancel_tool3d();
+            self.end_tool3d();
         }
         // P3D-027: the space bar confirms the size.
         let sized = self.tools3d.running.as_ref();
@@ -2728,6 +2874,12 @@ impl AppState {
             };
             if let Some(c) = at {
                 r.under = self.under_mouse(&r, &c).map(|p| self.offset_3d(&r, p));
+            }
+            self.rest_3d(ui, &r);
+            if let Some(s) = self.session()
+                && let Some(o) = self.tools3d.held_surface.and_then(|id| s.doc.get(id))
+            {
+                marks.extend(surface_marks(&s.doc, o, SNAP_COLOR));
             }
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
@@ -3021,6 +3173,11 @@ impl AppState {
             .map(|s| self.grid_lines(s))
             .unwrap_or_default();
         out.extend(self.keep_out_marks());
+        if let Some(m) = &self.tools3d.merging
+            && let Some(body) = self.view3d.picker.body(m.item)
+        {
+            out.extend(outlines(body, &m.faces, TARGET_COLOR));
+        }
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
@@ -3245,6 +3402,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
+    merge_window(state, ui.ctx(), &i);
     wc::windows(state, ui.ctx());
     crate::mechanics3d_ui::part_window(state, ui.ctx());
     state.measure_window(ui.ctx(), resp.rect);
@@ -3261,14 +3419,63 @@ impl AppState {
         if self.view3d.active_surface.as_ref().is_some_and(gone) {
             self.view3d.active_surface = None;
         }
+        if self.tools3d.held_surface.as_ref().is_some_and(gone) {
+            self.tools3d.held_surface = None;
+        }
         let lost = |r: &Running| {
             r.items.iter().chain(&r.devices).any(gone)
                 || r.picks.iter().any(|p| p.item.as_ref().is_some_and(gone))
         };
+        if self.tools3d.suspended.as_ref().is_some_and(lost) {
+            self.tools3d.suspended = None;
+        }
         if self.tools3d.running.as_ref().is_some_and(lost) {
             self.tools3d.running = None;
         }
+        let merging = self.tools3d.merging.as_ref();
+        if merging.is_some_and(|m| gone(&m.item)) {
+            self.tools3d.merging = None;
+        }
         self.selection3d.retain(|id| !gone(id));
+    }
+}
+
+/// The outlines of `faces` of `body`.
+fn outlines(
+    body: &seized_geom::pick3d::Body<ObjectId>,
+    faces: &[usize],
+    color: egui::Color32,
+) -> Vec<Mark3d> {
+    faces
+        .iter()
+        .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, *f))
+        .map(|(a, b)| line(vec![body.at.apply(a), body.at.apply(b)], color, 3.0))
+        .collect()
+}
+
+/// The question whether the faces in one plane become one mounting surface (P3D-027).
+fn merge_window(state: &mut AppState, ctx: &egui::Context, i: &I18n) {
+    let Some(m) = state.tools3d.merging.clone() else {
+        return;
+    };
+    let mut answer = None;
+    egui::Window::new(i.tr("Merge surfaces"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let text = "{n} surfaces framed in yellow lie in the same plane. Merge them into one mounting surface?";
+            ui.label(i.tr(text).replace("{n}", &m.faces.len().to_string()));
+            answer = crate::panel_layout_nav::yes_no(ui, i);
+        });
+    let Some(all) = answer else {
+        return;
+    };
+    state.tools3d.merging = None;
+    let faces = if all { &m.faces[..] } else { &m.faces[..1] };
+    if let Err(e) = state.define_surface_3d(m.item, faces) {
+        state.status = i.tr(&e).to_string();
+    } else if state.tools3d.suspended.is_some() {
+        state.end_tool3d();
     }
 }
 
@@ -3289,7 +3496,7 @@ fn context_menu(state: &mut AppState, resp: &egui::Response, i: &I18n) {
     egui::Popup::context_menu(resp).show(|ui| {
         if state.tools3d.running.is_some() {
             if ui.button(i.tr("Cancel")).clicked() {
-                state.cancel_tool3d();
+                state.end_tool3d();
                 ui.close();
             }
             return;
@@ -3422,8 +3629,18 @@ const INPUT_BOX_SETTING: &str = "user.graphics.input_box_3d";
 
 fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if ui.button(i.tr("Cancel")).clicked() {
-        state.cancel_tool3d();
+        state.end_tool3d();
         return;
+    }
+    if state.tools3d.held_surface.is_some()
+        && ui
+            .button(i.tr("Release surface"))
+            .on_hover_text(i.tr(
+                "The mouse rested on this mounting surface and stays on it; choose another one",
+            ))
+            .clicked()
+    {
+        state.release_surface_3d();
     }
     if state.wiring_open_ended(r)
         && ui

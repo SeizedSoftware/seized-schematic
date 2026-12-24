@@ -2317,3 +2317,145 @@ fn panels_and_rails_are_placed_from_their_parts() {
     let id = newest(&h, &was);
     assert!(pr::rows(doc(&h), id).is_empty());
 }
+
+#[test]
+fn a_surface_the_mouse_rests_on_is_kept_until_it_is_released() {
+    // P3D-012: automatic activation, and Go to for another surface.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, left) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    let beside = seized_core::edit3d::shift(v3(700.0, 0.0, 0.0));
+    s.place_free_panel_at(space, &beside, (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(4);
+    look(&mut h, Viewpoint::Top);
+    let right = surface(&h, "MP2");
+    let under = |h: &Checked| {
+        let r = h.state().state.tools3d.running.as_ref().unwrap();
+        r.under.and_then(|p| p.surface).map(|s| s.0)
+    };
+    command(&mut h, "Place", "Mounting rail");
+    let (at_left, at_right) = (on(&h, left, (200.0, 300.0)), on(&h, right, (200.0, 300.0)));
+    // Passing over a surface activates nothing.
+    point(&mut h, at_left);
+    assert_eq!(h.state().state.tools3d.held_surface, None);
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(right));
+    point(&mut h, at_left);
+    h.run_steps(6);
+    assert_eq!(h.state().state.tools3d.held_surface, Some(left));
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(left));
+    h.get_by_label("Release surface").click();
+    h.run_steps(2);
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(right));
+    h.run_steps(6);
+    assert_eq!(h.state().state.tools3d.held_surface, Some(right));
+    // Go to (graphic) on another node, and the command goes on.
+    let panel = doc(&h).get(left).unwrap().parent.unwrap();
+    h.state_mut().state.go_to_items_3d(&[panel]).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().state.tools3d.held_surface, None);
+    assert!(h.state().state.tools3d.running.is_some());
+}
+
+/// An item drawn by `model`, put on `surface` with its origin at `at`.
+fn put_model(
+    h: &mut Checked,
+    surface: ObjectId,
+    model: &seized_geom::model3d::Model,
+    at: (f64, f64),
+) -> ObjectId {
+    let id = h
+        .state_mut()
+        .state
+        .place_built("Place", |doc, store| {
+            let s = doc.get(surface).unwrap();
+            let on = p3::placement(s).then_inner(&seized_core::edit3d::shift(v3(at.0, at.1, 0.0)));
+            let o = p3::new_item(s.parent.unwrap(), "U", &store(model)?, &on, "");
+            Ok((o.id, vec![seized_core::command::Change::Insert(o)]))
+        })
+        .unwrap();
+    h.run_steps(4);
+    id
+}
+
+/// The mounting surfaces of `item`.
+fn surfaces_of(h: &Checked, item: ObjectId) -> Vec<ObjectId> {
+    use seized_core::logic3d::{self as lg, Kind};
+    lg::of_item(doc(h), item)
+        .into_iter()
+        .filter(|o| lg::kind(o) == Some(Kind::MountingSurface))
+        .map(|o| o.id)
+        .collect()
+}
+
+#[test]
+fn a_surface_is_defined_while_placing_and_faces_in_one_plane_are_merged_when_asked() {
+    // P3D-027: a U of three cuboids, the tops of its legs in one plane.
+    use seized_geom::model3d::Model;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let leg = Model::cuboid(v3(0.0, 0.0, 0.0), v3(100.0, 400.0, 100.0));
+    let mut u = leg.clone();
+    u.append(&Model::cuboid(v3(100.0, 0.0, 0.0), v3(300.0, 400.0, 20.0)));
+    u.append(&Model::cuboid(v3(300.0, 0.0, 0.0), v3(400.0, 400.0, 100.0)));
+    let item = put_model(&mut h, panel, &u, (100.0, 100.0));
+    look(&mut h, Viewpoint::Top);
+    let top = |h: &Checked, x: f64| on(h, panel, (100.0 + x, 300.0)) + v3(0.0, 0.0, 100.0);
+    command(&mut h, "Place", "Mounting rail");
+    command(&mut h, "Mounting aids", "Mounting surface");
+    let left = top(&h, 50.0);
+    click(&mut h, left);
+    assert!(h.query_by_label("Merge surfaces").is_some());
+    assert!(surfaces_of(&h, item).is_empty());
+    h.get_by_label("No").click();
+    h.run_steps(3);
+    let one = surfaces_of(&h, item);
+    assert_eq!(one.len(), 1);
+    let size = |h: &Checked, id| ar::size_of(doc(h).get(id).unwrap());
+    assert_eq!(size(&h, one[0]), (100.0, 400.0));
+    // The rail is still in hand and starts on the new surface; no dialog came between.
+    assert!(h.state().state.dialog.is_none());
+    let running = |h: &Checked| h.state().state.tools3d.running.clone().unwrap();
+    assert!(matches!(running(&h).command, Command::Length(_)));
+    click(&mut h, left);
+    assert_eq!(running(&h).picks[0].surface.unwrap().0, one[0]);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().state.tools3d.running.is_none());
+    // By itself: all of them, then its properties.
+    command(&mut h, "Mounting aids", "Mounting surface");
+    let right = top(&h, 350.0);
+    click(&mut h, right);
+    h.get_by_label("Yes").click();
+    h.run_steps(3);
+    let all = surfaces_of(&h, item);
+    let merged = all.into_iter().find(|id| *id != one[0]).unwrap();
+    assert_eq!(size(&h, merged), (400.0, 400.0));
+    assert!(h.state().state.dialog.is_some());
+}
+
+#[test]
+fn a_mounting_surface_is_selected_by_its_outline_while_the_aids_show() {
+    // P3D-033.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    look(&mut h, Viewpoint::Top);
+    let edge = on(&h, panel, (0.0, 300.0));
+    click(&mut h, edge);
+    let item = doc(&h).get(panel).unwrap().parent.unwrap();
+    assert_ne!(h.state().state.selection3d, [panel]);
+    h.state_mut().state.view3d.show_aids = true;
+    h.run_steps(3);
+    let edge = on(&h, panel, (0.0, 350.0));
+    click(&mut h, edge);
+    assert_eq!(h.state().state.selection3d, [panel]);
+    click_on(&mut h, panel, (300.0, 300.0));
+    assert_eq!(h.state().state.selection3d, [item]);
+    click(&mut h, edge);
+    h.state_mut().state.delete_selected_3d().unwrap();
+    assert!(doc(&h).get(panel).is_none() && doc(&h).get(item).is_some());
+}
