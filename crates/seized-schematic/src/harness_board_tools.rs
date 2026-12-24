@@ -25,6 +25,7 @@ use seized_core::harness_spot::Spot;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_geom::{Dim, DimKind, Point, Shape, Transform, pt};
 
+use crate::harness_keys_ui::Again;
 use crate::harness_measure_ui::Links;
 use crate::state::AppState;
 use crate::tools::Tool;
@@ -49,7 +50,8 @@ pub enum BoardTool {
     /// A symbol of an entity on the drawing (HDOC-029), bound to where the entity is.
     EntitySymbol { of: Option<ObjectId> },
     /// Move segment (HDOC-043): a segment, by the point at its far end, then its direction.
-    MoveSegment { far: Option<Spot> },
+    /// With `about_far` it turns about that end instead, and the rest goes along (HPRJ-004).
+    MoveSegment { far: Option<Spot>, about_far: bool },
     /// Move component (HDOC-043): a harness, sub-harness or cable unit.
     MovePart { from: Option<Point> },
     /// Shrink segment (HDOC-046): two points, then how long the stretch is drawn.
@@ -82,6 +84,11 @@ pub enum BoardTool {
 }
 
 impl BoardTool {
+    pub const MOVE_SEGMENT: BoardTool = BoardTool::MoveSegment {
+        far: None,
+        about_far: false,
+    };
+
     pub fn label(&self) -> &'static str {
         match self {
             BoardTool::Bind => "Add to harness",
@@ -120,7 +127,9 @@ impl BoardTool {
             BoardTool::PartSymbol { .. } => "Pick the symbol's lower left corner",
             BoardTool::EntitySymbol { of: None } => "Pick a connector, label, tie or component",
             BoardTool::EntitySymbol { .. } => "Pick the symbol's lower left corner",
-            BoardTool::MoveSegment { far: None } => "Pick the segment to move",
+            BoardTool::MoveSegment { far: None, .. } => {
+                "Pick the segment to move; A changes its base point"
+            }
             BoardTool::MoveSegment { .. } => "Pick the segment's new direction",
             BoardTool::MovePart { from: None } => "Pick the harness or cable unit to move",
             BoardTool::MovePart { .. } => "Pick its new position",
@@ -188,7 +197,10 @@ impl BoardTool {
                 on: None,
             },
             BoardTool::EntitySymbol { .. } => BoardTool::EntitySymbol { of: None },
-            BoardTool::MoveSegment { .. } => BoardTool::MoveSegment { far: None },
+            BoardTool::MoveSegment { about_far, .. } => BoardTool::MoveSegment {
+                far: None,
+                about_far: *about_far,
+            },
             BoardTool::MovePart { .. } => BoardTool::MovePart { from: None },
             BoardTool::Shrink { .. } => BoardTool::Shrink { a: None, b: None },
             BoardTool::Dimension { inner, .. } => BoardTool::Dimension {
@@ -283,6 +295,8 @@ impl AppState {
             .ok_or("Open a nailboard or cable drawing")?;
         let page = self.board_page(board)?;
         self.open_page(page);
+        let again = t.fresh();
+        self.harness_mouse.repeat = Some(Again::new(move |s| s.start_board_tool(again.clone())));
         self.start_tool(Tool::Harness(t));
         Ok(())
     }
@@ -503,7 +517,10 @@ impl AppState {
                     bb::place_part_symbol(d, b, part, p, on, &settings)
                 })?;
             }
-            BoardTool::MoveSegment { far: None } => {
+            BoardTool::MoveSegment {
+                far: None,
+                about_far,
+            } => {
                 let doc = self.project_doc()?;
                 let b = doc.get(board).ok_or("The nailboard is gone")?;
                 if nb::is_cable_drawing(b) {
@@ -514,13 +531,23 @@ impl AppState {
                     .filter(|k| bm::distance(&l, *k, p) <= tol * CATCH)
                     .ok_or(t.prompt())?;
                 let (.., far) = bm::ends(&l, k).ok_or("This segment has no point to move it by")?;
-                return Ok(Some(BoardTool::MoveSegment { far: Some(far) }));
+                return Ok(Some(BoardTool::MoveSegment {
+                    far: Some(far),
+                    about_far,
+                }));
             }
-            BoardTool::MoveSegment { far: Some(far) } => {
+            BoardTool::MoveSegment {
+                far: Some(far),
+                about_far,
+            } => {
                 self.board_step(board, label, |d, b| {
                     let l = nb::layout(d, b);
                     let (_, near, n) = held(&l, far).ok_or("The segment is gone")?;
                     let first = l.spots(n).first().copied().unwrap_or(far);
+                    if about_far {
+                        let angle = (l.point(n) - p).angle();
+                        return bm::move_segment_about(d, b, &l, first, near, angle);
+                    }
                     let angle = (p - l.point(near)).angle();
                     bm::move_segment_to(d, b, &l, first, near, angle)
                 })?;
@@ -813,21 +840,28 @@ impl AppState {
                 let k = self.board_options.entity_symbol.min(all.len().max(1) - 1);
                 symbol_at(doc, all.get(k)?.1, p)
             }
-            BoardTool::MoveSegment { far: Some(far) } => {
+            BoardTool::MoveSegment {
+                far: Some(far),
+                about_far,
+            } => {
                 let l = nb::layout(doc, b);
                 let (_, near, n) = held(&l, *far)?;
-                let at = l.point(near);
+                let (base, end) = if *about_far { (n, near) } else { (near, n) };
+                let at = l.point(base);
                 let step = bl::environment(b, bl::ROTATION_STEP_KEY);
                 let mode = GridMode::of(b);
-                let angle = bs::snap((p - at).angle(), step, mode);
-                let length = (l.point(n) - at).length();
-                let mut out = vec![line(at, at.polar(length, angle))];
+                // Measured from the near end whichever stays, as the segment is stored.
+                let way = if *about_far { at - p } else { p - at };
+                let angle = bs::snap(way.angle(), step, mode);
+                let length = (l.point(end) - at).length();
+                let drawn = if *about_far { angle + 180.0 } else { angle };
+                let mut out = vec![line(at, at.polar(length, drawn))];
                 if mode.shows() {
                     out.extend(bs::rotation_grid(at, step, length * 1.2));
                 }
                 out
             }
-            BoardTool::MoveSegment { far: None } | BoardTool::UserPoint => {
+            BoardTool::MoveSegment { far: None, .. } | BoardTool::UserPoint => {
                 let l = nb::layout(doc, b);
                 let k = bm::segment_near(&l, None, p)?;
                 if bm::distance(&l, k, p) > tol * CATCH {
@@ -1089,7 +1123,7 @@ mod tests {
         let mut b = Board::new();
         let (spot, far, near) = b.segment();
         let length = far.distance(near);
-        b.run(BoardTool::MoveSegment { far: None }, &[middle(far, near)]);
+        b.run(BoardTool::MOVE_SEGMENT, &[middle(far, near)]);
         let to = near.polar(80.0, 88.0);
         let shown = b.s.board_preview(b.page, to, TOL).unwrap();
         assert!(shown.len() > 4, "the turned segment and the grid");
@@ -1102,10 +1136,7 @@ mod tests {
         let on_page = bb::point_on_page(b.doc(), b.page, spot).unwrap();
         assert!(on_page.approx_eq(now), "the page follows");
         // The command goes on with the next segment, without the grid.
-        assert_eq!(
-            b.s.tools.active,
-            Tool::Harness(BoardTool::MoveSegment { far: None })
-        );
+        assert_eq!(b.s.tools.active, Tool::Harness(BoardTool::MOVE_SEGMENT));
         b.undo();
         let l = b.layout();
         assert!(l.point(l.node_of(spot).unwrap()).approx_eq(far));
@@ -1136,7 +1167,7 @@ mod tests {
         let gap = place.distance(far);
         let (_, far, near) = b.segment();
         b.run(
-            BoardTool::MoveSegment { far: None },
+            BoardTool::MOVE_SEGMENT,
             &[middle(far, near), near.polar(50.0, 90.0)],
         );
         let at = bb::point_on_page(b.doc(), b.page, spot).unwrap();

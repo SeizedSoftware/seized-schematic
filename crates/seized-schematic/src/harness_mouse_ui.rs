@@ -63,8 +63,8 @@ pub struct Mouse {
     pub anchor: wd::Anchor,
     /// The end of the selected path its shape is read from, marked with Ctrl+click.
     pub from_end: Option<PathPoint>,
-    /// The alignment the space bar starts again.
-    pub repeat: Option<crate::harness_align_ui::Kind>,
+    /// The command the space bar starts again.
+    pub repeat: Option<crate::harness_keys_ui::Again>,
     grabbed: Option<Grabbed>,
     hovered: Option<ObjectId>,
 }
@@ -147,7 +147,7 @@ impl AppState {
             return self.move_harness_control_point(cp, to);
         }
         let height = hpa::points(doc, o).get(p.k).map(|c| c.at.z);
-        let step = self.settings.dec(wd::GRID_DISTANCE_SETTING);
+        let step = self.workdesk_step(document);
         let to = wd::on_grid(doc, document, to, height, step);
         let cs = wd::move_point(doc, o, p.k, to)?;
         self.harness_project_commit("Move path end", cs)
@@ -458,7 +458,6 @@ impl AppState {
             // Delete and the clipboard are for the view now, not for a page.
             self.canvas.has_keys = false;
         }
-        self.harness_command_keys(ctx);
         self.harness_mouse_keys(ctx);
         if let Some(d) = self.view3d.dragged {
             let r = self.harness_dragged(&d);
@@ -601,7 +600,7 @@ impl AppState {
             return;
         }
         if !self.harness_clicks_wait() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            let r = self.repeat_harness_align();
+            let r = self.repeat_harness_command();
             self.harness_report(r);
             return;
         }

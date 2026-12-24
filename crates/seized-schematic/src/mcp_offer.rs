@@ -49,19 +49,23 @@ edit.number_terminals edit.open_hyperlink edit.optimize_distributed edit.paste e
 edit.placeholder_assign_set edit.plug edit.properties edit.properties_global edit.protection
 edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results edit.stretch
 edit.terminal_strip file.export_3d file.export_3d_pdf file.export_design_space
-file.export_production_planning harness.add_to_cable_unit harness.attach harness.attach_accessory
-harness.attach_graphical harness.bend_segment harness.cable_drawing_create
-harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
-harness.hub harness.library_window harness.merge_bundles harness.merge_points
-harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
-harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
-harness.project_wizard harness.prototype_cable harness.prototype_capacitor
-harness.prototype_connectable harness.prototype_fuse harness.prototype_light
-harness.prototype_resistor harness.prototype_ribbon_cable harness.prototype_splice
-harness.prototype_wire harness.reconnect harness.remove_special harness.replace
-harness.report_create harness.split harness.translation_editor harness.update_parts help.about
-help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
-insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
+file.export_production_planning harness.add_to_cable_unit harness.add_window2d harness.attach
+harness.attach_accessory harness.attach_graphical harness.backward harness.bend_segment
+harness.cable_drawing_create harness.display_configurations harness.draw_bundle harness.draw_twist
+harness.draw_wire harness.forward harness.free_drawing harness.free_grid harness.group
+harness.hide harness.hide_others harness.hub harness.invisible_grid harness.key_points
+harness.library_reload harness.library_window harness.merge_bundles harness.merge_points
+harness.nailboard_create harness.place_cable harness.place_cable_duct harness.place_cable_tray
+harness.place_loop harness.place_protection harness.project_structure harness.project_wizard
+harness.prototype_cable harness.prototype_capacitor harness.prototype_connectable
+harness.prototype_fuse harness.prototype_light harness.prototype_resistor
+harness.prototype_ribbon_cable harness.prototype_splice harness.prototype_wire harness.reconnect
+harness.remove_highlight harness.remove_highlights harness.remove_special harness.remove_window2d
+harness.replace harness.report_create harness.save harness.save_all harness.show harness.show_all
+harness.split harness.to_back harness.to_front harness.translation_editor harness.ungroup
+harness.update_parts harness.visible_grid help.about help.last_action insert.angle
+insert.break_point insert.bundle_connection_point insert.cable insert.cable_planning_object
+insert.comment_polygon insert.comment_rectangle insert.comment_text
 insert.connection_definition_point insert.container insert.container_box
 insert.container_connection_point insert.device_box insert.device_box_polygon
 insert.diagonal_connection insert.direction_arrow insert.distributed_terminal

@@ -329,13 +329,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 let chosen_unconnected = ed
                     .end
                     .filter(|k| c.unconnected.iter().any(|e| (e.wire, e.side) == *k));
-                if ui
-                    .add_enabled(
-                        chosen_unconnected.is_some() && ed.pin.is_some(),
-                        egui::Button::new(i.tr("Add wire")),
-                    )
-                    .clicked()
-                    && let (Some(k), Some(pin)) = (chosen_unconnected, ed.pin)
+                if crate::widgets::add_button(
+                    ui,
+                    i.tr("Add wire"),
+                    chosen_unconnected.is_some() && ed.pin.is_some(),
+                ) && let (Some(k), Some(pin)) = (chosen_unconnected, ed.pin)
                 {
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.connect_harness_wire(k.0, k.1, pin)

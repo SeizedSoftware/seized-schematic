@@ -80,10 +80,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Draft, ask
                     .response
                     .accessible_name(i.tr("Property"));
                 let new = !d.add.is_empty() && !rows.contains(&d.add);
-                if ui
-                    .add_enabled(new, egui::Button::new(i.tr("Add property")))
-                    .clicked()
-                {
+                if crate::widgets::add_button(ui, i.tr("Add property"), new) {
                     let to = hp::toggled(&rows, &d.add, true);
                     asks.push(Box::new(move |s: &mut AppState| s.set_platform_rows(&to)));
                 }

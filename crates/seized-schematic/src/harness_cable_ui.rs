@@ -593,7 +593,7 @@ pub fn sections(
                             }
                         });
                     }
-                    if ui.button(i.tr("Add…")).clicked() {
+                    if crate::widgets::add_button(ui, i.tr("Add…"), true) {
                         w.chooser = Some(Chooser::new(Purpose::Applicator(part)));
                     }
                 });

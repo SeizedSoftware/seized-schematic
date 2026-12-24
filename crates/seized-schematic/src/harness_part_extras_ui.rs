@@ -285,7 +285,7 @@ fn links_table(
                 ui.end_row();
             }
         });
-    if ui.button(i.tr("Add…")).clicked() {
+    if crate::widgets::add_button(ui, i.tr("Add…"), true) {
         w.chooser = Some(Chooser::new(Purpose::Link(owner, kind)));
     }
 }
@@ -442,7 +442,7 @@ pub fn sections(
                     .hint_text(i.tr("New tag"))
                     .desired_width(80.0),
             );
-            if ui.button(i.tr("Add")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add"), true) {
                 let mut next = mine.clone();
                 next.push(f.new_tag.clone());
                 *ask = Some(Box::new(move |s: &mut AppState| {
@@ -529,7 +529,7 @@ pub fn sections(
                     .hint_text(i.tr("Description"))
                     .desired_width(100.0),
             );
-            if ui.button(i.tr("Add")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add"), true) {
                 let (k, p, d) = (
                     f.doc_kind.unwrap_or(DocKind::Linked),
                     f.doc_path.clone(),

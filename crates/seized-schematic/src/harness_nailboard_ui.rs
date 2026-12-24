@@ -626,10 +626,7 @@ fn sources_commands(
     let have = nb::sources(o);
     let offered = nb::offered(doc, o);
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!offered.is_empty(), egui::Button::new(i.tr("Add…")))
-            .clicked()
-        {
+        if crate::widgets::add_button(ui, i.tr("Add…"), !offered.is_empty()) {
             v.adding = Some(BTreeSet::new());
         }
         if ui

@@ -520,6 +520,52 @@ pub fn resolve(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
     out
 }
 
+/// Copy (HLIB-004): the elements `ids` stand for, with the groups chosen among `ids` and those
+/// within them. The window's points belong to its 3D window and stay.
+pub fn copy(doc: &Document, ids: &[ObjectId]) -> Result<Vec<Object>, String> {
+    let mut groups_in: Vec<&Object> = Vec::new();
+    let mut out: Vec<Object> = Vec::new();
+    for o in resolve(doc, ids).into_iter().filter_map(|id| doc.get(id)) {
+        if graphics::shape_of(o).is_none() {
+            continue;
+        }
+        out.push(o.clone());
+        let chain: Vec<&Object> =
+            std::iter::successors(groups::group_of(o).and_then(|g| doc.get(g)), |g| {
+                groups::group_of(g).and_then(|g| doc.get(g))
+            })
+            .collect();
+        let chosen = chain.iter().rposition(|g| ids.contains(&g.id));
+        for g in chain.into_iter().take(chosen.map_or(0, |k| k + 1)) {
+            if !groups_in.iter().any(|x| x.id == g.id) {
+                groups_in.push(g);
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("Select elements of the drawing first".into());
+    }
+    out.extend(groups_in.into_iter().cloned());
+    Ok(out)
+}
+
+/// Paste (HLIB-004): what [`copy`] took into 2D window `window`, moved by `by`. The new
+/// elements and groups, those in another new group left out, and the changes.
+pub fn paste(clip: &[Object], window: ObjectId, by: Point) -> (Vec<ObjectId>, Vec<Change>) {
+    let t = Transform::translate(by);
+    let (_, changes) = graphics::copy_elements(clip, window, |o| {
+        Some((graphics::shape_of(o)?.transform(&t), Vec::new()))
+    });
+    let tops = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Insert(o) if groups::group_of(o).is_none() => Some(o.id),
+            _ => None,
+        })
+        .collect();
+    (tops, changes)
+}
+
 /// The changes transforming elements `ids` (groups resolved) by `t` (HLIB-058): shapes
 /// transformed; texts keep reading left to right and scale their size; the window's points
 /// go along and turn with it, and the rotation and scale the properties show are kept up.
@@ -1067,6 +1113,41 @@ mod tests {
         assert_eq!(snap(w, pt(10.4, 9.8), &keys, 1.0), pt(10.0, 10.0));
         assert_eq!(snap(w, pt(13.0, 9.8), &keys, 1.0), pt(13.0, 9.8));
         assert_eq!(background(w), ((297.0, 210.0), true));
+    }
+
+    #[test]
+    fn a_copied_group_is_pasted_into_another_window_beside_where_it_stood() {
+        // HLIB-004: Copy and Paste in the 2D window.
+        let (mut doc, part) = part();
+        let (w1, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let (w2, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let mut two = Vec::new();
+        for x in [0.0, 20.0] {
+            let (id, c) = graphics::new_element(w1, Shape::rect(pt(x, 0.0), pt(x + 5.0, 5.0)));
+            apply_raw(&mut doc, vec![c]);
+            two.push(id);
+        }
+        let (g, cs) = groups::group(w1, &two, None);
+        apply_raw(&mut doc, cs);
+        let clip = copy(&doc, &[g]).unwrap();
+        let (made, cs) = paste(&clip, w2, pt(10.0, 0.0));
+        apply_raw(&mut doc, cs);
+        assert_eq!(made.len(), 1, "the group stands for its elements");
+        let there = resolve(&doc, &made);
+        assert_eq!(there.len(), 2);
+        let mut xs: Vec<f64> = there
+            .iter()
+            .map(|id| {
+                let o = doc.get(*id).unwrap();
+                assert_eq!(o.parent, Some(w2));
+                graphics::shape_of(o).unwrap().bounds().min.x
+            })
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        assert_eq!(xs, [10.0, 30.0]);
+        assert!(copy(&doc, &[]).is_err());
     }
 
     #[test]

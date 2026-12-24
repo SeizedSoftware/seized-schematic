@@ -403,7 +403,7 @@ fn header(
     ui.horizontal(|ui| {
         ui.add(crate::widgets::text_field(&mut p.user_text, 160.0))
             .accessible_name(i.tr("User task"));
-        if ui.button(i.tr("Add user task")).clicked() {
+        if crate::widgets::add_button(ui, i.tr("Add user task"), true) {
             let t = std::mem::take(&mut p.user_text);
             asks.push(Box::new(move |s: &mut AppState| {
                 s.add_harness_user_task(&t).map(drop)

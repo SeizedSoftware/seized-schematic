@@ -523,13 +523,40 @@ impl SeizedSchematicApp {
                 }
             }
         });
+        // HPRJ-003: the keypad's decimal key is the home view's, with Ctrl it sets it. egui
+        // knows the key by its character alone, which tells it from the one beside M.
+        if self.state.view3d.hovered && self.state.mcp_running.is_none() {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Key {
+                        key: egui::Key::Period | egui::Key::Comma,
+                        physical_key: None,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        let id = if modifiers.command {
+                            "view3d.set_home"
+                        } else {
+                            "view3d.home"
+                        };
+                        hits.push(id.to_string());
+                        false
+                    }
+                    _ => true,
+                });
+            });
+        }
         // ADR-0169: over the 3D view its own bindings shadow the global ones. ADR-0196: no
         // shortcut runs while an agent's batch holds the input.
         let keys = if self.state.mcp_running.is_some() {
             Vec::new()
         } else {
-            let mut keys = self.state.keymap.active(self.state.key_scopes());
-            keys.retain(|(id, _)| self.state.harness_key_applies(id));
+            let applies = |id: &str| self.state.harness_key_applies(id);
+            let mut keys = self.state.keymap.active(self.state.key_scopes(), applies);
+            // A key is found with Shift or Alt held too, so those that name them go first:
+            // Alt+H is not H.
+            keys.sort_by_key(|(_, k)| std::cmp::Reverse(k.matches('+').count()));
             keys
         };
         self.key_sequences(ctx, &keys, &mut hits);
@@ -541,7 +568,8 @@ impl SeizedSchematicApp {
                 && !(self.state.view3d.hovered
                     && (self.state.wiring_uses(sc.logical_key)
                         || self.state.copper_uses(sc.logical_key)))
-                && !self.state.harness_command_uses(sc.logical_key)
+                // Over a list Insert is its Add button (HPRJ-003).
+                && !(sc.logical_key == egui::Key::Insert && crate::widgets::insert_adds(ctx))
                 && ctx.input(|i| i.key_pressed(sc.logical_key))
                 && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -3285,6 +3313,7 @@ mod ui_tests {
     mod harness_attach;
     mod harness_connector;
     mod harness_drawing_style;
+    mod harness_keys;
     mod harness_library;
     mod harness_measure;
     mod harness_mouse;

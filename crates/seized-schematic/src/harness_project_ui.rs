@@ -36,6 +36,10 @@ pub struct StructureTab {
     pub name: String,
     pub open_after: bool,
     pub message: Option<String>,
+    /// The variant or document being renamed in the tree, with what is typed (HPRJ-003).
+    pub renaming: Option<(ObjectId, String)>,
+    /// Whether the mouse is over the window: its keys count then.
+    pub hovered: bool,
     /// The documents Update would change (HPRJ-013), and the project's state that says so.
     pub(crate) outdated: (Option<u64>, BTreeSet<ObjectId>),
     /// The Project files section (T10.32).
@@ -213,6 +217,23 @@ impl AppState {
                 seized_core::harness_project_prefs::fill_new(&self.settings, o);
             }
         }
+    }
+
+    /// F2 in the structure (HPRJ-003): the chosen node's name becomes a field.
+    fn start_harness_rename(&mut self) -> Result<(), String> {
+        let chosen = self
+            .harness_structure
+            .as_ref()
+            .and_then(|t| t.selected.clone());
+        let Some(Node::Variant(id) | Node::Document(id)) = chosen else {
+            return Err("Select a variant or a document first".into());
+        };
+        let doc = self.project_doc()?;
+        let name = doc.get(id).map(|o| o.text(hpj::NAME_KEY).to_string());
+        if let Some(t) = &mut self.harness_structure {
+            t.renaming = Some((id, name.unwrap_or_default()));
+        }
+        Ok(())
     }
 
     /// Adds variant `name` with its workspace and workdesk.
@@ -568,7 +589,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let mut lib_ask: Option<(u8, String)> = None;
     let title = format!("{} – {}", i.tr("Project structure"), state.project_name());
     let mut open = true;
-    egui::Window::new(title)
+    let mut renamed: Option<(ObjectId, String)> = None;
+    let shown = egui::Window::new(title)
         .id(egui::Id::unique("harness_structure"))
         .open(&mut open)
         .default_width(560.0)
@@ -579,6 +601,24 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 let mut row = |ui: &mut egui::Ui, n: Node, depth: f32| {
                     ui.horizontal(|ui| {
                         ui.add_space(depth * 14.0);
+                        if let Node::Variant(id) | Node::Document(id) = n
+                            && let Some((of, name)) = &mut t.renaming
+                            && *of == id
+                        {
+                            let r = ui
+                                .add(crate::widgets::text_field(name, 180.0))
+                                .accessible_name(i.tr("New name"));
+                            if r.lost_focus() {
+                                // Escape leaves the name as it was.
+                                if !ui.input(|k| k.key_pressed(egui::Key::Escape)) {
+                                    renamed = Some((id, name.clone()));
+                                }
+                                t.renaming = None;
+                            } else {
+                                r.request_focus();
+                            }
+                            return;
+                        }
                         let mut label = node_label(doc, &n, &i);
                         if let Node::Document(id) = n
                             && t.open.contains(&id)
@@ -806,6 +846,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.label(m.as_str());
             }
         });
+    t.hovered = shown.is_some_and(|r| r.response.contains_pointer());
     // T10.32: the project folder's commands, beside the structure.
     if open {
         let mut files = std::mem::take(&mut t.files);
@@ -833,6 +874,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         if let Err(e) = a(state) {
             result = Err(e);
         }
+    }
+    if let Some((id, name)) = renamed {
+        result = state.set_harness_node_text(id, hpj::NAME_KEY, &name);
     }
     for (id, key, text) in edits {
         if let Err(e) = state.set_harness_node_text(id, key, &text) {
@@ -1078,7 +1122,7 @@ fn wizard(state: &mut AppState, ctx: &egui::Context) {
 }
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
-    use seized_core::action::{ActionDef, ActionError, Param};
+    use seized_core::action::{ActionDef, ActionError, KeyScope, Param};
     const NEW: &[Param] = &[
         Param::required("Location", "The folder the project folder is created in"),
         Param::required("Name", "The project's name and folder"),
@@ -1120,12 +1164,26 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "harness.project_wizard",
             "New harness project…",
             "Open the wizard creating a harness project",
-        ),
+        )
+        .shortcut(Some("Ctrl+N"))
+        .scope(KeyScope::HarnessStructure),
         |s: &mut AppState, _| {
             s.start_harness_project(None);
             Ok(())
         },
     );
+    r.register(
+        ActionDef::new(
+            "harness.rename_document",
+            "Rename document",
+            "Rename the variant or document chosen in the harness project structure",
+        )
+        .shortcut(Some("F2"))
+        .scope(KeyScope::HarnessStructure)
+        .ui_only(),
+        |s: &mut AppState, _| s.start_harness_rename().map_err(ActionError::Failed),
+    );
+    r.enabled_when("harness.rename_document", |s| s.harness_structure.is_some());
     r.register(
         ActionDef::new(
             "harness.project_structure",

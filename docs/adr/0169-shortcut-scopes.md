@@ -31,3 +31,12 @@ and to the Z axis lock in the 3D window. It flags that pair in red as a known du
 * **Duplicates in one scope, with both actions run.** HLIB-070 lets a user keep a duplicate. Running two actions on
   one key is never what the user wants, so a duplicate within one scope stays refused. The red flag is for the
   shadowing that scopes make legitimate.
+
+## Amendment (T14.23)
+
+The harness windows have more environments of their own: any harness window, the 3D documents, the drawings, the
+library window, the project structure, and a command that places something. Scopes are ordered by where the user
+works: what is being placed comes before the window, the window before the 3D view, and that before the global
+bindings. A command several windows share (Hide, Move, Zoom to area) is one action with one key that acts in the
+window worked in; where it has nothing to act on its key falls through. The axis locks are actions of the placing
+environment, so Z is held twice and shown in red, as HLIB-004 asks.

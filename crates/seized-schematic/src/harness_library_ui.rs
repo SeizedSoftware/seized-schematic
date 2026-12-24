@@ -65,6 +65,8 @@ pub struct LibraryWindow {
     /// Renaming the selected category: the name typed.
     pub rename: Option<String>,
     pub message: Option<String>,
+    /// The mouse is over it: its keys work (HLIB-004).
+    pub hovered: bool,
     /// Out of the way while the 3D view shows a part it opened; back when that ends.
     pub behind: bool,
     /// The library view's tab, shown while no part's is.
@@ -125,6 +127,7 @@ pub struct LibraryWindow {
 impl Default for LibraryWindow {
     fn default() -> Self {
         LibraryWindow {
+            hovered: false,
             behind: false,
             place: Vec::new(),
             category: None,
@@ -1437,7 +1440,7 @@ fn part_editor(
                     .accessible_name(i.tr("Company"));
                 ui.add(text_field(number, 180.0).hint_text(i.tr("Number")))
                     .accessible_name(i.tr("Number"));
-                if ui.small_button(i.tr("Add")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add"), true) {
                     let (k, c, n) = (*kind, company.clone(), number.clone());
                     ask = Some(Box::new(move |s: &mut AppState| {
                         s.add_harness_number(part, k, &c, &n)
@@ -1963,7 +1966,7 @@ fn pin_section(
                     })
                 }));
             }
-            if ui.button(i.tr("Add pin")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add pin"), true) {
                 let n = pn::pins(doc, part).len() + 1;
                 ask = Some(Box::new(move |s: &mut AppState| {
                     let look = PinLook::of(&s.settings);
@@ -1974,7 +1977,7 @@ fn pin_section(
                     })
                 }));
             }
-        } else if ui.button(i.tr("Add pins")).clicked() {
+        } else if crate::widgets::add_button(ui, i.tr("Add pins"), true) {
             // HPRT-013: pins are added in the table only under a grouped pin.
             ask = Some(Box::new(move |s: &mut AppState| {
                 let look = PinLook::of(&s.settings);

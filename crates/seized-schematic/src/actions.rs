@@ -1267,7 +1267,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
                 "Put the selected elements on top of the others",
                 None,
             ),
-            |s| s.restack_selection(true),
+            |s| s.restack_selection(seized_core::graphics::Restack::Front),
         ),
         (
             def(
@@ -1276,7 +1276,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
                 "Put the selected elements beneath the others",
                 None,
             ),
-            |s| s.restack_selection(false),
+            |s| s.restack_selection(seized_core::graphics::Restack::Back),
         ),
         (
             def(
@@ -1487,11 +1487,16 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         def(
             "edit.cut",
             "Cut",
-            "Cut the selected elements or pages",
+            "Cut the selected elements, pages or harness objects",
             Some("Ctrl+X"),
         ),
         |s: &mut AppState, _| {
-            if s.editor_has_keys() && s.has_element_selection() {
+            if s.library_part_open() {
+                s.copy_library_objects(true)
+            } else if s.harness_has_clipboard() {
+                s.copy_harness_objects()
+                    .and_then(|()| s.delete_harness_selection())
+            } else if s.editor_has_keys() && s.has_element_selection() {
                 s.copy_elements(true)
             } else {
                 s.copy_pages(true)
@@ -1500,9 +1505,11 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         },
     );
     r.enabled_when("edit.cut", |s: &AppState| {
-        s.can_edit()
-            && ((s.editor_has_keys() && s.has_element_selection())
-                || (s.selection_len() > 0 && s.selection_in_one_project()))
+        s.library_part_open()
+            || s.can_edit()
+                && ((s.harness_has_clipboard() && !s.selection3d.is_empty())
+                    || (s.editor_has_keys() && s.has_element_selection())
+                    || (s.selection_len() > 0 && s.selection_in_one_project()))
     });
     r.register(
         def(
@@ -1512,7 +1519,9 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             Some("Ctrl+C"),
         ),
         |s: &mut AppState, _| {
-            if s.harness_has_clipboard() {
+            if s.library_part_open() {
+                s.copy_library_objects(false)
+            } else if s.harness_has_clipboard() {
                 s.copy_harness_objects()
             } else if s.editor_has_keys() && s.has_element_selection() {
                 s.copy_elements(false)
@@ -1526,7 +1535,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         },
     );
     r.enabled_when("edit.copy", |s: &AppState| {
-        (s.harness_has_clipboard() && !s.selection3d.is_empty())
+        s.library_part_open()
+            || (s.harness_has_clipboard() && !s.selection3d.is_empty())
             || (s.editor_has_keys() && s.has_element_selection())
             || (s.selection_len() > 0 && s.selection_in_one_project())
     });
@@ -1539,7 +1549,9 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         ),
         |s: &mut AppState, _| {
             let pasted = s.pasted_text.take();
-            if s.harness_has_clipboard() {
+            if s.library_part_open() {
+                s.paste_library_objects()
+            } else if s.harness_has_clipboard() {
                 s.paste_harness_objects(pasted).map(drop)
             } else if s.editor_has_keys()
                 && let Some(text) =
@@ -1557,10 +1569,12 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         },
     );
     r.enabled_when("edit.paste", |s: &AppState| {
-        s.can_edit()
-            && (s.harness_has_clipboard()
-                || (s.editor_has_keys() && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
-                || !s.page_clipboards.is_empty())
+        s.library_part_open() && s.library_clip.is_some()
+            || s.can_edit()
+                && (s.harness_has_clipboard()
+                    || (s.editor_has_keys()
+                        && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
+                    || !s.page_clipboards.is_empty())
     });
     r.register(
         def(
@@ -5327,8 +5341,11 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         def("view.grid", "Grid", "Show or hide the grid", None),
         |s: &mut AppState, _| {
             // HDOC-010: a harness drawing keeps its own switch.
-            if let Some((page, on)) = s.selected_page.and_then(|p| Some((p, s.board_grid(p)?))) {
-                return s.show_board_grid(page, !on).map_err(ActionError::Failed);
+            if let Some((page, grid)) = s.selected_page.and_then(|p| Some((p, s.board_grid(p)?))) {
+                let key = seized_core::harness_board_layers::GLOBAL_GRID_KEY;
+                return s
+                    .set_board_grid(page, &[(key, !grid.shown)])
+                    .map_err(ActionError::Failed);
             }
             s.canvas.show_grid = !s.canvas.show_grid;
             Ok(())
@@ -5669,6 +5686,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_hub_ui::register(&mut r);
     crate::harness_group_ui::register(&mut r);
     crate::harness_nailboard_ui::register(&mut r);
+    crate::harness_keys_ui::register(&mut r);
     crate::harness_report_ui::register(&mut r);
     crate::export3d_ui::register(&mut r);
     crate::production_package_ui::register(&mut r);

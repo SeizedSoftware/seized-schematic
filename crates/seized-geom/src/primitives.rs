@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model3d::Quat;
-use crate::view3d::{Mesh, Vec3, Viewpoint, v3};
+use crate::view3d::{Mesh, Vec3, v3};
 
 /// A solid and its parameters, mm (HLIB-048, HLIB-049).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -560,21 +560,6 @@ pub fn wire(m: &Mesh, radius: f64) -> Mesh {
     out
 }
 
-/// The numeric keypad's standard views (HLIB-056): 7 top, 1 front, 3 right, with Ctrl the
-/// opposite side; 0 the isometric home.
-pub fn keypad_view(digit: u8, ctrl: bool) -> Option<Viewpoint> {
-    Some(match (digit, ctrl) {
-        (7, false) => Viewpoint::Top,
-        (7, true) => Viewpoint::Bottom,
-        (1, false) => Viewpoint::Front,
-        (1, true) => Viewpoint::Rear,
-        (3, false) => Viewpoint::Right,
-        (3, true) => Viewpoint::Left,
-        (0, _) => Viewpoint::SouthWest,
-        _ => return None,
-    })
-}
-
 /// A measuring chain's link lengths and total (HLIB-042).
 pub fn chain(points: &[Vec3]) -> (Vec<f64>, f64) {
     let links: Vec<f64> = points.windows(2).map(|w| (w[1] - w[0]).length()).collect();
@@ -585,7 +570,7 @@ pub fn chain(points: &[Vec3]) -> (Vec<f64>, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view3d::{View, cube_view, nearest_cube_view};
+    use crate::view3d::{View, Viewpoint, cube_view, nearest_cube_view};
 
     #[test]
     fn primitives_are_closed_where_they_should_be_and_pick_by_ray() {
@@ -645,8 +630,7 @@ mod tests {
 
     #[test]
     fn views_wire_and_measuring() {
-        // T10.19 AC: numpad 7 is the top view; Shift+click on the top face is exactly it.
-        assert_eq!(keypad_view(7, false), Some(Viewpoint::Top));
+        // T10.19 AC: Shift+click on the top face is exactly the top view.
         assert_eq!(cube_view([0, 0, 1]), Some(Viewpoint::Top.view()));
         let tilted = View {
             azimuth: 10.0,

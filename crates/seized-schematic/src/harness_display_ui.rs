@@ -566,7 +566,7 @@ fn decorations(
             })
             .response
             .labelled_by(l.id);
-        if ui.button(i.tr("Add decoration")).clicked() {
+        if crate::widgets::add_button(ui, i.tr("Add decoration"), true) {
             w.draft = Some(Draft {
                 at: None,
                 decoration: Decoration::new(""),

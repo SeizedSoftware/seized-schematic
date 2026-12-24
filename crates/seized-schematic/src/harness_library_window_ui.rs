@@ -55,11 +55,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     let mut open = true;
     let mut ask: Option<Ask> = None;
-    egui::Window::new(title)
+    let shown = egui::Window::new(title)
         .id(egui::Id::unique("harness_library"))
         .open(&mut open)
         .default_size([1080.0, 640.0])
         .show(ctx, |ui| contents(state, ui, &i, &mut w, &mut ask));
+    w.hovered = shown.is_some_and(|r| r.response.contains_pointer());
     view::dialogs(state, ctx, &i, &mut w, &mut ask);
     crate::harness_chooser_ui::window(state, ctx, &i, &mut w.chooser, &mut ask);
     crate::library_sync_ui::master_dialog(state, ctx, &i, &mut w.master, &mut ask);
@@ -588,7 +589,7 @@ fn categories(
         };
         let (name, t) = (n.name.clone(), n.item_type);
         ui.horizontal(|ui| {
-            if ui.button(i.tr("Add")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add"), true) {
                 *ask = Some(Box::new(move |s: &mut AppState| {
                     s.add_harness_category(&parent, &name, t)?;
                     if let Some(w) = &mut s.harness_window {

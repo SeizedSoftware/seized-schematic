@@ -290,7 +290,7 @@ pub fn conditions(
     if let Some(k) = gone {
         all.remove(k);
     }
-    if ui.button(i.tr("Add condition")).clicked() {
+    if crate::widgets::add_button(ui, i.tr("Add condition"), true) {
         all.push(Condition::new(
             Join::And,
             Criterion::WireHarness,

@@ -69,7 +69,7 @@ pub struct Levels {
 
 impl Drawing {
     /// Takes the last point back. Where a cable's level starts is no point of its own.
-    fn backspace(&mut self) {
+    pub(crate) fn backspace(&mut self) {
         if self.levels.is_none() || !self.draft.points.is_empty() {
             self.draft.backspace();
         }
@@ -85,7 +85,7 @@ impl AppState {
     /// kind used last (HWS-022).
     pub fn start_harness_path(&mut self, kind: PathKind) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_path(kind));
         let (from, part) = self.harness_part_in_hand(kind);
         self.harness_drawing = Some(Drawing {
             draft: self.harness_remembered.start(kind),
@@ -701,9 +701,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         }
     }
     if !typing {
-        let (back, enter, escape) = ctx.input(|i| {
+        let (enter, escape) = ctx.input(|i| {
             (
-                i.key_pressed(egui::Key::Backspace),
                 i.key_pressed(egui::Key::Enter),
                 i.key_pressed(egui::Key::Escape),
             )
@@ -711,9 +710,6 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         if escape {
             state.harness_drawing = None;
             return;
-        }
-        if back && let Some(d) = &mut state.harness_drawing {
-            d.backspace();
         }
         if enter {
             let r = state.finish_harness_path(None);
@@ -889,7 +885,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     ui.label(*axis);
                     ui.add(egui::TextEdit::singleline(&mut d.typed[k]).desired_width(50.0));
                 }
-                if ui.button(i.tr("Add point")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add point"), true) {
                     let v = d.typed.clone().map(|t| length(&t).unwrap_or(0.0));
                     ask = Some(Box::new(move |s: &mut AppState| s.harness_path_typed(v)));
                 }

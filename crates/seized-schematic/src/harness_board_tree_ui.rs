@@ -110,12 +110,6 @@ impl AppState {
         let changes = looks::highlight(self.project_doc()?, elements, color);
         self.harness_project_commit("Highlight permanently", changes)
     }
-
-    /// Hide (HDOC-037): the selected elements of harness drawing page `page`, by H.
-    pub(crate) fn hide_selected_on_board(&mut self, page: ObjectId) -> Result<(), String> {
-        let ids: Vec<ObjectId> = self.selected_elements(page).iter().map(|e| e.id).collect();
-        self.set_board_state(&ids, hd::HIDDEN_KEY, true)
-    }
 }
 
 /// The columns the tree's filter knows.
@@ -703,7 +697,10 @@ pub fn environment(
             if ui.checkbox(&mut on, i.tr("Show global grid")).changed() {
                 set(bl::GLOBAL_GRID_KEY, Value::Bool(on));
             }
-            ui.weak(i.tr("While it is shown, points snap to it with Snap to grid on"));
+            let mut on = bl::global_snap(o);
+            if ui.checkbox(&mut on, i.tr("Snap to global grid")).changed() {
+                set(bl::GLOBAL_SNAP_KEY, Value::Bool(on));
+            }
         }
         Environment::Rotation => {
             number(ui, bl::ROTATION_STEP_KEY, "Segment", " °");
@@ -766,7 +763,7 @@ mod tests {
         };
         click(&mut h, "Global grid");
         click(&mut h, "Show global grid");
-        assert_eq!(h.state().board_grid(page), Some(true));
+        assert!(h.state().board_grid(page).unwrap().shown);
         // A row, and with Ctrl another one; the filter leaves only what it names.
         click(&mut h, "Left");
         assert!(h.state().board_tree.environment.is_none());
@@ -787,11 +784,11 @@ mod tests {
             shape.unwrap().bounds().min.x
         };
         assert_eq!((at(&h, two[0]), at(&h, two[1])), (10.0, 110.0));
-        // Hidden, a row leaves the selection.
+        // Hidden, a row stays selected, so that Show finds it.
         h.state_mut()
             .set_board_state(&two, hd::HIDDEN_KEY, true)
             .unwrap();
         h.run();
-        assert!(h.state().element_selection.ids.is_empty());
+        assert_eq!(h.state().element_selection.ids.len(), 2);
     }
 }

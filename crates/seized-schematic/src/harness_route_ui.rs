@@ -53,6 +53,31 @@ impl AppState {
         self.harness_project_commit(what, changes)
     }
 
+    /// The selected paths, shields and cables among them: what the routing commands route.
+    fn harness_paths_to_route(&self) -> Vec<ObjectId> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let routed = |id: &ObjectId| {
+            doc.get(*id)
+                .is_some_and(|o| [hd::PATH_CLASS, pr::CLASS].contains(&o.class.as_str()))
+        };
+        self.selection3d.iter().copied().filter(routed).collect()
+    }
+
+    /// Starts the routing command `step` for the selected paths.
+    pub(crate) fn start_harness_route(&mut self, step: Step) -> Result<(), String> {
+        self.required_harness_document()?;
+        let paths = self.harness_paths_to_route();
+        if paths.is_empty() {
+            return Err("Select the path to route".into());
+        }
+        let again = step.clone();
+        self.harness_command_anew(move |s| s.start_harness_route(again.clone()));
+        self.harness_route_clicks = Some(RouteClicks { paths, step });
+        Ok(())
+    }
+
     /// Auto route (HPRJ-053): the paths of `scope`, bundles first so wires find them in
     /// place; the paths that found no way are named.
     pub fn auto_route_harness(&mut self, scope: Scope) -> Result<usize, String> {
@@ -305,18 +330,7 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     });
-    let paths: Vec<ObjectId> = state
-        .selection3d
-        .iter()
-        .copied()
-        .filter(|id| {
-            state
-                .session()
-                .and_then(|s| s.doc.get(*id))
-                .is_some_and(|o| [hd::PATH_CLASS, pr::CLASS].contains(&o.class.as_str()))
-        })
-        .collect();
-    let path = paths.first().copied();
+    let path = state.harness_paths_to_route().first().copied();
     ui.horizontal_wrapped(|ui| {
         match &state.harness_route_clicks {
             None => {
@@ -347,11 +361,7 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
                         .on_hover_text(i.tr(hint))
                         .clicked()
                     {
-                        state.harness_clicks_anew();
-                        state.harness_route_clicks = Some(RouteClicks {
-                            paths: paths.clone(),
-                            step,
-                        });
+                        msg = state.start_harness_route(step).err();
                     }
                 }
             }

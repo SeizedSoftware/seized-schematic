@@ -35,7 +35,7 @@ impl AppState {
     /// Starts Reconnect; a selected wire or ribbon cable is the one.
     pub fn start_harness_reconnect(&mut self) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_reconnect());
         let doc = self.project_doc()?;
         let movable = |id: &&ObjectId| doc.get(**id).is_some_and(|o| hc::reconnects(doc, o));
         self.harness_reconnect = Some(Reconnect {

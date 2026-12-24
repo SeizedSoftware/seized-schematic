@@ -150,36 +150,34 @@ fn set_position(id: ObjectId, p: [f64; 3]) -> Vec<Change> {
 }
 
 /// Point `p` where document `document` lets it be put (HPRJ-038): in a workdesk on the grid
-/// (`default_step` when the workdesk has no step of its own), at `height` when it has one.
+/// of step `step`, at `height` when it has one.
 pub fn on_grid(
     doc: &Document,
     document: ObjectId,
     p: [f64; 3],
     height: Option<f64>,
-    default_step: f64,
+    step: f64,
 ) -> [f64; 3] {
     if !is_workdesk(doc, document) {
         return p;
     }
-    let s = snap(p, grid_distance(doc, document, default_step));
+    let s = snap(p, step);
     [s[0], s[1], height.unwrap_or(p[2])]
 }
 
-/// The changes moving control point `cp` to `to` (HPRJ-038): in a workdesk onto the grid
-/// (`default_step` when the workdesk has no step of its own) and at its own height.
+/// The changes moving control point `cp` to `to` (HPRJ-038): in a workdesk onto the grid of
+/// step `step` and at its own height.
 pub fn move_control_point(
     doc: &Document,
     cp: ObjectId,
     to: [f64; 3],
-    default_step: f64,
+    step: f64,
 ) -> Result<Vec<Change>, String> {
     let c = doc
         .get(cp)
         .filter(|o| o.class == hpa::CONTROL_POINT_CLASS)
         .ok_or("No such control point")?;
-    let to = document_of(doc, cp).map_or(to, |d| {
-        on_grid(doc, d, to, Some(position(c)[2]), default_step)
-    });
+    let to = document_of(doc, cp).map_or(to, |d| on_grid(doc, d, to, Some(position(c)[2]), step));
     Ok(set_position(cp, to))
 }
 

@@ -75,8 +75,7 @@ impl AppState {
     /// Starts alignment `kind`.
     pub fn start_harness_align(&mut self, kind: Kind) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
-        self.harness_mouse.repeat = Some(kind);
+        self.harness_command_anew(move |s| s.start_harness_align(kind));
         self.harness_align = Some(Align {
             kind,
             source: None,
@@ -85,14 +84,6 @@ impl AppState {
             message: None,
         });
         Ok(())
-    }
-
-    /// The space bar: the last alignment once more.
-    pub(crate) fn repeat_harness_align(&mut self) -> Result<(), String> {
-        match self.harness_mouse.repeat {
-            Some(kind) => self.start_harness_align(kind),
-            None => Ok(()),
-        }
     }
 
     /// N: the direction turned round.

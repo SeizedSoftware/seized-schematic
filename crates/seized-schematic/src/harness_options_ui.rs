@@ -117,7 +117,7 @@ pub fn options_section(ui: &mut egui::Ui, i: &I18n, doc: &Document, asks: &mut V
                         ui.end_row();
                     }
                 });
-            if ui.button(i.tr("Add electrical option")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add electrical option"), true) {
                 asks.push(Box::new(|s: &mut AppState| {
                     let doc = s.project_doc()?;
                     let (_, c) = op::add_option(doc, &op::new_option_name(doc), "")?;
@@ -177,7 +177,7 @@ pub fn configurations_section(
                         }
                     });
             });
-            if ui.button(i.tr("Add configuration")).clicked() {
+            if crate::widgets::add_button(ui, i.tr("Add configuration"), true) {
                 asks.push(Box::new(move |s: &mut AppState| {
                     let doc = s.project_doc()?;
                     let c = op::Configuration {

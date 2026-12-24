@@ -218,13 +218,26 @@ impl Keymap {
     /// key. A key in conflict within its scope counts for none (ECA-023), and neither does a
     /// sequence whose first key is a shortcut itself.
     ///
+    /// `applies` says which actions have a use for their key where the user works: the others
+    /// neither run nor shadow.
+    ///
     /// Asked on every frame, so it goes over the bindings once instead of once for each key.
-    pub fn active(&self, open: &[KeyScope]) -> Vec<(String, String)> {
+    pub fn active(
+        &self,
+        open: &[KeyScope],
+        applies: impl Fn(&str) -> bool,
+    ) -> Vec<(String, String)> {
+        let bindings: Vec<(&str, &[String])> = self
+            .bindings
+            .iter()
+            .filter(|(id, _)| applies(id))
+            .map(|(id, keys)| (id.as_str(), keys.as_slice()))
+            .collect();
         // Each key of a scope with whether several actions hold it, and the first keys of the
         // scope's sequences.
         let mut held: BTreeMap<(KeyScope, &str), (&str, bool)> = BTreeMap::new();
         let mut begun = BTreeSet::new();
-        for (id, keys) in &self.bindings {
+        for &(id, keys) in &bindings {
             let scope = self.scope_of(id);
             for k in keys {
                 let (first, shared) = held.entry((scope, k)).or_insert((id, false));
@@ -239,7 +252,7 @@ impl Keymap {
                 .is_some_and(|(b, _)| held.contains_key(&(scope, b)))
         };
         let mut out = Vec::new();
-        for (id, keys) in &self.bindings {
+        for &(id, keys) in &bindings {
             let scope = self.scope_of(id);
             let narrower = match open.iter().position(|s| *s == scope) {
                 Some(n) => &open[..n],
@@ -256,7 +269,7 @@ impl Keymap {
                         || begun.contains(&(*s, k.as_str()))
                 });
                 if !shadowed {
-                    out.push((id.clone(), k.clone()));
+                    out.push((id.to_string(), k.clone()));
                 }
             }
         }
@@ -379,14 +392,22 @@ mod tests {
                 vec!["page.new".to_string(), "project.new".to_string()]
             )]
         );
-        assert!(!k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(
+            !k.active(&[], |_| true)
+                .iter()
+                .any(|(_, key)| key == "Ctrl+N")
+        );
         // Kept through the stored overrides; resolved by removing one.
         let mut again = keymap();
         again.apply_overrides(&k.overrides());
         assert_eq!(again.conflicts().len(), 1);
         k.remove("page.new", "Ctrl+N");
         assert!(k.conflicts().is_empty());
-        assert!(k.active(&[]).iter().any(|(_, key)| key == "Ctrl+N"));
+        assert!(
+            k.active(&[], |_| true)
+                .iter()
+                .any(|(_, key)| key == "Ctrl+N")
+        );
         assert!(matches!(
             k.bind_also("page.new", "nonsense+"),
             Err(AssignError::Invalid(_))
@@ -423,7 +444,9 @@ mod tests {
         let mut k = Keymap::from_defs(defs.iter());
         let has = |k: &Keymap, over: bool, id: &str| {
             let open: &[KeyScope] = if over { &[KeyScope::View3d] } else { &[] };
-            k.active(open).iter().any(|(a, key)| a == id && key == "Z")
+            k.active(open, |_| true)
+                .iter()
+                .any(|(a, key)| a == id && key == "Z")
         };
         assert!(has(&k, false, "view.zoom") && !has(&k, false, "place.lock_z"));
         assert!(has(&k, true, "place.lock_z") && !has(&k, true, "view.zoom"));
@@ -493,7 +516,7 @@ mod tests {
         ];
         let mut k = Keymap::from_defs(defs.iter());
         assert!(k.conflicts().is_empty());
-        assert_eq!(k.active(&[]).len(), 2);
+        assert_eq!(k.active(&[], |_| true).len(), 2);
         assert_eq!(
             k.assign("page.new", "Alt+E", false),
             Err(AssignError::Taken("new.component".into()))
@@ -510,7 +533,7 @@ mod tests {
             )]
         );
         assert_eq!(
-            k.active(&[]),
+            k.active(&[], |_| true),
             [("page.new".to_string(), "Alt+E".to_string())]
         );
         // The stored form keeps a sequence, and moving the key frees it from all.

@@ -295,7 +295,7 @@ The nailboard window stays beside an open nailboard or cable drawing. It follows
 
 1. The tree lists everything on the drawing. Click a row to select it, with Ctrl or Shift for several. **Filter** keeps only the rows that match. The signs in a row hide, lock or highlight the object.
 2. **Properties** shows the selected objects. Type a position, or use the buttons to move, turn and scale by a step. The lengths of the harness stay.
-3. **Environment** in the tree holds the grids. While the global grid is shown, points snap to it with **Snap to grid** on.
+3. **Environment** in the tree holds the grids. **Snap to global grid** puts points on it, whether the grid is shown or not.
 4. Under **Views**, **Save view** keeps the part of the sheet you see. A view can also bring back the highlights it was saved with.
 5. **Highlight colours** are the project's own. They are offered wherever you highlight something permanently.
 6. A whole harness is a row of its own under **Wire harnesses**. Its **Scale ratio** draws it smaller or larger, for example 1:2. Dimensions keep showing the true lengths.
@@ -493,12 +493,15 @@ A part with pins has the tab **Function definitions**. Its number says how many 
 | Key | Command |
 |---|---|
 | P | {cmd:harness.part_navigator} |
+| C | {cmd:harness.place_connector} |
 | W | {cmd:harness.draw_wire} |
 | B | {cmd:harness.draw_bundle} |
 | M | {cmd:harness.move} |
 | R | {cmd:harness.rotate} |
 | Ctrl+Alt+S | {cmd:harness.scale} |
+| Alt+M | {cmd:harness.move_segment} |
 | . | {cmd:harness.control_point} |
+| Ctrl+T | {cmd:harness.attach_graphical} |
 | Ctrl+M | {cmd:harness.manual_route} |
 | Ctrl+A | {cmd:harness.select_all} |
 | H | {cmd:harness.hide} |
@@ -518,3 +521,65 @@ A part with pins has the tab **Function definitions**. Its number says how many 
 | 1, 3, 4, 6, 7, 9 | Views from the front, rear, left, right, top and bottom |
 | 5, 0 | Isometric view, whole document |
 | 8, 2 | Turn the view clockwise or back |
+| Keypad dot, with Ctrl | {cmd:view3d.home}, {cmd:view3d.set_home} |
+| Space | Repeat the last command that waits for clicks |
+
+<a id="harness-keys-placing"></a>
+### Keys while placing in 3D
+
+These keys work while a command waits for points or a part is in hand. Z then locks the axis instead of zooming, so the key is shown in red in the keyboard shortcuts.
+
+| Key | Command |
+|---|---|
+| X, Y, Z | {cmd:harness.lock_x}, {cmd:harness.lock_y}, {cmd:harness.lock_z} |
+| Shift+X, Shift+Y, Shift+Z | {cmd:harness.lock_yz}, {cmd:harness.lock_xz}, {cmd:harness.lock_xy} |
+| T | {cmd:harness.turn_placed} |
+| G | {cmd:harness.switch_system} |
+| Right arrow, left arrow | {cmd:harness.next_mounting_point}, {cmd:harness.previous_mounting_point} |
+| N | {cmd:harness.reverse_alignment} |
+| Backspace | {cmd:harness.remove_last_point} |
+
+<a id="harness-keys-drawing"></a>
+### Keys in nailboards and cable drawings
+
+| Key | Command |
+|---|---|
+| M, R, Ctrl+Alt+S | {cmd:harness.move}, {cmd:harness.rotate}, {cmd:harness.scale} |
+| Alt+M | {cmd:harness.move_segment} |
+| A | {cmd:harness.segment_base} |
+| Ctrl+L | {cmd:harness.add_gap} |
+| Alt+F | {cmd:harness.free_drawing} |
+| Alt+V | {cmd:harness.free_grid} |
+| Alt+B | {cmd:harness.visible_grid} |
+| Alt+C | {cmd:harness.invisible_grid} |
+| Alt+K | {cmd:harness.key_points} |
+| Ctrl+Plus, Ctrl+Alt+Plus | {cmd:harness.forward}, {cmd:harness.to_front} |
+| Ctrl+Minus, Ctrl+Alt+Minus | {cmd:harness.backward}, {cmd:harness.to_back} |
+| H, S | {cmd:harness.hide}, {cmd:harness.show} |
+| Ctrl+H, Alt+H | {cmd:harness.hide_others}, {cmd:harness.show_all} |
+| Ctrl+G, Ctrl+Shift+G | {cmd:harness.group}, {cmd:harness.ungroup} |
+| Space | Repeat the last command |
+
+<a id="harness-keys-library"></a>
+### Keys in the library's part windows
+
+These keys work in the 2D and the 3D window of a library part unless it says otherwise.
+
+| Key | Command |
+|---|---|
+| M, R, Ctrl+Alt+S | {cmd:harness.move}, {cmd:harness.rotate}, {cmd:harness.scale} |
+| H, S | {cmd:harness.hide}, {cmd:harness.show} |
+| Ctrl+H, Alt+H | {cmd:harness.hide_others}, {cmd:harness.show_all} |
+| Ctrl+G, Ctrl+Shift+G | {cmd:harness.group}, {cmd:harness.ungroup} |
+| Ctrl+A, Z | {cmd:harness.select_all}, {cmd:harness.zoom_area} |
+| Ctrl+F2 | {cmd:harness.add_window2d} |
+| Ctrl+Shift+F2 | {cmd:harness.remove_window2d} |
+| L, J, K, P | {cmd:harness.aim_surface}, {cmd:harness.aim_free}, {cmd:harness.aim_key_point}, {cmd:harness.aim_plane} (3D only) |
+| . | {cmd:harness.control_point} (3D only) |
+| Ctrl+S, Ctrl+Shift+S | {cmd:harness.save}, {cmd:harness.save_all} |
+| Ctrl+N, F5 | New part and {cmd:harness.library_reload}, with the mouse over the library window |
+| F2, Ctrl+N | {cmd:harness.rename_document}, {cmd:harness.project_wizard}, with the mouse over the project structure |
+
+In every list with a button to add something, Insert adds an entry while the mouse is over the list. All keys can be changed in the keyboard shortcuts.
+
+The digits, plus and minus of the keypad work like those of the main keys.

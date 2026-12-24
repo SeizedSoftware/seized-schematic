@@ -375,212 +375,53 @@ pub fn empty_menu(ui: &mut egui::Ui, i: &I18n, asks: &mut Vec<Ask>) {
     }
 }
 
-/// Registers the commands with the keys of HPRJ-003 and HPRJ-005.
+/// Registers the commands of 3D documents alone, with the keys of HPRJ-003 and HPRJ-005; those
+/// shared with the other harness windows are in [`crate::harness_keys_ui`].
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     use seized_core::action::{ActionDef, ActionError, Effect, KeyScope};
-    // Those that change the project.
-    let edits: [(&str, &str, &str, &str, Command); 7] = [
-        (
-            "harness.hide",
-            "Hide",
-            "Hide the selected objects of the open harness 3D document",
-            "H",
-            |s| s.hide_harness_selection(true),
-        ),
-        (
-            "harness.show",
-            "Show",
-            "Show the selected objects of the open harness 3D document",
-            "S",
-            |s| s.hide_harness_selection(false),
-        ),
-        (
-            "harness.hide_others",
-            "Hide all but selected",
-            "Hide every object of the open harness 3D document but the selected ones",
-            "Ctrl+H",
-            |s| s.hide_all_harness_but_selected(),
-        ),
-        (
-            "harness.show_all",
-            "Show all",
-            "Show every object of the open harness 3D document",
-            "Alt+H",
-            |s| s.show_all_harness(),
-        ),
-        (
+    r.register(
+        ActionDef::new(
             "harness.highlight",
             "Highlight permanently",
             "Highlight the selected objects of the open harness 3D document",
-            "Ctrl+P",
-            |s| s.highlight_harness_selection(true, None),
-        ),
-        (
-            "harness.remove_highlight",
-            "Remove permanent highlight",
-            "Take the highlight off the selected objects of the open harness 3D document",
-            "Shift+P",
-            |s| s.highlight_harness_selection(false, None),
-        ),
-        (
-            "harness.remove_highlights",
-            "Remove all permanent highlights",
-            "Take the highlight off every object of the open harness 3D document",
-            "Ctrl+Shift+P",
-            |s| s.remove_harness_highlights(),
-        ),
-    ];
-    for (id, name, text, key, f) in edits {
-        r.register(
-            ActionDef::new(id, name, text)
-                .shortcut(Some(key))
-                .scope(KeyScope::Harness3d)
-                .effect(Effect::Edit),
-            move |s: &mut AppState, _| f(s).map_err(ActionError::Failed),
-        );
-    }
-    // Those of the view and the mouse in it.
-    let view: [(&str, &str, &str, &str, Command); 13] = [
-        (
-            "harness.interactive_visibility",
-            "Interactive visibility",
-            "Show hidden objects see-through and hide or show them with a click",
-            "A",
-            |s| {
-                let v = &mut s.harness_panel_mut()?.view;
-                v.interactive = !v.interactive;
-                Ok(())
-            },
-        ),
-        (
-            "harness.isolate",
-            "Isolation mode",
-            "Draw only the selected objects, or all again",
-            "Ctrl+I",
-            |s| s.toggle_harness_isolation(),
-        ),
-        (
-            "harness.select_all",
-            "Select all",
-            "Select every object drawn in the open harness 3D document",
-            "Ctrl+A",
-            |s| s.select_all_harness(),
-        ),
-        (
-            "harness.zoom_area",
-            "Zoom to area",
-            "Zoom to the frame drawn next",
-            "Z",
-            |s| {
-                s.harness_mouse.zoom_area = !s.harness_mouse.zoom_area;
-                Ok(())
-            },
-        ),
-        (
-            "harness.move",
-            "Move",
-            "Move the selection with handles",
-            "M",
-            |s| s.toggle_harness_handles(Handles::Move),
-        ),
-        (
-            "harness.rotate",
-            "Rotate",
-            "Turn the selection with handles",
-            "R",
-            |s| s.toggle_harness_handles(Handles::Rotate),
-        ),
-        (
-            "harness.scale",
-            "Scale",
-            "Scale the selected imported model with a handle",
-            "Ctrl+Alt+S",
-            |s| s.toggle_harness_handles(Handles::Scale),
-        ),
-        (
-            "harness.control_point",
-            "Place control point",
-            "Add a control point to the selected path where the next click aims",
-            ".",
-            |s| {
-                let id = s.selection3d.first().copied();
-                let doc = s.project_doc()?;
-                let path = id
-                    .filter(|id| doc.get(*id).is_some_and(|o| o.class == hd::PATH_CLASS))
-                    .ok_or("Select a path first")?;
-                s.harness_add_point = Some(path);
-                Ok(())
-            },
-        ),
-        (
+        )
+        .shortcut(Some("Ctrl+P"))
+        .scope(KeyScope::Harness3d)
+        .effect(Effect::Edit),
+        |s: &mut AppState, _| {
+            s.highlight_harness_selection(true, None)
+                .map_err(ActionError::Failed)
+        },
+    );
+    r.register(
+        ActionDef::new(
             "harness.show_auxiliary",
             "Show auxiliary objects",
             "Show or hide auxiliary objects, annotations and the coordinate systems of parts",
-            "V",
-            |s| {
-                let f = &mut s.harness_panel_mut()?.find;
-                let shown = !f.hide_auxiliary || f.show_frames;
-                f.hide_auxiliary = shown;
-                f.show_frames = !shown;
-                Ok(())
-            },
-        ),
-        (
-            "harness.aim_surface",
-            "On surfaces",
-            "Whether points are taken on the surfaces of parts",
-            "L",
-            |s| {
-                s.harness_mouse.aids.surface = !s.harness_mouse.aids.surface;
-                Ok(())
-            },
-        ),
-        (
-            "harness.aim_free",
-            "In free space",
-            "Whether points are taken in free space",
-            "J",
-            |s| {
-                s.harness_mouse.aids.free = !s.harness_mouse.aids.free;
-                Ok(())
-            },
-        ),
-        (
-            "harness.aim_key_point",
-            "On key points",
-            "Whether points are taken on pins, mounting points and other key points",
-            "K",
-            |s| {
-                s.harness_mouse.aids.key_point = !s.harness_mouse.aids.key_point;
-                Ok(())
-            },
-        ),
-        (
+        )
+        .shortcut(Some("V"))
+        .scope(KeyScope::Harness3d)
+        .ui_only(),
+        |s: &mut AppState, _| {
+            let f = &mut s.harness_panel_mut().map_err(ActionError::Failed)?.find;
+            let shown = !f.hide_auxiliary || f.show_frames;
+            f.hide_auxiliary = shown;
+            f.show_frames = !shown;
+            Ok(())
+        },
+    );
+    r.register(
+        ActionDef::new(
             "harness.manual_route",
             "Manual route",
             "Route the selected path through the segments clicked next",
-            "Ctrl+M",
-            |s| {
-                s.required_harness_document()?;
-                if s.selection3d.is_empty() {
-                    return Err("Select the path to route".into());
-                }
-                s.harness_clicks_anew();
-                s.harness_route_clicks = Some(crate::harness_route_ui::RouteClicks {
-                    paths: s.selection3d.clone(),
-                    step: crate::harness_route_ui::Step::Manual(Vec::new()),
-                });
-                Ok(())
-            },
-        ),
-    ];
-    for (id, name, text, key, f) in view {
-        r.register(
-            ActionDef::new(id, name, text)
-                .shortcut(Some(key))
-                .scope(KeyScope::Harness3d)
-                .ui_only(),
-            move |s: &mut AppState, _| f(s).map_err(ActionError::Failed),
-        );
-    }
+        )
+        .shortcut(Some("Ctrl+M"))
+        .scope(KeyScope::Harness3d)
+        .ui_only(),
+        |s: &mut AppState, _| {
+            s.start_harness_route(crate::harness_route_ui::Step::Manual(Vec::new()))
+                .map_err(ActionError::Failed)
+        },
+    );
 }

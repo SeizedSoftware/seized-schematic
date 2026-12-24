@@ -21,6 +21,7 @@ use seized_geom::{Dim, DimKind, Point, Shape, Transform, pt};
 
 use crate::curves::Curve;
 use crate::handles3d::Handles;
+use crate::harness_keys_ui::LibraryClip;
 use crate::harness_library_ui::Ask;
 use crate::harness_tree_ui::{Row, Tree};
 use crate::harness_window2d_view_ui::{Drag, Fit};
@@ -203,6 +204,8 @@ pub struct Window2d {
     /// What Space starts again.
     last: Command,
     pub selection: Vec<Node>,
+    /// The elements and points hidden while this window is open (HLIB-004).
+    pub hidden: std::collections::BTreeSet<ObjectId>,
     pub tree: Tree<Node>,
     /// The search over the window's objects (HLIB-057).
     find: String,
@@ -254,6 +257,7 @@ impl Window2d {
             fit: Some(Fit::Background),
             command: Command::Pointer,
             last: Command::Pointer,
+            hidden: Default::default(),
             selection: Vec::new(),
             tree: Tree::default(),
             find: String::new(),
@@ -292,6 +296,7 @@ impl Window2d {
     fn show(&mut self, window: ObjectId) {
         self.window = window;
         self.selection.clear();
+        self.hidden.clear();
         self.command = Command::Pointer;
         self.drag = None;
         self.fit = Some(Fit::Background);
@@ -308,6 +313,44 @@ impl Window2d {
 }
 
 impl AppState {
+    /// The elements and points the selection stands for, or with `all` everything in the
+    /// window.
+    pub(crate) fn window2d_drawn(&self, all: bool) -> Result<Vec<ObjectId>, String> {
+        let (window, selection) = self.window2d()?;
+        let doc = self.library_doc()?;
+        if !all {
+            return Ok(w2::resolve(doc, &selection));
+        }
+        let points = p2::in_window(doc, window);
+        let elements = graphics::elements(doc, window);
+        Ok(elements.into_iter().chain(points).map(|o| o.id).collect())
+    }
+
+    /// Copy (HLIB-004): the selection onto the library windows' own clipboard.
+    pub(crate) fn copy_window2d(&mut self) -> Result<(), String> {
+        let (_, selection) = self.window2d()?;
+        let clip = w2::copy(self.library_doc()?, &selection)?;
+        self.put_library_clip(LibraryClip::Drawing(clip))
+    }
+
+    /// Paste: what was copied from a 2D window, its lower left corner where the mouse is.
+    pub(crate) fn paste_window2d(&mut self) -> Result<(), String> {
+        let Some(LibraryClip::Drawing(clip)) = &self.library_clip else {
+            return Err("Copy elements of a 2D window first".into());
+        };
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
+        let bounds = clip
+            .iter()
+            .filter_map(graphics::shape_of)
+            .map(Shape::bounds)
+            .reduce(seized_geom::Rect::union);
+        let by = bounds.map_or(Point::ORIGIN, |b| w.cursor - b.min);
+        let (made, changes) = w2::paste(clip, w.window, by);
+        self.library_commit("Paste", changes)?;
+        self.select_window2d(made);
+        Ok(())
+    }
+
     /// Opens part `part`'s 2D windows (HLIB-057), adding the first when it has none, in the
     /// place of its 3D window.
     pub fn open_part_window2d(&mut self, part: ObjectId) -> Result<(), String> {

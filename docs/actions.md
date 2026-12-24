@@ -2786,7 +2786,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.cut`
 
-Cut: Cut the selected elements or pages
+Cut: Cut the selected elements, pages or harness objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+X.
 
@@ -3625,29 +3625,47 @@ Add to bookmarks: Bookmark the parts of the selected placed objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 
+## `harness.add_gap`
+
+Add gap: Draw a stretch of a nailboard shorter than it is
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+L (in the harness windows).
+
 ## `harness.add_to_cable_unit`
 
 Add to cable unit: Put the selected objects and what belongs to them into a cable unit
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.add_window2d`
+
+Add 2D window: Add a 2D window to the open library part
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+F2 (in the harness windows).
+
 ## `harness.aim_free`
 
 In free space: Whether points are taken in free space
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: J (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: J (in the harness windows).
 
 ## `harness.aim_key_point`
 
 On key points: Whether points are taken on pins, mounting points and other key points
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: K (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: K (in the harness windows).
+
+## `harness.aim_plane`
+
+On a plane: Points are taken in the auxiliary plane clicked next
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: P (in the harness windows).
 
 ## `harness.aim_surface`
 
 On surfaces: Whether points are taken on the surfaces of parts
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: L (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: L (in the harness windows).
 
 ## `harness.align_auxiliary`
 
@@ -3695,7 +3713,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Attach graphically: Attach the wire terminal or accessory chosen in the part navigator with its geometry
 
-Channels: menus, command line, scripts, ribbon customization.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+T (in the 3D view of a harness document).
 
 ## `harness.auxiliary_line`
 
@@ -3721,6 +3739,12 @@ Auxiliary coordinate system: Put an auxiliary coordinate system where is clicked
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.backward`
+
+Send backward: Move the selected elements behind the next one
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Minus (in the harness windows).
+
 ## `harness.bend_segment`
 
 Bend path segment: Turn the rest of a path about one of its points on the workdesk's radial grid
@@ -3735,9 +3759,9 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.control_point`
 
-Place control point: Add a control point to the selected path where the next click aims
+Place control point: Add a control point to a path where the next click aims
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: . (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: . (in the harness windows).
 
 ## `harness.copy_shape`
 
@@ -3775,17 +3799,41 @@ Nailboard window: Show the window of the open nailboard or cable drawing again
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.forward`
+
+Bring forward: Move the selected elements in front of the next one
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Plus (in the harness windows).
+
+## `harness.free_drawing`
+
+Free drawing: Neither show the grid nor draw points to it
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+F (in the harness windows).
+
+## `harness.free_grid`
+
+Free grid: Show the grid without drawing points to it
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+V (in the harness windows).
+
+## `harness.group`
+
+Create group: Group the selected objects of a library part or a harness drawing
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+G (in the harness windows).
+
 ## `harness.hide`
 
-Hide: Hide the selected objects of the open harness 3D document
+Hide: Hide the selected objects of the open harness document, drawing or library part
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: H (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: H (in the harness windows).
 
 ## `harness.hide_others`
 
-Hide all but selected: Hide every object of the open harness 3D document but the selected ones
+Hide all but selected: Hide every object of the open harness document, drawing or library part but the selected ones
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+H (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+H (in the harness windows).
 
 ## `harness.highlight`
 
@@ -3815,13 +3863,25 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Interactive visibility: Show hidden objects see-through and hide or show them with a click
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: A (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: A (in the harness windows).
+
+## `harness.invisible_grid`
+
+Invisible grid: Draw points to the grid without showing it
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+C (in the harness windows).
 
 ## `harness.isolate`
 
 Isolation mode: Draw only the selected objects, or all again
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+I (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+I (in the harness windows).
+
+## `harness.key_points`
+
+Key points: Draw points to the key points of other objects, without the grid
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+K (in the harness windows).
 
 ## `harness.library_new`
 
@@ -3835,6 +3895,12 @@ Channels: menus, command line, scripts, ribbon customization.
 | `Name` | The library's name | no |  |  |
 | `Password` | A password the library opens with | yes |  |  |
 
+## `harness.library_new_part`
+
+New part: Create a part in the category chosen in the harness library
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+N (in the harness library window).
+
 ## `harness.library_open`
 
 Open harness library: Open a harness component library through its connection file, closing the open one
@@ -3846,11 +3912,53 @@ Channels: menus, command line, scripts, ribbon customization.
 | `Library` | The connection file, or a parts database file, of the library | no |  |  |
 | `Password` | The library's password | yes |  |  |
 
+## `harness.library_reload`
+
+Reload categories: Show what others changed in the harness library and file parts without a category
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: F5 (in the harness library window).
+
 ## `harness.library_window`
 
 Harness library: Show the harness library editor's library window
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.lock_x`
+
+Lock axis X: Hold the next points to axis X, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: X (while something is placed in a harness window).
+
+## `harness.lock_xy`
+
+Lock XY plane: Hold the next points to the XY plane, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+Z (while something is placed in a harness window).
+
+## `harness.lock_xz`
+
+Lock XZ plane: Hold the next points to the XZ plane, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+Y (while something is placed in a harness window).
+
+## `harness.lock_y`
+
+Lock axis Y: Hold the next points to axis Y, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Y (while something is placed in a harness window).
+
+## `harness.lock_yz`
+
+Lock YZ plane: Hold the next points to the YZ plane, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+X (while something is placed in a harness window).
+
+## `harness.lock_z`
+
+Lock axis Z: Hold the next points to axis Z, or let go again
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Z (while something is placed in a harness window).
 
 ## `harness.manual_route`
 
@@ -3878,9 +3986,15 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.move`
 
-Move: Move the selection with handles
+Move: Move the selection
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: M (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: M (in the harness windows).
+
+## `harness.move_segment`
+
+Move wire harness segment: Turn a segment of a nailboard, or of a path on a workdesk, about its base point
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+M (in the harness windows).
 
 ## `harness.nailboard_create`
 
@@ -3888,11 +4002,17 @@ Create nailboard: Derive a nailboard from the harnesses of the open workspace or
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.next_mounting_point`
+
+Next mounting point: Put the part in hand on the next mounting point
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: ArrowRight (while something is placed in a harness window).
+
 ## `harness.part_navigator`
 
 Part navigator: Find library parts and place them in the open 3D document
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: P (in the 3D view).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: P (in the 3D view of a harness document).
 
 ## `harness.paste_shape`
 
@@ -3918,6 +4038,12 @@ Cable tray: Place a cable tray through points of the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.place_connector`
+
+Place connector: Find connectors and place them in the open 3D document
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: C (in the 3D view of a harness document).
+
 ## `harness.place_loop`
 
 Loop: Store extra length in a loop where a path is clicked
@@ -3929,6 +4055,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Surface protection: Place the surface protection chosen in the part navigator through points of the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.previous_mounting_point`
+
+Previous mounting point: Put the part in hand on the previous mounting point
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: ArrowLeft (while something is placed in a harness window).
 
 ## `harness.project_from_schematic`
 
@@ -3965,7 +4097,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 New harness project…: Open the wizard creating a harness project
 
-Channels: menus, command line, scripts, ribbon customization.
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+N (in the harness project structure).
 
 ## `harness.prototype_cable`
 
@@ -4029,21 +4161,39 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.remove_highlight`
 
-Remove permanent highlight: Take the highlight off the selected objects of the open harness 3D document
+Remove permanent highlight: Take the highlight off the selected objects of the open harness document or drawing
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+P (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Shift+P (in the harness windows).
 
 ## `harness.remove_highlights`
 
-Remove all permanent highlights: Take the highlight off every object of the open harness 3D document
+Remove all permanent highlights: Take the highlight off every object of the open harness document or drawing
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+P (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+P (in the harness windows).
+
+## `harness.remove_last_point`
+
+Remove last control point: Take back the last point of the path being drawn
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Backspace (while something is placed in a harness window).
 
 ## `harness.remove_special`
 
 Remove special component: Take a splice, fuse, light, capacitor or resistor off its path, to where is clicked next
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.remove_window2d`
+
+Remove 2D window: Remove the 2D window shown from its library part
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+F2 (in the harness windows).
+
+## `harness.rename_document`
+
+Rename document: Rename the variant or document chosen in the harness project structure
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: F2 (in the harness project structure).
 
 ## `harness.replace`
 
@@ -4087,35 +4237,59 @@ Restore harness backup: Bring a harness project back from its backup, as a new p
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.reverse_alignment`
+
+Reverse reference direction: Align the other way round
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: N (while something is placed in a harness window).
+
 ## `harness.rotate`
 
-Rotate: Turn the selection with handles
+Rotate: Turn the selection
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: R (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: R (in the harness windows).
+
+## `harness.save`
+
+Save: Save the open part of the harness library; projects are stored as they are changed
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+S.
+
+## `harness.save_all`
+
+Save all: Save every changed part of the harness library; projects are stored as they are changed
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+S.
 
 ## `harness.scale`
 
-Scale: Scale the selected imported model with a handle
+Scale: Scale the selection; in a 3D document an imported model
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Alt+S (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Alt+S (in the harness windows).
+
+## `harness.segment_base`
+
+Set base point: Move the segment about its other end
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: A (while something is placed in a harness window).
 
 ## `harness.select_all`
 
-Select all: Select every object drawn in the open harness 3D document
+Select all: Select every object drawn in the open harness document, drawing or library part
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+A (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+A (in the harness windows).
 
 ## `harness.show`
 
-Show: Show the selected objects of the open harness 3D document
+Show: Show the selected objects of the open harness document, drawing or library part
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: S (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: S (in the harness windows).
 
 ## `harness.show_all`
 
-Show all: Show every object of the open harness 3D document
+Show all: Show every object of the open harness document, drawing or library part
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+H (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+H (in the harness windows).
 
 ## `harness.show_auxiliary`
 
@@ -4129,6 +4303,12 @@ Split: Split a bundle or a cable tray where it is clicked
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.switch_system`
+
+Switch coordinate system: Hold the part in hand by its next coordinate system
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: G (while something is placed in a harness window).
+
 ## `harness.task_processing`
 
 Perform task processing: Check the open harness document and list the tasks
@@ -4140,6 +4320,18 @@ Channels: menus, command line, scripts, ribbon customization.
 Tasks: Open the tasks list, which says what is wrong or missing in the open harness document
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.to_back`
+
+Send to back: Move the selected elements behind all others
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Alt+Minus (in the harness windows).
+
+## `harness.to_front`
+
+Bring to front: Move the selected elements in front of all others
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Alt+Plus (in the harness windows).
 
 ## `harness.toggle_cutting`
 
@@ -4153,11 +4345,29 @@ Translation editor: Edit the translation file of harness reports and drawings
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.turn_placed`
+
+Rotate while placing: Turn the part in hand by the angle of the part navigator
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: T (while something is placed in a harness window).
+
+## `harness.ungroup`
+
+Delete group: Dissolve the selected group of a library part or a harness drawing
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+Shift+G (in the harness windows).
+
 ## `harness.update_parts`
 
 Update parts from library: Take the parts that are newer in the library into the project, with what uses them
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.visible_grid`
+
+Visible grid: Show the grid and draw points to it
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+B (in the harness windows).
 
 ## `harness.wire_harness_create`
 
@@ -4175,7 +4385,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Zoom to area: Zoom to the frame drawn next
 
-Channels: menus, command line, scripts, ribbon customization. Shortcut: Z (in the 3D view of a harness document).
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Z (in the harness windows).
 
 ## `help.about`
 

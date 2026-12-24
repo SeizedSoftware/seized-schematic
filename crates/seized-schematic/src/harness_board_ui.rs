@@ -19,6 +19,14 @@ use seized_core::object::ObjectId;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
+/// A harness drawing's own grid (HDOC-010, HPRJ-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardGrid {
+    pub shown: bool,
+    /// The mouse is drawn to it.
+    pub snaps: bool,
+}
+
 impl AppState {
     pub(crate) fn board_page(&self, board: ObjectId) -> Result<ObjectId, String> {
         self.project_doc()?
@@ -27,18 +35,32 @@ impl AppState {
             .ok_or_else(|| "The nailboard has no page".into())
     }
 
-    /// Whether harness drawing page `page` shows its global grid (HDOC-010); none on other
-    /// pages, whose grid is the editor's.
-    pub(crate) fn board_grid(&self, page: ObjectId) -> Option<bool> {
+    /// The global grid of harness drawing page `page` (HDOC-010); none on other pages, whose
+    /// grid is the editor's.
+    pub(crate) fn board_grid(&self, page: ObjectId) -> Option<BoardGrid> {
         let board = self.board_of_page(page)?;
-        self.project_doc().ok()?.get(board).map(bl::global_grid)
+        let o = self.project_doc().ok()?.get(board)?;
+        Some(BoardGrid {
+            shown: bl::global_grid(o),
+            snaps: bl::global_snap(o),
+        })
     }
 
-    pub(crate) fn show_board_grid(&mut self, page: ObjectId, on: bool) -> Result<(), String> {
+    /// Switches of the global grid of `page`, by property, in one step.
+    pub(crate) fn set_board_grid(
+        &mut self,
+        page: ObjectId,
+        switches: &[(&str, bool)],
+    ) -> Result<(), String> {
         let board = self.board_of_page(page).ok_or("No harness drawing")?;
-        let value = seized_core::value::Value::Bool(on);
-        let c = seized_core::command::Change::set(board, bl::GLOBAL_GRID_KEY, value);
-        self.harness_project_commit("Global grid", vec![c])
+        let changes = switches
+            .iter()
+            .map(|(key, on)| {
+                let value = seized_core::value::Value::Bool(*on);
+                seized_core::command::Change::set(board, key, value)
+            })
+            .collect();
+        self.harness_project_commit("Global grid", changes)
     }
 
     /// The General info (HDOC-002) of 2D document `board`: `key` set to `text`.
@@ -63,8 +85,9 @@ impl AppState {
         if changes.is_empty() {
             return Ok(());
         }
-        // A hidden or unselectable element leaves the selection.
-        if on && key != hd::HIGHLIGHTED_KEY {
+        // An unselectable element leaves the selection; a hidden one stays, as in a 3D
+        // document, so that Show finds it.
+        if on && key == hd::UNSELECTABLE_KEY {
             self.element_selection.ids.retain(|e| !elements.contains(e));
         }
         self.harness_project_commit(if on { "Hide" } else { "Show" }, changes)
@@ -98,7 +121,8 @@ impl AppState {
             .copied()
             .filter(|e| {
                 doc.get(*e)
-                    .is_some_and(|o| hd::selectable(o) && !hd::hidden(o))
+                    // A hidden element can be chosen in the tree, to be shown again.
+                    .is_some_and(hd::selectable)
             })
             .collect();
         self.element_selection.page = Some(page);
@@ -598,7 +622,7 @@ fn layers_section(
             let mut name: String = ui.data(|d| d.get_temp(name_id)).unwrap_or_default();
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut name);
-                if ui.button(i.tr("Add layer")).clicked() {
+                if crate::widgets::add_button(ui, i.tr("Add layer"), true) {
                     let n = std::mem::take(&mut name);
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.board_layers("Add layer", |d| bl::add(d, board, &n).map(|(_, c)| vec![c]))
@@ -723,7 +747,7 @@ mod tests {
 
     #[test]
     fn the_tree_hides_selects_zooms_and_goes_to_source() {
-        // T10.61 AC: hiding greys the node and drops the element from the selection; Go to
+        // T10.61 AC: hiding greys the node; the element stays selected for Show. Go to
         // source selects the bundle in the workspace; Zoom to fits the row's elements.
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
@@ -746,7 +770,7 @@ mod tests {
         assert!(s.zoom_request.is_some());
         s.set_board_state(&row.elements, hd::HIDDEN_KEY, true)
             .unwrap();
-        assert!(s.element_selection.ids.is_empty());
+        assert_eq!(s.element_selection.ids.len(), row.elements.len());
         assert!(hb::all(
             s.project_doc().unwrap(),
             &row.elements,
@@ -799,12 +823,14 @@ mod tests {
         let doc = s.project_doc().unwrap();
         let kept = doc.get(bundle(&s)).unwrap().text(hpj::FREE_KEY);
         assert_eq!(px::free_list(kept), [free]);
-        assert_eq!(s.board_grid(page), Some(false));
-        s.show_board_grid(page, true).unwrap();
-        assert_eq!(s.board_grid(page), Some(true));
+        let grid = |s: &AppState| s.board_grid(page).map(|g| (g.shown, g.snaps));
+        assert_eq!(grid(&s), Some((false, false)));
+        s.set_board_grid(page, &[(bl::GLOBAL_GRID_KEY, true)])
+            .unwrap();
+        assert_eq!(grid(&s), Some((true, true)));
         let line = bundle(&s);
         s.select_board_elements(board, &[line]).unwrap();
-        s.hide_selected_on_board(page).unwrap();
+        s.set_board_state(&[line], hd::HIDDEN_KEY, true).unwrap();
         assert!(hd::hidden(s.project_doc().unwrap().get(line).unwrap()));
     }
 

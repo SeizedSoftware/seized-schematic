@@ -82,7 +82,7 @@ impl AppState {
     /// Starts `command`. A chosen point is the first one it takes.
     pub fn start_harness_points(&mut self, command: Command) -> Result<(), String> {
         self.required_harness_document()?;
-        self.harness_clicks_anew();
+        self.harness_command_anew(move |s| s.start_harness_points(command));
         let chosen = self.harness_mouse.point.and_then(|p| {
             let doc = self.project_doc().ok()?;
             let at = hpa::points(doc, doc.get(p.path)?).get(p.k)?.at;
