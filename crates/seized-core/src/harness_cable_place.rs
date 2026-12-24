@@ -72,19 +72,88 @@ pub fn latent(o: &Object) -> bool {
     o.get(LATENT_KEY).and_then(Value::as_bool) == Some(true)
 }
 
-/// Activate wire (HWS-006): latent wire `o` becomes an ordinary one.
-pub fn activate(o: &Object) -> Result<Change, String> {
+/// The change putting the ends `sides` of cable content `o` where its cable ends (HWS-003): on
+/// the cable's grouped pin, to be assigned in the connections editor, or free beside it.
+pub fn follow_cable(doc: &Document, o: &Object, sides: &[EndSide]) -> Vec<Change> {
+    let Some(cable) = ObjectId::parse(o.text(CABLE_KEY)).and_then(|c| doc.get(c)) else {
+        return Vec::new();
+    };
+    sides
+        .iter()
+        .flat_map(|side| hpa::end_changes(o.id, *side, hpa::end(cable, *side)))
+        .collect()
+}
+
+/// Disconnect (HPRJ-026, HWS-004): the ends `sides` of cable content `o` off their pins, free
+/// where the cable ends.
+pub fn free(doc: &Document, o: &Object, sides: &[EndSide]) -> Result<Vec<Change>, String> {
+    let cable = ObjectId::parse(o.text(CABLE_KEY))
+        .and_then(|c| doc.get(c))
+        .ok_or("Only a cable's wires and shields are taken off their pins")?;
+    Ok(sides
+        .iter()
+        .flat_map(|side| {
+            let at = hpa::end_position(doc, hpa::end(cable, *side)).unwrap_or([0.0; 3]);
+            hpa::end_changes(o.id, *side, End::Free(at))
+        })
+        .collect())
+}
+
+/// Activate wire (HWS-006): latent wire `o` becomes an ordinary one, its ends where the
+/// cable's are.
+pub fn activate(doc: &Document, o: &Object) -> Result<Vec<Change>, String> {
     if !latent(o) {
         return Err(format!("{} is active already", o.text(hd::NAME_KEY)));
     }
-    Ok(Change::set(o.id, LATENT_KEY, Value::Bool(false)))
+    let mut out = vec![Change::set(o.id, LATENT_KEY, Value::Bool(false))];
+    out.extend(follow_cable(doc, o, &[EndSide::A, EndSide::B]));
+    Ok(out)
+}
+
+/// Deactivate wire (HPRJ-026): wire `o` of a cable off its pins, and drawn no more.
+pub fn deactivate(doc: &Document, o: &Object) -> Result<Vec<Change>, String> {
+    if o.text(hd::PATH_KIND_KEY) != "wire" || shield(doc, o).is_some() || latent(o) {
+        return Err(format!("{} is no active wire", o.text(hd::NAME_KEY)));
+    }
+    let mut out = free(doc, o, &[EndSide::A, EndSide::B])?;
+    out.push(Change::set(o.id, LATENT_KEY, Value::Bool(true)));
+    Ok(out)
+}
+
+/// Connect shield (HPRJ-026, HWS-003): conductive shield `o` onto the cable's grouped pins.
+pub fn connect_shield(
+    doc: &Document,
+    o: &Object,
+    sides: &[EndSide],
+) -> Result<Vec<Change>, String> {
+    match shield(doc, o) {
+        Some(true) => Ok(follow_cable(doc, o, sides)),
+        Some(false) => Err("A non-conductive shield connects to no pin".into()),
+        None => Err(format!("{} is no shield", o.text(hd::NAME_KEY))),
+    }
+}
+
+/// Whether end `e` takes a whole cable on: a grouped or connection pin, a ribbon grouped one
+/// for a ribbon cable. Refused on any other pin (HWS-003, HWS-005).
+fn gathers(doc: &Document, ribbon: bool, e: End) -> Result<bool, String> {
+    let End::Pin { pin, .. } = e else {
+        return Ok(false);
+    };
+    let k = pn::kind(doc.get(pin).ok_or("No such pin")?);
+    if !(k.is_container() || k == pn::PinKind::Connection) {
+        return Err("A cable's content attaches to a grouped or connection pin".into());
+    }
+    if ribbon && k != pn::PinKind::RibbonGrouped {
+        return Err("A ribbon cable goes onto a ribbon grouped pin".into());
+    }
+    Ok(true)
 }
 
 /// Place cable (HWS-003, HWS-006): cable part `number`/`variant` (in the project's parts
 /// copy) from `start` through `points` to `end` in `document`, with a path for each level
 /// (insulator, shield, twisted group) and conductor (wire, shield) of its content, each
-/// running through its parent level from the cable's ends; an `empty` cable's wires
-/// latent. Returns the cable path.
+/// running through its parent level from the cable's ends, and on the grouped pin a cable end
+/// is on; an `empty` cable's wires latent. Returns the cable path.
 #[allow(clippy::too_many_arguments)]
 pub fn place(
     doc: &Document,
@@ -113,8 +182,19 @@ pub fn place(
         out.push(Change::set(cable, hpa::DIAMETER_KEY, Value::Dec(dia)));
     }
     // The content paths start and end where the cable does, free until attached.
-    let at = |e: End| hpa::end_position(doc, e).unwrap_or([0.0; 3]);
-    let (a, b) = (End::Free(at(start)), End::Free(at(end)));
+    let ribbon = crate::harness_library::item_type(part) == Some(ItemType::RibbonCable);
+    let mut on = [false; 2];
+    for (side, e) in [(EndSide::A, start), (EndSide::B, end)] {
+        // An object the part maps to its end has its own pins for the wires.
+        if crate::harness_cable_map::end_object(part, side).is_none() {
+            on[side.index()] = gathers(doc, ribbon, e)?;
+        }
+    }
+    let at = |e: End| End::Free(hpa::end_position(doc, e).unwrap_or([0.0; 3]));
+    let content_end = |side: usize, connects: bool| match [start, end][side] {
+        e if on[side] && connects => e,
+        e => at(e),
+    };
     let segments = points.len() + 1;
     // A cable with one outer insulator (its jacket) is that insulator itself: its content
     // starts below it.
@@ -172,9 +252,12 @@ pub fn place(
                     .insert_raw(hpa::USER_DEFINED_KEYS[1], 0, Value::Bool(true));
             }
             let id = o.id;
+            let conducts = hc::node_kind(c) != Some(Node::Shield)
+                || c.get(hc::NODE_CONDUCTIVE_KEY).and_then(Value::as_bool) == Some(true);
+            let connects = conducts && !latent(&o);
             out.push(Change::Insert(o));
-            out.extend(hpa::end_changes(id, EndSide::A, a));
-            out.extend(hpa::end_changes(id, EndSide::B, b));
+            out.extend(hpa::end_changes(id, EndSide::A, content_end(0, connects)));
+            out.extend(hpa::end_changes(id, EndSide::B, content_end(1, connects)));
             // Through its parent level: the cable's segments for the top level's content,
             // the one straight segment of a lower level.
             let route: Vec<Segment> = if parent_path == cable {
@@ -211,19 +294,12 @@ pub fn attach(
     pin: ObjectId,
 ) -> Result<Vec<Change>, String> {
     use crate::harness_ribbon as rb;
-    let p = doc.get(pin).ok_or("No such pin")?;
-    let k = pn::kind(p);
-    if !(k.is_container() || k == pn::PinKind::Connection) {
-        return Err("A cable's content attaches to a grouped or connection pin".into());
-    }
     let o = doc.get(cable).ok_or("No such cable")?;
     // HWS-005: a branch's content is the wires running into it; a ribbon cable (or one of
     // its branches) goes onto ribbon grouped pins only.
     let branch_of = ObjectId::parse(o.text(rb::BRANCH_OF_KEY));
     let ribbon = branch_of.and_then(|r| doc.get(r)).unwrap_or(o);
-    if rb::is_ribbon(doc, ribbon) && !rb::takes(doc, pin) {
-        return Err("A ribbon cable goes onto a ribbon grouped pin".into());
-    }
+    gathers(doc, rb::is_ribbon(doc, ribbon), End::Pin { placement, pin })?;
     let into_branch = |c: &Object| {
         hr::routed(c).iter().any(|s| {
             doc.get(s.organizer)
@@ -251,7 +327,7 @@ pub fn attach(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_connections as hcn;
@@ -276,7 +352,7 @@ mod tests {
 
     /// A project with cable CAB (a jacket holding a twisted pair of wires a and b and a
     /// non-conductive shield) and connector X1 with a grouped pin of pins 1 and 2 at 200.
-    fn fixture() -> (Document, ObjectId, ObjectId, ObjectId) {
+    pub(crate) fn fixture() -> (Document, ObjectId, ObjectId, ObjectId) {
         let mut doc = Document::new();
         let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
         let document = d.id;
@@ -332,21 +408,19 @@ mod tests {
         (doc, document, x1, gid)
     }
 
+    /// Cable CAB from the origin through a point to 200, its ends free.
+    pub(crate) fn placed(doc: &mut Document, document: ObjectId) -> ObjectId {
+        let ends = (End::Free([0.0; 3]), End::Free([200.0, 0.0, 0.0]));
+        let way = [[100.0, 20.0, 0.0]];
+        let (cable, cs) = place(doc, document, "CAB", "", ends.0, &way, ends.1, false).unwrap();
+        apply_raw(doc, cs);
+        cable
+    }
+
     #[test]
     fn a_two_level_cable_on_a_grouped_pin_and_its_non_conductive_shield() {
         let (mut doc, document, x1, group) = fixture();
-        let (cable, cs) = place(
-            &doc,
-            document,
-            "CAB",
-            "",
-            End::Free([0.0; 3]),
-            &[[100.0, 20.0, 0.0]],
-            End::Free([200.0, 0.0, 0.0]),
-            false,
-        )
-        .unwrap();
-        apply_raw(&mut doc, cs);
+        let cable = placed(&mut doc, document);
         // The jacket's content: the pair (a level), its wires a and b, the shield.
         let names = |doc: &Document| {
             let mut v: Vec<String> = content(doc, document, cable)
@@ -479,10 +553,10 @@ mod tests {
             .map(|o| o.id)
             .collect();
         assert!(wires.iter().all(|w| latent(doc.get(*w).unwrap())));
-        let c = activate(doc.get(wires[0]).unwrap()).unwrap();
-        apply_raw(&mut doc, vec![c]);
+        let c = activate(&doc, doc.get(wires[0]).unwrap()).unwrap();
+        apply_raw(&mut doc, c);
         assert!(!latent(doc.get(wires[0]).unwrap()));
-        assert!(activate(doc.get(wires[0]).unwrap()).is_err());
+        assert!(activate(&doc, doc.get(wires[0]).unwrap()).is_err());
         // Not a cable: refused.
         assert!(
             place(

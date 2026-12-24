@@ -78,6 +78,7 @@ impl AppState {
         changes: Vec<Change>,
     ) -> Result<(), String> {
         let p = self.project.as_mut().ok_or("No project is open")?;
+        let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
         p.session
             .commit(what, changes)
             .map(drop)
@@ -93,6 +94,7 @@ impl AppState {
         changes: Vec<Change>,
     ) -> Result<(), String> {
         let p = self.project.as_mut().ok_or("No project is open")?;
+        let changes = seized_core::harness_follow::settled(&p.session.doc, changes);
         p.session
             .commit_system(what, changes)
             .map(drop)

@@ -1,8 +1,8 @@
 //! Deleting objects of harness 3D documents (T10.44; spec HWS-004): parts, paths and
 //! auxiliary objects with what hangs on them (a path's control points and their loops, a
-//! part's constraints, accessories and attached parts), a prefabricated cable as a whole structure; paths that ended on a
-//! deleted part keep their end there, free, and paths routed through a deleted organizer
-//! leave it.
+//! part's constraints, accessories and attached parts), a prefabricated cable as a whole
+//! structure; paths that ended on a deleted part keep their end there, free, and paths routed
+//! through a deleted organizer leave it.
 
 use crate::command::Change;
 use crate::harness_doc as hd;
@@ -16,7 +16,39 @@ use crate::object::{Document, ObjectId};
 pub fn delete(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<Change> {
     // What goes: the objects, whole prefabricated structures.
     let mut gone: Vec<ObjectId> = Vec::new();
-    for id in ids {
+    let mut out = Vec::new();
+    let mut hanging: Vec<ObjectId> = Vec::new();
+    // HWS-004: a prefabricated cable goes with a part its wires were connected to by hand.
+    let mut wanted: Vec<ObjectId> = ids.to_vec();
+    wanted.extend(
+        doc.children(document)
+            .filter(|o| o.class == hd::PATH_CLASS && crate::harness_cable_place::conductor(doc, o))
+            .filter(|o| {
+                [EndSide::A, EndSide::B].iter().any(|s| {
+                    matches!(hpa::end(o, *s), End::Pin { placement, .. } if ids.contains(&placement))
+                })
+            })
+            .filter(|o| !crate::harness_cable_map::structure(doc, document, o.id).is_empty())
+            .map(|o| o.id),
+    );
+    for id in &wanted {
+        // HPRJ-060, HPRJ-061: a constraint goes with those below it, a pattern's node leaves
+        // its members.
+        match doc.get(*id).map(|o| o.class.as_str()) {
+            Some(hm::CONSTRAINT_CLASS) => {
+                let below = hm::delete_constraint(doc, document, *id);
+                hanging.extend(below.into_iter().filter_map(|c| match c {
+                    Change::Remove(id) => Some(id),
+                    _ => None,
+                }));
+                continue;
+            }
+            Some(crate::harness_pattern::CLASS) => {
+                out.extend(crate::harness_pattern::delete_node(doc, document, *id));
+                continue;
+            }
+            _ => {}
+        }
         let mut with = crate::harness_cable_map::structure(doc, document, *id);
         if with.is_empty() {
             with.push(*id);
@@ -27,10 +59,13 @@ pub fn delete(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<Chang
             }
         }
     }
-    let mut out = Vec::new();
     // What hangs on them: control points with their loops, constraints.
-    let mut hanging: Vec<ObjectId> = Vec::new();
     for id in &gone {
+        hanging.extend(
+            crate::harness_panel_layout::items(doc, *id)
+                .iter()
+                .map(|o| o.id),
+        );
         for c in hpa::control_points(doc, *id) {
             hanging.push(c.id);
             hanging.extend(
@@ -52,6 +87,9 @@ pub fn delete(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<Chang
                 crate::harness_attached::PLACEMENT_KEY,
                 crate::harness_attached::WIRE_KEY,
                 crate::harness_protection::HOST_KEY,
+                // A tie or label goes with its path, a graphical attached part with its place.
+                crate::harness_ties::ON_PATH_KEY,
+                crate::harness_attached::SHOWN_KEY,
             ]
             .iter()
             .any(|k| ObjectId::parse(a.text(k)) == Some(*id))

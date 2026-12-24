@@ -5,7 +5,7 @@
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_visibility as vis;
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 
 use crate::handles3d::Handles;
 use crate::harness_library_ui::Ask;
@@ -114,8 +114,23 @@ pub fn menu(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, asks: &
         });
         item(ui, true, "Unroute", |s| s.unroute_harness());
     }
+    if o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS {
+        item(ui, true, "Replace", |s| s.replace_harness_selection());
+    }
     item(ui, true, "Delete", |s| s.delete_harness_selection());
     ui.separator();
+    if cable_items(state, ui, i, o, asks) | group_items(state, ui, i, o, asks) {
+        ui.separator();
+    }
+    let mut item = |ui: &mut egui::Ui, on: bool, label: &str, f: Command| {
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.harness_menu_on(id);
+                f(s)
+            }));
+            ui.close();
+        }
+    };
     if hd::hidden(o) {
         item(ui, true, "Show", |s| s.hide_harness_selection(false));
     } else {
@@ -162,6 +177,141 @@ pub fn menu(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, asks: &
         }));
         ui.close();
     }
+}
+
+/// The commands of a cable's wires and shields (HPRJ-026, HWS-006). `true` with any.
+fn cable_items(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    o: &Object,
+    asks: &mut Vec<Ask>,
+) -> bool {
+    use seized_core::harness_cable_place as cp;
+    use seized_core::harness_paths::EndSide;
+    let Ok(doc) = state.project_doc() else {
+        return false;
+    };
+    let id = o.id;
+    if o.class != hd::PATH_CLASS || o.text(cp::CABLE_KEY).is_empty() {
+        return false;
+    }
+    let items: Vec<(&str, Ask)> = match cp::shield(doc, o) {
+        Some(true) => [("Connect shield", true), ("Disconnect shield", false)]
+            .into_iter()
+            .map(|(label, on)| {
+                let sides = [EndSide::A, EndSide::B];
+                let ask: Ask =
+                    Box::new(move |s: &mut AppState| s.connect_harness_shield(id, &sides, on));
+                (label, ask)
+            })
+            .collect(),
+        Some(false) => Vec::new(),
+        None if cp::latent(o) => vec![(
+            "Activate wire",
+            Box::new(move |s: &mut AppState| s.activate_harness_wire(id)),
+        )],
+        None if cp::conductor(doc, o) => vec![(
+            "Deactivate wire",
+            Box::new(move |s: &mut AppState| s.deactivate_harness_wire(id)),
+        )],
+        None => Vec::new(),
+    };
+    let any = !items.is_empty();
+    for (label, ask) in items {
+        if ui.button(i.tr(label)).clicked() {
+            asks.push(ask);
+            ui.close();
+        }
+    }
+    any
+}
+
+/// The commands for cable units and terminal strips, and a complex entity's own (HPRJ-026,
+/// HWS-033, HWS-034, HWS-035). `true` with any.
+fn group_items(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    o: &Object,
+    asks: &mut Vec<Ask>,
+) -> bool {
+    use seized_core::{harness_cable_units as cu, harness_terminal_strips as ts};
+    let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
+        return false;
+    };
+    let id = o.id;
+    let mut any = false;
+    let mut item = |ui: &mut egui::Ui, label: &str, ask: Ask| {
+        any = true;
+        if ui.button(label).clicked() {
+            asks.push(ask);
+            ui.close();
+        }
+    };
+    if o.class == seized_core::harness_complex::CLASS {
+        item(
+            ui,
+            i.tr("Export…"),
+            Box::new(move |s| s.save_harness_entity(id)),
+        );
+    }
+    if o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS {
+        match cu::unit_of(doc, document, id) {
+            Some(u) => item(
+                ui,
+                i.tr("Remove from cable unit"),
+                Box::new(move |s| {
+                    s.harness_menu_on(id);
+                    let ids = s.selection3d.clone();
+                    s.remove_from_harness_cable_unit(u, &ids)
+                }),
+            ),
+            None => {
+                for u in cu::units(doc, document) {
+                    let label = format!("{} {}", i.tr("Add to cable unit"), u.text(hd::NAME_KEY));
+                    let u = u.id;
+                    item(
+                        ui,
+                        &label,
+                        Box::new(move |s| {
+                            s.harness_menu_on(id);
+                            let ids = s.selection3d.clone();
+                            s.add_to_harness_cable_unit(Some(u), &ids).map(drop)
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    if hd::item_type(o) == Some(seized_core::harness_library::ItemType::Terminal) {
+        if ObjectId::parse(o.text(ts::STRIP_KEY)).is_some() {
+            item(
+                ui,
+                i.tr("Remove from terminal strip"),
+                Box::new(move |s| {
+                    s.harness_menu_on(id);
+                    let ids = s.selection3d.clone();
+                    s.remove_from_harness_strip(&ids)
+                }),
+            );
+        } else {
+            for t in ts::strips(doc, document) {
+                let label = format!("{} {}", i.tr("Add to terminal strip"), t.text(hd::NAME_KEY));
+                let t = t.id;
+                item(
+                    ui,
+                    &label,
+                    Box::new(move |s| {
+                        s.harness_menu_on(id);
+                        let ids = s.selection3d.clone();
+                        s.add_to_harness_strip(t, &ids)
+                    }),
+                );
+            }
+        }
+    }
+    any
 }
 
 /// The menu beside every object.
@@ -373,6 +523,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                 if s.selection3d.is_empty() {
                     return Err("Select the path to route".into());
                 }
+                s.harness_clicks_anew();
                 s.harness_route_clicks = Some(crate::harness_route_ui::RouteClicks {
                     paths: s.selection3d.clone(),
                     step: crate::harness_route_ui::Step::Manual(Vec::new()),

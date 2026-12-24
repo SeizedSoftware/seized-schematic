@@ -502,7 +502,9 @@ impl SeizedSchematicApp {
         let keys = if self.state.mcp_running.is_some() {
             Vec::new()
         } else {
-            self.state.keymap.active(self.state.key_scopes())
+            let mut keys = self.state.keymap.active(self.state.key_scopes());
+            keys.retain(|(id, _)| self.state.harness_key_applies(id));
+            keys
         };
         self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
@@ -3071,6 +3073,8 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_connections_ui::window(&mut self.state, &ctx);
         crate::harness_accessories_ui::window(&mut self.state, &ctx);
         crate::harness_attached_ui::window(&mut self.state, &ctx);
+        crate::harness_attach_ui::window(&mut self.state, &ctx);
+        crate::harness_points_ui::window(&mut self.state, &ctx);
         crate::harness_hub_ui::window(&mut self.state, &ctx);
         crate::harness_group_ui::keys(&mut self.state, &ctx);
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
@@ -3182,10 +3186,12 @@ mod ui_tests {
     mod exchange_files;
     mod export3d;
     mod generator;
+    mod harness_attach;
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_library;
     mod harness_mouse;
+    mod harness_tree;
     mod harness_window2d;
     mod harness_window3d;
     mod import3d;

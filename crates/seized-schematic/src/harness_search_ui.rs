@@ -287,6 +287,7 @@ mod tests {
     use crate::actions::tests::test_state;
     use seized_core::harness_navigator::At;
     use seized_core::harness_project as hpj;
+    use seized_core::harness_tree as ht;
 
     #[test]
     fn the_tree_filter_the_search_and_zoom() {
@@ -334,10 +335,11 @@ mod tests {
         let doc = s.project_doc().unwrap();
         // The filter keeps only categories with a matching name.
         let names = |id: ObjectId| doc.get(id).unwrap().text(hd::NAME_KEY).to_string();
-        let filtered = hs::filter_tree(doc, hd::tree(doc, ws), &names(a));
+        let tree = ht::tree(doc, ws);
+        let filtered = ht::filter(doc, tree.clone(), &names(a));
         assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].rows, vec![a]);
-        assert_eq!(hs::filter_tree(doc, hd::tree(doc, ws), "").len(), 2);
+        assert_eq!(filtered[0].nodes[0].row, ht::Row::Object(a));
+        assert_eq!(ht::filter(doc, tree, "").len(), 2);
         // Connector type and part number holding "te".
         let found = s
             .harness_search(

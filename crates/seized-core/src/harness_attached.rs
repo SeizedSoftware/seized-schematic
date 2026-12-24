@@ -7,6 +7,7 @@
 
 use crate::command::Change;
 use crate::harness_cable as hc;
+use crate::harness_cable_units as cu;
 use crate::harness_doc as hd;
 use crate::harness_groups as hg;
 use crate::harness_library::{self as hl, ItemType};
@@ -17,6 +18,7 @@ use crate::harness_special as hs;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts::{self, Part};
 use crate::value::Value;
+use seized_geom::model3d::Quat;
 
 pub const CLASS: &str = "harness_attached";
 pub const KIND_KEY: &str = "harness_attached.kind";
@@ -32,6 +34,9 @@ pub const PART_KEY: &str = "harness_attached.part";
 pub const VARIANT_KEY: &str = "harness_attached.variant";
 /// A graphical one's placed part.
 pub const SHOWN_KEY: &str = "harness_attached.shown";
+/// On the terminal of a further wire on a pin: the terminal the wires share, which alone is
+/// counted (HPRJ-059).
+pub const SHARED_KEY: &str = "harness_attached.shared";
 
 /// The kinds of attached part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +152,34 @@ pub fn choose_applicator(doc: &Document, t: &Object, number: &str) -> Result<Cha
         APPLICATOR_KEY,
         Value::Text(number.into()),
     ))
+}
+
+/// Place a wire terminal where pin `pin` of `placement` was pointed at (HWS-018): on the end
+/// of the first wire there without one, on the pin itself while no wire is on it.
+pub fn place_terminal_at(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    pin: ObjectId,
+    number: &str,
+    variant: &str,
+) -> Result<(ObjectId, Change), String> {
+    let ends = wires_on(doc, document, placement, pin);
+    if ends.is_empty() {
+        return place_terminal_on_pin(doc, document, placement, pin, number, variant);
+    }
+    let taken = |w: ObjectId, s: EndSide| {
+        all(doc, document).iter().any(|a| {
+            Kind::of(a) == Some(Kind::Terminal)
+                && ObjectId::parse(a.text(WIRE_KEY)) == Some(w)
+                && a.text(SIDE_KEY) == side_text(s)
+        })
+    };
+    let (w, s) = ends
+        .into_iter()
+        .find(|(w, s)| !taken(*w, *s))
+        .ok_or("Every wire there has its terminal")?;
+    place_terminal_on_end(doc, document, w, s, number, variant)
 }
 
 /// The attached parts of document `document`.
@@ -342,15 +375,35 @@ pub fn place_terminal_on_pin(
     Ok((o.id, Change::Insert(o)))
 }
 
-/// Where attached part `o` is: its pin's or its wire end's place.
+/// Where attached part `o` is and how it lies: its pin's or its wire end's place, turned like
+/// the part that pin is on.
+pub fn place(doc: &Document, o: &Object) -> Option<([f64; 3], Quat)> {
+    let at = position(doc, o)?;
+    let host = match end_of(doc, o) {
+        Some(hpa::End::Pin { placement, .. }) => Some(placement),
+        Some(_) => None,
+        None => ObjectId::parse(o.text(PLACEMENT_KEY)),
+    };
+    let turned = host
+        .and_then(|h| doc.get(h))
+        .map_or(Quat::IDENTITY, crate::harness_manipulate::orientation);
+    Some((at, turned))
+}
+
+/// The wire end terminal `o` is on.
+fn end_of(doc: &Document, o: &Object) -> Option<hpa::End> {
+    let w = ObjectId::parse(o.text(WIRE_KEY)).and_then(|w| doc.get(w))?;
+    let side = if o.text(SIDE_KEY) == "a" {
+        EndSide::A
+    } else {
+        EndSide::B
+    };
+    Some(hpa::end(w, side))
+}
+
 fn position(doc: &Document, o: &Object) -> Option<[f64; 3]> {
-    if let Some(w) = ObjectId::parse(o.text(WIRE_KEY)).and_then(|w| doc.get(w)) {
-        let side = if o.text(SIDE_KEY) == "a" {
-            EndSide::A
-        } else {
-            EndSide::B
-        };
-        return hpa::end_position(doc, hpa::end(w, side));
+    if let Some(e) = end_of(doc, o) {
+        return hpa::end_position(doc, e);
     }
     let p = ObjectId::parse(o.text(PLACEMENT_KEY)).and_then(|p| doc.get(p))?;
     match ObjectId::parse(o.text(PIN_KEY)).and_then(|q| doc.get(q)) {
@@ -382,7 +435,7 @@ pub fn switch_visualisation(
         ]);
     }
     let kind = Kind::of(o).ok_or("Unknown attached part")?;
-    let at = position(doc, o).ok_or("The attached part has no place")?;
+    let (at, turned) = place(doc, o).ok_or("The attached part has no place")?;
     let (name, counter) =
         crate::harness_navigator::next_designation(doc, document, kind.item_type());
     let (p, c) = hd::new_placement(
@@ -394,6 +447,13 @@ pub fn switch_visualisation(
         at,
     );
     let mut out = vec![c, Change::set(id, SHOWN_KEY, Value::Text(p.0.to_string()))];
+    let turn = [turned.w, turned.x, turned.y, turned.z];
+    for (k, v) in hd::TRANSFORM_KEYS[3..].iter().zip(turn) {
+        out.push(Change::set(p, k, Value::Dec(v)));
+    }
+    if let Some(h) = o.get(hg::MEMBER_KEY) {
+        out.push(Change::set(p, hg::MEMBER_KEY, h.clone()));
+    }
     out.extend(counter);
     Ok(out)
 }
@@ -518,8 +578,12 @@ pub struct Options {
     pub required_only: bool,
     /// Replace attached parts placed by hand by the suitable library ones.
     pub replace: bool,
-    /// One terminal for all the wires on a pin.
+    /// One terminal for all the wires on a pin, whatever the pin says.
     pub one_terminal: bool,
+    /// The wire terminals get geometry.
+    pub graphical: bool,
+    /// What is attached goes into its host's cable unit.
+    pub cable_units: bool,
 }
 
 impl Options {
@@ -584,6 +648,18 @@ fn suits(c: &Object, kind: Kind, t: Totals, cavity: Option<f64>) -> bool {
     }
 }
 
+/// Whether the wires on pin `pin` of `part` share a terminal (HPRJ-059): as the pin or the part
+/// says, else as the document does.
+fn shares_terminal(doc: &Document, document: ObjectId, part: &Object, pin: &Object) -> bool {
+    use crate::harness_doc_prefs as prefs;
+    pn::setting(part, pin, pn::MULTIPLE_TERMINAL_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            doc.get(document)
+                .is_some_and(|d| prefs::on(d, prefs::ONE_TERMINAL_KEY))
+        })
+}
+
 /// Auto place attached parts (HPRJ-059) over document `document`, choosing from `library`:
 /// the changes (the chosen parts are to be stored first: their numbers are returned too)
 /// and the result list.
@@ -596,6 +672,7 @@ pub fn auto_place(
     let mut out = Vec::new();
     let mut wanted: Vec<(String, String)> = Vec::new();
     let mut log = Vec::new();
+    let mut placed: Vec<ObjectId> = Vec::new();
     let existing = all(doc, document);
     match o.mode {
         Mode::Remove => {
@@ -728,33 +805,42 @@ pub fn auto_place(
                 out.extend(present.iter().map(|id| Change::Remove(*id)));
                 let (n, v) = (Part(c).number(), Part(c).variant());
                 want(n, v);
-                let mut made = |host: Box<dyn Fn(&mut Object)>| {
+                let mut made = |host: &dyn Fn(&mut Object)| {
                     let mut x = new(document, kind, n, v, p.get(hg::MEMBER_KEY).cloned());
                     host(&mut x);
+                    let id = x.id;
                     work.insert(x.clone());
                     out.push(Change::Insert(x));
+                    placed.push(id);
+                    id
                 };
                 match (kind, ends.as_slice()) {
                     (Kind::Terminal, []) | (Kind::Seal | Kind::Plug, _) => {
                         let (pid, qid) = (p.id, pin.id);
-                        made(Box::new(move |x| {
+                        made(&|x| {
                             x.props
                                 .insert_raw(PLACEMENT_KEY, 0, Value::Text(pid.0.to_string()));
                             x.props
                                 .insert_raw(PIN_KEY, 0, Value::Text(qid.0.to_string()));
-                        }));
+                        });
                     }
                     (Kind::Terminal, ends) => {
-                        // One terminal for every wire end there, or one each.
-                        let take = if o.one_terminal { &ends[..1] } else { ends };
-                        for (w, s) in take {
-                            let (w, s) = (*w, *s);
-                            made(Box::new(move |x| {
+                        // The same terminal on every wire end there, or one each.
+                        let one = o.one_terminal || shares_terminal(doc, document, part, pin);
+                        let mut first = None;
+                        for (w, s) in ends {
+                            let id = made(&|x| {
                                 x.props
                                     .insert_raw(WIRE_KEY, 0, Value::Text(w.0.to_string()));
                                 x.props
-                                    .insert_raw(SIDE_KEY, 0, Value::Text(side_text(s).into()));
-                            }));
+                                    .insert_raw(SIDE_KEY, 0, Value::Text(side_text(*s).into()));
+                                if let Some(f) = first.filter(|_| one) {
+                                    let f: ObjectId = f;
+                                    x.props
+                                        .insert_raw(SHARED_KEY, 0, Value::Text(f.0.to_string()));
+                                }
+                            });
+                            first = first.or(Some(id));
                         }
                     }
                     _ => {}
@@ -763,6 +849,27 @@ pub fn auto_place(
                     error: false,
                     text: format!("{label}: {n}"),
                 });
+            }
+        }
+    }
+    let counted = |x: &Object| x.text(SHARED_KEY).is_empty();
+    for id in placed {
+        let Some(x) = work.get(id).cloned() else {
+            continue;
+        };
+        if o.graphical && Kind::of(&x) == Some(Kind::Terminal) && counted(&x) {
+            // The part itself is stored with the changes: only its place matters here.
+            if let Ok(cs) = switch_visualisation(&work, document, id) {
+                crate::command::apply_raw(&mut work, cs.clone());
+                out.extend(cs);
+            }
+        }
+        if o.cable_units {
+            let host = ObjectId::parse(x.text(WIRE_KEY)).or(ObjectId::parse(x.text(PLACEMENT_KEY)));
+            let unit = host.and_then(|h| cu::unit_of(&work, document, h));
+            if let Some(c) = unit.and_then(|u| cu::add(&work, document, u, &[id]).ok()) {
+                crate::command::apply_raw(&mut work, vec![c.clone()]);
+                out.push(c);
             }
         }
     }
@@ -964,6 +1071,8 @@ mod tests {
         required_only: false,
         replace: false,
         one_terminal: true,
+        graphical: false,
+        cable_units: false,
     };
 
     #[test]
@@ -981,12 +1090,12 @@ mod tests {
         let (cs, wanted, log) = auto_place(&f.doc, &f.lib, f.document, ADD);
         assert_eq!(wanted, vec![("T-L".to_string(), String::new())], "{log:?}");
         apply_raw(&mut f.doc, cs);
-        // One terminal for both wires on X1:1 and on X2:1.
-        let terms: Vec<&str> = all(&f.doc, f.document)
-            .iter()
-            .map(|a| a.text(PART_KEY))
-            .collect();
-        assert_eq!(terms, vec!["T-L", "T-L"]);
+        // The same terminal on both wires on X1:1 and on X2:1, each counted once.
+        let terms = all(&f.doc, f.document);
+        assert_eq!(terms.len(), 4);
+        assert!(terms.iter().all(|a| a.text(PART_KEY) == "T-L"));
+        let counted = crate::harness_report_types::bill(&f.doc, &terms);
+        assert_eq!(counted.len(), 2);
         // Adding again places nothing new; Delete redundant keeps one per end; Remove all.
         assert!(auto_place(&f.doc, &f.lib, f.document, ADD).0.is_empty());
         let (cs, _, _) = auto_place(

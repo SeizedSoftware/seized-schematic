@@ -193,37 +193,49 @@ pub fn path_mesh(doc: &Document, o: &Object, polyline: &[Vec3]) -> Mesh {
         return Mesh::channel(polyline, t.width, t.height, up, PLAIN);
     }
     if kind == hpa::PathKind::Duct.key() {
-        let (w, h) = crate::harness_ducts::dimensions(doc, o);
-        let up = crate::harness_ducts::up();
-        return Mesh::channel(polyline, w.max(1.0), h.max(1.0), up, PLAIN);
+        return crate::harness_ducts::mesh(doc, o, polyline, PLAIN);
     }
+    if let Some(m) = crate::harness_ribbon::mesh(doc, o, polyline) {
+        return m;
+    }
+    Mesh::tube(polyline, drawn_diameter(doc, o) / 2.0, 10, PLAIN)
+}
+
+/// How thick path `o` is drawn: a bundle or twist its diameter, a wire or cable its outside
+/// diameter, or something to be seen where its part says none.
+pub(crate) fn drawn_diameter(doc: &Document, o: &Object) -> f64 {
+    let kind = o.text(hd::PATH_KIND_KEY);
     let organizer = [hpa::PathKind::Bundle, hpa::PathKind::Twist]
         .iter()
         .any(|k| kind == k.key());
-    let diameter = if organizer {
+    if organizer {
         dec(o, hpa::DIAMETER_KEY).unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
     } else {
         hpa::end_value(doc, o, hpa::EndSide::A, hpa::EndField::OutsideDiameter).unwrap_or(1.5)
-    };
-    Mesh::tube(polyline, diameter / 2.0, 10, PLAIN)
+    }
 }
 
-/// Where cable `o` is drawn along its `polyline`: its sheath ends the document's cable end
-/// offset before the pins it is on (HDOC-074), so its wires are seen fanning out. A cable
-/// too short for that, and any other path, is drawn whole.
-pub fn sheath_line(doc: &Document, o: &Object, polyline: Vec<Vec3>) -> Vec<Vec3> {
+/// How far before the pins at its two ends the sheath of path `o` ends: the document's cable
+/// end offset for a cable (HDOC-074), so that its wires are seen fanning out.
+pub(crate) fn sheath_cuts(doc: &Document, o: &Object) -> [f64; 2] {
     use crate::harness_doc_prefs as prefs;
     if o.text(hd::PATH_KIND_KEY) != hpa::PathKind::Cable.key() {
-        return polyline;
+        return [0.0; 2];
     }
     let off = o
         .parent
         .and_then(|d| doc.get(d))
         .map_or(0.0, |d| prefs::dec(d, prefs::CABLE_OFFSET_KEY));
-    let cut = [hpa::EndSide::A, hpa::EndSide::B].map(|s| match hpa::end(o, s) {
+    [hpa::EndSide::A, hpa::EndSide::B].map(|s| match hpa::end(o, s) {
         hpa::End::Pin { .. } => off,
         _ => 0.0,
-    });
+    })
+}
+
+/// Where path `o` is drawn along its `polyline`, without what its [`sheath_cuts`] take. A
+/// cable too short for that, and any other path, is drawn whole.
+pub fn sheath_line(doc: &Document, o: &Object, polyline: Vec<Vec3>) -> Vec<Vec3> {
+    let cut = sheath_cuts(doc, o);
     let whole: f64 = polyline.windows(2).map(|w| (w[1] - w[0]).length()).sum();
     if cut == [0.0; 2] || cut[0] + cut[1] >= whole {
         return polyline;
@@ -236,8 +248,8 @@ pub fn sheath_line(doc: &Document, o: &Object, polyline: Vec<Vec3>) -> Vec<Vec3>
     line
 }
 
-/// `line` without its first `by` mm.
-fn shortened(line: &[Vec3], mut by: f64) -> Vec<Vec3> {
+/// `line` without its first `by` mm, whole when it is no longer than that.
+pub(crate) fn shortened(line: &[Vec3], mut by: f64) -> Vec<Vec3> {
     for (k, w) in line.windows(2).enumerate() {
         let l = (w[1] - w[0]).length();
         if by < l {
@@ -251,66 +263,23 @@ fn shortened(line: &[Vec3], mut by: f64) -> Vec<Vec3> {
     line.to_vec()
 }
 
-/// The content of bundle `o` drawn as itself (HDOC-073): each path routed through it, side
-/// by side with the others as virtual placing lays them, along the part of the bundle's
-/// `polyline` it runs through. Empty unless the bundle shows its true content and has any.
-pub fn true_content(doc: &Document, o: &Object, polyline: &[Vec3]) -> Vec<(ObjectId, Mesh)> {
-    use crate::harness_routing as hr;
-    let Some(document) = o.parent.filter(|_| {
-        o.get(hpa::TRUE_CONTENT_KEY).and_then(Value::as_bool) == Some(true) && polyline.len() > 1
-    }) else {
-        return Vec::new();
-    };
-    let content = hr::content(doc, document, o.id);
-    let diameters: Vec<f64> = content
-        .iter()
-        .filter_map(|c| doc.get(*c))
-        .map(|c| hr::outside(doc, c))
-        .collect();
-    let (places, _) = hr::virtual_places(&diameters);
-    let frames = seized_geom::view3d::frames(polyline);
-    // The points of the drawn line nearest to the bundle's own: where its segments meet.
-    let joints: Vec<usize> = hpa::points(doc, o)
-        .iter()
-        .map(|p| {
-            let far = |k: &usize| (polyline[*k] - p.at).length();
-            (0..polyline.len())
-                .min_by(|a, b| far(a).total_cmp(&far(b)))
-                .unwrap_or(0)
-        })
-        .collect();
-    let mut out = Vec::new();
-    for ((id, d), [x, y]) in content.iter().zip(&diameters).zip(places) {
-        let Some(c) = doc.get(*id) else { continue };
-        for s in hr::routed(c).iter().filter(|s| s.organizer == o.id) {
-            let (Some(a), Some(b)) = (joints.get(s.index), joints.get(s.index + 1)) else {
-                continue;
-            };
-            let line: Vec<Vec3> = (*a..=*b)
-                .map(|k| polyline[k] + frames[k].0 * x + frames[k].1 * y)
-                .collect();
-            out.push((*id, Mesh::tube(&line, d / 2.0, 8, [1.0; 4])));
-        }
-    }
-    out
-}
-
 /// Document `document`'s visible paths as solids (HDOC-067): each `whole`, or one solid per
 /// stretch between its control points.
 pub fn path_solids(project: &Document, document: ObjectId, whole: bool) -> Vec<Solid> {
     let mut out = Vec::new();
-    let paths = project.children(document).filter(|o| {
-        o.class == hd::PATH_CLASS
-            && !hd::hidden(o)
-            && !crate::harness_options::filtered_out(project, document, o)
+    let paths = crate::harness_course::drawn(project, document, &|o| {
+        !hd::hidden(o) && !crate::harness_options::filtered_out(project, document, o)
     });
-    for o in paths {
-        let line = sheath_line(project, o, hpa::evaluate(project, o).polyline);
+    for d in paths {
+        let (Some(o), line) = (project.get(d.path), d.line) else {
+            continue;
+        };
         if line.len() < 2 {
             continue;
         }
         let mut cuts = vec![0, line.len() - 1];
-        if !whole {
+        // A ribbon cable is folded as a whole.
+        if !whole && crate::harness_ribbon::ribbon(project, o).is_none() {
             // The bends are rounded, so a control point is cut at what passes nearest.
             let inner = hpa::points(project, o);
             cuts.extend(inner.iter().map(|p| {

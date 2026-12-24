@@ -165,10 +165,7 @@ fn value(doc: &Document, o: &Object, key: &str) -> String {
         "harness" => crate::harness_groups::harness_of(doc, o)
             .map(|h| name_of(doc, h))
             .unwrap_or_default(),
-        "length" if path => format!(
-            "{:.1}",
-            crate::harness_reports::rounded(doc, crate::harness_routing::length(doc, o))
-        ),
+        "length" if path => format!("{:.1}", crate::harness_routing::length(doc, o)),
         "from" if path => end_text(doc, o, EndSide::A),
         "to" if path => end_text(doc, o, EndSide::B),
         _ => String::new(),

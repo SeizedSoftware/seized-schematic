@@ -186,6 +186,17 @@ pub fn kind(o: &Object) -> Option<DocKind> {
     DocKind::of(o.text(KIND_KEY))
 }
 
+/// Refuses making a wire harness or cable unit by hand in cablespace `document`: there they
+/// come with an import only (HPRJ-088, HPRJ-091, HPRJ-092).
+pub fn groups_by_hand(doc: &Document, document: ObjectId) -> Result<(), String> {
+    match doc.get(document).and_then(kind) {
+        Some(DocKind::Cablespace) => {
+            Err("A cablespace takes its wire harnesses and cable units from an import".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Whether document `o` is drawn on a page: a nailboard or a cable drawing.
 pub fn is_drawing(o: &Object) -> bool {
     matches!(kind(o), Some(DocKind::Nailboard | DocKind::CableDrawing))
@@ -775,6 +786,14 @@ mod tests {
         assert!(DocKind::Cablespace.is_3d());
         let cs = documents(&doc, v2, DocKind::Cablespace)[0].id;
         assert!(commands(&doc, &Node::Document(cs), false).contains(&Command::HtmlExport));
+        // Its cable units and wire harnesses come with an import only.
+        assert!(crate::harness_cable_units::create(&doc, cs, None).is_err());
+        assert!(crate::harness_groups::create(&doc, cs, None).is_err());
+        assert_eq!(
+            crate::harness_cable_units::ensure(&doc, cs, "CU1").1.len(),
+            1
+        );
+        assert_eq!(crate::harness_groups::ensure(&doc, cs, "H1").1.len(), 1);
         // A harness project is the default.
         assert_eq!(Flavour::of(&project()), Flavour::Harness);
     }

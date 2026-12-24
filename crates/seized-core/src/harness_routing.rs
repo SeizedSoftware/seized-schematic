@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use seized_geom::harness_path as hpath;
-use seized_geom::view3d::Vec3;
+use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
 use crate::harness_doc as hd;
@@ -48,6 +48,7 @@ pub fn may_contain(outer: &str, inner: &str) -> bool {
             "bundle" | "twist" | "tray" | "duct",
             "wire" | "cable" | "bundle" | "twist"
         ) | ("cable", "wire")
+            | ("leading" | "clip", "wire" | "cable" | "bundle" | "twist")
     )
 }
 
@@ -55,6 +56,15 @@ pub fn may_contain(outer: &str, inner: &str) -> bool {
 /// twists, cable trays and cable ducts.
 pub fn is_organizer(kind: &str) -> bool {
     matches!(kind, "bundle" | "cable" | "twist" | "tray" | "duct")
+}
+
+/// The organizers of `document`: those paths, and its leading parts, clips and grommets
+/// (HWS-010).
+pub fn organizers(doc: &Document, document: ObjectId) -> impl Iterator<Item = &Object> {
+    doc.children(document).filter(|o| {
+        o.class == hd::PATH_CLASS && is_organizer(kind(o))
+            || crate::harness_leading::kind(o).is_some()
+    })
 }
 
 /// Whether an organizer of kind `kind` takes a diameter from its content: bundles and
@@ -72,6 +82,9 @@ pub struct Targets {
     pub into_trays: bool,
     /// Into cable ducts (HWS-027).
     pub into_ducts: bool,
+    /// Into leading parts and grommets, and into clips (HWS-010).
+    pub into_leading: bool,
+    pub into_clips: bool,
     /// Routing through the path's own control points: kept when on, removed when off.
     pub control_points: bool,
 }
@@ -80,7 +93,12 @@ impl Targets {
     /// The routing commands are offered only with an organizer target (HPRJ-053: disabled
     /// with none or Control points alone).
     pub fn enabled(&self) -> bool {
-        self.into_bundles || self.into_cables || self.into_trays || self.into_ducts
+        self.into_bundles
+            || self.into_cables
+            || self.into_trays
+            || self.into_ducts
+            || self.into_leading
+            || self.into_clips
     }
 
     fn admits(&self, outer: &str) -> bool {
@@ -90,13 +108,15 @@ impl Targets {
             "cable" => self.into_cables,
             "tray" => self.into_trays,
             "duct" => self.into_ducts,
+            crate::harness_leading::LEADING => self.into_leading,
+            crate::harness_leading::CLIP => self.into_clips,
             _ => false,
         }
     }
 }
 
 fn kind(o: &Object) -> &str {
-    o.text(hd::PATH_KIND_KEY)
+    crate::harness_leading::kind(o).unwrap_or_else(|| o.text(hd::PATH_KIND_KEY))
 }
 
 /// The segments stored in `text`, one `organizer-id index` per line, in order.
@@ -126,12 +146,25 @@ pub fn routed(o: &Object) -> Vec<Segment> {
     segments(o.text(ROUTED_KEY))
 }
 
+const NO_TARGET: &str = "Choose what to route into first, for example Into bundles";
+
+/// The change putting `lead` of path `id`'s own control points before its organizers and the
+/// rest behind them; none: they wait until it is unrouted.
+fn set_lead(id: ObjectId, lead: Option<usize>) -> Change {
+    Change::SetProp {
+        id,
+        key: crate::harness_course::LEAD_KEY.into(),
+        slot: 0,
+        value: lead.map(|k| Value::Int(k as i64)),
+    }
+}
+
 /// The change routing path `id` through `segs`, in order.
 pub(crate) fn set_routed(id: ObjectId, segs: &[Segment]) -> Change {
     Change::set(id, ROUTED_KEY, Value::Text(segments_text(segs)))
 }
 
-/// The routes of the paths running through organizer `o` once `f` has put each of its
+/// The routes of the paths running through organizer `o`, and what protections cover of it, once `f` has put each of its
 /// segments, given by index and whether it is run backwards, into the new ones.
 fn rerouted(doc: &Document, o: &Object, f: &dyn Fn(usize, bool) -> Vec<usize>) -> Vec<Change> {
     let points = hpa::points(doc, o);
@@ -139,9 +172,14 @@ fn rerouted(doc: &Document, o: &Object, f: &dyn Fn(usize, bool) -> Vec<usize>) -
         return Vec::new();
     };
     doc.children(document)
-        .filter(|p| p.class == hd::PATH_CLASS)
+        .filter(|p| [hd::PATH_CLASS, crate::harness_protection::CLASS].contains(&p.class.as_str()))
         .filter_map(|p| {
-            let old = routed(p);
+            let cover = p.class == crate::harness_protection::CLASS;
+            let old = if cover {
+                crate::harness_protection::covers(p)
+            } else {
+                routed(p)
+            };
             let through = |k: usize| old.get(k).filter(|s| s.organizer == o.id).map(|s| s.index);
             let start = hpa::points(doc, p).first().map(|c| c.at);
             let mut new: Vec<Segment> = Vec::new();
@@ -171,7 +209,10 @@ fn rerouted(doc: &Document, o: &Object, f: &dyn Fn(usize, bool) -> Vec<usize>) -
                     }
                 }
             }
-            (new != old).then(|| set_routed(p.id, &new))
+            (new != old).then(|| match cover {
+                true => crate::harness_protection::set_covers(p.id, &new),
+                false => set_routed(p.id, &new),
+            })
         })
         .collect()
 }
@@ -210,6 +251,10 @@ pub(crate) fn threshold(doc: &Document, document: ObjectId) -> f64 {
 }
 
 pub fn span(doc: &Document, o: &Object, k: usize) -> f64 {
+    if crate::harness_leading::kind(o).is_some() {
+        let way = crate::harness_leading::ways(doc, o).into_iter().nth(k);
+        return way.map_or(0.0, |w| seized_geom::leading::length(&w));
+    }
     let pts = hpa::points(doc, o);
     let r = o
         .get(hpa::RADIUS_KEY)
@@ -219,12 +264,14 @@ pub fn span(doc: &Document, o: &Object, k: usize) -> f64 {
 }
 
 /// The routing graph (HPRJ-052): every admitted organizer's points as nodes, joined within
-/// the connection threshold, and its segments as edges; with each edge's segment.
+/// the connection threshold, and its segments as edges; with each edge's segment. Routing
+/// that is fully `automatic` never goes through twists (HWS-025).
 pub fn graph(
     doc: &Document,
     document: ObjectId,
     inner: &Object,
     t: &Targets,
+    automatic: bool,
 ) -> (Network, BTreeMap<(usize, usize), Segment>) {
     let tol = threshold(doc, document);
     let mut net = Network::default();
@@ -233,9 +280,8 @@ pub fn graph(
     let visible = doc
         .get(document)
         .is_some_and(|d| prefs::on(d, prefs::ROUTE_VISIBLE_KEY));
-    for o in doc.children(document).filter(|o| {
-        o.class == hd::PATH_CLASS
-            && o.id != inner.id
+    for o in organizers(doc, document).filter(|o| {
+        o.id != inner.id
             && !(visible
                 && (hd::hidden(o) || crate::harness_options::filtered_out(doc, document, o)))
             && t.admits(kind(o))
@@ -246,21 +292,23 @@ pub fn graph(
             && crate::harness_route_class::admits(doc, o, inner)
             // HWS-003: a cable holds its own content only.
             && crate::harness_cable_place::admits(o, inner)
-            // HWS-025: fully automatic routing never goes through twists.
-            && kind(o) != "twist"
+            && !(automatic && kind(o) == "twist")
     }) {
-        let mut ids = Vec::new();
-        for p in hpa::points(doc, o) {
-            let i = match net.nodes.iter().position(|n| (*n - p.at).length() <= tol) {
-                Some(i) => i,
-                None => {
-                    net.nodes.push(p.at);
+        let ends: Vec<[Vec3; 2]> = if crate::harness_leading::kind(o).is_some() {
+            let ways = crate::harness_course::segments(doc, o);
+            ways.into_iter().map(|(_, e)| e).collect()
+        } else {
+            let points = hpa::points(doc, o);
+            points.windows(2).map(|w| [w[0].at, w[1].at]).collect()
+        };
+        for (k, e) in ends.into_iter().enumerate() {
+            let w = e.map(|p| {
+                let known = net.nodes.iter().position(|n| (*n - p).length() <= tol);
+                known.unwrap_or_else(|| {
+                    net.nodes.push(p);
                     net.nodes.len() - 1
-                }
-            };
-            ids.push(i);
-        }
-        for (k, w) in ids.windows(2).enumerate() {
+                })
+            });
             if w[0] != w[1] {
                 net.edges.push(Edge {
                     a: w[0],
@@ -319,17 +367,37 @@ fn doors(
         segs.values().map(|s| s.organizer).collect();
     let ends: Vec<Vec3> = organizers
         .iter()
-        .filter_map(|o| ends(doc, doc.get(*o)?))
-        .flat_map(|(a, b)| [a, b])
+        .filter_map(|o| doc.get(*o))
+        .flat_map(|o| match crate::harness_leading::kind(o) {
+            Some(_) => {
+                let ways = crate::harness_course::segments(doc, o);
+                ways.into_iter().flat_map(|(_, e)| e).collect()
+            }
+            None => ends(doc, o).map_or(Vec::new(), |(a, b)| vec![a, b]),
+        })
         .collect();
     (0..net.nodes.len())
         .filter(|k| ends.iter().any(|e| (*e - net.nodes[*k]).length() <= tol))
         .collect()
 }
 
+/// The stretch of path `o` that is pulled through organizers: all of it, or, where its
+/// control points stay, the longest between two of them (HPRJ-053). Returns its ends and how
+/// many control points lie before it.
+fn stretch(doc: &Document, o: &Object, t: &Targets) -> Option<(Vec3, Vec3, Option<usize>)> {
+    let points: Vec<Vec3> = hpa::points(doc, o).iter().map(|p| p.at).collect();
+    if !t.control_points || points.len() < 3 {
+        return Some((*points.first()?, *points.last()?, None));
+    }
+    let long = |k: &usize| (points[k + 1] - points[*k]).length();
+    let k = (0..points.len() - 1).max_by(|a, b| long(a).total_cmp(&long(b)))?;
+    Some((points[k], points[k + 1], Some(k)))
+}
+
 /// Auto route (HPRJ-053): path `id` through the shortest way of the routing graph between
 /// the nodes nearest its two ends; its own control points removed unless the option keeps
-/// them; the diameters of the bundles it leaves and enters recomputed.
+/// them; the diameters of the bundles it leaves and enters recomputed. Where nothing leads
+/// from one end to the other, it goes through the nearest clip (HWS-010).
 pub fn auto_route(
     doc: &Document,
     document: ObjectId,
@@ -337,33 +405,70 @@ pub fn auto_route(
     t: &Targets,
 ) -> Result<Vec<Change>, String> {
     if !t.enabled() {
-        return Err("Choose Into bundles or Into cables".into());
+        return Err(NO_TARGET.into());
     }
     let o = doc.get(id).ok_or("No such path")?;
-    let (net, segs) = graph(doc, document, o, t);
-    let (a, b) = ends(doc, o).ok_or("The path has no ends")?;
+    let (mut net, mut segs) = graph(doc, document, o, t, true);
+    let (a, b, lead) = stretch(doc, o, t).ok_or("The path has no ends")?;
     let doors = doors(doc, document, &net, &segs);
-    let nearest = |p: Vec3| {
+    // HWS-027: ducts along the Y axis of the pin come before others.
+    let y = |side| match hpa::end(o, side) {
+        End::Pin { placement, .. } => doc
+            .get(placement)
+            .map(|p| crate::harness_manipulate::orientation(p).rotate(v3(0.0, 1.0, 0.0))),
+        _ => None,
+    };
+    let open = [(a, EndSide::A), (b, EndSide::B)]
+        .map(|(p, s)| crate::harness_ducts::open_at(doc, &mut net, &mut segs, p, y(s)));
+    let nearest = |p: Vec3, open: &[(usize, f64)]| {
         doors
             .iter()
-            .copied()
+            .map(|k| (*k, 0.0))
+            .chain(open.iter().copied())
             .min_by(|x, y| {
-                let far = |k: &usize| (net.nodes[*k] - p).length();
+                let far = |(k, first): &(usize, f64)| (net.nodes[*k] - p).length() - first;
                 far(x).total_cmp(&far(y))
             })
-            .ok_or("There is nothing to route through")
+            .map(|(k, _)| k)
     };
-    let (na, nb) = (nearest(a)?, nearest(b)?);
-    let (nodes, _) = crate::route3d::shortest(&net, na, nb)
-        .ok_or_else(|| format!("{} has no way through the organizers", o.text(hd::NAME_KEY)))?;
-    let route = path_segments(&nodes, &segs);
+    let mut route = nearest(a, &open[0])
+        .zip(nearest(b, &open[1]))
+        .and_then(|(a, b)| crate::route3d::shortest(&net, a, b))
+        .map(|(nodes, _)| path_segments(&nodes, &segs))
+        .unwrap_or_default();
+    if route.is_empty() {
+        route.extend(nearest_clip(doc, document, o, t));
+    }
     if route.is_empty() {
         return Err(format!(
             "{} has no way through the organizers",
             o.text(hd::NAME_KEY)
         ));
     }
-    Ok(apply_found_route(doc, document, o, route, t))
+    Ok(apply_found_route(doc, document, o, route, lead, t))
+}
+
+/// The clip point nearest to where path `o` runs, of the clips it may go through.
+fn nearest_clip(doc: &Document, document: ObjectId, o: &Object, t: &Targets) -> Option<Segment> {
+    let line = crate::harness_course::course(doc, o);
+    let far = |p: Vec3| {
+        line.windows(2)
+            .map(|w| {
+                let d = w[1] - w[0];
+                let k = ((p - w[0]).dot(d) / d.dot(d).max(1e-12)).clamp(0.0, 1.0);
+                (w[0] + d * k - p).length()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    organizers(doc, document)
+        .filter(|c| {
+            kind(c) == crate::harness_leading::CLIP
+                && t.admits(kind(c))
+                && may_contain(kind(c), kind(o))
+        })
+        .flat_map(|c| crate::harness_course::segments(doc, c))
+        .min_by(|(_, [a, _]), (_, [b, _])| far(*a).total_cmp(&far(*b)))
+        .map(|(s, _)| s)
 }
 
 /// The segments of a way through the routing graph: the steps between joined ducts belong
@@ -384,10 +489,11 @@ fn apply_found_route(
     document: ObjectId,
     o: &Object,
     route: Vec<Segment>,
+    lead: Option<usize>,
     t: &Targets,
 ) -> Vec<Change> {
     let marks = crate::harness_ducts::mark_connected(doc, &route);
-    let mut out = apply_route(doc, document, o, route, t);
+    let mut out = apply_route(doc, document, o, route, lead, t);
     out.extend(marks);
     out
 }
@@ -397,11 +503,12 @@ fn apply_route(
     document: ObjectId,
     o: &Object,
     route: Vec<Segment>,
+    lead: Option<usize>,
     t: &Targets,
 ) -> Vec<Change> {
     let mut touched: Vec<ObjectId> = routed(o).iter().map(|s| s.organizer).collect();
     touched.extend(route.iter().map(|s| s.organizer));
-    let mut out = vec![set_routed(o.id, &route)];
+    let mut out = vec![set_routed(o.id, &route), set_lead(o.id, lead)];
     out.extend(drop_control_points(doc, o, t));
     out.extend(recompute_after(doc, document, o.id, &route, &touched));
     out
@@ -417,11 +524,11 @@ pub fn manual_route(
     t: &Targets,
 ) -> Result<Vec<Change>, String> {
     if !t.enabled() {
-        return Err("Choose Into bundles or Into cables".into());
+        return Err(NO_TARGET.into());
     }
     let o = doc.get(id).ok_or("No such path")?;
     let tol = threshold(doc, document);
-    let mut prev: Option<(Vec3, Vec3)> = None;
+    let mut prev: Option<(Vec3, Vec3, bool)> = None;
     for s in route {
         let org = doc.get(s.organizer).ok_or("No such organizer")?;
         if !t.admits(kind(org))
@@ -434,41 +541,44 @@ pub fn manual_route(
                 org.text(hd::NAME_KEY)
             ));
         }
-        let pts = hpa::points(doc, org);
-        let (Some(a), Some(b)) = (pts.get(s.index), pts.get(s.index + 1)) else {
+        let Some([a, b]) = crate::harness_course::segment_ends(doc, org, s.index) else {
             return Err(format!("{} has no such segment", org.text(hd::NAME_KEY)));
         };
-        if let Some((pa, pb)) = prev {
+        // From one leading part to the next the path goes by itself.
+        let leads = crate::harness_leading::kind(org).is_some();
+        if let Some((pa, pb, led)) = prev {
             let near = |x: Vec3| [pa, pb].iter().any(|p| (*p - x).length() <= tol);
-            if !near(a.at) && !near(b.at) {
+            if !near(a) && !near(b) && !leads && !led {
                 return Err("The segments do not join".into());
             }
         }
-        prev = Some((a.at, b.at));
+        prev = Some((a, b, leads));
     }
-    Ok(apply_route(doc, document, o, route.to_vec(), t))
+    let lead = stretch(doc, o, t).and_then(|s| s.2);
+    Ok(apply_route(doc, document, o, route.to_vec(), lead, t))
 }
 
 /// The two end points of segment `s`.
 fn segment_ends(doc: &Document, s: Segment) -> Option<(Vec3, Vec3)> {
-    let org = doc.get(s.organizer)?;
-    let pts = hpa::points(doc, org);
-    Some((pts.get(s.index)?.at, pts.get(s.index + 1)?.at))
+    let [a, b] = crate::harness_course::segment_ends(doc, doc.get(s.organizer)?, s.index)?;
+    Some((a, b))
 }
 
 /// Route path segment (HPRJ-055): path `id` also through organizer segment `target`, at
 /// the end of its route the segment joins (at the end when it joins neither); its own
-/// control points stay. The containment rules hold, the class filter does not (it is
+/// control points stay, `from` of them before the target, or as many as lie before the
+/// stretch nearest to it. The containment rules hold, the class filter does not (it is
 /// routing by hand).
 pub fn route_segment(
     doc: &Document,
     document: ObjectId,
     id: ObjectId,
+    from: Option<usize>,
     target: Segment,
     t: &Targets,
 ) -> Result<Vec<Change>, String> {
     if !t.enabled() {
-        return Err("Choose Into bundles or Into cables".into());
+        return Err(NO_TARGET.into());
     }
     let o = doc.get(id).ok_or("No such path")?;
     let org = doc.get(target.organizer).ok_or("No such organizer")?;
@@ -519,6 +629,17 @@ pub fn route_segment(
     }
     let touched: Vec<ObjectId> = route.iter().map(|s| s.organizer).collect();
     let mut out = vec![set_routed(id, &route)];
+    let own: Vec<Vec3> = hpa::points(doc, o).iter().map(|p| p.at).collect();
+    if route.len() == 1 && own.len() > 2 {
+        // How much longer the stretch from point k to the next gets by way of the target.
+        let detour = |k: &usize| {
+            let (a, b) = (own[*k], own[k + 1]);
+            let by = |p: Vec3, q: Vec3| (p - a).length() + (b - q).length();
+            by(ta, tb).min(by(tb, ta)) - (b - a).length()
+        };
+        let nearest = || (0..own.len() - 1).min_by(|x, y| detour(x).total_cmp(&detour(y)));
+        out.push(set_lead(id, from.or_else(nearest)));
+    }
     out.extend(recompute_after(doc, document, id, &route, &touched));
     Ok(out)
 }
@@ -564,7 +685,7 @@ pub fn route_between(
     t: &Targets,
 ) -> Result<Vec<Change>, String> {
     if !t.enabled() {
-        return Err("Choose Into bundles or Into cables".into());
+        return Err(NO_TARGET.into());
     }
     let o = doc.get(id).ok_or("No such path")?;
     let in_cable = routed(o)
@@ -573,7 +694,7 @@ pub fn route_between(
     if kind(o) != "wire" || in_cable {
         return Err("Semi-automatic routing takes stand-alone wires".into());
     }
-    let (net, segs) = graph(doc, document, o, t);
+    let (net, segs) = graph(doc, document, o, t, false);
     let tol = threshold(doc, document);
     let near = |p: Vec3, what: &str| {
         net.nearest(p)
@@ -590,7 +711,8 @@ pub fn route_between(
             o.text(hd::NAME_KEY)
         ));
     }
-    Ok(apply_found_route(doc, document, o, route, t))
+    let lead = stretch(doc, o, t).and_then(|s| s.2);
+    Ok(apply_found_route(doc, document, o, route, lead, t))
 }
 
 /// Unroute (HPRJ-053): the segments of the admitted kinds go; others stay.
@@ -601,7 +723,7 @@ pub fn unroute(
     t: &Targets,
 ) -> Result<Vec<Change>, String> {
     if !t.enabled() {
-        return Err("Choose Into bundles or Into cables".into());
+        return Err(NO_TARGET.into());
     }
     let o = doc.get(id).ok_or("No such path")?;
     let before = routed(o);
@@ -793,28 +915,20 @@ fn diameter_of(doc: &Document, o: &Object, members: &[ObjectId]) -> f64 {
 /// none where it runs by itself, and its length. Unrouted it is its own curve; routed, it
 /// goes from its start to the first segment, along the segments, and on to its end.
 pub fn pieces(doc: &Document, o: &Object) -> Vec<(Option<ObjectId>, f64)> {
-    let segs = routed(o);
-    if segs.is_empty() {
+    if routed(o).is_empty() {
         return vec![(None, hpa::evaluate(doc, o).length())];
     }
-    let Some((start, end)) = ends(doc, o) else {
+    let [before, behind] = crate::harness_course::leads(doc, o);
+    let own = |points: &[hpath::ControlPoint]| hpa::evaluate_through(o, points).length();
+    let (Some(start), Some(end)) = (before.last(), behind.first()) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut at = start;
-    for s in &segs {
+    let mut out = vec![(None, own(&before))];
+    let mut at = start.at;
+    for run in crate::harness_course::runs(doc, o) {
+        let s = run.segment;
         let Some(org) = doc.get(s.organizer) else {
             continue;
-        };
-        let pts = hpa::points(doc, org);
-        let (Some(a), Some(b)) = (pts.get(s.index), pts.get(s.index + 1)) else {
-            continue;
-        };
-        // Enter at the segment's end nearer to where the path is; leave at the other.
-        let (entry, exit) = if (a.at - at).length() <= (b.at - at).length() {
-            (a.at, b.at)
-        } else {
-            (b.at, a.at)
         };
         // HWS-025: a twist holds its span times its twist factor.
         let factor = if kind(org) == "twist" {
@@ -822,11 +936,20 @@ pub fn pieces(doc: &Document, o: &Object) -> Vec<(Option<ObjectId>, f64)> {
         } else {
             1.0
         };
-        out.push((None, (entry - at).length()));
-        out.push((Some(org.id), span(doc, org, s.index) * factor));
-        at = exit;
+        out.push((None, (run.from - at).length()));
+        // HWS-003: a cable's level runs as the levels above it do.
+        let long = if crate::harness_course::level(org) {
+            raw_length(doc, org)
+        } else if run.part {
+            (run.to - run.from).length()
+        } else {
+            span(doc, org, s.index)
+        };
+        out.push((Some(org.id), long * factor));
+        at = run.to;
     }
-    out.push((None, (end - at).length()));
+    out.push((None, (end.at - at).length()));
+    out.push((None, own(&behind)));
     out
 }
 
@@ -868,8 +991,14 @@ pub fn pin_extra(doc: &Document, o: &Object, side: EndSide) -> f64 {
 }
 
 /// A wire's Length (HPRJ-094, ADR-0156): its raw length, the document's global extra length,
-/// its pins' fixed extra lengths and its loops' lengths (HPRJ-082). Never stored.
+/// its pins' fixed extra lengths and its loops' lengths (HPRJ-082), up to the next multiple
+/// of the project's rounding step (HDOC-068). Never stored.
 pub fn length(doc: &Document, o: &Object) -> f64 {
+    crate::harness_reports::rounded(doc, exact_length(doc, o))
+}
+
+/// [`length`] before it is rounded.
+pub fn exact_length(doc: &Document, o: &Object) -> f64 {
     raw_length(doc, o)
         + global_extra(doc, o)
         + pin_extra(doc, o, EndSide::A)
@@ -923,6 +1052,27 @@ pub fn routable(
         .collect()
 }
 
+/// How near a click ray must pass a leading part's way to pick it, mm.
+const LEADING_REACH: f64 = 10.0;
+
+/// The distance between the ray from `origin` along unit `dir` and segment `a` to `b`.
+fn ray_gap(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3) -> f64 {
+    let u = b - a;
+    let w = a - origin;
+    let (uu, ud) = (u.dot(u), u.dot(dir));
+    let (uw, dw) = (u.dot(w), dir.dot(w));
+    let den = uu - ud * ud;
+    let s = if den.abs() < 1e-12 {
+        0.0
+    } else {
+        ((ud * dw - uw) / den).clamp(0.0, 1.0)
+    };
+    // The ray's parameter for the point of the segment, kept in front of the eye.
+    let p = a + u * s;
+    let t = (p - origin).dot(dir).max(0.0);
+    (p - (origin + dir * t)).length()
+}
+
 /// The organizer segment a click ray passes nearest (HPRJ-054: Manual route's targets),
 /// within the organizer's radius and the connection threshold; segments are taken straight
 /// between their two points.
@@ -934,49 +1084,39 @@ pub fn pick_segment(
 ) -> Option<Segment> {
     let tol = threshold(doc, document);
     let dir = dir.normalized();
-    // The distance between the ray and segment a..b.
-    let gap = |a: Vec3, b: Vec3| {
-        let u = b - a;
-        let w = a - origin;
-        let (uu, ud, dd) = (u.dot(u), u.dot(dir), 1.0);
-        let (uw, dw) = (u.dot(w), dir.dot(w));
-        let den = uu * dd - ud * ud;
-        let s = if den.abs() < 1e-12 {
-            0.0
-        } else {
-            ((ud * dw - dd * uw) / den).clamp(0.0, 1.0)
-        };
-        // The ray's parameter for the point of the segment, kept in front of the eye.
-        let p = a + u * s;
-        let t = (p - origin).dot(dir).max(0.0);
-        (p - (origin + dir * t)).length()
-    };
-    doc.children(document)
-        .filter(|o| o.class == hd::PATH_CLASS && is_organizer(kind(o)))
+    let gap = |a, b| ray_gap(origin, dir, a, b);
+    organizers(doc, document)
         .flat_map(|o| {
-            let pts = hpa::points(doc, o);
-            let r = o
-                .get(hpa::DIAMETER_KEY)
-                .and_then(Value::as_dec)
-                .unwrap_or(0.0)
-                / 2.0;
-            pts.windows(2)
-                .enumerate()
-                .map(|(k, w)| {
-                    (
-                        Segment {
-                            organizer: o.id,
-                            index: k,
-                        },
-                        gap(w[0].at, w[1].at),
-                        r + tol,
-                    )
-                })
-                .collect::<Vec<_>>()
+            let within = match crate::harness_leading::kind(o) {
+                // A way inside the part is hidden by it: near is enough.
+                Some(_) => LEADING_REACH,
+                None => {
+                    let d = o.get(hpa::DIAMETER_KEY).and_then(Value::as_dec);
+                    d.unwrap_or(0.0) / 2.0
+                }
+            };
+            crate::harness_course::segments(doc, o)
+                .into_iter()
+                .map(move |(s, [a, b])| (s, gap(a, b), within + tol))
         })
         .filter(|(_, d, within)| d <= within)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(s, _, _)| s)
+}
+
+/// The stretch of path `id` between two of its own points a click ray passes, by its number
+/// (HPRJ-055: the source segment of Route path segment).
+pub fn pick_stretch(doc: &Document, id: ObjectId, origin: Vec3, dir: Vec3) -> Option<usize> {
+    let o = doc.get(id)?;
+    let points = hpa::points(doc, o);
+    let reach = outside(doc, o) / 2.0 + DEFAULT_THRESHOLD;
+    points
+        .windows(2)
+        .map(|w| ray_gap(origin, dir.normalized(), w[0].at, w[1].at))
+        .enumerate()
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, _)| k)
 }
 
 /// What Auto route takes (HPRJ-053).
@@ -1102,6 +1242,8 @@ mod tests {
         into_cables: false,
         into_trays: false,
         into_ducts: false,
+        into_leading: false,
+        into_clips: false,
         control_points: false,
     };
 
@@ -1382,18 +1524,18 @@ mod tests {
             organizer: b1,
             index: 1,
         };
-        let cs = route_segment(&f.doc, f.document, w, seg, &BUNDLES).unwrap();
+        let cs = route_segment(&f.doc, f.document, w, None, seg, &BUNDLES).unwrap();
         apply_raw(&mut f.doc, cs);
         assert_eq!(routed(f.doc.get(w).unwrap()), vec![seg]);
         assert_eq!(hpa::control_points(&f.doc, w).len(), 1);
         assert!(f.doc.get(b1).unwrap().get(hpa::DIAMETER_KEY).is_some());
-        assert!(route_segment(&f.doc, f.document, w, seg, &BUNDLES).is_err());
+        assert!(route_segment(&f.doc, f.document, w, None, seg, &BUNDLES).is_err());
         // A segment joining the first one goes in front of it.
         let first = Segment {
             organizer: b1,
             index: 0,
         };
-        let cs = route_segment(&f.doc, f.document, w, first, &BUNDLES).unwrap();
+        let cs = route_segment(&f.doc, f.document, w, None, first, &BUNDLES).unwrap();
         apply_raw(&mut f.doc, cs);
         assert_eq!(routed(f.doc.get(w).unwrap()), vec![first, seg]);
         let cs = unroute_segment(&f.doc, f.document, w, seg).unwrap();

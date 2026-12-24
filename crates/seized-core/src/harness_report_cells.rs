@@ -385,7 +385,7 @@ impl Entry {
         let mut e = Entry::new(kind, Some(o.id));
         e.part = part_of(o);
         e.length = match o.class.as_str() {
-            hd::PATH_CLASS => Some(rounded(doc, hr::length(doc, o))),
+            hd::PATH_CLASS => Some(hr::length(doc, o)),
             pr::CLASS | pr::SHRINK_CLASS => protection_length(doc, o).map(|l| rounded(doc, l)),
             _ => None,
         };
@@ -634,7 +634,7 @@ fn path_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) -> Op
         "global_extra_length" => mm(hr::global_extra(doc, o)),
         "extra_length" => mm(hr::pin_extra(doc, o, EndSide::A) + hr::pin_extra(doc, o, EndSide::B)),
         "embedded_length" => mm(crate::harness_loops::embedded(doc, o)),
-        "length" => mm(rounded(doc, hr::length(doc, o))),
+        "length" => mm(hr::length(doc, o)),
         "manufactured_length" => mm(crate::harness_fixed_length::fixed(doc, o)?.required),
         "twisted_group" => twist(doc, o)?.0,
         "twisted_with" => all(twist(doc, o)?.1),
