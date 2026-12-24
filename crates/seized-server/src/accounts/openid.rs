@@ -531,6 +531,8 @@ pub(crate) async fn ask(
     match purpose {
         Purpose::Prove => fields.extend([("prompt", "login"), ("max_age", PROVED)]),
         Purpose::Users | Purpose::Groups => {}
+        // Whoever wants it so is signed in with the account the browser knows (SYS-016).
+        Purpose::SignIn if n.single => {}
         Purpose::SignIn | Purpose::Link => fields.push(("prompt", "select_account")),
     }
     let url = with_query(&d.authorization_endpoint, &fields);

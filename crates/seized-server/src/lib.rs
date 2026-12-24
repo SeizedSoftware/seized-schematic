@@ -21,6 +21,7 @@ mod revisions;
 mod schemes;
 pub mod service;
 mod storage;
+mod usage;
 mod viewer;
 
 pub use accounts::openid::{
@@ -34,6 +35,7 @@ pub use downloads::load_downloads;
 pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
 pub use storage::older_name;
+pub use usage::reports as usage_reports;
 pub use viewer::set_tier;
 
 use std::net::SocketAddr;
@@ -141,6 +143,7 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     c.execute_batch(orders::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(production::SCHEMA)
         .map_err(|e| e.to_string())?;
+    c.execute_batch(usage::SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(accounts::SCHEMA)
         .map_err(|e| e.to_string())?;
     accounts::upgrade(&c)?;
@@ -1460,8 +1463,21 @@ fn account_routes() -> Router<AppState> {
         .route(&at("/members/{id}/hand-over"), post(members::hand_over))
         .route(&at("/notices"), get(notices::list))
         .route(&at("/notices/read"), post(notices::read))
+        .route(&at(seized_core::usage::PATH), post(usage::take))
+        .route(&at(seized_core::cloud::HEALTH), get(health))
         // Much of this is asked without a sign-in.
         .layer(DefaultBodyLimit::max(64 << 10))
+}
+
+/// `GET /health`: whether the server and its database answer, for the network tool (SYS-016)
+/// and whatever watches the server.
+async fn health(State(s): State<AppState>) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    accounts::db(&s, |c| {
+        c.query_row("SELECT COUNT(*) FROM organizations", [], |_| Ok(()))
+            .map_err(internal)
+    })
+    .await?;
+    Ok(axum::Json(serde_json::json!({ "status": "ok" })))
 }
 
 /// Refuses parts data to a program of a release that is no longer served (SYS-012). A caller

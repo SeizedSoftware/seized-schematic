@@ -131,6 +131,9 @@ commands:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = seized_schematic::use_network_settings(&Default::default()) {
+        eprintln!("seized-schematic-cli: network settings: {e}");
+    }
     let mut out = std::io::stdout().lock();
     match run(&args, &mut out, &SystemEnv) {
         Ok(()) => ExitCode::SUCCESS,

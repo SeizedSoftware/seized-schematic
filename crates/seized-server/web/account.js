@@ -106,7 +106,8 @@ const code = (label) => field(label, { name: "code", required: true, autocomplet
 
 async function external(provider, purpose) {
   const { url } = await json("POST", "/identity/external",
-    { provider, purpose, invitation: pending.get("invitation") });
+    { provider, purpose, invitation: pending.get("invitation"),
+      single: purpose === "SignIn" && pending.get("single") === "yes" });
   location.assign(url);
 }
 
@@ -1130,7 +1131,11 @@ async function draw() {
   const s = Shell.session();
   try {
     if (!s) {
-      if (page === "connect") pending.set("connect", "yes");
+      if (page === "connect") {
+        pending.set("connect", "yes");
+        // The program's network settings say whether to ask which account.
+        pending.set("single", section === "single" ? "yes" : "no");
+      }
       const pages = { register: registerPage, reset: resetPage };
       return (pages[page] || signInPage)();
     }

@@ -197,6 +197,14 @@ seized-server provider --data DIR --key own --kind openid --name "Our sign-in" -
 
 A running server knows a new provider at once.
 
+### Watch the server and read usage reports
+
+`GET /api/v1/health` answers `{"status": "ok"}` while the server and its database work; it needs no sign-in.
+
+People who take part in the improvement program send a report of counts when their program ends (ADR-0322).
+`seized-server usage --data DIR` prints the last 50,000, a line of JSON each. The server keeps no name and no address
+with them, and they cannot be read over the network.
+
 ## The library synchronizer as a service
 
 A harness library whose master data are in another parts database is kept in step by a synchronizer (ADR-0286). List the

@@ -117,7 +117,7 @@ impl AppState {
         self.updates.reading = Some((rx, at_start));
     }
 
-    fn releases_address(&self) -> String {
+    pub(crate) fn releases_address(&self) -> String {
         self.settings
             .text(releases::ADDRESS_SETTING)
             .trim()

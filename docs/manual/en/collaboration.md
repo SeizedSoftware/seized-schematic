@@ -21,14 +21,36 @@ Your administrator installs the server and gives each member a role. What you se
 ## Proceed as follows
 
 <a id="connect"></a>
-<!-- help: Data management -->
-### Connect to the server
+<!-- help: #cloud_dashboard; Data management -->
+### Sign in to the server
 
-1. Choose {cmd:data.cloud}.
-2. Enter the address of the server and your personal access token. Your administrator tells you both.
-3. Click **Connect**. The folders of your organization appear.
+1. Choose {cmd:data.dashboard} and enter the address of the server. Your administrator tells you.
+2. Click **Sign in in the browser**. The program shows a code, and the browser opens the page for it.
+3. Sign in there as usual and type the code. The program is signed in.
+4. If you belong to several organizations, choose one under **Select organization**.
 
-Use an address that begins with `https://`. With another one the token travels readable over the network, and the program warns you.
+With an account of the server itself you can also sign in under **With e-mail address and password**. **With an access token** is for computers without a person.
+
+Use an address that begins with `https://`. With another one the sign-in travels readable over the network, and the program warns you.
+
+The ribbon now has the tab **Online services** with a button for each service your roles include. The cloud button at the right of the ribbon tabs opens the dashboard: the same services, what is new, and **Sign out**. To work in another organization, sign out and in again. {cmd:data.cloud} shows the folders of your organization.
+
+<a id="improvement-program"></a>
+<!-- help: #improvement_program -->
+### Decide about the improvement program
+
+After the first sign-in the program asks once whether it may report how it is used. With **Yes** it sends one report to your company's server each time it ends: which commands and settings are used and how often, times, how many pages projects have, the version, the operating system and the screen. Names, addresses, paths, texts and content are never sent. With **No** nothing is sent. Change the choice in the dashboard or in your settings on the server under Privacy.
+
+<a id="network-settings"></a>
+<!-- help: #network_settings -->
+### Get through a proxy
+
+1. Choose {cmd:tools.network}. If the program does not start, run `seized-schematic --network-settings`.
+2. Under **Proxy** choose **This proxy:** and enter address, port, user name and password. Hosts under **Without the proxy** are reached directly.
+3. Under **Connection** click **Start test**. Each address the program uses shows whether it was reached. **Export as CSV…** writes the result to a file for your support.
+4. Click **Save**.
+
+Under **General** you find the log file, the TLS version and the browser for the sign-in. The menu **Settings** exports the settings for other computers, without the password, and deletes the sign-in.
 
 <a id="store-projects"></a>
 ### Store and open projects

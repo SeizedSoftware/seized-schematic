@@ -8,6 +8,7 @@ use eframe::egui;
 use seized_core::action::ActionRegistry;
 use seized_core::cloud::{Account, Folder, Item, Me, NewFolder, Team};
 use seized_core::cloud_access::Op;
+use seized_core::cloud_accounts::Product;
 use serde::{Deserialize, Serialize};
 
 use crate::cloud_storage::{Confirm, Opened, Request, ShareDialog};
@@ -34,26 +35,8 @@ pub fn load_connection(config: &Path) -> Option<Connection> {
 
 /// Keeps `c`, readable and writable by the user only.
 pub fn save_connection(config: &Path, c: &Connection) -> Result<(), String> {
-    std::fs::create_dir_all(config).map_err(|e| format!("{}: {e}", config.display()))?;
-    let file = connection_file(config);
     let text = serde_json::to_string_pretty(c).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&file)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        f.write_all(text.as_bytes())
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-    }
-    #[cfg(not(unix))]
-    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(())
+    seized_cloud::private_file::write(&connection_file(config), &text)
 }
 
 /// A working folder below the system's temporary directory, removed when dropped.
@@ -101,8 +84,6 @@ pub struct Overview {
 /// The data-management window (CLD-027).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CloudDialog {
-    pub url: String,
-    pub token: String,
     pub overview: Option<Overview>,
     pub new_folder: String,
     pub parent: Option<String>,
@@ -123,32 +104,38 @@ pub struct CloudDialog {
 impl AppState {
     pub(crate) fn cloud_client(&self, c: &Connection) -> Result<seized_cloud::Client, String> {
         if c.url.trim().is_empty() || c.token.trim().is_empty() {
-            return Err("Enter the server and a token".into());
+            return Err("Sign in first".into());
         }
-        Ok(match &self.cloud_transport {
-            Some(t) => seized_cloud::Client::with(t.clone(), &c.token),
-            None => seized_cloud::Client::new(&c.url, &c.token),
-        })
+        Ok(self.client_at(c))
     }
 
-    /// Connects to the server (CLD-027): the caller, folders, members and teams. A working
-    /// connection is kept for the next session.
+    /// Connects to the server (CLD-027): the caller, folders, members and teams, as far as the
+    /// caller's roles show them (CLD-018). A working connection is kept for the next session.
     pub fn cloud_connect(&mut self, c: &Connection) -> Result<Overview, String> {
         let client = self.cloud_client(c)?;
         let me = client.me()?;
+        let tiles = client.tiles()?;
+        let data = me.account.role.is_some();
+        let library = tiles.iter().any(|t| t.product == Product::Library);
+        fn when<T>(
+            may: bool,
+            ask: impl FnOnce() -> Result<Vec<T>, String>,
+        ) -> Result<Vec<T>, String> {
+            if may { ask() } else { Ok(Vec::new()) }
+        }
         let overview = Overview {
             me,
-            folders: client.folders()?,
-            members: client.accounts()?,
-            teams: client.teams()?,
-            items: client.items()?,
-            parts_databases: client.parts_databases()?,
-            schemes: client.schemes()?,
-            collections: client.collections()?,
+            folders: when(data, || client.folders())?,
+            members: when(!tiles.is_empty(), || client.accounts())?,
+            teams: when(!tiles.is_empty(), || client.teams())?,
+            items: when(data, || client.items())?,
+            parts_databases: when(data, || client.parts_databases())?,
+            schemes: when(data, || client.schemes())?,
+            collections: when(library, || client.collections())?,
         };
         save_connection(&self.config.root, c)?;
-        // CLD-041: the portal icons follow this member's portal access.
-        self.portal_allowed = client.portal_access().ok().map(|a| a.portal);
+        // UI-026, CLD-041: the services' tab and the portal icons follow this member's roles.
+        self.check_services();
         self.cloud_connection_changed();
         Ok(overview)
     }
@@ -197,7 +184,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     let i = state.i18n.clone();
     let mut open = true;
-    let (mut connect, mut create) = (false, false);
+    let (mut connect, mut create, mut sign_in) = (false, false, false);
+    let kept = load_connection(&state.config.root);
     let mut requests: Vec<Request> = Vec::new();
     let state_has_project = state.project.is_some();
     let state_parts_cloud = state.cloud_parts_id();
@@ -206,25 +194,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .open(&mut open)
         .default_width(520.0)
         .show(ctx, |ui| {
-            egui::Grid::new("cloud_connection")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label(i.tr("Server"));
-                    ui.text_edit_singleline(&mut d.url);
-                    ui.end_row();
-                    ui.label(i.tr("Access token"));
-                    ui.add(egui::TextEdit::singleline(&mut d.token).password(true));
-                    ui.end_row();
-                });
-            if seized_cloud::insecure(&d.url) {
-                ui.colored_label(
-                    egui::Color32::from_rgb(200, 120, 0),
-                    i.tr("The token would travel unencrypted: use an https:// server"),
-                );
-            }
-            if ui.button(i.tr("Connect")).clicked() {
-                connect = true;
-            }
+            ui.horizontal_wrapped(|ui| match &kept {
+                Some(c) => {
+                    ui.label(&c.url);
+                    connect = ui.button(i.tr("Refresh")).clicked();
+                }
+                None => {
+                    ui.label(i.tr("Nobody is signed in."));
+                    sign_in = ui.button(i.tr("Sign in…")).clicked();
+                }
+            });
             if let Some(e) = &d.error {
                 ui.colored_label(egui::Color32::RED, e);
             }
@@ -338,10 +317,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             d.share = None;
         }
     }
-    let conn = Connection {
-        url: d.url.trim().to_string(),
-        token: d.token.trim().to_string(),
-    };
+    if sign_in {
+        state.services.dashboard = true;
+    }
+    // Somebody who is signed in sees the folders at once.
+    connect |= kept.is_some() && d.overview.is_none() && d.error.is_none();
+    let conn = kept.unwrap_or_default();
     for r in requests {
         match run_request(state, &conn, &mut d, r) {
             Ok(refresh) => connect |= refresh,
@@ -745,12 +726,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             "Connect to the data management server and show its folders",
         ),
         |s: &mut AppState, _| {
-            let kept = load_connection(&s.config.root).unwrap_or_default();
-            s.cloud_dialog = Some(CloudDialog {
-                url: kept.url,
-                token: kept.token,
-                ..CloudDialog::default()
-            });
+            s.cloud_dialog = Some(CloudDialog::default());
             Ok(())
         },
     );
@@ -811,6 +787,6 @@ mod tests {
             &mut ActionContext::new(),
         )
         .unwrap();
-        assert_eq!(s.cloud_dialog.as_ref().unwrap().url, url);
+        assert!(s.cloud_dialog.is_some());
     }
 }

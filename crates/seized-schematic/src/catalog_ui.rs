@@ -94,15 +94,8 @@ impl AppState {
 pub const SHOW_PORTAL_SETTING: &str = "user.parts.show_portal";
 
 impl AppState {
-    /// Asks the server whether this member may use the portal (CLD-041); kept for the icons,
-    /// which must not reach the network while drawing. Without a kept connection: none.
-    pub fn check_portal_access(&mut self) {
-        self.portal_allowed = load_connection(&self.config.root)
-            .and_then(|c| self.portal_access(&c).ok())
-            .map(|a| a.portal);
-    }
-
-    /// Signed in with portal access (DEV-012, CLD-041).
+    /// Signed in with portal access (DEV-012, CLD-041), as [`AppState::check_services`] found it:
+    /// the icons must not reach the network while drawing.
     fn portal_available(&self) -> bool {
         self.portal_allowed == Some(true) && load_connection(&self.config.root).is_some()
     }
@@ -252,7 +245,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let mut asks = Vec::new();
     egui::Window::new(i.tr("Parts catalog portal"))
         .open(&mut open)
-        .default_width(900.0)
+        .default_size([900.0, 560.0])
+        // NEWS-031: small enough to stay beside the page, whatever the display's scale is.
+        .min_size([240.0, 160.0])
+        .scroll([true, true])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let r = ui.add(
@@ -738,14 +734,16 @@ mod tests {
         let mut s = test_state(tmp.path());
         s.cloud_transport = Some(server.clone());
         // Not signed in: no icon anywhere.
-        s.check_portal_access();
+        s.check_services();
+        while s.poll_services() {}
         assert!(!s.insert_center_portal_icon() && !s.part_selection_portal_icon());
         let conn = Connection {
             url: "https://cloud.example.com".into(),
             token,
         };
         crate::cloud_ui::save_connection(&s.config.root, &conn).unwrap();
-        s.check_portal_access();
+        s.check_services();
+        while s.poll_services() {}
         assert!(s.insert_center_portal_icon());
         // PART-034: part selection also needs modification during selection.
         s.set_setting("user.parts.modify_during_selection", Value::Bool(false))

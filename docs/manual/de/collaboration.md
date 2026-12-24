@@ -21,13 +21,33 @@ Ihr Administrator installiert den Server und gibt jedem Mitglied eine Rolle. Was
 ## Vorgehensweise
 
 <a id="connect"></a>
-### Mit dem Server verbinden
+### Beim Server anmelden
 
-1. Wählen Sie {cmd:data.cloud}.
-2. Geben Sie die Adresse des Servers und Ihr persönliches Zugriffstoken ein. Beides nennt Ihnen Ihr Administrator.
-3. Klicken Sie auf **Verbinden**. Die Ordner Ihrer Organisation erscheinen.
+1. Wählen Sie {cmd:data.dashboard} und geben Sie die Adresse des Servers ein. Ihr Administrator nennt sie Ihnen.
+2. Klicken Sie auf **Im Browser anmelden**. Das Programm zeigt einen Code, und der Browser öffnet die Seite dafür.
+3. Melden Sie sich dort wie gewohnt an und geben Sie den Code ein. Das Programm ist angemeldet.
+4. Gehören Sie zu mehreren Organisationen, wählen Sie unter **Organisation wählen** eine aus.
 
-Verwenden Sie eine Adresse, die mit `https://` beginnt. Bei einer anderen läuft das Token lesbar durch das Netz, und das Programm warnt Sie.
+Mit einem Konto des Servers selbst können Sie sich auch unter **Mit E-Mail-Adresse und Passwort** anmelden. **Mit einem Zugriffstoken** ist für Computer ohne Person gedacht.
+
+Verwenden Sie eine Adresse, die mit `https://` beginnt. Bei einer anderen läuft die Anmeldung lesbar durch das Netz, und das Programm warnt Sie.
+
+Das Menüband hat nun die Registerkarte **Online-Dienste** mit einer Schaltfläche für jeden Dienst, den Ihre Rollen enthalten. Die Wolke rechts neben den Registerkarten öffnet die Übersicht: dieselben Dienste, Neuigkeiten und **Abmelden**. Um in einer anderen Organisation zu arbeiten, melden Sie sich ab und wieder an. {cmd:data.cloud} zeigt die Ordner Ihrer Organisation.
+
+<a id="improvement-program"></a>
+### Über das Verbesserungsprogramm entscheiden
+
+Nach der ersten Anmeldung fragt das Programm einmal, ob es melden darf, wie es benutzt wird. Bei **Ja** sendet es bei jedem Beenden einen Bericht an den Server Ihrer Firma: welche Befehle und Einstellungen wie oft benutzt werden, Zeiten, wie viele Seiten Projekte haben, die Version, das Betriebssystem und den Bildschirm. Namen, Adressen, Pfade, Texte und Inhalte werden nie gesendet. Bei **Nein** wird nichts gesendet. Sie ändern die Wahl in der Übersicht oder in Ihren Einstellungen auf dem Server unter Datenschutz.
+
+<a id="network-settings"></a>
+### Durch einen Proxy kommen
+
+1. Wählen Sie {cmd:tools.network}. Startet das Programm nicht, führen Sie `seized-schematic --network-settings` aus.
+2. Wählen Sie unter **Proxy** die Option **Dieser Proxy:** und geben Sie Adresse, Port, Benutzername und Passwort ein. Rechner unter **Ohne den Proxy** werden direkt erreicht.
+3. Klicken Sie unter **Verbindung** auf **Test starten**. Bei jeder Adresse, die das Programm verwendet, steht, ob sie erreicht wurde. **Als CSV exportieren…** schreibt das Ergebnis in eine Datei für Ihren Support.
+4. Klicken Sie auf **Speichern**.
+
+Unter **Allgemein** finden Sie die Protokolldatei, die TLS-Version und den Browser für die Anmeldung. Das Menü **Einstellungen** exportiert die Einstellungen für andere Computer, ohne das Passwort, und löscht die Anmeldung.
 
 <a id="store-projects"></a>
 ### Projekte speichern und öffnen

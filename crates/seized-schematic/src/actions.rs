@@ -5567,6 +5567,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::thermal_ui::register(&mut r);
     crate::plc_exchange_ui::register(&mut r);
     crate::cloud_ui::register(&mut r);
+    crate::cloud_services::register(&mut r);
+    crate::network_ui::register(&mut r);
     crate::cloud_library::register(&mut r);
     crate::catalog_ui::register(&mut r);
     crate::viewer_publish::register(&mut r);
@@ -6377,7 +6379,11 @@ pub fn default_ribbon() -> Ribbon {
                     group(
                         "tools.system",
                         "System",
-                        vec![button("view.system_messages")],
+                        vec![
+                            button("view.system_messages"),
+                            button("data.dashboard"),
+                            button("tools.network"),
+                        ],
                     ),
                     group(
                         "tools.scripts",
@@ -6607,13 +6613,16 @@ pub(crate) mod tests {
     }
 
     pub fn test_state(dir: &std::path::Path) -> Checked {
-        Checked(AppState::with_env(
+        let mut s = AppState::with_env(
             Box::new(FixedEnv {
                 user: "tester".into(),
                 host: "box".into(),
             }),
             dir.to_path_buf(),
-        ))
+        );
+        // No test opens a browser.
+        s.open_page = |_, _| Ok(());
+        Checked(s)
     }
 
     /// A second user on another computer, with a settings folder of their own, for the
