@@ -6952,6 +6952,12 @@ Parallel auxiliary line: Draw an auxiliary line parallel to an edge or another l
 
 Channels: menus, command line, scripts.
 
+## `view3d.place_centred`
+
+Place centred: Place a rail or duct as long as another one, half way between that one and a second
+
+Channels: menus, command line, scripts.
+
 ## `view3d.place_devices`
 
 Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
