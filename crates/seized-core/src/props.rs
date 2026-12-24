@@ -386,6 +386,32 @@ impl PropertyRegistry {
             PropertyDef::new(ls::DESCRIPTION_KEY, "Description", ValueType::Text)
                 .category("Layout space"),
         );
+        // P3D-044: the 3D macro a layout space of a macro project is.
+        {
+            use crate::macro3d::space as sp;
+            for (key, label) in [
+                (sp::NAME_KEY, "Name"),
+                (sp::VARIANT_KEY, "Variant"),
+                (sp::DESCRIPTION_KEY, "Description"),
+                (sp::VERSION_KEY, "Version"),
+                (sp::SOURCE_REFERENCE_KEY, "Source / reference"),
+            ] {
+                let p = PropertyDef::new(key, label, ValueType::Text).category("3D macro");
+                self.define(ls::CLASS, p);
+            }
+            let source =
+                PropertyDef::new(sp::SOURCE_PROJECT_KEY, "Source project", ValueType::Text)
+                    .category("3D macro")
+                    .read_only();
+            self.define(ls::CLASS, source);
+            for (key, label) in [
+                (sp::HANDLE_KEY, "Handle"),
+                (sp::DEFINITION_KEY, "Macro definition"),
+            ] {
+                let p = PropertyDef::new(key, label, ValueType::Text).internal();
+                self.define(ls::CLASS, p);
+            }
+        }
         // 3D items (ADR-0120): the model and transform are internal, the name shown.
         use crate::assembly3d as a3;
         use crate::placement3d as p3;

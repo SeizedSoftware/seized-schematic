@@ -923,6 +923,9 @@ pub enum Entry {
     LockedForCutouts,
     Cutout,
     WiringCutout,
+    /// An assembly node (P3D-044).
+    Assembly,
+    Placeholder,
     Logic(Kind),
 }
 
@@ -931,6 +934,12 @@ impl Entry {
         use m3::LengthKind;
         if let Some(k) = lg::kind(o) {
             return Entry::Logic(k);
+        }
+        if crate::assembly3d::is(o) {
+            return Entry::Assembly;
+        }
+        if crate::placeholder::is(o) {
+            return Entry::Placeholder;
         }
         if o.class == crate::drilling::CUTOUT_CLASS {
             return Entry::Cutout;
@@ -979,6 +988,8 @@ impl Entry {
             Entry::LockedForCutouts => "Locked area for cut-outs",
             Entry::Cutout => "Cut-out",
             Entry::WiringCutout => "Wiring cut-out",
+            Entry::Assembly => "Assembly",
+            Entry::Placeholder => "Placeholder object",
             Entry::Logic(k) => k.label(),
         }
     }

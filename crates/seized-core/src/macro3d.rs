@@ -258,12 +258,20 @@ pub(crate) fn place_in(
 /// it is saved or generated: `name`, variant, description, version and source project.
 pub mod space {
     use super::*;
+    use crate::macro_box::{self, MacroName};
 
-    pub const NAME_KEY: &str = "macro_name";
-    pub const DESCRIPTION_KEY: &str = "macro_description";
-    pub const VARIANT_KEY: &str = "macro_variant";
-    pub const VERSION_KEY: &str = "macro_version";
-    pub const SOURCE_PROJECT_KEY: &str = "macro_source_project";
+    pub const NAME_KEY: &str = "macro3d.name";
+    pub const DESCRIPTION_KEY: &str = "macro3d.description";
+    /// The variant's letter.
+    pub const VARIANT_KEY: &str = "macro3d.variant";
+    pub const VERSION_KEY: &str = "macro3d.version";
+    pub const SOURCE_PROJECT_KEY: &str = "macro3d.source_project";
+    pub const SOURCE_REFERENCE_KEY: &str = "macro3d.source_reference";
+    /// The names after the first of its Macro definition (P3D-002), as those of a macro box.
+    pub const DEFINITION_KEY: &str = "macro3d.macro_definition";
+    /// Where its handle was defined in the layout space, "x y z"; without it, the upper left
+    /// corner of the first item.
+    pub const HANDLE_KEY: &str = "macro3d.handle";
 
     /// The name of the macro layout space `o` is generated as: as entered, with a folder
     /// perhaps, else the layout space's own.
@@ -274,50 +282,52 @@ pub mod space {
         }
     }
 
+    /// The macros layout space `o` is generated as (P3D-002): [`name`] with its description,
+    /// then the further rows of its Macro definition.
+    pub fn names(o: &Object) -> Vec<MacroName> {
+        macro_box::names_from(name(o), o.text(DESCRIPTION_KEY), o.text(DEFINITION_KEY))
+    }
+
+    /// The changes storing `rows` as the Macro definition of layout space `id`.
+    pub fn set_names(id: ObjectId, rows: &[MacroName]) -> Vec<Change> {
+        macro_box::names_to(id, [NAME_KEY, DESCRIPTION_KEY, DEFINITION_KEY], rows)
+    }
+
     pub fn letter(o: &Object) -> char {
-        o.get(VARIANT_KEY)
-            .and_then(Value::as_int)
-            .and_then(|v| u32::try_from(v).ok())
-            .and_then(|v| char::from_u32('A' as u32 + v))
-            .filter(char::is_ascii_uppercase)
-            .unwrap_or('A')
+        let first = o.text(VARIANT_KEY).trim().chars().next();
+        first.filter(char::is_ascii_uppercase).unwrap_or('A')
     }
 
-    pub fn description(o: &Object, lang: &crate::value::Lang) -> String {
-        let text = o.get(DESCRIPTION_KEY).and_then(Value::as_ml);
-        text.and_then(|m| m.get(lang, lang)).unwrap_or("").into()
+    pub fn handle(o: &Object) -> Option<Vec3> {
+        let mut v = o.text(HANDLE_KEY).split_whitespace().map(str::parse);
+        match [v.next()?, v.next()?, v.next()?] {
+            [Ok(x), Ok(y), Ok(z)] => Some(v3(x, y, z)),
+            _ => None,
+        }
     }
 
-    /// The changes noting that layout space `id` was saved as `variant` of macro `name`; what
-    /// is so already gives none.
+    /// The changes noting that layout space `o` was saved as `variant` of macro `name`, its
+    /// handle defined at `handle` if at all; what is so already gives none.
     pub fn note(
         o: &Object,
         name: &str,
         variant: &macros::Variant,
-        lang: &crate::value::Lang,
+        handle: Option<Vec3>,
     ) -> Vec<Change> {
-        let mut out = Vec::new();
-        let mut set = |key: &str, v: Value| {
-            if o.get(key) != Some(&v) {
-                out.push(Change::set(o.id, key, v));
-            }
-        };
-        set(NAME_KEY, Value::Text(name.into()));
-        set(VARIANT_KEY, Value::Int(variant.letter as i64 - 'A' as i64));
-        let source = Value::Text(variant.source_project.clone());
-        set(SOURCE_PROJECT_KEY, source);
-        if !variant.version.is_empty() {
-            set(VERSION_KEY, Value::Text(variant.version.clone()));
-        }
-        if variant.description != description(o, lang) {
-            let mut m = match o.get(DESCRIPTION_KEY).and_then(Value::as_ml) {
-                Some(m) => m.clone(),
-                None => Default::default(),
-            };
-            m.set(lang.clone(), &variant.description);
-            out.push(Change::set(o.id, DESCRIPTION_KEY, Value::MlText(m)));
-        }
-        out
+        let at = handle.map_or(o.text(HANDLE_KEY).to_string(), |h| {
+            format!("{} {} {}", h.x, h.y, h.z)
+        });
+        [
+            (NAME_KEY, name),
+            (VARIANT_KEY, &variant.letter.to_string()),
+            (DESCRIPTION_KEY, &variant.description),
+            (SOURCE_PROJECT_KEY, &variant.source_project),
+            (HANDLE_KEY, &at),
+        ]
+        .into_iter()
+        .filter(|(key, v)| o.text(key) != *v)
+        .map(|(key, v)| Change::set(o.id, key, Value::Text(v.into())))
+        .collect()
     }
 }
 

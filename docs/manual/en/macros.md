@@ -12,6 +12,7 @@ A [macro](glossary.md#macro) is a piece of a project you use again: a motor star
 | Window macro | an area of a page, with symbols, graphics and data |
 | Symbol macro | a single symbol or a small group, inserted like a symbol |
 | Page macro | one or more whole pages |
+| [3D macro](panel.md#macros-3d) | items of a layout space with their 3D models |
 
 One macro file can hold several variants, A to P, for example for one, two or three motors. It can also hold several representation types, such as multi-line and overview.
 
@@ -103,6 +104,6 @@ Objects of an option that is off are not in the project's pages, reports and che
 ### Where macros come from
 
 * The macros folder in the settings holds your macros. {cmd:master.update_macro_collection} reads it again for the insert center.
-* {cmd:macros.from_dxf} makes macros from drawings.
+* {cmd:macros.from_dxf} makes macros from drawings, and {cmd:macros.from_step} makes [3D macros](panel.md#macros-3d) from STEP files.
 * The [parts catalog](parts.md#catalog) offers macros of manufacturers' parts.
 * A part names its macro. Then the macro is inserted when you place the part's device.

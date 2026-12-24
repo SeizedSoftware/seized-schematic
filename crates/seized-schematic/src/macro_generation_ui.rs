@@ -1,6 +1,6 @@
 //! Automatic macro generation (T6.8; spec MAC-008, MD-012): Generate macros automatically
 //! writes a macro file for every prepared macro of a macro project (each name of each
-//! defining box, each page macro name) into the macros folder; Prepare for automatic
+//! defining box, each page macro name, each layout space) into the macros folder; Prepare for automatic
 //! generation activates the boxes' handles and groups boxes with their content.
 
 use std::path::{Path, PathBuf};
@@ -84,8 +84,9 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// The boxes and pages a "selection only" run covers: the selected elements' boxes on
-    /// the page shown, and the pages selected in the page navigator.
+    /// The boxes, pages and layout spaces a "selection only" run covers: the selected elements'
+    /// boxes on the page shown, the pages selected in the page navigator and the layout spaces
+    /// selected in theirs.
     fn generation_selection(&self) -> Vec<ObjectId> {
         let mut out: Vec<ObjectId> = self
             .element_selection
@@ -97,6 +98,13 @@ impl AppState {
             .map(|o| o.id)
             .collect();
         out.extend(self.selection());
+        if let Some(doc) = self.session().map(|s| &s.doc) {
+            let is_space = |id: &ObjectId| {
+                let o = doc.get(*id);
+                o.is_some_and(|o| o.class == seized_core::layout_space::CLASS)
+            };
+            out.extend(self.selection3d.iter().copied().filter(is_space));
+        }
         out
     }
 
@@ -136,6 +144,7 @@ impl AppState {
             failed: problems,
             ..Default::default()
         };
+        let mut notes = Vec::new();
         for job in jobs {
             let (dir, stem) =
                 self.macro_target(&job.name, folders.of(job.kind).unwrap_or(&self.macros_dir));
@@ -143,13 +152,18 @@ impl AppState {
             let mut variant = Variant::new(job.letter);
             variant.representation = job.representation;
             variant.description = job.description.clone();
-            if job.kind != Kind::Page {
+            if !matches!(job.kind, Kind::Page | Kind::Layout3d) {
                 variant.company_standard = company.clone();
                 variant.standard = standard.clone();
             }
             let result = match (job.kind, job.page) {
                 (Kind::Page, _) => {
                     self.write_page_macro(&job.objects, &path, &stem, variant, overwrite)
+                }
+                (Kind::Layout3d, _) => {
+                    let what = (job.letter, job.description.as_str());
+                    self.generate_3d_macro(job.objects[0], &path, &job.name, what, overwrite)
+                        .map(|c| notes.extend(c))
                 }
                 (_, Some(page)) => {
                     let elements = self.job_elements(&job.objects);
@@ -166,6 +180,7 @@ impl AppState {
                 Err(SaveError::Failed(e)) => out.failed.push(format!("{}: {e}", job.name)),
             }
         }
+        self.commit_sizes_3d("Generate macros automatically", notes)?;
         self.log_generation(&out);
         Ok(out)
     }
@@ -355,7 +370,7 @@ pub fn generate_ui(
     ui.checkbox(&mut d.overwrite, i.tr("Overwrite existing macros"));
     ui.checkbox(
         &mut d.selection_only,
-        i.tr("Only the selected macro boxes and pages"),
+        i.tr("Only the selected macro boxes, pages and layout spaces"),
     );
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "Generate") {

@@ -76,6 +76,7 @@ pub enum Dialog {
     },
     /// The identifiers of a structure box (EDT-031).
     StructureBox(crate::boxes_ui::StructureBoxDialog),
+    LayoutSpace(crate::layout_space_props_ui::LayoutSpaceDialog),
     MacroBox(crate::macro_box_ui::MacroBoxDialog),
     /// Updating a placed macro whose box is subordinate asks first (MAC-003, MAC-010).
     ConfirmSubordinateUpdate {
@@ -548,6 +549,8 @@ pub struct AppState {
     pub macros_dir: PathBuf,
     /// The macro file saved or inserted last (MAC-013: Save as presets from it).
     pub last_macro: Option<PathBuf>,
+    /// The 3D macro and its variant used last (P3D-044).
+    pub last_macro3d: Option<(PathBuf, char)>,
     /// The macro collection (DEV-013) and when it was read; none: not yet.
     pub macro_collection: Option<(
         Vec<seized_store::macro_collection::Entry>,
@@ -556,6 +559,9 @@ pub struct AppState {
     /// Macro previews by file and variant, decoded once (MAC-015).
     pub macro_previews:
         std::collections::HashMap<(PathBuf, char), Option<eframe::egui::TextureHandle>>,
+    /// The variants of the macro files of the parts shown, read once: letter and
+    /// representation type.
+    pub macro_variants: std::collections::HashMap<PathBuf, Vec<(char, Option<i64>)>>,
     /// Page macros waiting for their structure adaptation dialog (MAC-015).
     pub page_macro_queue: Vec<PathBuf>,
     /// A page macro's value sets are being assigned: the next page macro follows (MAC-024).
@@ -779,6 +785,8 @@ pub struct AppState {
     pub export3d_dialog: Option<crate::export3d_ui::Export3dDialog>,
     /// The 3D import dialog and its running import (P3D-048).
     pub import3d_dialog: Option<crate::import3d_ui::ImportDialog>,
+    /// Making 3D macros of STEP files (P3D-044).
+    pub step_macros: Option<crate::step_macro_ui::StepMacroDialog>,
     /// The machining export dialog (MFG-001).
     pub nc_export_dialog: Option<crate::machining_ui::NcExportDialog>,
     /// Update detailed planning asked for these segments (PRE-024).
@@ -980,8 +988,6 @@ pub struct AppState {
     pub layout_clipboard: Option<crate::layout_copy_ui::LayoutClipboard>,
     /// The layout space navigator's paste options (P3D-007).
     pub layout_copy_ui: crate::layout_copy_ui::LayoutCopyUi,
-    /// The 3D macro inputs of the layout space navigator (P3D-044).
-    pub macro3d_ui: crate::macro3d_ui::Macro3dUi,
     /// The matching results of Automatic interpretation (P3D-034).
     pub interpret_results: Vec<seized_core::interpret3d::Ranked>,
     /// The routing aids inputs of the layout space navigator (ADR-0133).
@@ -1358,6 +1364,7 @@ impl AppState {
             forms_dir: default_projects_dir(),
             macros_dir: default_projects_dir(),
             last_macro: None,
+            last_macro3d: None,
             macro_dialog_pending: None,
             macro_box_pending: None,
             circling: None,
@@ -1365,6 +1372,7 @@ impl AppState {
             page_macro_value_sets_pending: false,
             macro_collection: None,
             macro_previews: Default::default(),
+            macro_variants: Default::default(),
             plot_frames_dir: default_projects_dir(),
             syntax_error: None,
             generator: None,
@@ -1432,7 +1440,6 @@ impl AppState {
             edit3d_ui: Default::default(),
             layout_clipboard: None,
             layout_copy_ui: Default::default(),
-            macro3d_ui: Default::default(),
             interpret_results: Vec::new(),
             aid_properties: None,
             busbar_ui: Default::default(),
@@ -1516,6 +1523,7 @@ impl AppState {
             portal_allowed: None,
             export3d_dialog: None,
             import3d_dialog: None,
+            step_macros: None,
             nc_export_dialog: None,
             assigning: Vec::new(),
             placed_as: None,

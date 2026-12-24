@@ -1573,7 +1573,15 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
                 }
             }
             ui.label(i.tr("Manual selection"));
+            // P3D-046: the placements with a mounting list are offered at once.
+            if available.is_none() && n.report_type == seized_core::mounting_list::MOUNTING_LIST {
+                let v = state.report_devices(&n.report_type).unwrap_or_default();
+                *available = Some((n.report_type.clone(), v));
+            }
             ui.vertical(|ui| match available.as_ref() {
+                Some((_, devices)) if devices.is_empty() => {
+                    ui.weak(i.tr("Nothing to select"));
+                }
                 None => {
                     if ui.button(i.tr("Select devices…")).clicked() {
                         match state.report_devices(&n.report_type) {

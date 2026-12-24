@@ -308,7 +308,8 @@ impl AppState {
                 &Rigid::IDENTITY,
                 (e.variant, &description),
                 true,
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             written.push(path);
         }
         Ok(written)

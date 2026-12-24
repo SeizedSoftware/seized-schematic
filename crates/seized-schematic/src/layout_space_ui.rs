@@ -72,11 +72,14 @@ impl AppState {
         Ok(())
     }
 
-    /// The layout space's properties (P3D-002): name, description and structure blocks, in
-    /// the block editing dialog with every property shown, since a new one has none filled.
-    /// Curves, ranges and cut-outs open their shape first (RTE-014, RTE-016, RTE-017).
+    /// The properties of a layout space (P3D-002) or of what lies in it, in the block editing
+    /// dialog with every property shown, since a new one has none filled. Curves, ranges and
+    /// cut-outs open their shape first (RTE-014, RTE-016, RTE-017).
     pub fn layout_space_properties(&mut self, id: ObjectId) {
-        if !self.open_aid_properties(id) && !self.open_area_properties(id) {
+        if !self.open_space_properties(id)
+            && !self.open_aid_properties(id)
+            && !self.open_area_properties(id)
+        {
             self.block_properties(id);
         }
     }
@@ -170,12 +173,57 @@ enum Ask {
     SaveMacro,
     /// Only this mounting surface shown (P3D-012).
     Activate(ObjectId),
-    Attach(ObjectId),
+    /// Items below another one or their layout space (P3D-005).
+    Attach(Vec<ObjectId>, ObjectId),
+    /// P3D-044.
+    CreateAssembly(Vec<ObjectId>),
+    BreakUpAssembly(ObjectId),
+    NewPlaceholder(ObjectId, Vec<ObjectId>),
+    OpenPlaceholder(ObjectId),
+    AssignValueSet(ObjectId),
     MountingList(ObjectId, bool),
     Interpret,
     Aid(crate::routing_aids_ui::AidAsk),
     ApplyInterpretation(ObjectId),
     ToggleClearances,
+}
+
+/// Items dragged in the tree (P3D-005).
+#[derive(Debug, Clone)]
+struct DraggedItems(Vec<ObjectId>);
+
+/// What dragged items do on a row.
+enum Dropping {
+    Nothing,
+    /// They are held over it.
+    Hint(String),
+    Dropped(Ask),
+}
+
+/// Row `r` of the tree takes items dropped on it below `target` where that is allowed; the
+/// cursor and the status bar say so while they are over it.
+fn attach_target(state: &AppState, r: &eframe::egui::Response, target: ObjectId) -> Dropping {
+    use eframe::egui::CursorIcon;
+    let Some(dragged) = r.dnd_hover_payload::<DraggedItems>() else {
+        return Dropping::Nothing;
+    };
+    let ids = dragged.0.clone();
+    if ids.contains(&target) {
+        return Dropping::Nothing;
+    }
+    match state.attached_3d(&ids, target) {
+        Ok(_) => {
+            r.ctx.set_cursor_icon(CursorIcon::Grabbing);
+            match crate::widgets::dropped::<DraggedItems>(r) {
+                Some(_) => Dropping::Dropped(Ask::Attach(ids, target)),
+                None => Dropping::Hint(state.i18n.tr("Attach here").to_string()),
+            }
+        }
+        Err(e) => {
+            r.ctx.set_cursor_icon(CursorIcon::NotAllowed);
+            Dropping::Hint(state.i18n.tr(&e).to_string())
+        }
+    }
 }
 
 /// The name of a mounting aid, locked area or cut-out, quieter than the items. A double click
@@ -295,7 +343,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     // Edited inside the tree while the session is borrowed; put back afterwards.
     let mut lui = std::mem::take(&mut state.logic_ui);
     let mut state_supports = state.place_ui.supports;
-    let mut mui = std::mem::take(&mut state.macro3d_ui);
     let copied = state.layout_clipboard.is_some();
     let listed = &state.layout_copy_ui.mode;
     let Some(s) = state.session() else {
@@ -306,6 +353,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     let results = state.interpret_results.clone();
     let open = state.view3d.layout_space;
     let mut ask: Option<Ask> = None;
+    let mut hint = None;
+    let mut dropping = |d: Dropping, ask: &mut Option<Ask>| match d {
+        Dropping::Nothing => {}
+        Dropping::Hint(text) => hint = Some(text),
+        Dropping::Dropped(a) => *ask = Some(a),
+    };
     if ui
         .add_enabled(edit, egui::Button::new(i.tr("New layout space")))
         .clicked()
@@ -320,34 +373,14 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     {
         ask = Some(Ask::Paste);
     }
-    // P3D-044: the selection (or every item) of the open layout space as a 3D macro.
-    if open.is_some() {
-        egui::CollapsingHeader::new(i.tr("3D macro")).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(i.tr("File"));
-                ui.add(egui::TextEdit::singleline(&mut mui.file).desired_width(220.0));
-            });
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label(i.tr("Variant"))
-                    .selected_text(format!("{} {}", i.tr("Variant"), mui.variant))
-                    .show_ui(ui, |ui| {
-                        for l in seized_core::macros::LETTERS {
-                            ui.selectable_value(&mut mui.variant, l, l.to_string());
-                        }
-                    });
-                ui.checkbox(&mut mui.overwrite, i.tr("Overwrite"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Description"));
-                ui.text_edit_singleline(&mut mui.description);
-            });
-            if ui
-                .add_enabled(edit, egui::Button::new(i.tr("Save as 3D macro")))
-                .clicked()
-            {
-                ask = Some(Ask::SaveMacro);
-            }
-        });
+    // P3D-044.
+    if open.is_some()
+        && ui
+            .add_enabled(edit, egui::Button::new(i.tr("Save as 3D macro…")))
+            .on_hover_text(i.tr("The selected items, or the whole layout space"))
+            .clicked()
+    {
+        ask = Some(Ask::SaveMacro);
     }
     // ADR-0133: routing aids of the open layout space.
     if let Some(space) = open {
@@ -402,6 +435,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ui.selectable_label(open == Some(o.id) || chosen, layout_space::label(o))
                 })
                 .inner;
+            if macro_project && edit {
+                dropping(attach_target(state, &r, o.id), &mut ask);
+            }
             if r.double_clicked() {
                 ask = Some(Ask::Open(o.id));
             } else if r.clicked() && ui.input(|i| i.modifiers.command) {
@@ -502,6 +538,41 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     }
                 }
             });
+            // P3D-044: its placeholder objects, which only the tree shows.
+            if !listed.list {
+                for p in s
+                    .doc
+                    .children(o.id)
+                    .filter(|p| seized_core::placeholder::is(p))
+                {
+                    let r = ui
+                        .horizontal(|ui| {
+                            ui.add_space(16.0);
+                            entry_icon(ui, &i, Entry::Placeholder, false);
+                            let name = p.text(seized_core::placeholder::NAME_KEY);
+                            entry_label(ui, name.to_string())
+                        })
+                        .inner;
+                    if r.double_clicked() {
+                        ask = Some(Ask::OpenPlaceholder(p.id));
+                    }
+                    crate::widgets::form_context_menu(&r, |ui| {
+                        for (enabled, label, a) in [
+                            (true, "Properties", Ask::OpenPlaceholder(p.id)),
+                            (edit, "Assign value set…", Ask::AssignValueSet(p.id)),
+                            (edit, "Delete", Ask::DeleteElement(p.id)),
+                        ] {
+                            if ui
+                                .add_enabled(enabled, egui::Button::new(i.tr(label)))
+                                .clicked()
+                            {
+                                ask = Some(a);
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            }
             // Its items (P3D-048), indented by how deep they are mounted.
             let mut items = seized_core::placement3d::items_in(&s.doc, o.id);
             if state.nav_filtered(NavList::LayoutSpaces) {
@@ -548,6 +619,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ui.selectable_label(selected, name)
                     })
                     .inner;
+                // P3D-005: the structure of a macro project is changed by dragging.
+                if macro_project && edit && !listed.list {
+                    let r = r.interact(egui::Sense::drag());
+                    if r.drag_started() {
+                        r.dnd_set_drag_payload(DraggedItems(match selected {
+                            true => state.selection3d.clone(),
+                            false => vec![item.id],
+                        }));
+                    }
+                    dropping(attach_target(state, &r, item.id), &mut ask);
+                }
                 if r.double_clicked() {
                     ask = Some(Ask::GoTo(vec![item.id]));
                 } else if r.clicked() {
@@ -617,8 +699,31 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             .add_enabled(edit, egui::Button::new(i.tr("Attach to selection")))
                             .clicked()
                     {
-                        ask = Some(Ask::Attach(item.id));
+                        let target = state.selection3d.first().copied();
+                        ask = target.map(|t| Ask::Attach(vec![item.id], t));
                         ui.close();
+                    }
+                    // P3D-044.
+                    if macro_project {
+                        let node = seized_core::assembly3d::is(item);
+                        let (label, a) = match node {
+                            true => ("Break up assembly", Ask::BreakUpAssembly(item.id)),
+                            false => ("Create assembly", Ask::CreateAssembly(these.clone())),
+                        };
+                        if ui
+                            .add_enabled(edit, egui::Button::new(i.tr(label)))
+                            .clicked()
+                        {
+                            ask = Some(a);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(edit, egui::Button::new(i.tr("New placeholder object")))
+                            .clicked()
+                        {
+                            ask = Some(Ask::NewPlaceholder(o.id, these.clone()));
+                            ui.close();
+                        }
                     }
                     // RTE-020: tracking the network from a duct.
                     if item.text(seized_core::mechanics3d::LENGTH_KIND_KEY)
@@ -835,7 +940,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     });
     state.logic_ui = lui;
     state.place_ui.supports = state_supports;
-    state.macro3d_ui = mui;
+    if hint.is_some() {
+        state.drag_hint = hint;
+    }
     let r = match ask {
         // P3D-004: New asks for the properties of the layout space.
         Some(Ask::New) => state
@@ -927,7 +1034,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::UpdatePlacement(ids)) => state.ask_update_placements(&ids),
         Some(Ask::ExchangeParts(ids)) => state.ask_exchange_enclosures(&ids),
-        Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
+        Some(Ask::SaveMacro) => state.ask_save_3d_macro(),
         Some(Ask::Activate(surface)) => {
             state.activate_surface(surface);
             Ok(())
@@ -936,10 +1043,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             Some(space) => state.open_legend_edit(space),
             None => Err("Open a layout space".into()),
         },
-        Some(Ask::Attach(id)) => match state.selection3d.first().copied() {
-            Some(target) if target != id => state.attach_3d(id, target),
-            _ => Err("Select the item to attach to first".into()),
-        },
+        Some(Ask::Attach(ids, target)) => state.attach_3d(&ids, target),
+        Some(Ask::CreateAssembly(ids)) => state.create_assembly(&ids),
+        Some(Ask::BreakUpAssembly(id)) => state.break_up_assembly(id),
+        Some(Ask::NewPlaceholder(space, ids)) => {
+            state.create_placeholder_3d(space, &ids).map(|_| ())
+        }
+        Some(Ask::OpenPlaceholder(id)) => {
+            state.open_placeholder(id);
+            Ok(())
+        }
+        Some(Ask::AssignValueSet(id)) => state.ask_assign_value_set(vec![id]),
         Some(Ask::MountingList(id, on)) => state.flag_mounting_list(id, on),
         Some(Ask::Interpret) => state.interpret_selection().map(|_| ()),
         Some(Ask::Aid(a)) => state.run_aid(a),
