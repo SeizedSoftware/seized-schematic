@@ -52,7 +52,7 @@ Stellen Sie den [Schaltschrankaufbau](panel.md) fertig, verlegen Sie die Drähte
 3. Geben Sie einen Namen an. Eine Serie ergibt mehrere gleiche Aufträge; ihre Arbeitsplätze werden der Reihe nach vergeben.
 4. Markieren Sie Aufträge in der Liste, um sie zusammen umzubenennen, zuzuweisen oder zu löschen.
 
-* **Aktualisieren…** vergleicht einen Auftrag mit einem neueren Stand seines Projekts. **Prüfansicht** listet auf, was sich ändert, bevor etwas geschieht. Erledigte Arbeit, Kommentare, Markierungen und Sperren bleiben.
+* **Aktualisieren…** vergleicht einen Auftrag mit einem neueren Stand seines Projekts. **Prüfansicht** listet auf, was sich ändert, bevor etwas geschieht. Erledigte Arbeit, Kommentare, Tags und Sperren bleiben.
 * **Anweisungen…** fügt hinzu, was die Werkstatt lesen muss, für den ganzen Auftrag, einen Arbeitsschritt oder einen Eintrag. Sie können aus einer Datei kommen.
 * **Link kopieren** gibt eine Adresse, die den Auftrag bei seinem Arbeitsschritt öffnet.
 
@@ -105,8 +105,8 @@ Die Einstellungen in der **Administration** gelten für jeden Arbeitsplatz:
 
 * **Arbeitsablauf**: die Reihenfolge der Arbeit, die Meldungen, die Prüfung und nach wie vielen Minuten ohne Eingabe eine Person abgemeldet wird.
 * **Elemente bearbeiten**: welche Eigenschaften sich in jedem Arbeitsschritt ändern lassen, ihre zulässigen Werte und welche gesperrt sind.
-* **Arbeitslisten**: die Spalten, Eigenschaftslisten und Schaltflächen, aus denen gewählt werden kann. Ziehen Sie eine Spalte, um sie zu verschieben.
-* **Markierungen an Einträgen**: die Zeichen, die sich an Einträge setzen lassen, jedes mit einer Farbe oder einer Grafik.
+* **Spaltenschemata**, **Eigenschaftslisten** und **Schaltflächenschemata**: woraus gewählt werden kann. Ziehen Sie eine Spalte, um sie zu verschieben.
+* **Tags**: die Zeichen, die sich an Einträge setzen lassen, jedes mit einer Farbe oder einer Grafik.
 
 Einige davon ändern sich nur, während niemand an einem Auftrag arbeitet.
 

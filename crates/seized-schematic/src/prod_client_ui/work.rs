@@ -253,6 +253,7 @@ pub(super) fn show(state: &mut AppState, ui: &mut egui::Ui, result: &mut Done) {
         egui::Panel::bottom("production_details")
             .resizable(true)
             .default_size(170.0)
+            .min_size(120.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -1272,6 +1273,8 @@ fn edit_dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Done) {
     let mut answer = None;
     egui::Window::new(i.tr(title))
         .id(egui::Id::unique("production_edit_window"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .collapsible(false)
         .show(ctx, |ui| {
             ui.label(match d.items.as_slice() {
@@ -1350,6 +1353,8 @@ fn properties_dialog(state: &mut AppState, ctx: &egui::Context) {
     let mut open = true;
     egui::Window::new(i.tr("Properties"))
         .id(egui::Id::unique("production_properties_window"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .open(&mut open)
         .default_height(420.0)
         .vscroll(true)

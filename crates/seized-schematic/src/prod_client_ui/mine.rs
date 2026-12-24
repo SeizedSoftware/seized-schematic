@@ -41,6 +41,8 @@ pub(super) fn dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Res
     let mut open = true;
     egui::Window::new(i.tr("My settings"))
         .id(egui::Id::unique("production_user_settings"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .open(&mut open)
         .default_width(420.0)
         .default_height(560.0)

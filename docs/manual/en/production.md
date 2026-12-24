@@ -111,8 +111,8 @@ The settings in the **Administration** hold for every workplace:
 
 * **Workflow**: the order of the work, the messages, the check, and after how many minutes without input a person is signed out.
 * **Editing elements**: which properties can be changed in each work step, their permitted values, and which are locked.
-* **Work lists**: the columns, property lists and buttons people can choose from. Drag a column to move it.
-* **Tags on items**: the marks people can put on items, each with a colour or a graphic.
+* **Column schemes**, **Property lists** and **Button schemes**: what people can choose from. Drag a column to move it.
+* **Tags**: the marks people can put on items, each with a colour or a graphic.
 
 Some of them change only while nobody works on an order.
 

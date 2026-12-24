@@ -1190,7 +1190,11 @@ fn dashboard(state: &mut AppState, ui: &mut egui::Ui, result: &mut Result<(), St
                         *result = state.production_enter(s);
                     }
                     let share = done as f32 / all.max(1) as f32;
-                    ui.add(egui::ProgressBar::new(share).desired_width(170.0));
+                    ui.add(
+                        egui::ProgressBar::new(share)
+                            .corner_radius(2)
+                            .desired_width(170.0),
+                    );
                     let told = pn::instructions_at(o, pn::Level::Step, Some(s), "");
                     notes::mark(ui, &i, pn::indicator(told, &account));
                 });
@@ -1218,7 +1222,11 @@ fn dashboard(state: &mut AppState, ui: &mut egui::Ui, result: &mut Result<(), St
                     *result = state.production_enter(WorkStep::Connections);
                 }
                 let share = done as f32 / all.max(1) as f32;
-                ui.add(egui::ProgressBar::new(share).desired_width(170.0));
+                ui.add(
+                    egui::ProgressBar::new(share)
+                        .corner_radius(2)
+                        .desired_width(170.0),
+                );
             });
         });
     });

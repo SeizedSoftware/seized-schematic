@@ -91,6 +91,8 @@ pub(super) fn dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Don
     let mut saved = false;
     egui::Window::new(i.tr("Annotations"))
         .id(egui::Id::unique("production_annotations"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .open(&mut open)
         .default_width(460.0)
         .show(ctx, |ui| {

@@ -657,6 +657,8 @@ fn dialog(state: &mut AppState, ctx: &egui::Context, result: &mut Done) {
     let mut answer = None;
     egui::Window::new(i.tr(title))
         .id(egui::Id::unique("production_order_dialog"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .collapsible(false)
         .default_width(460.0)
         .show(ctx, |ui| {
@@ -1041,14 +1043,22 @@ fn order_detail(state: &AppState, ui: &mut egui::Ui, o: &Order, enclosure: &mut 
                     format!("{n} ({share:.0} %)")
                 };
                 ui.label(i.tr(label));
-                ui.add(egui::ProgressBar::new(share).desired_width(160.0));
+                ui.add(
+                    egui::ProgressBar::new(share)
+                        .corner_radius(2)
+                        .desired_width(160.0),
+                );
                 ui.label(of(done));
                 ui.label(of(all - done));
                 ui.end_row();
             }
             ui.strong(i.tr("Overall"));
             let share = p.overall() as f32;
-            ui.add(egui::ProgressBar::new(share).desired_width(160.0));
+            ui.add(
+                egui::ProgressBar::new(share)
+                    .corner_radius(2)
+                    .desired_width(160.0),
+            );
             ui.label(format!("{:.0} %", share * 100.0));
             ui.end_row();
         });

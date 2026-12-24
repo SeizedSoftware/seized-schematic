@@ -45,6 +45,9 @@ impl Default for ProductionView3d {
     fn default() -> Self {
         let mut viewport = Viewport3d::default();
         viewport.own_scene = true;
+        // From the front and a little above, the way one stands before the cabinet.
+        viewport.camera.view.azimuth = -90.0;
+        viewport.camera.view.elevation = 60.0;
         // There is nothing to select with a drag here: it turns the view.
         viewport.rotate_mode = true;
         ProductionView3d {
@@ -335,9 +338,12 @@ impl AppState {
             );
             self.production3d.viewport.camera.target = c;
         } else {
-            self.production3d
-                .viewport
-                .zoom_to(v3(lo[0], lo[1], lo[2]), v3(hi[0], hi[1], hi[2]));
+            // With its neighbours, which tell where in the cabinet it is.
+            const AROUND: f64 = 80.0;
+            self.production3d.viewport.zoom_to(
+                v3(lo[0] - AROUND, lo[1] - AROUND, lo[2]),
+                v3(hi[0] + AROUND, hi[1] + AROUND, hi[2]),
+            );
         }
     }
 
@@ -641,7 +647,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     } else {
         egui::Panel::right("production_3d")
             .resizable(true)
-            .default_size(420.0)
+            .default_size(ui.available_width() * 0.45)
             .show(ui, |ui| view(state, ui));
     }
 }
