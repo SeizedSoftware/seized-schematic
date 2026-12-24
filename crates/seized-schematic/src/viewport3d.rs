@@ -65,7 +65,7 @@ pub struct Viewport3d {
     zoom_request: Option<(Vec3, Vec3)>,
     /// What the scene's items were built from: each item's model hash and world transform
     /// (ADR-0120), so the scene is rebuilt only when they change.
-    items_key: Vec<ItemKey>,
+    pub(crate) items_key: Vec<ItemKey>,
     /// The mounting aids are shown (P3D-033).
     pub show_aids: bool,
     /// Connection points shown with their designations, their items see-through (RTE-012).

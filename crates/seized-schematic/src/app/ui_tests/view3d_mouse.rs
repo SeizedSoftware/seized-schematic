@@ -1969,7 +1969,12 @@ fn a_simplified_layout_space_draws_a_rail_as_a_cuboid_that_is_still_picked() {
     h.run_steps(3);
     let space = h.state().state.view3d.layout_space.unwrap();
     let rail = p3::items_in(doc(&h), space)[1].id;
-    let cuboids = |h: &Checked| h.state().state.view3d.labels.len();
+    let cuboids = |h: &Checked| {
+        let view = &h.state().state.view3d;
+        assert!(view.labels.is_empty(), "a rail's cuboid has no name");
+        // Each block has its box and its place in the key.
+        view.items_key.iter().filter(|k| k.0 == "block").count() / 2
+    };
     assert_eq!(cuboids(&h), 0);
     command(&mut h, "Tools", "Simplified representation");
     h.run_steps(3);

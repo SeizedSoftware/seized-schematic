@@ -468,6 +468,7 @@ impl AppState {
         self.view3d.points = points;
         self.view3d.labels = blocks
             .iter()
+            .filter(|b| !b.label.is_empty())
             .map(|b| (b.front(), b.label.clone()))
             .collect();
         if self.view3d.shows(&key) {
