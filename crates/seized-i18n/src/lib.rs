@@ -1,6 +1,7 @@
-//! User-interface translations (T0.4, spec UI-049).
+//! User-interface translations (T0.4, spec UI-049), shared by the program and the server, whose
+//! pages name properties as the program does (T14.31).
 //!
-//! Gettext style: the English text is the key. The files of a language (`i18n/<lang>/*.toml`)
+//! Gettext style: the English text is the key. The files of a language (`crates/seized-schematic/i18n/<lang>/*.toml`)
 //! map English strings to translations; missing entries fall back to English. Work that adds
 //! many texts brings a file of its own, so that parallel branches do not meet in one file.
 
@@ -51,7 +52,6 @@ impl I18n {
     }
 
     /// Whether the bundle has an entry for `english` (even if the translation is identical).
-    #[cfg(test)]
     pub fn has(&self, english: &str) -> bool {
         self.map.contains_key(english)
     }
@@ -70,7 +70,6 @@ pub fn translate(lang: &str, english: &str) -> String {
 }
 
 /// The text of every bundled file.
-#[cfg(test)]
 pub fn sources() -> impl Iterator<Item = &'static str> {
     BUNDLES.iter().flat_map(|(_, files)| files.iter().copied())
 }
@@ -120,33 +119,5 @@ mod tests {
         assert_eq!(de.tr("New project…"), "Neues Projekt…");
         assert_eq!(de.tr("Untranslated text"), "Untranslated text");
         assert_eq!(I18n::new("en").tr("New project…"), "New project…");
-    }
-
-    #[test]
-    fn menu_and_action_labels_are_translated_in_german() {
-        let de = I18n::new("de");
-        let ribbon = crate::actions::default_ribbon();
-        let mut texts = vec!["File"];
-        for t in &ribbon.tabs {
-            texts.push(&t.title);
-            for g in &t.groups {
-                texts.push(&g.title);
-            }
-        }
-        for (_, _, e) in ribbon.entries() {
-            texts.extend(e.label.as_deref());
-        }
-        let missing: Vec<_> = texts.into_iter().filter(|t| !de.has(t)).collect();
-        assert!(missing.is_empty(), "ribbon texts lack German: {missing:?}");
-        let reg = crate::actions::build_registry();
-        let missing: Vec<_> = reg
-            .defs()
-            .filter(|d| !de.has(d.label))
-            .map(|d| d.label)
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "untranslated action labels: {missing:?}"
-        );
     }
 }

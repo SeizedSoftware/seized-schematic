@@ -9,6 +9,7 @@ publish.workspace = true
 # The self-hostable online services (ADR-0146): one HTTP server with SQLite state.
 [dependencies]
 seized-core.workspace = true
+seized-i18n.workspace = true
 # Project backups are read and lowered to older formats with the desktop's own code (ADR-0148).
 seized-store.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }

@@ -1256,6 +1256,21 @@ fn routes(shared: AppState) -> Router {
             &format!("{API}/parts-databases/{{id}}/accessories"),
             put(parts::set_accessories),
         )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/sheet"),
+            get(parts::sheet).put(parts::change_sheet),
+        )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/placements"),
+            get(parts::placements)
+                .post(parts::create_placement)
+                .put(parts::change_placement)
+                .delete(parts::delete_placement),
+        )
+        .route(
+            &format!("{API}/function-definitions"),
+            get(parts::definitions),
+        )
         .route(&format!("{API}/library/elements"), post(library::create))
         .route(
             &format!("{API}/library/elements/{{id}}"),

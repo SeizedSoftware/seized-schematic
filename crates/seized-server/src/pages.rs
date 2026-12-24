@@ -17,10 +17,12 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 30] = [
+const FILES: [(&str, &str, &str); 38] = [
     ("/account/", HTML, include_str!("../web/account.html")),
     ("/assistant/", HTML, include_str!("../web/assistant.html")),
     ("/data/", HTML, include_str!("../web/data.html")),
+    ("/data/parts/", HTML, include_str!("../web/parts.html")),
+    ("/data/schemes/", HTML, include_str!("../web/schemes.html")),
     ("/shared/", HTML, include_str!("../web/shared.html")),
     ("/downloads", HTML, include_str!("../web/downloads.html")),
     ("/jobs/admin", HTML, include_str!("../web/jobs.html")),
@@ -32,6 +34,14 @@ const FILES: [(&str, &str, &str); 30] = [
     ("/web/account.js", JS, include_str!("../web/account.js")),
     ("/web/assistant.js", JS, include_str!("../web/assistant.js")),
     ("/web/data.js", JS, include_str!("../web/data.js")),
+    (
+        "/web/data-pages.js",
+        JS,
+        include_str!("../web/data-pages.js"),
+    ),
+    ("/web/fields.js", JS, include_str!("../web/fields.js")),
+    ("/web/parts.js", JS, include_str!("../web/parts.js")),
+    ("/web/schemes.js", JS, include_str!("../web/schemes.js")),
     ("/web/share.js", JS, include_str!("../web/share.js")),
     ("/web/shared.js", JS, include_str!("../web/shared.js")),
     ("/web/downloads.js", JS, include_str!("../web/downloads.js")),
@@ -55,6 +65,8 @@ const FILES: [(&str, &str, &str); 30] = [
     ("/account", "/account/", ""),
     ("/assistant", "/assistant/", ""),
     ("/data", "/data/", ""),
+    ("/data/parts", "/data/parts/", ""),
+    ("/data/schemes", "/data/schemes/", ""),
     ("/shared", "/shared/", ""),
     ("/viewer", "/viewer/", ""),
     ("/", "/account/", ""),
@@ -267,6 +279,10 @@ mod tests {
             include_str!("accounts/two_factor.rs"),
             include_str!("assistant.rs"),
             include_str!("program.rs"),
+            include_str!("parts.rs"),
+            include_str!("parts/sheet.rs"),
+            include_str!("revisions.rs"),
+            include_str!("schemes.rs"),
             include_str!("storage.rs"),
             include_str!("storage/sharing.rs"),
             include_str!("storage/unpack.rs"),

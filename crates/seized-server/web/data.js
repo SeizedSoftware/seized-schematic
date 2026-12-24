@@ -271,7 +271,7 @@
     // Shared with somebody, whose folders they may not know their way through.
     const shared = !here && items.filter((i) => i.owner !== me.account.id && i.permission);
     main.replaceChildren(...[
-      h("h1", {}, T("Data management")),
+      DataPages.head("/data/"),
       h("nav", { className: "path", "aria-label": T("Folder") }, path),
       h("div", { className: "tools" },
         mayAnywhere("ManageFolders") && button(T("New folder…"), newFolder),
