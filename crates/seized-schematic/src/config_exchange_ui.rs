@@ -111,7 +111,7 @@ fn read(path: &Path) -> Result<Exchange, String> {
     Exchange::parse(&text)
 }
 
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -131,7 +131,7 @@ pub fn base_path(model: &Path) -> PathBuf {
 }
 
 impl AppState {
-    fn exchange(&mut self) -> Result<&mut ExchangeState, String> {
+    pub(crate) fn exchange(&mut self) -> Result<&mut ExchangeState, String> {
         self.config_workbench
             .as_mut()
             .map(|w| &mut w.exchange)
@@ -345,7 +345,7 @@ impl AppState {
         Ok(base_path(path))
     }
 
-    fn write_config_base(&mut self, text: &str) -> Result<(), String> {
+    pub(crate) fn write_config_base(&mut self, text: &str) -> Result<(), String> {
         let b = self.config_base()?;
         write(&b, text)
     }
@@ -1310,7 +1310,7 @@ mod tests {
         let id = cc::class_named(student.config_doc().unwrap(), &gripper)
             .unwrap()
             .id;
-        student.delete_config_object(id).unwrap();
+        student.delete_config_objects(&[id]).unwrap();
         let mut c = seized_core::action::ActionContext::from([("File", file.as_str())]);
         student
             .run_action(None, "config.compare_reference", &mut c)

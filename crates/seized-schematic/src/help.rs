@@ -782,7 +782,7 @@ impl AppState {
         let i18n = I18n::new(lang);
         let manual = Manual::load(&Commands {
             actions: &self.actions,
-            ribbon: &self.ribbon.layout,
+            ribbon: self.ribbon.layout(),
             keys: &self.keymap,
             i18n: &i18n,
         })

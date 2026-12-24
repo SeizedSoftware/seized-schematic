@@ -132,11 +132,11 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
    screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
-   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green. If `main` has
-   moved since that run, first merge it in on your machine: `cargo clippy --workspace --all-targets`,
-   `tools/check_i18n.py` and the plan checks must pass there. Push that merge only when there was a conflict or a repair,
-   which starts CI again. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower
-   number goes first.
+   more. Then put it in the merge queue, the only way into `main`:
+   `gh api -X PUT repos/SeizedSoftware/seized-schematic/pulls/N/merge-async -f merge_action=merge_queue -f sha=<head>`.
+   The queue tests it on top of `main` and of those before it, and merges it. Do not push meanwhile. When it was taken
+   out (`removed_from_merge_queue` in the timeline), merge `main` into the branch, repair what the queue's run shows and
+   queue it again. macOS runs on `main` after the merge: do not wait for it or start `ci.yml` by hand for it.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
@@ -711,14 +711,14 @@ T14.24: HDOC-001 HDOC-006..010 HDOC-012..015 HDOC-019 HDOC-020 HDOC-022 HDOC-023
   HDOC-052..054 HDOC-056 HDOC-057 HDOC-060..062 HDOC-064 HDOC-066..075 HLIB-065 HLIB-067..069 HLIB-071
   HLIB-072
 T14.25: HLIB-024 HLIB-025 HDOC-045~
-T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009~ ECC-013~ ECC-015~ ECC-022~ ECC-023~ ECC-026..030~
-  ECC-034~ ECC-035~ ECC-043..045~ ECF-039~ ECM-002~ ECM-004~ ECM-005~ ECM-008..010~ ECM-012~ ECM-013~ ECM-015..017~
-  ECM-019..022~ ECM-024..028~ ECM-030~ ECM-031~ ECM-035..037~ ECM-040..044~ ECM-046~ ECM-048..050~ ECM-052~ ECM-053~
-  ECM-056~ ECM-057~ ECM-059~ ECM-060~ ECM-062~ ECM-065~ ECT-030~ ECU-010~ ECU-014~ ECU-015~ ECU-018~ ECU-019~ ECU-021~
-  ECU-022~ ECU-029~ ECU-032~ ECU-034~ ECU-036~ ECU-052~ ECU-056~ ECU-061~
+T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009 ECC-013~ ECC-015~ ECC-022~ ECC-023 ECC-026..029
+  ECC-030~ ECC-034 ECC-035 ECC-043..045~ ECF-039~ ECM-002 ECM-004 ECM-005 ECM-008 ECM-009~ ECM-010~ ECM-012~ ECM-013~
+  ECM-015..017~ ECM-019..022~ ECM-024..027~ ECM-028 ECM-030~ ECM-031~ ECM-035..037~ ECM-040..044~ ECM-046~
+  ECM-048..050~ ECM-052~ ECM-053~ ECM-056~ ECM-057~ ECM-059~ ECM-060~ ECM-062~ ECM-065~ ECT-030~ ECU-010 ECU-014
+  ECU-015 ECU-018 ECU-019 ECU-021 ECU-022 ECU-029 ECU-032 ECU-034 ECU-036~ ECU-052~ ECU-056~ ECU-061~
 T14.27: ECA-064
-T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-032..039~
-  BLD-041~ BLD-042~ BLD-044..051~
+T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-035..039~
+  BLD-042~ BLD-048~ BLD-050~
 T14.30: CLD-001..013 CLD-016..026 NEWS-031 SYS-016 UI-026
 T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ CLD-064..067~ CLD-070~ CLD-072~
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~

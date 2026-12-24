@@ -842,7 +842,7 @@ impl AppState {
             };
             let text = crate::ribbon_ui::customization_of(
                 &self.ribbon,
-                &self.ribbon.layout,
+                self.ribbon.layout(),
                 &self.ribbon.quick_access,
             )
             .to_toml();

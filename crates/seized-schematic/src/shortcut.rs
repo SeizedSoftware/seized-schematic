@@ -1,6 +1,6 @@
 //! Keyboard shortcuts: parsing, canonical text and the customizable keymap (T0.8, UI-030).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use seized_core::action::{ActionDef, KeyScope};
@@ -217,15 +217,26 @@ impl Keymap {
     /// `open`, the narrowest first, and the global ones, each where no narrower one holds the
     /// key. A key in conflict within its scope counts for none (ECA-023), and neither does a
     /// sequence whose first key is a shortcut itself.
+    ///
+    /// Asked on every frame, so it goes over the bindings once instead of once for each key.
     pub fn active(&self, open: &[KeyScope]) -> Vec<(String, String)> {
-        // Each key's actions, whether it is theirs whole or begins theirs.
-        let doubled = |id: &str, k: &str, scope| {
-            self.bindings.iter().any(|(other, keys)| {
-                self.scope_of(other) == scope
-                    && keys
-                        .iter()
-                        .any(|x| (other != id && x == k) || (x.len() < k.len() && clash(x, k)))
-            })
+        // Each key of a scope with whether several actions hold it, and the first keys of the
+        // scope's sequences.
+        let mut held: BTreeMap<(KeyScope, &str), (&str, bool)> = BTreeMap::new();
+        let mut begun = BTreeSet::new();
+        for (id, keys) in &self.bindings {
+            let scope = self.scope_of(id);
+            for k in keys {
+                let (first, shared) = held.entry((scope, k)).or_insert((id, false));
+                *shared |= *first != id;
+                if let Some((begin, _)) = k.split_once(' ') {
+                    begun.insert((scope, begin));
+                }
+            }
+        }
+        let begins_with_held = |scope, k: &str| {
+            k.split_once(' ')
+                .is_some_and(|(b, _)| held.contains_key(&(scope, b)))
         };
         let mut out = Vec::new();
         for (id, keys) in &self.bindings {
@@ -236,8 +247,15 @@ impl Keymap {
                 None => continue,
             };
             for k in keys {
-                if !doubled(id, k, scope) && narrower.iter().all(|s| self.holders(k, *s).is_empty())
-                {
+                if held[&(scope, k.as_str())].1 || begins_with_held(scope, k) {
+                    continue;
+                }
+                let shadowed = narrower.iter().any(|s| {
+                    held.contains_key(&(*s, k.as_str()))
+                        || begins_with_held(*s, k)
+                        || begun.contains(&(*s, k.as_str()))
+                });
+                if !shadowed {
                     out.push((id.clone(), k.clone()));
                 }
             }

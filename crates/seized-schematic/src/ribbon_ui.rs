@@ -2,10 +2,12 @@
 //! quick access toolbar and the find-command field (T0.10; spec UI-008, UI-009, UI-010,
 //! UI-011).
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, RichText};
 use seized_core::action::ActionContext;
 use seized_core::ribbon::{
-    Command, Customization, Entry, Group, Item, QuickAccess, QuickAccessItem, Ribbon, Tab,
+    Command, Customization, Entry, Group, Item, Location, QuickAccess, QuickAccessItem, Ribbon, Tab,
 };
 use seized_core::value::Value;
 
@@ -32,7 +34,9 @@ pub struct RibbonUi {
     pub defaults: Ribbon,
     pub default_quick_access: QuickAccess,
     /// The delivered layout with the user's customization applied.
-    pub layout: Ribbon,
+    layout: Ribbon,
+    /// Where each command is in `layout`: every button names it in its tooltip on every frame.
+    locations: HashMap<Command, Vec<Location>>,
     pub quick_access: QuickAccess,
     /// Selected tab id.
     pub active: String,
@@ -58,6 +62,7 @@ impl Default for RibbonUi {
         let defaults = default_ribbon();
         let default_quick_access = default_quick_access();
         Self {
+            locations: defaults.locations(),
             layout: defaults.clone(),
             quick_access: default_quick_access.clone(),
             defaults,
@@ -75,6 +80,15 @@ impl Default for RibbonUi {
 }
 
 impl RibbonUi {
+    pub fn layout(&self) -> &Ribbon {
+        &self.layout
+    }
+
+    fn set_layout(&mut self, layout: Ribbon) {
+        self.locations = layout.locations();
+        self.layout = layout;
+    }
+
     pub fn open_customize(&mut self) {
         self.customize = Some(crate::customize_ui::CustomizeUi::new(self));
     }
@@ -117,7 +131,7 @@ impl AppState {
             .quick_access
             .unwrap_or_else(|| self.ribbon.default_quick_access.clone());
         qat.items.retain(|q| self.knows_action(&q.id));
-        self.ribbon.layout = layout;
+        self.ribbon.set_layout(layout);
         self.ribbon.quick_access = qat;
         self.ribbon.loaded = Some(text);
     }
@@ -136,7 +150,7 @@ impl AppState {
         } else {
             text
         };
-        self.ribbon.layout = layout;
+        self.ribbon.set_layout(layout);
         self.ribbon.quick_access = qat;
         self.ribbon.loaded = Some(text.clone());
         self.set_setting("user.ribbon.customization", Value::Text(text))
@@ -241,7 +255,7 @@ impl SeizedSchematicApp {
         if c.args.is_empty() && crate::backstage::backstage_actions().any(|id| id == c.id) {
             out.push(format!("[{}]", i.tr("File")));
         }
-        for loc in self.state.ribbon.layout.locations(c) {
+        for loc in self.state.ribbon.locations.get(c).into_iter().flatten() {
             let path = format!("[{} | {}]", i.tr(&loc.tab), i.tr(&loc.group));
             out.push(if loc.user {
                 format!("{}: {path}", i.tr("User-defined"))

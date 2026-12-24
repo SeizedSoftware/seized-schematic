@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::prod_order::{Order, WorkState, WorkStep};
-use crate::prod_work::Filter;
+use crate::prod_order::{ConnectionKind, Order, RailKind, WorkState, WorkStep};
+use crate::prod_work::{ConnectionFilter, Filter};
 
 /// The name of each step's default scheme: editable, but never renamed or removed (BLD-047).
 pub const DEFAULT_SCHEME: &str = "Default";
@@ -53,8 +53,8 @@ pub const COMPONENT_PROPERTIES: &[&str] = &[
     "External documents",
 ];
 
-/// The properties a connection offers to columns; "Chain" turns on the daisy-chain colours
-/// (BLD-047).
+/// The properties a connection offers to columns (BLD-037, BLD-047); "Chain" turns on the
+/// daisy-chain colours (BLD-040).
 pub const CONNECTION_PROPERTIES: &[&str] = &[
     "Row number",
     "Designation",
@@ -63,12 +63,42 @@ pub const CONNECTION_PROPERTIES: &[&str] = &[
     "Colour",
     "Cross-section",
     "Type",
-    "Cable",
-    "Potential",
+    "Length",
+    "Bundle",
     "Holder",
     "Status",
     "Chain",
+    "Type number",
+    "Material",
+    "Potential",
+    "Potential type",
+    "Stripping length source",
+    "Stripping length target",
+    "Wiring direction source",
+    "Wiring direction target",
+    "Tightening torque source",
+    "Tightening torque target",
+    "Wire termination source",
+    "Wire termination target",
+    "Tool source",
+    "Tool target",
+    "Cable",
+    "Cable type",
+    "Cable length",
 ];
+
+/// The connection properties the simplified details show (BLD-045).
+pub const SIMPLIFIED_CONNECTION: &[&str] = &[
+    "Source",
+    "Target",
+    "Colour",
+    "Cross-section",
+    "Length",
+    "Status",
+];
+
+/// The fixed columns of a list of cables (BLD-037: no column scheme there).
+pub const CABLE_COLUMNS: &[&str] = &["Source", "Target", "Cable", "Cable type", "Cable length"];
 
 /// The properties step `step` offers (BLD-047).
 pub fn properties(step: WorkStep) -> &'static [&'static str] {
@@ -78,6 +108,29 @@ pub fn properties(step: WorkStep) -> &'static [&'static str] {
         WorkStep::Connections => CONNECTION_PROPERTIES,
         WorkStep::Modifications => &[],
     }
+}
+
+/// The properties of `step` a person gives (BLD-038): not those that name an item in the order
+/// or that the program derives.
+pub fn settable_properties(step: WorkStep) -> impl Iterator<Item = &'static str> {
+    let derived: &[&str] = match step {
+        WorkStep::RailsAndDucts => &["Row number", "Status", "Device tag", "Designation", "Type"],
+        WorkStep::Components => &["Row number", "Status", "Device tag"],
+        WorkStep::Connections => &[
+            "Row number",
+            "Status",
+            "Source",
+            "Target",
+            "Type",
+            "Chain",
+            "Holder",
+        ],
+        WorkStep::Modifications => &[],
+    };
+    properties(step)
+        .iter()
+        .copied()
+        .filter(move |p| !derived.contains(p))
 }
 
 /// The columns of step `step` when no scheme is defined.
@@ -98,9 +151,10 @@ fn default_columns(step: WorkStep) -> Vec<String> {
     c.iter().map(|s| s.to_string()).collect()
 }
 
-fn state_name(s: WorkState) -> &'static str {
+/// The name of state `s` as the lists show it.
+pub fn state_name(s: WorkState) -> &'static str {
     match s {
-        WorkState::Open => "Open",
+        WorkState::Open => "To do",
         WorkState::Done => "Installed",
         WorkState::Checked => "Checked",
         WorkState::Faulty => "Faulty",
@@ -125,7 +179,10 @@ pub fn value(o: &Order, step: WorkStep, index: usize, property: &str) -> String 
             };
             match property {
                 "Device tag" | "Designation" => r.designation.clone(),
-                "Type" => format!("{:?}", r.kind),
+                "Type" => match r.kind {
+                    RailKind::Rail => "Rail".into(),
+                    RailKind::Duct => "Duct".into(),
+                },
                 "Length" => format!("{}", r.length),
                 "Location" => r.enclosure.clone(),
                 "Status" => state_name(r.state).into(),
@@ -156,12 +213,23 @@ pub fn value(o: &Order, step: WorkStep, index: usize, property: &str) -> String 
                 "Target" => w.to.clone(),
                 "Colour" => w.color.clone(),
                 "Cross-section" => w.cross_section.clone(),
-                "Type" => format!("{:?}", w.kind),
+                "Type" => match w.kind {
+                    ConnectionKind::Wire => "Wire".into(),
+                    ConnectionKind::WireJumper => "Wire jumper".into(),
+                    ConnectionKind::Cable => "Cable".into(),
+                    ConnectionKind::Tube => "Tube".into(),
+                },
                 "Cable" => w.cable.clone(),
-                "Potential" | "Chain" => w.potential.clone(),
+                "Potential" => w.potential.clone(),
+                "Chain" => crate::prod_work::chain_colors(o)
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|c| (c + 1).to_string())
+                    .unwrap_or_default(),
                 "Holder" => w.holder.clone(),
                 "Status" => state_name(w.state).into(),
-                _ => String::new(),
+                _ => extra(&w.extra),
             }
         }
         WorkStep::Modifications => String::new(),
@@ -193,11 +261,37 @@ pub enum Button {
     Lock,
     Annotations,
     Tags,
-    Search,
-    WholeConnection,
-    EditConnection,
+    /// All of the item's properties in a dialog.
+    Properties,
+    Edit,
     PrintLabels,
     SendToMachine,
+}
+
+/// The actions step `step` offers to button schemes (BLD-035 to BLD-037, BLD-047), in the
+/// order a new scheme shows them.
+pub fn buttons(step: WorkStep) -> &'static [Button] {
+    match step {
+        WorkStep::RailsAndDucts | WorkStep::Components => &[
+            Button::Install,
+            Button::Lock,
+            Button::Annotations,
+            Button::Tags,
+            Button::Properties,
+            Button::Edit,
+        ],
+        WorkStep::Connections => &[
+            Button::Install,
+            Button::Lock,
+            Button::Annotations,
+            Button::Tags,
+            Button::Properties,
+            Button::Edit,
+            Button::PrintLabels,
+            Button::SendToMachine,
+        ],
+        WorkStep::Modifications => &[],
+    }
 }
 
 /// A button scheme of a work step (BLD-047): the actions shown in order and those behind the
@@ -262,6 +356,45 @@ pub struct Workflow {
     /// Advanced: add new elements.
     #[serde(default)]
     pub add_elements: bool,
+    /// What may be typed into properties, by step (BLD-038).
+    #[serde(default)]
+    pub edit_rules: BTreeMap<WorkStep, EditRules>,
+}
+
+/// The administrator's rules for editing the properties of one work step (BLD-038): the
+/// values a property offers, and the properties nobody edits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditRules {
+    #[serde(default)]
+    pub ranges: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub locked: Vec<String>,
+}
+
+impl Workflow {
+    pub fn rules(&self, step: WorkStep) -> Option<&EditRules> {
+        self.edit_rules.get(&step)
+    }
+
+    /// Whether `new` edits elements by other rules, which waits until nobody works on an
+    /// order (BLD-038).
+    pub fn edits_differently(&self, new: &Workflow) -> bool {
+        self.edit_properties != new.edit_properties
+            || self.add_elements != new.add_elements
+            || self.edit_rules != new.edit_rules
+    }
+}
+
+/// The values of a property from a text file (BLD-038): one per line, empty lines skipped,
+/// each once.
+pub fn range_from_text(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if !line.is_empty() && !out.iter().any(|x| x == line) {
+            out.push(line.to_string());
+        }
+    }
+    out
 }
 
 impl Schemes {
@@ -298,6 +431,9 @@ impl Schemes {
             if !matches!(p.step, WorkStep::RailsAndDucts | WorkStep::Components) {
                 return Err("Property lists are for rails, ducts and components".into());
             }
+            if p.name.trim().is_empty() {
+                return Err("Name the property list".into());
+            }
             if !names.insert((p.step, p.name.clone())) {
                 return Err(format!("Two property lists are named {}", p.name));
             }
@@ -324,6 +460,9 @@ impl Schemes {
         };
         let mut names = BTreeSet::new();
         for b in &self.buttons {
+            if b.name.trim().is_empty() {
+                return Err("Name the button scheme".into());
+            }
             if !names.insert((b.step, b.name.clone())) {
                 return Err(format!("Two button schemes are named {}", b.name));
             }
@@ -338,6 +477,9 @@ impl Schemes {
                 if !seen.insert(*a) {
                     return Err(format!("{}: {a:?} is placed twice", b.name));
                 }
+                if !buttons(b.step).contains(a) {
+                    return Err(format!("{}: {a:?} is no action of this step", b.name));
+                }
                 match a {
                     Button::PrintLabels if !has(crate::prod_devices::Interface::Printer) => {
                         return Err(format!("{}: no workplace has a label printer", b.name));
@@ -350,11 +492,8 @@ impl Schemes {
                             b.name
                         ));
                     }
-                    Button::EditConnection if !workflow.edit_properties => {
-                        return Err(format!(
-                            "{}: editing connections needs the advanced setting",
-                            b.name
-                        ));
+                    Button::Edit if !workflow.edit_properties => {
+                        return Err(format!("{}: editing needs the advanced setting", b.name));
                     }
                     _ => {}
                 }
@@ -366,29 +505,102 @@ impl Schemes {
     /// The columns of step `step` under the scheme the user chose (BLD-045 AC): that scheme's,
     /// else the step's default scheme's, else the built-in columns.
     pub fn columns(&self, step: WorkStep, chosen: Option<&str>) -> Vec<String> {
-        let find = |name: &str| {
-            self.columns
-                .iter()
-                .find(|s| s.step == step && s.name == name)
-                .map(|s| s.columns.clone())
-        };
-        chosen
-            .and_then(find)
-            .or_else(|| find(DEFAULT_SCHEME))
+        let mine = self.columns.iter().filter(|s| s.step == step);
+        pick(mine, chosen, |s| &s.name)
+            .map(|s| s.columns.clone())
             .unwrap_or_else(|| default_columns(step))
+    }
+
+    /// The four properties shown for the selected item of `step` (BLD-035), under the list the
+    /// user chose.
+    pub fn property_list(&self, step: WorkStep, chosen: Option<&str>) -> Vec<String> {
+        let mine = self.properties.iter().filter(|s| s.step == step);
+        pick(mine, chosen, |s| &s.name)
+            .map(|s| s.properties.clone())
+            .unwrap_or_else(|| {
+                let p: &[&str] = match step {
+                    WorkStep::RailsAndDucts => &["Designation", "Type", "Length", "Location"],
+                    WorkStep::Components => {
+                        &["Device tag", "Part number", "Mounted on", "Location"]
+                    }
+                    WorkStep::Connections | WorkStep::Modifications => &[],
+                };
+                p.iter().map(|s| s.to_string()).collect()
+            })
+    }
+
+    /// The actions shown for the selected item of `step` and those behind "more actions"
+    /// (BLD-047), under the scheme the user chose. Without a scheme every action shows that
+    /// needs no device and no advanced setting.
+    pub fn button_scheme(
+        &self,
+        step: WorkStep,
+        chosen: Option<&str>,
+        workflow: &Workflow,
+    ) -> (Vec<Button>, Vec<Button>) {
+        let mine = self.buttons.iter().filter(|s| s.step == step);
+        pick(mine, chosen, |s| &s.name)
+            .map(|s| (s.actions.clone(), s.more.clone()))
+            .unwrap_or_else(|| {
+                let shown = buttons(step)
+                    .iter()
+                    .copied()
+                    .filter(|b| match b {
+                        Button::PrintLabels | Button::SendToMachine => false,
+                        Button::Edit => workflow.edit_properties,
+                        _ => true,
+                    })
+                    .collect();
+                (shown, Vec::new())
+            })
     }
 
     /// The names of step `step`'s column schemes, the default first.
     pub fn column_scheme_names(&self, step: WorkStep) -> Vec<String> {
-        let mut names = vec![DEFAULT_SCHEME.to_string()];
-        names.extend(
+        names(
             self.columns
                 .iter()
-                .filter(|s| s.step == step && s.name != DEFAULT_SCHEME)
-                .map(|s| s.name.clone()),
-        );
-        names
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
     }
+
+    /// The names of step `step`'s property lists, the default first.
+    pub fn property_list_names(&self, step: WorkStep) -> Vec<String> {
+        names(
+            self.properties
+                .iter()
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
+    }
+
+    /// The names of step `step`'s button schemes, the default first.
+    pub fn button_scheme_names(&self, step: WorkStep) -> Vec<String> {
+        names(
+            self.buttons
+                .iter()
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
+    }
+}
+
+/// The scheme named `chosen`, else the default one.
+fn pick<'a, T>(
+    schemes: impl Iterator<Item = &'a T> + Clone,
+    chosen: Option<&str>,
+    name: impl Fn(&T) -> &String,
+) -> Option<&'a T> {
+    chosen
+        .and_then(|c| schemes.clone().find(|s| name(s) == c))
+        .or_else(|| schemes.clone().find(|s| name(s) == DEFAULT_SCHEME))
+}
+
+fn names<'a>(own: impl Iterator<Item = &'a String>) -> Vec<String> {
+    std::iter::once(DEFAULT_SCHEME.to_string())
+        .chain(own.filter(|n| *n != DEFAULT_SCHEME).cloned())
+        .collect()
 }
 
 /// What every production user reads of the administrator's settings (BLD-045, BLD-046):
@@ -397,6 +609,12 @@ impl Schemes {
 pub struct WorkflowView {
     pub workflow: Workflow,
     pub schemes: Schemes,
+    /// The tags to put on items, none while they are switched off (BLD-034).
+    #[serde(default)]
+    pub tags: Vec<crate::prod_notes::Tag>,
+    /// Whether people sign in at a workplace (BLD-048).
+    #[serde(default)]
+    pub workplaces: bool,
 }
 
 /// A filter of the work list (BLD-046).
@@ -444,6 +662,61 @@ pub fn filter_choices(
     values.into_iter().collect()
 }
 
+/// The values the connections list's filters offer (BLD-037, BLD-046): potentials, potential
+/// types and enclosures, with smart filter on only those the other filters leave.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectionChoices {
+    pub kinds: Vec<ConnectionKind>,
+    pub potentials: Vec<String>,
+    pub enclosures: Vec<String>,
+    /// The daisy chains' numbers.
+    pub chains: Vec<usize>,
+}
+
+/// See [`ConnectionChoices`].
+pub fn connection_choices(o: &Order, f: &ConnectionFilter, smart: bool) -> ConnectionChoices {
+    let others = |without: fn(&mut ConnectionFilter)| {
+        let mut x = if smart { f.clone() } else { Default::default() };
+        without(&mut x);
+        crate::prod_work::connection_rows(o, &x)
+    };
+    let wires = &o.data.connections;
+    let texts = |v: BTreeSet<&String>| -> Vec<String> {
+        v.into_iter().filter(|x| !x.is_empty()).cloned().collect()
+    };
+    let chains = crate::prod_work::chain_colors(o);
+    ConnectionChoices {
+        // The types a list can show are the order's, whatever else is filtered.
+        kinds: [
+            ConnectionKind::Wire,
+            ConnectionKind::WireJumper,
+            ConnectionKind::Cable,
+            ConnectionKind::Tube,
+        ]
+        .into_iter()
+        .filter(|k| wires.iter().any(|w| w.kind == *k))
+        .collect(),
+        potentials: texts(
+            others(|x| x.potential = None)
+                .into_iter()
+                .map(|k| &wires[k].potential)
+                .collect(),
+        ),
+        enclosures: texts(
+            others(|x| x.enclosure = None)
+                .into_iter()
+                .flat_map(|k| [&wires[k].from_enclosure, &wires[k].to_enclosure])
+                .collect(),
+        ),
+        chains: others(|x| x.chain = None)
+            .into_iter()
+            .filter_map(|k| chains[k])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// The user's display settings (BLD-044), kept on the workshop computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -463,6 +736,12 @@ pub struct UserSettings {
     pub shortcuts: bool,
     /// View and connection type switches with text beside the icon.
     pub button_text: bool,
+    /// The other set of status icons (BLD-035).
+    #[serde(default)]
+    pub alternative_icons: bool,
+    /// What the labels carry (BLD-039).
+    #[serde(default)]
+    pub labels: crate::prod_devices::LabelSettings,
     /// Column widths per step and column, when the administrator allows resizing.
     #[serde(default)]
     pub column_widths: BTreeMap<String, f32>,
@@ -484,6 +763,8 @@ impl Default for UserSettings {
             language: String::new(),
             shortcuts: false,
             button_text: true,
+            alternative_icons: false,
+            labels: Default::default(),
             column_widths: BTreeMap::new(),
             workflow: UserWorkflow::default(),
         }
@@ -525,6 +806,48 @@ pub struct UserWorkflow {
     /// The colour field shown beside the colour code.
     #[serde(default)]
     pub colour_field: bool,
+    /// The parts of device tags left out, by their prefix (`=`, `+`, `-`, `:`).
+    #[serde(default)]
+    pub hidden_tag_parts: BTreeSet<String>,
+}
+
+/// Device tag `tag` without the parts whose prefix is in `hidden` (BLD-045). A tag of which
+/// nothing would be left stays whole.
+pub fn shown_tag(tag: &str, hidden: &BTreeSet<String>) -> String {
+    const PREFIXES: [char; 6] = ['=', '+', '-', ':', '#', '&'];
+    if hidden.is_empty() {
+        return tag.to_string();
+    }
+    let mut parts: Vec<(String, String)> = Vec::new();
+    let mut at_prefix = false;
+    for c in tag.chars() {
+        if PREFIXES.contains(&c) {
+            if at_prefix && let Some((prefix, _)) = parts.last_mut() {
+                prefix.push(c);
+            } else {
+                parts.push((c.to_string(), String::new()));
+            }
+            at_prefix = true;
+        } else {
+            if parts.is_empty() {
+                parts.push((String::new(), String::new()));
+            }
+            if let Some((_, text)) = parts.last_mut() {
+                text.push(c);
+            }
+            at_prefix = false;
+        }
+    }
+    let left: String = parts
+        .iter()
+        .filter(|(prefix, _)| !hidden.contains(prefix))
+        .map(|(prefix, text)| format!("{prefix}{text}"))
+        .collect();
+    if left.is_empty() {
+        tag.to_string()
+    } else {
+        left
+    }
 }
 
 impl UserSettings {
@@ -570,12 +893,12 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
-            edit_rules: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),
             tags: BTreeMap::new(),
             activity: Vec::new(),
+            people: BTreeMap::new(),
         }
     }
 
@@ -601,7 +924,7 @@ mod tests {
             .iter()
             .map(|c| value(&o, WorkStep::Components, 0, c))
             .collect();
-        assert_eq!(row, ["-K1", "Open"]);
+        assert_eq!(row, ["-K1", "To do"]);
         assert_eq!(
             s.column_scheme_names(WorkStep::Components),
             ["Default", "Short"]
@@ -702,7 +1025,7 @@ mod tests {
             .check(&wf, &printer)
             .unwrap();
         assert!(
-            scheme(vec![Button::EditConnection], vec![])
+            scheme(vec![Button::Edit], vec![])
                 .check(&wf, &none)
                 .is_err()
         );
@@ -710,7 +1033,7 @@ mod tests {
             edit_properties: true,
             ..Workflow::default()
         };
-        scheme(vec![Button::EditConnection], vec![])
+        scheme(vec![Button::Edit], vec![])
             .check(&advanced, &none)
             .unwrap();
     }
@@ -749,5 +1072,64 @@ mod tests {
         u.reduced_rotation = true;
         assert!(u.lines_only(true));
         assert!(!u.lines_only(false));
+    }
+
+    #[test]
+    fn a_tag_shows_without_the_parts_left_out() {
+        // BLD-045: which parts of the device tag are shown.
+        let hide = |p: &[&str]| p.iter().map(|x| x.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(shown_tag("=A1+CAB-K1:13", &hide(&[])), "=A1+CAB-K1:13");
+        assert_eq!(shown_tag("=A1+CAB-K1:13", &hide(&["=", "+"])), "-K1:13");
+        assert_eq!(shown_tag("==P=A1+CAB-K1", &hide(&["=="])), "=A1+CAB-K1");
+        assert_eq!(shown_tag("+CAB", &hide(&["+"])), "+CAB", "never nothing");
+        assert_eq!(shown_tag("K1:13", &hide(&[":"])), "K1");
+    }
+
+    #[test]
+    fn the_chosen_list_and_buttons_apply_else_the_default_ones() {
+        // BLD-045, BLD-047.
+        const C: WorkStep = WorkStep::Components;
+        let mut s = Schemes::default();
+        assert_eq!(s.property_list(C, None).len(), 4);
+        let (shown, more) = s.button_scheme(C, None, &Workflow::default());
+        assert!(shown.contains(&Button::Install) && !shown.contains(&Button::Edit));
+        assert!(more.is_empty());
+        s.properties = vec![PropertyList {
+            step: C,
+            name: "Weights".into(),
+            properties: ["Device tag", "Weight", "Status", "Location"]
+                .map(String::from)
+                .to_vec(),
+        }];
+        s.buttons = vec![ButtonScheme {
+            step: C,
+            name: DEFAULT_SCHEME.into(),
+            actions: vec![Button::Lock],
+            more: vec![Button::Install, Button::Tags],
+        }];
+        assert_eq!(s.property_list(C, Some("Weights"))[1], "Weight");
+        assert_eq!(s.property_list_names(C), ["Default", "Weights"]);
+        let (shown, more) = s.button_scheme(C, Some("Gone"), &Workflow::default());
+        assert_eq!((shown.len(), more.len()), (1, 2));
+        let foreign = Schemes {
+            buttons: vec![ButtonScheme {
+                step: C,
+                name: "Print".into(),
+                actions: vec![Button::PrintLabels],
+                more: vec![],
+            }],
+            ..Schemes::default()
+        };
+        assert!(
+            foreign
+                .check(&Workflow::default(), &Workplaces::default())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_text_file_gives_a_value_range() {
+        // BLD-038: one value per line.
+        assert_eq!(range_from_text("BK\r\n\r\nBU \nBK\n"), ["BK", "BU"]);
     }
 }

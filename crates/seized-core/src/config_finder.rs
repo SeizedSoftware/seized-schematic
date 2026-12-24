@@ -3,8 +3,8 @@
 //! expression), the five-column CSV export, the subtractive view filter, the defining class
 //! of a value shown elsewhere, and notes attached to objects.
 //!
-//! Regular expressions use the `regex` crate's dialect: Java's lookaround and back
-//! references are not supported (KNOWN-GAPS).
+//! Regular expressions are Perl style with look-around and back references (`fancy-regex`),
+//! as in the form pages' validators.
 
 use crate::command::Change;
 use crate::config_component as cc;
@@ -65,7 +65,7 @@ impl Kind {
 /// case; empty text matches everything.
 #[derive(Debug, Clone)]
 pub struct Pattern {
-    re: Option<regex::Regex>,
+    re: Option<fancy_regex::Regex>,
     regex: bool,
 }
 
@@ -79,7 +79,7 @@ impl Pattern {
         } else {
             regex::escape(text)
         };
-        let re = regex::RegexBuilder::new(&source)
+        let re = fancy_regex::RegexBuilder::new(&source)
             .case_insensitive(!case_sensitive)
             .build()
             .map_err(|e| e.to_string())?;
@@ -90,7 +90,10 @@ impl Pattern {
     }
 
     pub fn is_match(&self, s: &str) -> bool {
-        self.re.as_ref().is_none_or(|r| r.is_match(s))
+        // An expression that goes back too often matches nothing.
+        self.re
+            .as_ref()
+            .is_none_or(|r| r.is_match(s).unwrap_or(false))
     }
 
     /// `s` with every match replaced by `with`; a regular expression's `with` may name its
@@ -99,7 +102,7 @@ impl Pattern {
         match &self.re {
             None => s.to_string(),
             Some(r) if self.regex => r.replace_all(s, with).into_owned(),
-            Some(r) => r.replace_all(s, regex::NoExpand(with)).into_owned(),
+            Some(r) => r.replace_all(s, fancy_regex::NoExpand(with)).into_owned(),
         }
     }
 }

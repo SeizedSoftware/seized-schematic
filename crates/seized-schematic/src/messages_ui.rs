@@ -266,6 +266,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         crate::table::Features {
             configurable: false,
             keyboard: false,
+            ..Default::default()
         },
         |ui, r, c| {
             let k = order[r];
