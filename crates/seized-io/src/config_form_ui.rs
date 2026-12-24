@@ -6,9 +6,10 @@
 use roxmltree::{Document, Node};
 use seized_core::config_form::{
     Button, Cells, ColGroup, ColSpec, ColumnFilter, Command, CommandEvent, DataColumn, Dialog,
-    Element, Event, Form, IncludeButton, InputKind, Instantiation, InstantiationKind, Look, Mailto,
-    MessageIcon, Nav, Open, OpenKind, Popup, ProgressKind, PureTable, RangeCheck, RowSpec, Switch,
-    Tab, Table, Tabs, Td, Text, Tooltip, Tree, Uis, Validators,
+    Element, Event, Extent, Form, IncludeButton, InputKind, Instantiation, InstantiationKind,
+    Length, Look, Mailto, MessageIcon, Nav, Open, OpenKind, Popup, ProgressKind, PureTable,
+    RangeCheck, RowSpec, Size, Span, Switch, Tab, Table, Tabs, Td, Text, TipFrame, Tooltip, Tree,
+    Uis, Validators,
 };
 
 fn tag(n: &Node) -> String {
@@ -91,6 +92,60 @@ fn look(n: &Node) -> Look {
         font: attr(n, "font"),
         fcolor: attr(n, "fColor"),
         bcolor: attr(n, "bColor"),
+        size: size(n),
+    }
+}
+
+/// Number attribute `name` of `n`; the schema check has refused anything else.
+fn number<T: std::str::FromStr>(n: &Node, name: &str) -> Option<T> {
+    n.attribute(name).and_then(|v| v.trim().parse().ok())
+}
+
+/// The size attributes of `n`: a value in pixels wins over the one in characters.
+fn size(n: &Node) -> Size {
+    let extent = |d: &str| {
+        let length = |which: &str| {
+            number(n, &format!("{d}{which}Px"))
+                .map(Length::Px)
+                .or_else(|| number(n, &format!("{d}{which}")).map(Length::Chars))
+        };
+        Extent {
+            size: length(""),
+            min: length("Min"),
+            max: length("Max"),
+        }
+    };
+    Size {
+        width: extent("hSize"),
+        height: extent("vSize"),
+    }
+}
+
+/// The width or height of a data table (ECU-020): pixels, or `fill`, which takes the room
+/// the page has within the limits `min` and `max`.
+fn span(
+    doc: &Document,
+    n: &Node,
+    name: &str,
+    fill: &str,
+    limits: [&str; 2],
+) -> Result<Span, String> {
+    let [min, max] = limits.map(|l| number(n, l));
+    match n.attribute(name).map(str::trim) {
+        None if min.is_some() || max.is_some() => Err(at(
+            doc,
+            n,
+            format!("{} and {} go with {name}=\"{fill}\"", limits[0], limits[1]),
+        )),
+        None => Ok(Span::Natural),
+        Some(v) if v.eq_ignore_ascii_case(fill) => Ok(Span::Fill { min, max }),
+        Some(v) => v.parse().map(Span::Px).map_err(|_| {
+            at(
+                doc,
+                n,
+                format!("{name} is a number of pixels or {fill}, not {v}"),
+            )
+        }),
     }
 }
 
@@ -283,27 +338,39 @@ fn cells(doc: &Document, n: &Node) -> Result<Vec<Cells>, String> {
     let mut out = Vec::new();
     for c in n.children().filter(Node::is_element) {
         match tag(&c).as_str() {
-            "td" => out.push(Cells::Td(Td {
-                align: attr(&c, "align"),
-                valign: attr(&c, "valign"),
-                bcolor: attr(&c, "bColor"),
-                colspan: attr(&c, "colSpan"),
-                rowspan: attr(&c, "rowSpan"),
-                readonly: attr(&c, "readonly"),
-                visible: visible(&c),
-                children: children(doc, &c)?,
-                line: row(doc, &c),
-            })),
+            "td" => out.push(Cells::Td(td(doc, &c)?)),
             "loop" => out.push(Cells::Loop {
                 receiver: attr(&c, "receiver")
                     .ok_or_else(|| at(doc, &c, "a loop needs a receiver"))?,
                 variable: attr(&c, "variable"),
                 cells: cells(doc, &c)?,
             }),
+            "include" => out.push(Cells::Include {
+                reference: attr(&c, "ref").ok_or_else(|| at(doc, &c, "an include needs a ref"))?,
+                receiver: attr(&c, "receiver")
+                    .ok_or_else(|| at(doc, &c, "an include needs a receiver"))?,
+                readonly: attr(&c, "readonly"),
+                visible: visible(&c),
+            }),
             _ => {}
         }
     }
     Ok(out)
+}
+
+/// One cell of a static table (ECU-019).
+fn td(doc: &Document, n: &Node) -> Result<Td, String> {
+    Ok(Td {
+        align: attr(n, "align"),
+        valign: attr(n, "valign"),
+        bcolor: attr(n, "bColor"),
+        colspan: attr(n, "colSpan"),
+        rowspan: attr(n, "rowSpan"),
+        readonly: attr(n, "readonly"),
+        visible: visible(n),
+        children: children(doc, n)?,
+        line: row(doc, n),
+    })
 }
 
 /// A static `table` (ECU-019).
@@ -374,7 +441,8 @@ fn pure_table(doc: &Document, n: &Node, line: u32) -> Result<PureTable, String> 
                         .ok_or_else(|| at(doc, &c, "a column needs a heading"))?,
                     visible: visible(&c),
                     readonly: attr(&c, "readonly"),
-                    width: c.attribute("hSizePx").and_then(|w| w.trim().parse().ok()),
+                    width: size(&c).width,
+                    tooltip: c.attribute("tooltip").map(Tooltip::of_attribute),
                     selection_receiver: attr(&c, "selectionReceiver"),
                     selection_value: attr(&c, "selectionValue"),
                     children: c
@@ -409,7 +477,14 @@ fn pure_table(doc: &Document, n: &Node, line: u32) -> Result<PureTable, String> 
         columns,
         filters,
         cell_selection: n.attribute("selectionMode") == Some("cell"),
-        rows: n.attribute("rows").and_then(|r| r.trim().parse().ok()),
+        rows: number(n, "rows"),
+        rows_min: number(n, "rowsMin"),
+        rows_max: number(n, "rowsMax"),
+        width: span(doc, n, "width", "fitToForm", ["minWidth", "maxWidth"])?,
+        height: span(doc, n, "height", "fillForm", ["minHeight", "maxHeight"])?,
+        freeze_left: number(n, "freezeLeft").unwrap_or(0),
+        freeze_right: number(n, "freezeRight").unwrap_or(0),
+        columns_max: number(n, "columnsMax").filter(|c: &usize| *c > 0),
         readonly: attr(n, "readonly"),
         visible: visible(n),
         line,
@@ -438,8 +513,27 @@ fn tab(doc: &Document, n: &Node) -> Result<Tab, String> {
 /// The elements below `n`; the nesting is checked already.
 fn children(doc: &Document, n: &Node) -> Result<Vec<Element>, String> {
     let mut out = Vec::new();
+    // Cells outside a table are there for the tables of other pages (ECU-019); the page itself
+    // shows them below each other.
+    let mut loose = false;
     for c in n.children().filter(Node::is_element) {
         let t = tag(&c);
+        if t == "td" {
+            let cell = Cells::Td(td(doc, &c)?);
+            match out.last_mut() {
+                Some(Element::Table(table)) if loose => table.cells.push(cell),
+                _ => out.push(Element::Table(Box::new(Table {
+                    columns: "1".into(),
+                    visible: "true".into(),
+                    cells: vec![cell],
+                    line: row(doc, &c),
+                    ..Default::default()
+                }))),
+            }
+            loose = true;
+            continue;
+        }
+        loose = false;
         if let Some(e) = element(doc, &c, &t)? {
             out.push(e);
         }
@@ -458,6 +552,12 @@ fn tooltip(doc: &Document, n: &Node) -> Option<Tooltip> {
         Some(page) => Tooltip::Page {
             component: None,
             page: page.to_string(),
+            window: TipFrame {
+                movable: yes(&t, "movable", true),
+                resizable: yes(&t, "resizable", true),
+                menu: yes(&t, "showMenu", true),
+                size: size(&t),
+            },
         },
         None => Tooltip::Text(content(doc.input_text(), &t)),
     })
@@ -568,6 +668,8 @@ fn open(doc: &Document, n: &Node, line: u32) -> Result<Open, String> {
                 title: attr(&d, "title"),
                 buttons,
                 commands,
+                size: size(&d),
+                visible: visible(&d),
             })
         }
         None => None,
@@ -581,6 +683,8 @@ fn open(doc: &Document, n: &Node, line: u32) -> Result<Open, String> {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" "),
+        img: attr(n, "img"),
+        look: look(n),
         readonly: attr(n, "readonly"),
         visible: visible(n),
         tooltip: tooltip(doc, n),
@@ -650,6 +754,7 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
             expanded: yes(n, "expanded", true),
             readonly: attr(n, "readonly"),
             visible: visible(n),
+            look: look(n),
             children: children(doc, n)?,
             line,
         },
@@ -660,12 +765,7 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
             line,
         },
         "gap" => Element::Gap {
-            px: n
-                .attribute("hSizePx")
-                .map(|v| v.trim().parse::<f32>())
-                .transpose()
-                .map_err(|_| at(doc, n, "hSizePx is a number"))?
-                .unwrap_or(8.0),
+            px: number(n, "hSizePx").unwrap_or(8.0),
             line,
         },
         "label" => {
@@ -725,6 +825,8 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
                 autoselect: yes(n, "autoselect", false),
                 style: attr(n, "style"),
                 text: attr(n, "text"),
+                img: attr(n, "img"),
+                visible_items: number(n, "visibleItemCount"),
                 link: attr(n, "link"),
                 readonly: attr(n, "readonly"),
                 visible: visible(n),
@@ -771,6 +873,9 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
                     Some(t) => Text::Formula(t),
                     None => Text::Literal(content(doc.input_text(), n)),
                 },
+                img: attr(n, "img"),
+                show_icon: yes(n, "showIcon", yes(n, "showImg", true)),
+                refresh: yes(n, "refresh", true),
                 readonly: attr(n, "readonly"),
                 visible: visible(n),
                 tooltip: tooltip(doc, n),
@@ -783,7 +888,9 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
         // ECU-036.
         "browser" => Element::Browser {
             url: attr(n, "url").ok_or_else(|| at(doc, n, "a browser needs a url"))?,
+            readonly: attr(n, "readonly"),
             visible: visible(n),
+            look: look(n),
             line,
         },
         // ECU-037.
@@ -798,6 +905,8 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
                 body,
                 text: attr(n, "text"),
                 button: n.attribute("type") == Some("button"),
+                img: attr(n, "img"),
+                look: look(n),
                 readonly: attr(n, "readonly"),
                 visible: visible(n),
                 tooltip: tooltip(doc, n),
@@ -858,8 +967,7 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
                 name: node.as_ref().and_then(|k| attr(k, "name")),
                 icon: node.as_ref().and_then(|k| attr(k, "icon")),
                 on_click,
-                bcolor: attr(n, "bColor"),
-                fcolor: attr(n, "fColor"),
+                look: look(n),
                 visible: visible(n),
                 line,
             }))
@@ -896,6 +1004,10 @@ fn element(doc: &Document, n: &Node, t: &str) -> Result<Option<Element>, String>
                 readonly: attr(n, "readonly"),
                 visible: visible(n),
                 always_show_dialog: yes(n, "alwaysShowDialog", false),
+                prefetch: yes(n, "prefetch", false),
+                img: attr(n, "img"),
+                visible_items: number(n, "visibleItemCount"),
+                look: look(n),
                 tooltip: tooltip(doc, n),
                 line,
             }))
@@ -1150,10 +1262,7 @@ mod tests {
                 "<uis><form id='a' title='A'><line><group title='g'/></line></form></uis>",
                 "line 1: group cannot be in line",
             ),
-            (
-                "<uis>\n<form title='A'/></uis>",
-                "line 2: a form needs an id",
-            ),
+            ("<uis>\n<form title='A'/></uis>", "line 2: form needs id"),
             (
                 "<uis><form id='a' title='A'/><form id='a' title='B'/></uis>",
                 "a second form with id a",
@@ -1165,7 +1274,7 @@ mod tests {
             ),
             (
                 "<uis><form id='a' title='A'><input/></form></uis>",
-                "an input needs a receiver",
+                "input needs receiver",
             ),
             ("<uis><form id='a' title='A'>", ""),
         ] {

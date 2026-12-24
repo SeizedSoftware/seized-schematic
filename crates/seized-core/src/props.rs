@@ -3610,6 +3610,24 @@ impl PropertyRegistry {
             ),
             (
                 crate::config_model::ASSEMBLY_CLASS,
+                crate::config_model::TIER_KEY,
+                "Reuse",
+                ValueType::Text,
+            ),
+            (
+                crate::config_action::ACTION_CLASS,
+                crate::config_action::IMAGE_KEY,
+                "Image",
+                ValueType::Text,
+            ),
+            (
+                crate::config_action::ACTION_CLASS,
+                crate::config_action::TOOLBAR_KEY,
+                "Project toolbar",
+                ValueType::Bool,
+            ),
+            (
+                crate::config_model::ASSEMBLY_CLASS,
                 crate::config_project::STATIC_KEY,
                 "Explicit variant update",
                 ValueType::Bool,

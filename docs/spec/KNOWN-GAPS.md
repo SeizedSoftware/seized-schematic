@@ -22,7 +22,6 @@ ECC-024 (form UI as XML description; see ECU), T14.26 · P3D-059 (viewer mode, l
 | PART-030, PART-036 | The VDMA 66413 import: the spec names the format and its mapping dialog but not the file's structure (elements, identifiers, value names); the import needs the published schema or a sample file before it can be written | T14.35 |
 | ECM | 3D placement rotation direction differs between surfaces and macros/grid; import name conflict (index vs. overwrite) | T14.26 |
 | MFG (busbar losses) | Formula reconstructed from stated inputs: R = (1/(σ·A))·(1+α·45 K), P = I²·R·l | T14.13 |
-| ECU | `freezeLeft`/`freezeRight` could be read as boolean or as counts (spec: integers) | T14.26 |
 | CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 | SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |
 
@@ -57,7 +56,7 @@ something is missing.
 | T14.23 | HPRJ-032 · HPRJ-065 · HPRJ-078 · HWS-029 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
 | T14.26 | ECC-009 · ECC-010 · ECC-011 · ECC-025 · ECC-036 · ECM-025 · ECM-028 · ECM-037 · ECM-039 · ECM-041 · ECM-048 · ECU-001 |
-| T14.28 | BLD-001 · BLD-023 · BLD-042 · BLD-044 · BLD-051 |
+| T14.28 | BLD-001 · BLD-023 · BLD-042 |
 | T14.30 | CLD-007 · CLD-008 · SYS-016 |
 | T14.31 | CLD-051 · CLD-070 · CLD-078 |
 | T14.32 | SYS-017 |

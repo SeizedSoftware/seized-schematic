@@ -1204,10 +1204,12 @@ fn rejecting_two_of_ten_agent_steps_leaves_the_checkpoint_plus_the_eight() {
         v
     };
     assert_eq!(contents(&s, page), want);
-    // Against the checkpoint: exactly the eight created, nothing else.
+    // Against the checkpoint: exactly the eight texts created, none changed or deleted.
     let d = s.checkpoint_diff("writer", "before-motor").unwrap();
     assert_eq!(d["diff"]["created"].as_array().unwrap().len(), 8);
-    assert!(d["diff"]["changed"].as_array().unwrap().is_empty());
+    // The page may be, by its modification date.
+    let changed = d["diff"]["changed"].as_array().unwrap();
+    assert!(changed.iter().all(|o| o["class"] == "page"), "{d}");
     assert!(d["diff"]["deleted"].as_array().unwrap().is_empty());
     // Each rejection is a step of its own, so the user can take it back.
     assert!(steps(&s)[0].starts_with("Reject: Agent writer"));
@@ -1837,8 +1839,14 @@ fn an_agent_configures_a_feeder_and_generates_the_schematic() {
     let mut s = test_state(tmp.path());
     let (line, _) = crate::config_generate_ui::tests::machine_line(&mut s, tmp.path());
     s.add_feeder_sample().unwrap();
-    s.set_config_imports(line, &["L".into(), ce::MECHATRONIC.into()])
-        .unwrap();
+    s.open_config_editor(line).unwrap();
+    s.workbench()
+        .unwrap()
+        .assemblies
+        .get_mut(&line)
+        .unwrap()
+        .imports = vec!["L".into(), ce::MECHATRONIC.into()];
+    s.save_config_assembly(line).unwrap();
     s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
     s.settings
         .set(TOKENS_SETTING, Value::Text("writer W external\n".into()))

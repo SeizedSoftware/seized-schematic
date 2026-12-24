@@ -33,7 +33,7 @@ mod tests {
     /// The command ids the window shows on the ribbon.
     fn shown(s: &AppState) -> Vec<String> {
         let mut ids = Vec::new();
-        for t in &s.ribbon.layout.tabs {
+        for t in &s.ribbon.layout().tabs {
             for g in crate::ribbon_ui::commands_where(t, |id| s.offers(id)).groups {
                 for item in g.items {
                     match item {

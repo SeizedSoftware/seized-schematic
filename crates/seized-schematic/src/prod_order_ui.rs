@@ -32,6 +32,9 @@ pub struct ProductionView {
     pub scanner: seized_core::prod_devices::Scanner,
     /// The connections step's filter (BLD-037).
     pub connections: seized_core::prod_work::ConnectionFilter,
+    /// The items marked for a bulk action (BLD-035), and whether a click marks.
+    pub marked: std::collections::BTreeSet<usize>,
+    pub marking: bool,
 }
 
 impl ProductionView {
@@ -49,13 +52,21 @@ impl ProductionView {
             hits: None,
             scanner: Default::default(),
             connections: Default::default(),
+            marked: Default::default(),
+            marking: false,
         }
+    }
+
+    /// Whether the connections list shows cables only, which has columns of its own
+    /// (BLD-037).
+    pub fn lists_cables(&self) -> bool {
+        self.connections.kind == Some(seized_core::prod_order::ConnectionKind::Cable)
     }
 }
 
 impl AppState {
-    /// Opens the order link `url` names (BLD-031) on the connected server: the order by name
-    /// (and workplace, when the link names one) opened for work, in the link's step at its
+    /// Opens the order link `url` names (BLD-031) on the connected server in the production
+    /// client: the order by name (and workplace, when the link names one) opened for work, in the link's step at its
     /// enclosure. A link for another login is refused.
     pub fn open_order_link(&mut self, url: &str) -> Result<(), String> {
         let link = DeepLink::parse(url.trim())?;
@@ -94,11 +105,17 @@ impl AppState {
         {
             return Err(format!("{} has no enclosure {e}", order.name));
         }
-        let mut order = client.open_order(&summary.id)?;
-        if let Some(step) = link.step {
-            order = client.enter_order_step(&summary.id, step)?;
+        let id = summary.id.clone();
+        if self.production_client.is_none() {
+            self.set_production_mode(true);
         }
-        self.production = Some(ProductionView::new(order, link.step, link.enclosure));
+        self.production_open(&id)?;
+        if let Some(v) = self.production.as_mut() {
+            v.enclosure = link.enclosure;
+        }
+        if let Some(step) = link.step {
+            self.production_enter(step)?;
+        }
         Ok(())
     }
 

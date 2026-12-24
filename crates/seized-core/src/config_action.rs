@@ -17,6 +17,9 @@ pub const FOR_CLASS_KEY: &str = "config_action.for_class";
 pub const IN_LIBRARY_KEY: &str = "config_action.in_library";
 pub const IN_PROJECT_KEY: &str = "config_action.in_project";
 pub const COUNT_KEY: &str = "config_action.selection_count";
+/// The image shown beside it, and whether the project catalog shows it as a button.
+pub const IMAGE_KEY: &str = "config_action.image";
+pub const TOOLBAR_KEY: &str = "config_action.toolbar";
 /// A call's command id, its argument formulas (one per line) and its place.
 pub const COMMAND_KEY: &str = "config_call.command";
 pub const ARGUMENTS_KEY: &str = "config_call.arguments";
@@ -321,6 +324,118 @@ pub fn calls(doc: &Document, action: ObjectId) -> Vec<(String, Vec<String>)> {
                     .collect(),
             )
         })
+        .collect()
+}
+
+/// A sequence action as its editor holds it (ECC-023).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sequence {
+    pub name: String,
+    pub label: String,
+    /// The popup path, its parts separated by slashes.
+    pub path: String,
+    pub for_class: String,
+    pub in_library: bool,
+    pub in_project: bool,
+    /// How many objects it takes: `1`, `1..2`, `3..6`, `+`.
+    pub count: String,
+    pub image: String,
+    pub toolbar: bool,
+    /// The calls in order: command and argument formulas.
+    pub calls: Vec<(String, Vec<String>)>,
+}
+
+/// Action `id` as its editor shows it.
+pub fn sequence(doc: &Document, id: ObjectId) -> Option<Sequence> {
+    let a = doc.get(id).filter(|o| o.class == ACTION_CLASS)?;
+    let on = |k: &str| a.get(k).and_then(Value::as_bool) == Some(true);
+    Some(Sequence {
+        name: cm::name(a).to_string(),
+        label: a.text(LABEL_KEY).to_string(),
+        path: a.text(PATH_KEY).to_string(),
+        for_class: a.text(FOR_CLASS_KEY).to_string(),
+        in_library: on(IN_LIBRARY_KEY),
+        in_project: on(IN_PROJECT_KEY),
+        count: a.text(COUNT_KEY).to_string(),
+        image: a.text(IMAGE_KEY).to_string(),
+        toolbar: on(TOOLBAR_KEY),
+        calls: calls(doc, id),
+    })
+}
+
+/// Whether `spec` names a number of objects [`count_accepts`] reads.
+fn count_reads(spec: &str) -> bool {
+    let number = |t: &str| t.trim().parse::<usize>().is_ok();
+    match spec.trim() {
+        "" | "+" => true,
+        s => match s.split_once("..") {
+            Some((lo, hi)) => number(lo) && (matches!(hi.trim(), "n" | "*" | "+") || number(hi)),
+            None => number(s),
+        },
+    }
+}
+
+/// The changes making action `id` what `s` says (ECC-023): refused where its class, its count,
+/// a command or an argument does not read.
+pub fn set_sequence(doc: &Document, id: ObjectId, s: &Sequence) -> Result<Vec<Change>, String> {
+    let old = sequence(doc, id).ok_or("No such action")?;
+    if cc::class_named(doc, &s.for_class).is_none() && !cc::is_system_type(&s.for_class) {
+        return Err(format!("There is no class {}", s.for_class));
+    }
+    if !count_reads(&s.count) {
+        return Err(format!(
+            "{} is no number of objects (1, 1..2, 3..6, +)",
+            s.count
+        ));
+    }
+    let mut out = Vec::new();
+    if s.name.trim() != old.name {
+        out.extend(cc::rename(doc, id, &s.name)?);
+    }
+    for (k, new, was) in [
+        (LABEL_KEY, &s.label, &old.label),
+        (PATH_KEY, &s.path, &old.path),
+        (FOR_CLASS_KEY, &s.for_class, &old.for_class),
+        (COUNT_KEY, &s.count, &old.count),
+        (IMAGE_KEY, &s.image, &old.image),
+    ] {
+        if new != was {
+            out.push(Change::set(id, k, Value::Text(new.trim().into())));
+        }
+    }
+    for (k, new, was) in [
+        (IN_LIBRARY_KEY, s.in_library, old.in_library),
+        (IN_PROJECT_KEY, s.in_project, old.in_project),
+        (TOOLBAR_KEY, s.toolbar, old.toolbar),
+    ] {
+        if new != was {
+            out.push(Change::set(id, k, Value::Bool(new)));
+        }
+    }
+    if s.calls != old.calls {
+        // The table is written anew: a call has nothing that refers to it.
+        let mut work = doc.clone();
+        let gone: Vec<Change> = doc
+            .children(id)
+            .filter(|o| o.class == CALL_CLASS)
+            .map(|o| Change::Remove(o.id))
+            .collect();
+        crate::command::apply_raw(&mut work, gone.clone());
+        out.extend(gone);
+        for (command, arguments) in &s.calls {
+            let c = add_call(&work, id, command.trim(), arguments)?;
+            crate::command::apply_raw(&mut work, vec![c.clone()]);
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// The changes deleting action `id` with its calls.
+pub fn remove_action(doc: &Document, id: ObjectId) -> Vec<Change> {
+    doc.children(id)
+        .map(|c| Change::Remove(c.id))
+        .chain([Change::Remove(id)])
         .collect()
 }
 

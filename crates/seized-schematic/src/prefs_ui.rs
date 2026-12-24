@@ -182,6 +182,14 @@ impl AppState {
         }
     }
 
+    /// The colours of the XML editor (ECC-029) in the order of the settings, none where the
+    /// theme's holds.
+    pub fn xml_colours(&self) -> [Option<Color32>; 5] {
+        cp::XML_COLOUR_SETTINGS.map(|(key, _)| {
+            cp::parse_colour(&self.settings.text(key)).map(|[r, g, b]| Color32::from_rgb(r, g, b))
+        })
+    }
+
     /// The background of a field with a warning (ECA-022).
     pub fn config_warning_colour(&self) -> Color32 {
         self.colour_setting(cp::WARNING_COLOUR_SETTING)
@@ -200,17 +208,76 @@ impl AppState {
     }
 
     /// Whether the window closes now (ECA-020): when exit was asked for and either it was
-    /// confirmed or the preferences do not ask; otherwise the confirmation opens.
+    /// confirmed or the preferences do not ask; otherwise the confirmation opens. What is not
+    /// saved in the configurator is asked about in any case.
     pub fn close_now(&mut self) -> bool {
         if !self.exit_requested {
             return false;
         }
-        if self.exit_confirmed || !self.settings.bool(cp::EXIT_CONFIRMATION_SETTING) {
+        if self.exit_confirmed
+            || !(self.settings.bool(cp::EXIT_CONFIRMATION_SETTING) || self.config_unsaved())
+        {
             return true;
         }
         self.exit_requested = false;
         self.dialog = Some(Dialog::ConfirmExit);
         false
+    }
+
+    /// Whether the configurator holds what exit would lose: projects are written with each
+    /// step, a model and its editors with Save (ECC-027).
+    fn config_unsaved(&mut self) -> bool {
+        self.config_model_dirty()
+            || crate::dock::config_editor_tabs(&self.dock)
+                .iter()
+                .any(|e| self.config_editor_dirty(*e))
+    }
+
+    /// Saves every edited editor and the model.
+    fn save_config_all(&mut self) -> Result<(), String> {
+        for e in crate::dock::config_editor_tabs(&self.dock) {
+            if self.config_action_dirty(e) {
+                self.save_config_action(e)?;
+            } else if self.config_assembly_dirty(e) {
+                self.save_config_assembly(e)?;
+            } else if self.config_editor_dirty(e) {
+                self.save_config_editor(e)?;
+            }
+        }
+        self.save_model()
+    }
+
+    /// The question before exit. Answers whether it stays open.
+    pub(crate) fn exit_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let i = self.i18n.clone();
+        let mut leave = None;
+        if self.config_unsaved() {
+            ui.label(i.tr("The configurator model has changes that are not saved."));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Save and exit")).clicked() {
+                    leave = Some(true);
+                    if let Err(e) = self.save_config_all() {
+                        self.report_error(e);
+                        leave = Some(false);
+                    }
+                }
+                if ui.button(i.tr("Exit without saving")).clicked() {
+                    leave = Some(true);
+                }
+                if ui.button(i.tr("Cancel")).clicked() {
+                    leave = Some(false);
+                }
+            });
+        } else {
+            ui.label(i.tr("Close Seized Schematic?"));
+            leave = crate::app::ok_cancel(ui, &i, "Exit");
+        }
+        if leave == Some(true) {
+            self.exit_confirmed = true;
+            self.exit_requested = true;
+        }
+        leave.is_none()
     }
 
     /// Writes one configurator message where the preferences send it besides the message log
@@ -418,6 +485,34 @@ mod tests {
         s.exit_requested = true;
         assert!(s.close_now());
         assert!(s.dialog.is_none(), "no prompt");
+    }
+
+    #[test]
+    fn exit_asks_about_a_model_not_saved_whatever_the_preference() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = tmp.path().join("m.sscm");
+        let mut s = test_state(tmp.path());
+        s.set_setting(cp::EXIT_CONFIRMATION_SETTING, Value::Bool(false))
+            .unwrap();
+        s.open_configurator().unwrap();
+        s.switch_model(&model, false).unwrap();
+        s.add_feeder_sample().unwrap();
+        s.exit_requested = true;
+        assert!(!s.close_now());
+        assert!(matches!(s.dialog, Some(Dialog::ConfirmExit)));
+        let mut h = egui_kittest::Harness::builder().build_ui_state(
+            |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| {
+                s.exit_ui(ui);
+            },
+            s,
+        );
+        h.run();
+        use egui_kittest::kittest::Queryable as _;
+        h.get_by_label("Save and exit").click();
+        h.step();
+        assert!(h.state().exit_confirmed);
+        assert!(!h.state_mut().config_model_dirty());
+        assert!(h.state_mut().close_now());
     }
 
     #[test]

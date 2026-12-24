@@ -277,6 +277,7 @@ fn sync_table(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut SyncDia
         crate::table::Features {
             configurable: true,
             keyboard: false,
+            ..Default::default()
         },
         |ui, r, c| {
             let row = &mut d.rows[rows[r]];
