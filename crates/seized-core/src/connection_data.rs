@@ -30,6 +30,9 @@ pub const CROSS_SECTION_UNIT_KEY: &str = "unit_for_connection_cross_section_diam
 pub const CROSS_SECTION_WITH_UNIT_KEY: &str = "connection_cross_section_diameter_with_unit";
 pub const ALTERNATIVE_KEY: &str = "alternative_connection_cross_section_diameter";
 pub const ALTERNATIVE_UNIT_KEY: &str = "unit_for_alternative_connection_cross_section_diameter";
+/// The bundle a connection is routed in, and the group that bundle belongs to.
+pub const BUNDLE_KEY: &str = "bundle";
+pub const BUNDLE_GROUP_KEY: &str = "bundle_group";
 pub const LENGTH_KEY: &str = "connection_length";
 pub const LENGTH_UNIT_KEY: &str = "connection_unit_of_length";
 /// CON-031: the length in the project's length unit, derived by the update.

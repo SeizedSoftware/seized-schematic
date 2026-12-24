@@ -1,20 +1,25 @@
-//! The integration hub of harness projects (T10.10, ADR-0157; spec HWS-041, HWS-045,
-//! HWS-047): the schematic's harness data as items keyed by full DT and connection ends,
-//! their states against the open 3D document, the data filter, placing functions with their
-//! library part or as rapid prototypes, and placing wires automatically once both ends are
-//! placed.
+//! The integration hub of harness projects (ADR-0157; spec HWS-041, HWS-043,
+//! HWS-045 to HWS-048): what the electrical project says of its harnesses, as items under one
+//! another, with their states against the open 3D document, and the data filter. Placing them
+//! is in [`crate::harness_hub_place`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::command::Change;
+use crate::harness_accessories as ac;
+use crate::harness_attached as at;
+use crate::harness_cable_place as hcp;
+use crate::harness_cable_units as cu;
 use crate::harness_doc as hd;
-use crate::harness_exchange::{FUNCTION_KEYS, File, FileConnection, FileEnd, FileFunction};
+use crate::harness_exchange::{CONNECTION_KEYS, File, FileConnection, FileEnd, FileFunction};
+use crate::harness_exchange_parts::{FileGroup, FilePart, Role};
+use crate::harness_groups as hg;
+use crate::harness_hub_placed::Placed;
 use crate::harness_library::{self as hl, ItemType};
-use crate::harness_navigator::{self as hn, At};
-use crate::harness_paths::{self as hpa, Draft, End, PathKind};
+use crate::harness_panel_layout::{self as pl, SourceSpace};
+use crate::harness_paths::{self as hpa, End, EndSide};
 use crate::harness_pins as pn;
+use crate::harness_protection as pt;
 use crate::object::{Document, Object, ObjectId};
-use crate::parts;
 use crate::value::Value;
 
 /// The hub's source on the harness project root: its path and kind (`project` or `file`).
@@ -22,9 +27,13 @@ pub const SOURCE_KEY: &str = "project.harness_hub_source";
 pub const SOURCE_KIND_KEY: &str = "project.harness_hub_kind";
 /// The data filter, one option per line (see [`Filter`]).
 pub const FILTER_KEY: &str = "project.harness_hub_filter";
-/// The item a placement or path was made from (ADR-0157).
+/// The item a placement or path was made from (ADR-0157), and an attached part, accessory or
+/// surface protection (HWS-048).
 pub const PLACEMENT_SOURCE_KEY: &str = "harness_placement.source_key";
 pub const PATH_SOURCE_KEY: &str = "harness_path.source_key";
+pub const ATTACHED_SOURCE_KEY: &str = "harness_attached.source_key";
+pub const ACCESSORY_SOURCE_KEY: &str = "harness_accessory.source_key";
+pub const PROTECTION_SOURCE_KEY: &str = "harness_protection.source_key";
 /// The end-point distance of automatically placed wires, mm (HWS-047).
 pub const END_DISTANCE_KEY: &str = "harness_document.end_distance";
 pub const DEFAULT_END_DISTANCE: f64 = 20.0;
@@ -32,6 +41,31 @@ pub const DEFAULT_END_DISTANCE: f64 = 20.0;
 pub const AUTO_PLACE_KEY: &str = "harness_document.auto_place_connections";
 /// A rapid prototype part (HWS-052): made in the project, not in a library.
 pub const PROTOTYPE_KEY: &str = "part.harness_rapid_prototype";
+
+/// Where an object of `class` keeps the item it was made from.
+pub fn source_key_of(class: &str) -> Option<&'static str> {
+    Some(match class {
+        hd::PLACEMENT_CLASS => PLACEMENT_SOURCE_KEY,
+        hd::PATH_CLASS => PATH_SOURCE_KEY,
+        at::CLASS => ATTACHED_SOURCE_KEY,
+        ac::CLASS => ACCESSORY_SOURCE_KEY,
+        pt::CLASS => PROTECTION_SOURCE_KEY,
+        _ => return None,
+    })
+}
+
+/// The item object `o` was made from; empty for what was made in the harness.
+pub fn source_key(o: &Object) -> &str {
+    source_key_of(&o.class).map_or("", |k| o.text(k))
+}
+
+/// The key of the item that stands for object `o`: the source's, else one of its own.
+pub fn item_key(o: &Object) -> String {
+    match source_key(o) {
+        "" => format!("object:{}", o.id),
+        k => k.to_string(),
+    }
+}
 
 /// The data filter (HWS-041, HWS-047).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -48,6 +82,8 @@ pub struct Filter {
     pub existing: bool,
     /// Use rapid prototype parts for parts without a library part.
     pub prototypes: bool,
+    /// Include single-line devices.
+    pub single_line: bool,
 }
 
 impl Filter {
@@ -59,6 +95,7 @@ impl Filter {
             (self.direct, "direct"),
             (self.existing, "existing"),
             (self.prototypes, "prototypes"),
+            (self.single_line, "single_line"),
         ] {
             if on {
                 out.push(w.to_string());
@@ -78,6 +115,7 @@ impl Filter {
                 "direct" => f.direct = true,
                 "existing" => f.existing = true,
                 "prototypes" => f.prototypes = true,
+                "single_line" => f.single_line = true,
                 _ => {
                     if let Some(h) = l.strip_prefix("harness:") {
                         f.harnesses.insert(h.to_string());
@@ -98,35 +136,304 @@ impl Filter {
     }
 }
 
+/// What the electrical project says: its data, one entry per device, and its layout spaces
+/// when it is a project rather than a file (HWS-051).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    pub functions: Vec<Function>,
+    pub connections: Vec<FileConnection>,
+    pub groups: Vec<FileGroup>,
+    pub layout: Vec<SourceSpace>,
+}
+
+/// A device, or one terminal of a strip.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Function {
+    pub file: FileFunction,
+    /// The parts on its pins, by the pins' designations (HWS-048).
+    pub pins: BTreeMap<String, Vec<FilePart>>,
+    /// The DT of the strip a terminal is in.
+    pub strip: Option<String>,
+}
+
+impl Function {
+    /// Its key: the DT, for a terminal with its designation.
+    pub fn key(&self) -> String {
+        if self.strip.is_some() {
+            self.file.name()
+        } else {
+            self.file.dt.clone()
+        }
+    }
+
+    /// The device position the source gives a terminal.
+    pub fn position(&self) -> &str {
+        self.file
+            .properties
+            .get(crate::terminal::POSITION_KEY)
+            .map_or("", String::as_str)
+    }
+}
+
+fn role_of(definition: &str) -> Option<crate::function_definitions::ReportRole> {
+    crate::function_definitions::library()
+        .get(definition)
+        .map(|d| d.report)
+}
+
+impl Source {
+    /// The devices of `file`: its functions of one DT are one, the pins of a plug among them;
+    /// each terminal of a strip is one of its own (HWS-046).
+    pub fn new(file: File, layout: Vec<SourceSpace>) -> Source {
+        use crate::function_definitions::ReportRole;
+        let mut functions: Vec<Function> = Vec::new();
+        for f in file.functions {
+            let role = role_of(&f.definition);
+            let terminal = role == Some(ReportRole::Terminal) && !f.terminal.is_empty();
+            let key = if terminal { f.name() } else { f.dt.clone() };
+            let same = functions
+                .iter_mut()
+                .find(|x| x.key() == key && x.strip.is_some() == terminal);
+            let pin = !terminal && !f.terminal.is_empty();
+            match same {
+                None => {
+                    let strip = terminal.then(|| f.dt.clone());
+                    let mut x = Function {
+                        strip,
+                        ..Function::default()
+                    };
+                    if pin {
+                        x.file = FileFunction {
+                            points: vec![f.terminal.clone()],
+                            terminal: String::new(),
+                            accessories: Vec::new(),
+                            part: String::new(),
+                            variant: String::new(),
+                            classification: Default::default(),
+                            ..f.clone()
+                        };
+                        x.pins.insert(f.terminal.clone(), pin_parts(&f));
+                    } else {
+                        x.file = f;
+                    }
+                    functions.push(x);
+                }
+                Some(x) if pin => {
+                    x.file.points.push(f.terminal.clone());
+                    x.pins
+                        .entry(f.terminal.clone())
+                        .or_default()
+                        .extend(pin_parts(&f));
+                    take_groups(&mut x.file, &f);
+                    x.file.single_line &= f.single_line;
+                }
+                // The contacts of a contactor, or the levels of a terminal: the one with the
+                // part leads.
+                Some(x) => {
+                    let mut f = f;
+                    if x.file.part.is_empty() && !f.part.is_empty() {
+                        std::mem::swap(&mut x.file, &mut f);
+                    }
+                    x.file.points.extend(f.points.iter().cloned());
+                    x.file.accessories.extend(f.accessories.iter().cloned());
+                    take_groups(&mut x.file, &f);
+                    // A device drawn elsewhere as well is not a single-line device.
+                    x.file.single_line &= f.single_line;
+                }
+            }
+        }
+        for f in &mut functions {
+            let mut seen = BTreeSet::new();
+            f.file
+                .points
+                .retain(|p| !p.is_empty() && seen.insert(p.clone()));
+        }
+        Source {
+            functions,
+            connections: file.connections,
+            groups: file.groups,
+            layout,
+        }
+    }
+
+    pub fn function(&self, key: &str) -> Option<&Function> {
+        self.functions.iter().find(|f| f.key() == key)
+    }
+
+    /// The names of the harnesses and cable units (HWS-047's data filter).
+    pub fn group_names(&self) -> (Vec<String>, Vec<String>) {
+        let mut h = BTreeSet::new();
+        let mut u = BTreeSet::new();
+        let names = self
+            .functions
+            .iter()
+            .map(|f| (&f.file.wire_harness_name, &f.file.cable_unit_name))
+            .chain(
+                self.connections
+                    .iter()
+                    .map(|k| (&k.wire_harness_name, &k.cable_unit_name)),
+            );
+        for (a, b) in names {
+            if !a.is_empty() {
+                h.insert(a.clone());
+            }
+            if !b.is_empty() {
+                u.insert(b.clone());
+            }
+        }
+        for g in &self.groups {
+            if g.cable_unit { &mut u } else { &mut h }.insert(g.name.clone());
+        }
+        (h.into_iter().collect(), u.into_iter().collect())
+    }
+}
+
+/// The parts on a pin: its main part, if it has one, is on it as well.
+fn pin_parts(f: &FileFunction) -> Vec<FilePart> {
+    let own = (!f.part.is_empty()).then(|| FilePart {
+        classification: f.classification.clone(),
+        ..FilePart::new(&f.part, &f.variant, Role::Accessory)
+    });
+    own.into_iter()
+        .chain(f.accessories.iter().cloned())
+        .collect()
+}
+
+/// `f` takes from `other` of its device the harness, cable unit and text it lacks.
+fn take_groups(f: &mut FileFunction, other: &FileFunction) {
+    for (a, b) in [
+        (&mut f.wire_harness_name, &other.wire_harness_name),
+        (&mut f.cable_unit_name, &other.cable_unit_name),
+        (&mut f.text, &other.text),
+    ] {
+        if a.is_empty() {
+            a.clone_from(b);
+        }
+    }
+    f.delete &= other.delete;
+}
+
+/// Where an accessory is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum On {
+    /// On the object itself.
+    Object,
+    /// On its pin of this designation.
+    Pin(String),
+    /// On the source or target end of a wire.
+    End(Role),
+    /// Of a wire harness or cable unit.
+    Group { cable_unit: bool },
+}
+
+/// A part that belongs to another item (HWS-048).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Accessory {
+    pub part: FilePart,
+    /// The key of the item, or the name of the harness or cable unit, it belongs to.
+    pub owner: String,
+    /// The item is a wire or cable.
+    pub on_path: bool,
+    pub on: On,
+}
+
+/// Whether an accessory of type `t` at `on` can have a place of its own (HWS-048): what goes on
+/// a harness and its bundles, the parts of a device, the label of a cable or wire.
+pub fn graphical(on: &On, on_path: bool, t: Option<ItemType>) -> bool {
+    use ItemType::*;
+    let Some(t) = t else { return false };
+    match on {
+        On::Group { cable_unit: false } => {
+            pt::is_protection(t)
+                || matches!(
+                    t,
+                    Label
+                        | CableTie
+                        | CableDuct
+                        | Backshell
+                        | ConnectorHousing
+                        | HookUp
+                        | LockSystem
+                )
+        }
+        On::Object if on_path => t == Label,
+        On::Object => t.is_connectable() || t.is_special_component() || t.is_leading() || t == Part,
+        // HWS-048: those of a cable unit, a pin and a wire's end have no graphics.
+        On::Group { .. } | On::Pin(_) | On::End(_) => false,
+    }
+}
+
 /// What an item is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    Function(FileFunction),
+    Function(Function),
+    /// A terminal strip: its terminals are under it.
+    Strip(String),
+    /// A cable: its conductors are under it.
+    Cable(Function),
     Connection(FileConnection),
+    Accessory(Accessory),
     /// An object of the document the source does not have.
     Object(ObjectId),
 }
 
-/// An item's state (HWS-042's list, those this task computes).
+/// An item's state (HWS-042).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
     Ready,
     Placed,
+    /// What it goes on is not placed yet: a wire's ends, an accessory's part.
+    PrerequisiteMissing,
     PartMismatch,
+    /// It is not where the layout space has it (HWS-051).
+    PositionMismatch,
     ConnectionMismatch,
     DeletedInSource,
     Added,
 }
 
 impl State {
+    pub const ALL: [State; 8] = [
+        State::Ready,
+        State::Placed,
+        State::PrerequisiteMissing,
+        State::PartMismatch,
+        State::PositionMismatch,
+        State::ConnectionMismatch,
+        State::DeletedInSource,
+        State::Added,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             State::Ready => "Ready to place",
             State::Placed => "Placed",
+            State::PrerequisiteMissing => "Prerequisite missing",
             State::PartMismatch => "Part mismatch",
+            State::PositionMismatch => "Position mismatch",
             State::ConnectionMismatch => "Connection mismatch",
             State::DeletedInSource => "Deleted in source project",
             State::Added => "Added object",
+        }
+    }
+}
+
+/// What a placed item belongs to differs from the source (HWS-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Misplaced {
+    /// It is under another item: a wire of another cable, an accessory on another pin.
+    Nesting,
+    WireHarness,
+    CableUnit,
+}
+
+impl Misplaced {
+    /// The action that puts it right.
+    pub fn action(self) -> &'static str {
+        match self {
+            Misplaced::Nesting => "Reset nesting",
+            Misplaced::WireHarness => "Assign wire harness",
+            Misplaced::CableUnit => "Assign cable unit",
         }
     }
 }
@@ -136,370 +443,681 @@ impl State {
 pub struct Item {
     pub key: String,
     pub label: String,
+    /// The key of the item it is under.
+    pub parent: Option<String>,
     pub harness: String,
     pub unit: String,
+    /// The layout space it is in.
+    pub space: String,
     pub kind: Kind,
     pub state: State,
+    pub misplaced: Vec<Misplaced>,
     /// The document's object made from it, if any.
     pub object: Option<ObjectId>,
 }
 
 impl Item {
-    /// The harness item type of a function's part (HWS-045: the library's classification
-    /// mapping).
-    pub fn item_type(&self) -> Option<ItemType> {
+    /// The harness item type (HWS-045: the library's classification mapping).
+    pub fn item_type(&self, doc: &Document) -> Option<ItemType> {
         match &self.kind {
-            Kind::Function(f) => function_type(f),
+            Kind::Function(f) | Kind::Cable(f) => function_type(&f.file),
+            Kind::Strip(_) => Some(ItemType::Terminal),
             Kind::Connection(_) => Some(ItemType::Wire),
-            Kind::Object(_) => None,
+            Kind::Accessory(a) => part_type(doc, &a.part),
+            Kind::Object(id) => doc.get(*id).and_then(|o| type_of(doc, o)),
         }
     }
+
+    /// The part the source gives it.
+    pub fn part(&self) -> Option<(&str, &str)> {
+        let (n, v) = match &self.kind {
+            Kind::Function(f) | Kind::Cable(f) => (&f.file.part, &f.file.variant),
+            Kind::Connection(k) => (&k.part, &k.variant),
+            Kind::Accessory(a) => (&a.part.part, &a.part.variant),
+            Kind::Strip(_) | Kind::Object(_) => return None,
+        };
+        (!n.is_empty()).then_some((n.as_str(), v.as_str()))
+    }
+}
+
+/// The item type of object `o`: its own, else its part's.
+pub fn type_of(doc: &Document, o: &Object) -> Option<ItemType> {
+    let (number, variant) = part_of(o);
+    hd::item_type(o).or_else(|| {
+        crate::part_reference::stored(doc, number, variant)
+            .and_then(hl::item_type)
+            .or(match o.class.as_str() {
+                hd::PATH_CLASS if hcp::cable_of(o) == Some(o.id) => Some(ItemType::Cable),
+                hd::PATH_CLASS if o.text(hd::PATH_KIND_KEY) == "wire" => Some(ItemType::Wire),
+                _ => None,
+            })
+    })
+}
+
+/// The part number and variant of an object of any kind the hub lists.
+pub fn part_of(o: &Object) -> (&str, &str) {
+    let (n, v) = part_keys(&o.class);
+    (o.text(n), o.text(v))
+}
+
+/// Where an object of `class` keeps its part number and variant.
+pub fn part_keys(class: &str) -> (&'static str, &'static str) {
+    match class {
+        hd::PATH_CLASS => (hpa::PART_KEY, hpa::VARIANT_KEY),
+        at::CLASS => (at::PART_KEY, at::VARIANT_KEY),
+        ac::CLASS => (ac::PART_KEY, ac::VARIANT_KEY),
+        pt::CLASS => (pt::PART_KEY, pt::VARIANT_KEY),
+        _ => (hd::PART_KEY, hd::VARIANT_KEY),
+    }
+}
+
+/// The item type of an accessory: the project's part, else what its classification maps to.
+pub fn part_type(doc: &Document, p: &FilePart) -> Option<ItemType> {
+    crate::part_reference::stored(doc, &p.part, &p.variant)
+        .and_then(hl::item_type)
+        .or_else(|| classified_type(p))
+}
+
+/// The item type accessory `p`'s classification maps to.
+pub fn classified_type(p: &FilePart) -> Option<ItemType> {
+    let [g, k, s] = &p.classification;
+    hl::implied(g, k, s)
 }
 
 /// The item type a source function's part maps to (HWS-045).
 pub fn function_type(f: &FileFunction) -> Option<ItemType> {
     let [g, p, s] = &f.classification;
     if g.is_empty() && p.is_empty() {
-        // No part data (an older file): a connectable object, as "undefined" maps.
-        return Some(ItemType::ConnectableObject);
+        // No part data: what the function itself is, else a connectable object, as
+        // "undefined" maps.
+        use crate::function_definitions::ReportRole;
+        return Some(match role_of(&f.definition) {
+            Some(ReportRole::Terminal) => ItemType::Terminal,
+            Some(ReportRole::Plug | ReportRole::Pin) => ItemType::Connector,
+            Some(ReportRole::Cable) => ItemType::Cable,
+            _ => ItemType::ConnectableObject,
+        });
     }
     hl::implied(g, p, s)
 }
 
+/// Whether item type `t` is a cable.
+pub fn is_cable(t: ItemType) -> bool {
+    matches!(
+        t,
+        ItemType::Cable | ItemType::PrefabricatedCable | ItemType::RibbonCable
+    )
+}
+
 /// A connection's key: its two ends, in order (ADR-0157).
 pub fn connection_key(a: &FileEnd, b: &FileEnd) -> String {
-    let (x, y) = if (&a.dt, &a.point) <= (&b.dt, &b.point) {
-        (a, b)
-    } else {
-        (b, a)
+    let side = |e: &FileEnd| match e.internal {
+        Some(true) => "i",
+        Some(false) => "e",
+        None => "",
     };
-    format!("{}:{}|{}:{}", x.dt, x.point, y.dt, y.point)
+    let (x, y) = if a <= b { (a, b) } else { (b, a) };
+    format!(
+        "{}:{}{}|{}:{}{}",
+        x.dt,
+        x.point,
+        side(x),
+        y.dt,
+        y.point,
+        side(y)
+    )
 }
 
-/// The placed part answering to source key `key`: by its hub key, else (HWS-046) a part
-/// without one named with that full device tag.
-fn placement_by_key<'a>(doc: &'a Document, document: ObjectId, key: &str) -> Option<&'a Object> {
-    let placements = || {
-        doc.children(document)
-            .filter(|o| o.class == hd::PLACEMENT_CLASS)
+/// What a wire is called (HWS-046): its designation, else its colour or number, else the full
+/// device tag of its cable, else its ends.
+pub fn wire_name(k: &FileConnection) -> String {
+    let of = |key: &str| {
+        k.properties
+            .get(key)
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
     };
-    placements()
-        .find(|o| o.text(PLACEMENT_SOURCE_KEY) == key)
-        .or_else(|| {
-            placements()
-                .find(|o| o.text(PLACEMENT_SOURCE_KEY).is_empty() && o.text(hd::NAME_KEY) == key)
-        })
+    of(CONNECTION_KEYS[0])
+        .or_else(|| of(CONNECTION_KEYS[1]))
+        .or(Some(k.cable.as_str()).filter(|c| !c.is_empty()))
+        .map_or_else(|| ends_label(k), str::to_string)
 }
 
-/// The pin of placement `p` designated `point` (in the project's parts copy).
-pub fn pin_of<'a>(doc: &'a Document, p: &Object, point: &str) -> Option<&'a Object> {
-    let part = crate::part_reference::stored(doc, p.text(hd::PART_KEY), p.text(hd::VARIANT_KEY))?;
-    pn::pins(doc, part.id)
-        .into_iter()
-        .find(|pin| pin.text(pn::DESIGNATION_KEY) == point)
+fn ends_label(k: &FileConnection) -> String {
+    format!(
+        "{}:{} - {}:{}",
+        k.source.dt, k.source.point, k.target.dt, k.target.point
+    )
 }
 
-fn end_matches(doc: &Document, e: End, want: &FileEnd) -> bool {
-    let End::Pin { placement, pin } = e else {
-        return false;
-    };
-    let (Some(p), Some(pin)) = (doc.get(placement), doc.get(pin)) else {
-        return false;
-    };
-    p.text(PLACEMENT_SOURCE_KEY) == want.dt && pin.text(pn::DESIGNATION_KEY) == want.point
+/// Collects the items of a source.
+struct Items<'a> {
+    doc: &'a Document,
+    document: ObjectId,
+    source: &'a Source,
+    filter: &'a Filter,
+    placed: Placed<'a>,
+    out: Vec<Item>,
+    /// The key of every item with its place in `out`.
+    keys: HashMap<String, usize>,
 }
 
-/// The hub's items for `file` filtered by `f`, with their states against 3D document
-/// `document` of project `doc` (HWS-041, HWS-043).
-pub fn items(file: &File, f: &Filter, doc: &Document, document: ObjectId) -> Vec<Item> {
-    let mut out = Vec::new();
-    let mut keys = BTreeSet::new();
-    for func in file.functions.iter().filter(|x| !x.delete) {
-        if !f.admits(&func.wire_harness_name, &func.cable_unit_name) {
-            continue;
+impl<'a> Items<'a> {
+    /// The item `key`, if it is listed.
+    fn listed(&self, key: &str) -> Option<&Item> {
+        self.keys.get(key).map(|n| &self.out[*n])
+    }
+
+    /// A key no item has yet, for the next one: `key`, else with a number.
+    fn free(&mut self, key: String) -> String {
+        let k = std::iter::once(key.clone())
+            .chain((2..).map(|n| format!("{key}#{n}")))
+            .find(|k| !self.keys.contains_key(k))
+            .expect("a free key");
+        self.keys.insert(k.clone(), self.out.len());
+        k
+    }
+
+    /// What of `o` differs from the groups the source names.
+    fn misplaced(&self, o: Option<ObjectId>, harness: &str, unit: &str) -> Vec<Misplaced> {
+        let Some(o) = o.and_then(|id| self.doc.get(id)) else {
+            return Vec::new();
+        };
+        let (h, u) = self.placed.groups(o);
+        let mut out = Vec::new();
+        if !harness.is_empty() && h != harness {
+            out.push(Misplaced::WireHarness);
         }
-        keys.insert(func.dt.clone());
-        let placed = placement_by_key(doc, document, &func.dt);
-        let state = match placed {
-            None => State::Ready,
-            Some(p)
-                if doc
-                    .get(p.id)
-                    .and_then(|p| {
-                        crate::part_reference::stored(
-                            doc,
-                            p.text(hd::PART_KEY),
-                            p.text(hd::VARIANT_KEY),
-                        )
-                    })
-                    .is_some_and(|part| {
-                        part.get(PROTOTYPE_KEY).and_then(Value::as_bool) != Some(true)
-                            && !func.part.is_empty()
-                            && parts::Part(part).number() != func.part
-                    }) =>
+        if !unit.is_empty() && u != unit {
+            out.push(Misplaced::CableUnit);
+        }
+        out
+    }
+
+    fn functions(&mut self) {
+        let source = self.source;
+        let cables: HashSet<&str> = source
+            .connections
+            .iter()
+            .map(|k| k.cable.as_str())
+            .collect();
+        let spaces: HashMap<&str, &str> = source
+            .layout
+            .iter()
+            .rev()
+            .flat_map(|s| s.items.iter().map(|i| (i.name.as_str(), s.name.as_str())))
+            .collect();
+        for f in source.functions.iter().filter(|f| !f.file.delete) {
+            let (harness, unit) = (&f.file.wire_harness_name, &f.file.cable_unit_name);
+            if !self.filter.admits(harness, unit) || f.file.single_line && !self.filter.single_line
             {
-                State::PartMismatch
-            }
-            Some(_) => State::Placed,
-        };
-        out.push(Item {
-            key: func.dt.clone(),
-            label: func.dt.clone(),
-            harness: func.wire_harness_name.clone(),
-            unit: func.cable_unit_name.clone(),
-            kind: Kind::Function(func.clone()),
-            state,
-            object: placed.map(|p| p.id),
-        });
-    }
-    for k in file.connections.iter().filter(|x| !x.delete) {
-        let direct = k.wire_harness_name.is_empty() && k.cable_unit_name.is_empty();
-        if direct && !(f.unassigned && f.direct)
-            || !direct && !f.admits(&k.wire_harness_name, &k.cable_unit_name)
-        {
-            continue;
-        }
-        let key = connection_key(&k.source, &k.target);
-        keys.insert(key.clone());
-        let path = doc
-            .children(document)
-            .find(|o| o.class == hd::PATH_CLASS && o.text(PATH_SOURCE_KEY) == key);
-        let state = match path {
-            None => State::Ready,
-            Some(w) => {
-                let (a, b) = (hpa::end(w, hpa::EndSide::A), hpa::end(w, hpa::EndSide::B));
-                let same = end_matches(doc, a, &k.source) && end_matches(doc, b, &k.target)
-                    || end_matches(doc, a, &k.target) && end_matches(doc, b, &k.source);
-                if same {
-                    State::Placed
-                } else {
-                    State::ConnectionMismatch
-                }
-            }
-        };
-        out.push(Item {
-            label: format!(
-                "{}:{} - {}:{}",
-                k.source.dt, k.source.point, k.target.dt, k.target.point
-            ),
-            key,
-            harness: k.wire_harness_name.clone(),
-            unit: k.cable_unit_name.clone(),
-            kind: Kind::Connection(k.clone()),
-            state,
-            object: path.map(|p| p.id),
-        });
-    }
-    // The document's objects: from a key the source no longer has, or (with Include existing
-    // objects) made in the harness module.
-    for o in doc
-        .children(document)
-        .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS)
-    {
-        let key = o.text(PLACEMENT_SOURCE_KEY).to_string() + o.text(PATH_SOURCE_KEY);
-        let state = if key.is_empty() {
-            if !f.existing {
                 continue;
             }
-            State::Added
-        } else if keys.contains(&key) {
-            continue;
-        } else {
-            State::DeletedInSource
+            if let Some(strip) = &f.strip
+                && !self
+                    .listed(&format!("strip:{strip}"))
+                    .is_some_and(|i| matches!(i.kind, Kind::Strip(_)))
+            {
+                let key = self.free(format!("strip:{strip}"));
+                self.out.push(Item {
+                    key,
+                    label: strip.clone(),
+                    parent: None,
+                    harness: harness.clone(),
+                    unit: unit.clone(),
+                    space: String::new(),
+                    kind: Kind::Strip(strip.clone()),
+                    // Settled once its terminals are known.
+                    state: State::Ready,
+                    misplaced: Vec::new(),
+                    object: None,
+                });
+            }
+            let key = self.free(f.key());
+            let cable =
+                function_type(&f.file).is_some_and(is_cable) || cables.contains(f.file.dt.as_str());
+            let object = if cable {
+                self.placed.of_class(hd::PATH_CLASS, &key)
+            } else {
+                self.placed.placement(&key)
+            };
+            let state = match object {
+                None => State::Ready,
+                Some(o) if self.placed.other_part(o, (&f.file.part, &f.file.variant)) => {
+                    State::PartMismatch
+                }
+                Some(o) if self.moved(o) => State::PositionMismatch,
+                Some(_) => State::Placed,
+            };
+            let object = object.map(|o| o.id);
+            // HWS-043: a terminal's device position in square brackets.
+            let label = match f.position() {
+                "" | "0" => key.clone(),
+                p => format!("{key} [{p}]"),
+            };
+            self.out.push(Item {
+                label,
+                parent: f.strip.as_ref().map(|s| format!("strip:{s}")),
+                harness: harness.clone(),
+                unit: unit.clone(),
+                space: spaces.get(key.as_str()).copied().unwrap_or("").to_string(),
+                misplaced: self.misplaced(object, harness, unit),
+                kind: if cable {
+                    Kind::Cable(f.clone())
+                } else {
+                    Kind::Function(f.clone())
+                },
+                state,
+                object,
+                key: key.clone(),
+            });
+            let mut parts: Vec<(On, FilePart)> = f
+                .file
+                .accessories
+                .iter()
+                .map(|p| (On::Object, p.clone()))
+                .collect();
+            for (pin, on) in &f.pins {
+                parts.extend(on.iter().map(|p| (On::Pin(pin.clone()), p.clone())));
+            }
+            self.accessories(&key, object, parts, harness, unit);
+        }
+    }
+
+    /// Whether `o` is not where its layout space has it now.
+    fn moved(&self, o: &Object) -> bool {
+        pl::layout_place(self.doc, self.document, &self.source.layout, o)
+            .is_some_and(|want| !pl::same_place(&want, &pl::transform_of(o)))
+    }
+
+    /// The parts of the item `owner` made `object` from.
+    fn accessories(
+        &mut self,
+        owner: &str,
+        object: Option<ObjectId>,
+        parts: Vec<(On, FilePart)>,
+        harness: &str,
+        unit: &str,
+    ) {
+        let on_path = self
+            .listed(owner)
+            .is_some_and(|i| matches!(i.kind, Kind::Cable(_) | Kind::Connection(_)));
+        // Each part with a place of its own is an item of its own.
+        let placed = &self.placed;
+        let each: Vec<(On, FilePart)> = parts
+            .into_iter()
+            .filter(|(_, p)| !p.delete)
+            .flat_map(|(on, p)| {
+                let apart = p.length.is_none() && graphical(&on, on_path, placed.part_type(&p));
+                let (times, count) = if apart {
+                    (p.count.max(1), 1)
+                } else {
+                    (1, p.count)
+                };
+                (0..times).map(move |_| (on.clone(), FilePart { count, ..p.clone() }))
+            })
+            .collect();
+        for (on, part) in each {
+            let place = match &on {
+                On::Object | On::Group { .. } => String::new(),
+                On::Pin(p) => format!(":{p}"),
+                On::End(Role::Target) => ">".into(),
+                On::End(_) => "<".into(),
+            };
+            let key = self.free(format!("{owner}/{place}/{}", part.part));
+            let a = Accessory {
+                part,
+                owner: owner.to_string(),
+                on_path,
+                on,
+            };
+            let placed = self.placed_accessory(&key, object, &a);
+            let state = match placed {
+                Some(o) if self.placed.other_part(o, (&a.part.part, &a.part.variant)) => {
+                    State::PartMismatch
+                }
+                Some(_) => State::Placed,
+                None if matches!(a.on, On::Group { .. }) => State::Ready,
+                None if self.takes(object, &a) => State::Ready,
+                None => State::PrerequisiteMissing,
+            };
+            let mut misplaced = self.misplaced(placed.map(|o| o.id), harness, unit);
+            if let (Some(p), Some(o)) = (placed, object)
+                && !self.on_owner(p, o, &a.on)
+            {
+                misplaced.insert(0, Misplaced::Nesting);
+            }
+            let of_group = matches!(a.on, On::Group { .. });
+            self.out.push(Item {
+                label: match &a.on {
+                    On::Pin(p) => format!(":{p} {}", a.part.part),
+                    _ => a.part.part.clone(),
+                },
+                // A harness's own accessories stand by themselves (HWS-048).
+                parent: (!of_group).then(|| owner.to_string()),
+                harness: harness.to_string(),
+                unit: unit.to_string(),
+                space: String::new(),
+                kind: Kind::Accessory(a),
+                state,
+                misplaced,
+                object: placed.map(|o| o.id),
+                key,
+            });
+        }
+    }
+
+    /// The object accessory `a` was made into, or one made by hand that answers to it.
+    fn placed_accessory(
+        &self,
+        key: &str,
+        owner: Option<ObjectId>,
+        a: &Accessory,
+    ) -> Option<&'a Object> {
+        self.placed.made(key).or_else(|| {
+            let owner = owner?;
+            self.placed
+                .own(&a.part.part, &a.part.variant)
+                .into_iter()
+                .find(|o| self.on_owner(o, owner, &a.on))
+        })
+    }
+
+    /// Whether attached part or accessory `o` is on `owner` at `on`.
+    fn on_owner(&self, o: &Object, owner: ObjectId, on: &On) -> bool {
+        let is = |key: &str, id: ObjectId| ObjectId::parse(o.text(key)) == Some(id);
+        let pin_at = |pin: ObjectId, d: &str| {
+            self.doc
+                .get(pin)
+                .is_some_and(|q| q.text(pn::DESIGNATION_KEY) == d)
         };
-        out.push(Item {
+        match (o.class.as_str(), on) {
+            (at::CLASS, On::Pin(d)) => {
+                is(at::PLACEMENT_KEY, owner)
+                    && ObjectId::parse(o.text(at::PIN_KEY)).is_some_and(|p| pin_at(p, d))
+                    || self.terminal_on(o, owner, d)
+            }
+            (at::CLASS, On::End(_)) => is(at::WIRE_KEY, owner),
+            (at::CLASS, _) => is(at::PLACEMENT_KEY, owner),
+            (_, On::Pin(d)) => {
+                is(ac::HOST_KEY, owner)
+                    && ObjectId::parse(o.text(ac::PIN_KEY)).is_some_and(|p| pin_at(p, d))
+            }
+            _ => is(ac::HOST_KEY, owner) || is(crate::harness_ties::ON_PATH_KEY, owner),
+        }
+    }
+
+    /// Whether attached part `o` is on the wire end that is on pin `d` of `owner`.
+    fn terminal_on(&self, o: &Object, owner: ObjectId, d: &str) -> bool {
+        let Some(w) = ObjectId::parse(o.text(at::WIRE_KEY)).and_then(|w| self.doc.get(w)) else {
+            return false;
+        };
+        let side = if o.text(at::SIDE_KEY) == at::side_text(EndSide::A) {
+            EndSide::A
+        } else {
+            EndSide::B
+        };
+        matches!(hpa::end(w, side), End::Pin { placement, pin }
+            if placement == owner && self.doc.get(pin).is_some_and(|q| q.text(pn::DESIGNATION_KEY) == d))
+    }
+
+    /// Whether accessory `a` can be placed on `owner`: a seal only on a pin with its wire.
+    fn takes(&self, owner: Option<ObjectId>, a: &Accessory) -> bool {
+        let Some(o) = owner.and_then(|id| self.doc.get(id)) else {
+            return false;
+        };
+        let On::Pin(d) = &a.on else { return true };
+        let Some(pin) = self.placed.pin(o, d) else {
+            return false;
+        };
+        self.placed.part_type(&a.part) != Some(ItemType::CavitySeal)
+            || self.placed.wired(o.id, pin.id)
+    }
+
+    fn connections(&mut self) {
+        let source = self.source;
+        for k in source.connections.iter().filter(|k| !k.delete) {
+            let (harness, unit) = (&k.wire_harness_name, &k.cable_unit_name);
+            let direct = harness.is_empty() && unit.is_empty() && k.cable.is_empty();
+            // A conductor comes with its cable, whatever harness it names itself.
+            let cable = self
+                .listed(&k.cable)
+                .filter(|i| matches!(i.kind, Kind::Cable(_)))
+                .map(|i| i.object);
+            let with_cable = cable.is_some();
+            if direct && !(self.filter.unassigned && self.filter.direct)
+                || !direct && !with_cable && !self.filter.admits(harness, unit)
+            {
+                continue;
+            }
+            let key = self.free(connection_key(&k.source, &k.target));
+            let path = self.placed.of_class(hd::PATH_CLASS, &key);
+            let cable_placed = cable.is_none_or(|c| c.is_some());
+            let state = match path {
+                None if cable_placed
+                    && self.placed.end(&k.source).is_some()
+                    && self.placed.end(&k.target).is_some() =>
+                {
+                    State::Ready
+                }
+                None => State::PrerequisiteMissing,
+                Some(w) if self.placed.runs(w, k).is_none() => State::ConnectionMismatch,
+                Some(w) if cable.is_none() && self.placed.other_part(w, (&k.part, &k.variant)) => {
+                    State::PartMismatch
+                }
+                Some(_) => State::Placed,
+            };
+            let mut misplaced = self.misplaced(path.map(|p| p.id), harness, unit);
+            if let Some(w) = path {
+                let now = ObjectId::parse(w.text(hcp::CABLE_KEY));
+                if now != cable.flatten() && (now.is_some() || cable_placed) {
+                    misplaced.insert(0, Misplaced::Nesting);
+                }
+            }
+            let object = path.map(|p| p.id);
+            self.out.push(Item {
+                label: ends_label(k),
+                parent: with_cable.then(|| k.cable.clone()),
+                harness: harness.clone(),
+                unit: unit.clone(),
+                space: String::new(),
+                kind: Kind::Connection(k.clone()),
+                state,
+                misplaced,
+                object,
+                key: key.clone(),
+            });
+            let parts = k
+                .accessories
+                .iter()
+                .map(|p| {
+                    let on = match p.role {
+                        Role::Accessory => On::Object,
+                        r => On::End(r),
+                    };
+                    (on, p.clone())
+                })
+                .collect();
+            self.accessories(&key, object, parts, harness, unit);
+        }
+    }
+
+    fn groups(&mut self) {
+        let source = self.source;
+        for g in &source.groups {
+            let (h, u) = if g.cable_unit {
+                ("", g.name.as_str())
+            } else {
+                (g.name.as_str(), "")
+            };
+            if !self.filter.admits(h, u) {
+                continue;
+            }
+            let owner = format!(
+                "{}:{}",
+                if g.cable_unit { "unit" } else { "harness" },
+                g.name
+            );
+            let on = On::Group {
+                cable_unit: g.cable_unit,
+            };
+            let parts = g.accessories.iter().map(|p| (on.clone(), p.clone()));
+            self.accessories(&owner, None, parts.collect(), h, u);
+        }
+    }
+
+    /// A strip is placed once all its terminals are.
+    fn strips(&mut self) {
+        let open: HashSet<String> = self
+            .out
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Function(_)) && i.object.is_none())
+            .filter_map(|i| i.parent.clone())
+            .collect();
+        let strips: HashMap<String, ObjectId> =
+            crate::harness_terminal_strips::strips(self.doc, self.document)
+                .into_iter()
+                .rev()
+                .map(|s| (format!("strip:{}", s.text(hd::NAME_KEY)), s.id))
+                .collect();
+        for i in &mut self.out {
+            if matches!(i.kind, Kind::Strip(_)) {
+                i.state = if open.contains(&i.key) {
+                    State::Ready
+                } else {
+                    State::Placed
+                };
+                i.object = strips.get(&i.key).copied();
+            }
+        }
+    }
+
+    /// The document's own objects: those of a key the source has no more, and with Include
+    /// existing objects those made in the harness (HWS-041).
+    fn objects(&mut self) {
+        let (harnesses, units) = self.source.group_names();
+        for o in self.doc.children(self.document) {
+            let key = source_key(o);
+            if key.is_empty()
+                || self.keys.contains_key(key)
+                || placed_with_cable(self.doc, &self.keys, o)
+            {
+                continue;
+            }
+            // An adopted or renamed part's key can be another item's name.
+            let (harness, unit) = self.placed.groups(o);
+            self.push_object(o, State::DeletedInSource, None, harness, unit);
+        }
+        if !self.filter.existing {
+            return;
+        }
+        // The groups made in the harness, then what is in them.
+        for g in hg::harnesses(self.doc, self.document)
+            .into_iter()
+            .chain(cu::units(self.doc, self.document))
+        {
+            let name = g.text(hd::NAME_KEY);
+            let unit = g.class == cu::CLASS;
+            if !if unit { &units } else { &harnesses }
+                .iter()
+                .any(|x| x == name)
+            {
+                let (h, u) = if unit { ("", name) } else { (name, "") };
+                self.push_object(g, State::Added, None, h, u);
+            }
+        }
+        let listed: HashSet<ObjectId> = self.out.iter().filter_map(|i| i.object).collect();
+        for o in self.doc.children(self.document) {
+            if source_key_of(&o.class).is_none()
+                || !source_key(o).is_empty()
+                || listed.contains(&o.id)
+                || ObjectId::parse(o.text(hcp::CABLE_KEY)).is_some()
+                || (o.class == hd::PATH_CLASS
+                    && !matches!(o.text(hd::PATH_KIND_KEY), "wire" | "cable"))
+            {
+                continue;
+            }
+            let (harness, unit) = self.placed.groups(o);
+            let added =
+                |name: &str, all: &[String]| !name.is_empty() && !all.iter().any(|x| x == name);
+            let shown = self.filter.admits(harness, unit)
+                || added(harness, &harnesses)
+                || added(unit, &units);
+            // What is on another object is under it; a leading part counts only as an accessory
+            // of a harness and a cable unit.
+            let parent = [
+                ac::HOST_KEY,
+                at::WIRE_KEY,
+                at::PLACEMENT_KEY,
+                crate::harness_ties::ON_PATH_KEY,
+            ]
+            .iter()
+            .find_map(|k| ObjectId::parse(o.text(k)))
+            .and_then(|p| self.doc.get(p))
+            .filter(|p| source_key_of(&p.class).is_some())
+            .map(item_key);
+            let one_group = harness.is_empty() != unit.is_empty();
+            let leading = type_of(self.doc, o).is_some_and(ItemType::is_leading);
+            if shown && !(leading && one_group && parent.is_none()) {
+                self.push_object(o, State::Added, parent, harness, unit);
+            }
+        }
+    }
+
+    fn push_object(
+        &mut self,
+        o: &Object,
+        state: State,
+        parent: Option<String>,
+        harness: &str,
+        unit: &str,
+    ) {
+        let key = self.free(item_key(o));
+        let label = match o.text(hd::NAME_KEY) {
+            "" => part_of(o).0.to_string(),
+            n => n.to_string(),
+        };
+        self.out.push(Item {
             key,
-            label: o.text(hd::NAME_KEY).to_string(),
-            harness: String::new(),
-            unit: String::new(),
+            label,
+            parent,
+            harness: harness.to_string(),
+            unit: unit.to_string(),
+            space: String::new(),
             kind: Kind::Object(o.id),
             state,
+            misplaced: Vec::new(),
             object: Some(o.id),
         });
     }
-    out
 }
 
-/// The harnesses and cable units the source names, for the data filter (HWS-047).
-pub fn groups(file: &File) -> (Vec<String>, Vec<String>) {
-    let mut h = BTreeSet::new();
-    let mut u = BTreeSet::new();
-    let names = file
-        .functions
-        .iter()
-        .map(|f| (&f.wire_harness_name, &f.cable_unit_name))
-        .chain(
-            file.connections
-                .iter()
-                .map(|k| (&k.wire_harness_name, &k.cable_unit_name)),
-        );
-    for (a, b) in names {
-        if !a.is_empty() {
-            h.insert(a.clone());
-        }
-        if !b.is_empty() {
-            u.insert(b.clone());
-        }
-    }
-    (h.into_iter().collect(), u.into_iter().collect())
+/// Whether `o` is a conductor whose cable the source has no more: the cable's row speaks for
+/// it.
+fn placed_with_cable(doc: &Document, keys: &HashMap<String, usize>, o: &Object) -> bool {
+    ObjectId::parse(o.text(hcp::CABLE_KEY))
+        .and_then(|c| doc.get(c))
+        .is_some_and(|c| source_key(c).is_empty() || !keys.contains_key(source_key(c)))
 }
 
-/// The number of a rapid prototype for full DT `dt`.
-pub fn prototype_number(dt: &str) -> String {
-    format!("RP-{dt}")
-}
-
-/// The changes making a rapid prototype of source function `f` in the project's parts copy
-/// (HWS-047, HWS-052): its mapped item type, one pin per connection point the source names.
-pub fn prototype(doc: &Document, f: &FileFunction, t: ItemType) -> Result<Vec<Change>, String> {
-    let number = prototype_number(&f.dt);
-    if crate::part_reference::stored(doc, &number, "").is_some() {
-        return Ok(Vec::new());
-    }
-    let (pid, mut out) = crate::harness_prototypes::new_part(doc, &number, t)?;
-    for point in &f.points {
-        let mut pin = Object::new(pn::PIN_CLASS);
-        pin.parent = Some(pid);
-        pin.props
-            .insert_raw(pn::DESIGNATION_KEY, 0, Value::Text(point.clone()));
-        out.push(Change::Insert(pin));
-    }
-    Ok(out)
-}
-
-/// Places source function `f` in `document` at `at` (HWS-047), as library part `part` (the
-/// library's object, already copied into the project by the caller) or, without one, as the
-/// rapid prototype `prototype` made. The placement takes the full DT as its name and the
-/// source key.
-pub fn place_function(
-    doc: &Document,
-    document: ObjectId,
-    f: &FileFunction,
-    part: &Object,
-    at: At,
-) -> Result<(ObjectId, Vec<Change>), String> {
-    let (id, mut out) = hn::place(doc, document, part, at)?;
-    out.push(Change::set(id, hd::NAME_KEY, Value::Text(f.dt.clone())));
-    out.push(Change::set(
-        id,
-        PLACEMENT_SOURCE_KEY,
-        Value::Text(f.dt.clone()),
-    ));
-    // HDOC-052: the reports name the function text the electrical project gave it.
-    if let Some(t) = f.properties.get(FUNCTION_KEYS[0]).filter(|t| !t.is_empty()) {
-        out.push(Change::set(
-            id,
-            crate::harness_report_cells::FUNCTION_TEXT_KEY,
-            Value::Text(t.clone()),
-        ));
-    }
-    // Harnesses from the hub (T10.11): the placement joins its source harness, made when
-    // the document lacks it; no propagation, as the source says what belongs.
-    if !f.wire_harness_name.is_empty() {
-        let (h, made) = crate::harness_groups::ensure(doc, document, &f.wire_harness_name);
-        out.extend(made);
-        out.push(Change::set(
-            id,
-            crate::harness_groups::MEMBER_KEY,
-            Value::Text(h.0.to_string()),
-        ));
-    }
-    // HPRJ-091: and its source cable unit, made when missing.
-    if !f.cable_unit_name.is_empty() {
-        let mut work = doc.clone();
-        crate::command::apply_raw(&mut work, out.clone());
-        let (u, made) = crate::harness_cable_units::ensure(&work, document, &f.cable_unit_name);
-        crate::command::apply_raw(&mut work, made.clone());
-        out.extend(made);
-        out.push(crate::harness_cable_units::add(&work, document, u, &[id])?);
-    }
-    Ok((id, out))
-}
-
-fn distance(doc: &Document, document: ObjectId) -> f64 {
-    doc.get(document)
-        .and_then(|d| d.get(END_DISTANCE_KEY))
-        .and_then(Value::as_dec)
-        .unwrap_or(DEFAULT_END_DISTANCE)
-}
-
-/// Auto place connections (HWS-047): for each ready connection of `items` whose two end
-/// functions are placed and have the pins, a wire between them with a control point at the
-/// end-point distance from each pin, towards the other end. Connections of cable units are
-/// left to be placed by hand.
-pub fn auto_place(doc: &Document, document: ObjectId, items: &[Item]) -> Vec<Change> {
-    let d = distance(doc, document);
-    let mut out = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    for it in items.iter().filter(|i| i.state == State::Ready) {
-        let Kind::Connection(k) = &it.kind else {
-            continue;
-        };
-        if !k.cable_unit_name.is_empty() {
-            continue;
-        }
-        let end = |e: &FileEnd| -> Option<End> {
-            let p = placement_by_key(doc, document, &e.dt)?;
-            let pin = pin_of(doc, p, &e.point)?;
-            Some(End::Pin {
-                placement: p.id,
-                pin: pin.id,
-            })
-        };
-        let (Some(a), Some(b)) = (end(&k.source), end(&k.target)) else {
-            continue;
-        };
-        let (Some(pa), Some(pb)) = (hpa::end_position(doc, a), hpa::end_position(doc, b)) else {
-            continue;
-        };
-        let v = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        let mut draft = Draft::new(PathKind::Wire, Default::default());
-        draft.start = Some(a);
-        if len > 2.0 * d {
-            let u = v.map(|x| x / len);
-            draft.points = vec![
-                [pa[0] + u[0] * d, pa[1] + u[1] * d, pa[2] + u[2] * d],
-                [pb[0] - u[0] * d, pb[1] - u[1] * d, pb[2] - u[2] * d],
-            ];
-        }
-        let Ok((id, mut cs)) = hpa::finish(doc, document, &draft, b, None) else {
-            continue;
-        };
-        // Wires made in one pass need names of their own: finish numbers from the document.
-        let name = (1..)
-            .map(|n| format!("W{n}"))
-            .find(|c| {
-                !names.contains(c)
-                    && !doc
-                        .children(document)
-                        .any(|o| o.class == hd::PATH_CLASS && o.text(hd::NAME_KEY) == c)
-            })
-            .expect("a free name");
-        names.push(name.clone());
-        cs.push(Change::set(id, hd::NAME_KEY, Value::Text(name)));
-        cs.push(Change::set(
-            id,
-            PATH_SOURCE_KEY,
-            Value::Text(it.key.clone()),
-        ));
-        // Harnesses from the hub (T10.11): the wire joins its source harness when the
-        // document has it.
-        if let Some(h) = crate::harness_groups::harnesses(doc, document)
-            .into_iter()
-            .find(|h| {
-                !k.wire_harness_name.is_empty() && h.text(hd::NAME_KEY) == k.wire_harness_name
-            })
-        {
-            cs.push(Change::set(
-                id,
-                crate::harness_groups::MEMBER_KEY,
-                Value::Text(h.id.0.to_string()),
-            ));
-        }
-        out.extend(cs);
-    }
-    out
+/// The hub's items of `source` filtered by `f`, with their states against 3D document
+/// `document` of project `doc` (HWS-041, HWS-043), what is under another item after it.
+pub fn items(source: &Source, f: &Filter, doc: &Document, document: ObjectId) -> Vec<Item> {
+    let mut all = Items {
+        doc,
+        document,
+        source,
+        filter: f,
+        placed: Placed::of(doc, document),
+        out: Vec::new(),
+        keys: HashMap::new(),
+    };
+    all.functions();
+    all.connections();
+    all.groups();
+    all.strips();
+    all.objects();
+    all.out
 }
 
 /// Whether auto place is on for `document` (on unless switched off).
@@ -511,11 +1129,11 @@ pub fn auto_place_on(doc: &Document, document: ObjectId) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
 
-    fn func(dt: &str, harness: &str, cls: [&str; 3], points: &[&str]) -> FileFunction {
+    pub fn func(dt: &str, harness: &str, cls: [&str; 3], points: &[&str]) -> FileFunction {
         FileFunction {
             dt: dt.into(),
             wire_harness_name: harness.into(),
@@ -525,7 +1143,7 @@ mod tests {
         }
     }
 
-    fn conn(a: (&str, &str), b: (&str, &str), harness: &str) -> FileConnection {
+    pub fn conn(a: (&str, &str), b: (&str, &str), harness: &str) -> FileConnection {
         FileConnection {
             source: FileEnd::new(a.0, a.1),
             target: FileEnd::new(b.0, b.1),
@@ -534,32 +1152,24 @@ mod tests {
         }
     }
 
-    const PLUG: [&str; 3] = ["electrical_engineering", "plugs", "general"];
+    pub const PLUG: [&str; 3] = ["electrical_engineering", "plugs", "general"];
 
     /// H1: two plugs and three connections; a circuit breaker and a cable clamp; a direct
     /// connection outside any harness.
-    fn source() -> File {
+    pub fn file() -> File {
+        let breaker = [
+            "electrical_engineering",
+            "protection_devices",
+            "circuit_breaker",
+        ];
+        let clamp = ["mechanics", "routing_accessories", "cable_tubing_clamp"];
         File {
             source: "Machine".into(),
             functions: vec![
                 func("=A+B-X1", "H1", PLUG, &["1", "2", "3"]),
                 func("=A+B-X2", "H1", PLUG, &["1", "2", "3"]),
-                func(
-                    "=A+B-Q1",
-                    "H1",
-                    [
-                        "electrical_engineering",
-                        "protection_devices",
-                        "circuit_breaker",
-                    ],
-                    &["1", "2"],
-                ),
-                func(
-                    "=A+B-CL1",
-                    "H1",
-                    ["mechanics", "routing_accessories", "cable_tubing_clamp"],
-                    &[],
-                ),
+                func("=A+B-Q1", "H1", breaker, &["1", "2"]),
+                func("=A+B-CL1", "H1", clamp, &[]),
             ],
             connections: vec![
                 conn(("=A+B-X1", "1"), ("=A+B-X2", "1"), "H1"),
@@ -567,10 +1177,15 @@ mod tests {
                 conn(("=A+B-X1", "3"), ("=A+B-X2", "3"), "H1"),
                 conn(("=A+B-Q1", "1"), ("=A+B-X1", "1"), ""),
             ],
+            ..File::default()
         }
     }
 
-    fn project() -> (Document, ObjectId) {
+    pub fn source(f: File) -> Source {
+        Source::new(f, Vec::new())
+    }
+
+    pub fn project() -> (Document, ObjectId) {
         let mut doc = Document::new();
         doc.insert(Object::new(crate::props::class::PROJECT));
         let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
@@ -579,152 +1194,138 @@ mod tests {
         (doc, id)
     }
 
-    fn place(doc: &mut Document, document: ObjectId, f: &FileFunction, at: [f64; 3]) -> ObjectId {
-        let t = function_type(f).unwrap();
-        let cs = prototype(doc, f, t).unwrap();
-        apply_raw(doc, cs);
-        let part = crate::part_reference::stored(doc, &prototype_number(&f.dt), "")
-            .unwrap()
-            .clone();
-        let (id, cs) = place_function(doc, document, f, &part, At::Free(at)).unwrap();
-        apply_raw(doc, cs);
-        id
+    /// Every harness and cable unit, with rapid prototypes.
+    pub fn everything() -> Filter {
+        Filter {
+            all: true,
+            prototypes: true,
+            ..Filter::default()
+        }
     }
 
     #[test]
     fn the_filter_and_the_mapping() {
-        let file = source();
-        assert_eq!(groups(&file).0, vec!["H1".to_string()]);
+        let source = source(file());
+        assert_eq!(source.group_names().0, vec!["H1".to_string()]);
         let (doc, document) = project();
-        let f = Filter {
-            all: true,
-            ..Filter::default()
-        };
-        let it = items(&file, &f, &doc, document);
+        let f = everything();
+        let it = items(&source, &f, &doc, document);
         // Four functions and H1's three connections; the direct one needs both options.
         assert_eq!(it.len(), 7);
-        assert!(it.iter().all(|i| i.state == State::Ready));
+        // A wire waits for what it connects.
+        assert!(it.iter().all(|i| {
+            i.state
+                == match i.kind {
+                    Kind::Connection(_) => State::PrerequisiteMissing,
+                    _ => State::Ready,
+                }
+        }));
         let direct = Filter {
             unassigned: true,
             direct: true,
             ..f.clone()
         };
-        assert_eq!(items(&file, &direct, &doc, document).len(), 8);
+        assert_eq!(items(&source, &direct, &doc, document).len(), 8);
         assert_eq!(Filter::from_text(&direct.to_text()), direct);
         let named = Filter {
             harnesses: ["H2".to_string()].into(),
             ..Filter::default()
         };
-        assert!(items(&file, &named, &doc, document).is_empty());
+        assert!(items(&source, &named, &doc, document).is_empty());
         // T10.10 AC: a circuit breaker and a cable clamp map to a protection device and a
         // leading part.
-        let t = |dt: &str| it.iter().find(|i| i.key == dt).and_then(Item::item_type);
+        let t = |dt: &str| {
+            it.iter()
+                .find(|i| i.key == dt)
+                .and_then(|i| i.item_type(&doc))
+        };
         assert_eq!(t("=A+B-Q1"), Some(ItemType::ProtectionDevice));
         assert_eq!(t("=A+B-CL1"), Some(ItemType::LeadingPart));
         assert_eq!(t("=A+B-X1"), Some(ItemType::Connector));
     }
 
     #[test]
-    fn a_function_of_a_source_cable_unit_joins_that_unit() {
-        // HPRJ-091: units come from the hub.
-        let mut file = source();
-        file.functions[0].cable_unit_name = "U1".into();
-        file.functions[1].cable_unit_name = "U1".into();
-        let (mut doc, document) = project();
-        let a = place(&mut doc, document, &file.functions[0], [0.0; 3]);
-        let b = place(&mut doc, document, &file.functions[1], [200.0, 0.0, 0.0]);
-        let units = crate::harness_cable_units::units(&doc, document);
-        assert_eq!(units.len(), 1);
-        assert_eq!(units[0].text(hd::NAME_KEY), "U1");
-        for x in [a, b] {
-            assert_eq!(
-                crate::harness_cable_units::unit_of(&doc, document, x),
-                Some(units[0].id)
-            );
-        }
-    }
-
-    #[test]
-    fn placing_both_plugs_places_three_wires_at_the_distance() {
-        let file = source();
-        let (mut doc, document) = project();
-        let f = Filter {
-            all: true,
-            ..Filter::default()
-        };
-        let x1 = place(&mut doc, document, &file.functions[0], [0.0; 3]);
-        let it = items(&file, &f, &doc, document);
-        assert_eq!(
-            it.iter().find(|i| i.key == "=A+B-X1").unwrap().state,
-            State::Placed
-        );
-        // One end placed: nothing to wire yet.
-        assert!(auto_place(&doc, document, &it).is_empty());
-        place(&mut doc, document, &file.functions[1], [200.0, 0.0, 0.0]);
-        let it = items(&file, &f, &doc, document);
-        let cs = auto_place(&doc, document, &it);
-        apply_raw(&mut doc, cs);
-        let it = items(&file, &f, &doc, document);
-        let wires: Vec<&Item> = it
-            .iter()
-            .filter(|i| matches!(i.kind, Kind::Connection(_)))
-            .collect();
-        assert_eq!(wires.len(), 3);
-        assert!(wires.iter().all(|w| w.state == State::Placed));
-        // T10.10 AC: the first control point sits the end-point distance from the pin.
-        let w = doc.get(wires[0].object.unwrap()).unwrap();
-        let pts = hpa::points(&doc, w);
-        assert!(((pts[1].at - pts[0].at).length() - DEFAULT_END_DISTANCE).abs() < 1e-9);
-        let names: BTreeSet<&str> = doc
-            .children(document)
-            .filter(|o| o.class == hd::PATH_CLASS)
-            .map(|o| o.text(hd::NAME_KEY))
-            .collect();
-        assert_eq!(names.len(), 3);
-        // T10.11: the hub's harness H1 exists and holds the plugs and the wires.
-        let h1 = crate::harness_groups::harnesses(&doc, document)[0];
-        assert_eq!(h1.text(hd::NAME_KEY), "H1");
-        assert_eq!(
-            crate::harness_groups::members(&doc, document, h1.id).len(),
-            5
-        );
-        // A change in the source shows: a connection gone is deleted in source; the
-        // placement keeps its DT as its name.
-        let mut changed = file.clone();
-        changed.connections.remove(0);
-        let it = items(&changed, &f, &doc, document);
-        assert_eq!(
-            it.iter()
-                .filter(|i| i.state == State::DeletedInSource)
-                .count(),
-            1
-        );
-        assert_eq!(doc.get(x1).unwrap().text(hd::NAME_KEY), "=A+B-X1");
-    }
-
-    #[test]
     fn existing_objects_show_as_added() {
         // T10.10 AC: Include existing objects shows an added connector.
-        let file = source();
+        let source = source(file());
         let (mut doc, document) = project();
-        let (_, c) = hd::new_placement(document, "C", "", ItemType::Connector, "X9", [0.0; 3]);
-        apply_raw(&mut doc, vec![c]);
-        let f = Filter {
-            all: true,
-            ..Filter::default()
+        let mut place = |t: ItemType, name: &str| {
+            let (id, c) = hd::new_placement(document, "C", "", t, name, [0.0; 3]);
+            apply_raw(&mut doc, vec![c]);
+            id
         };
-        assert!(
-            !items(&file, &f, &doc, document)
-                .iter()
-                .any(|i| i.state == State::Added)
+        place(ItemType::Connector, "X9");
+        let clip = place(ItemType::LeadingPart, "L1");
+        let added = |doc: &Document, f: &Filter| -> Vec<String> {
+            let all = items(&source, f, doc, document).into_iter();
+            all.filter(|i| i.state == State::Added)
+                .map(|i| i.label)
+                .collect()
+        };
+        let mut f = everything();
+        assert!(added(&doc, &f).is_empty());
+        // HWS-041: what is in no group only with the unassigned option.
+        f.existing = true;
+        assert!(added(&doc, &f).is_empty());
+        f.unassigned = true;
+        assert_eq!(added(&doc, &f), ["X9", "L1"]);
+        // A harness made here is an added group; a leading part in one alone is not listed.
+        let (h, cs) = hg::ensure(&doc, document, "H9");
+        apply_raw(&mut doc, cs);
+        let cs = hg::assign(&doc, document, clip, Some(h), false);
+        apply_raw(&mut doc, cs);
+        assert_eq!(added(&doc, &f), ["H9", "X9"]);
+    }
+
+    #[test]
+    fn terminals_are_items_of_their_strip_and_pins_belong_to_their_plug() {
+        // HWS-046, HWS-048.
+        const TERMINAL: &str = crate::plc_import::TERMINAL_DEFINITION;
+        let terminal = |n: &str, at: &str| FileFunction {
+            terminal: n.into(),
+            definition: TERMINAL.into(),
+            properties: [(crate::terminal::POSITION_KEY.to_string(), at.to_string())].into(),
+            ..func("-XD1", "", ["", "", ""], &["1", "2"])
+        };
+        let seal = FilePart {
+            count: 1,
+            ..FilePart::new("SEAL", "", Role::Accessory)
+        };
+        let pin = FileFunction {
+            terminal: "1".into(),
+            accessories: vec![seal],
+            ..func("-X1", "", ["", "", ""], &["1"])
+        };
+        let source = source(File {
+            functions: vec![
+                func("-X1", "", PLUG, &[]),
+                pin,
+                terminal("1", "2"),
+                terminal("2", "1"),
+            ],
+            ..File::default()
+        });
+        let (doc, document) = project();
+        let f = Filter {
+            unassigned: true,
+            ..everything()
+        };
+        let it = items(&source, &f, &doc, document);
+        let shown: Vec<(&str, Option<&str>)> = it
+            .iter()
+            .map(|i| (i.label.as_str(), i.parent.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("-X1", None),
+                (":1 SEAL", Some("-X1")),
+                ("-XD1", None),
+                ("-XD1:1 [2]", Some("strip:-XD1")),
+                ("-XD1:2 [1]", Some("strip:-XD1")),
+            ]
         );
-        let f = Filter {
-            existing: true,
-            ..f
-        };
-        let it = items(&file, &f, &doc, document);
-        let added: Vec<&Item> = it.iter().filter(|i| i.state == State::Added).collect();
-        assert_eq!(added.len(), 1);
-        assert_eq!(added[0].label, "X9");
+        assert_eq!(it[1].state, State::PrerequisiteMissing);
+        assert_eq!(it[3].item_type(&doc), Some(ItemType::Terminal));
     }
 }

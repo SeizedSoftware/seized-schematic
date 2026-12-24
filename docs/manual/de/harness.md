@@ -46,9 +46,17 @@ Für Maschinenverkabelung wählen Sie im Assistenten **Kabelkonfektion (Maschine
 <a id="hub"></a>
 ### Schaltplandaten übernehmen
 
-1. Öffnen Sie {cmd:harness.hub} und wählen Sie unter **Quellen verwalten** das Projekt oder die Austauschdatei.
-2. Platzieren Sie Teile aus der Liste im 3D-Dokument. Bei eingeschalteten automatischen Verbindungen werden auch ihre Drähte gezeichnet.
-3. Nach Änderungen im Schaltplan klicken Sie auf **Aktualisieren**. Die Liste kennzeichnet neue, geänderte und gelöschte Einträge.
+1. Öffnen Sie {cmd:harness.hub} und klicken Sie auf **Projekt importieren**. Wählen Sie ein Schaltplanprojekt oder eine Austauschdatei und dann die Kabelbäume und Kabeleinheiten, die gezeigt werden. Bei einem Projekt bringt der Reiter **Bauräume** dessen Schränke, Tragschienen und Kanäle mit.
+2. Klicken Sie bei einem Eintrag auf **Platzieren** und dann auf seine Position in der 3D-Ansicht. **Alle platzieren** platziert die Auswahl, ein Kabel mit seinen Steckern. Drähte und Kabel, deren Enden platziert sind, folgen von selbst.
+3. Nach Änderungen im Schaltplan klicken Sie auf **Aktualisieren**. Gelbe Einträge weichen vom Dokument ab, und jeder bietet an, was ihn berichtigt: **Ersetzen**, **Neu verbinden**, **Neu positionieren**, **Löschen**, **Verschachtelung zurücksetzen** oder **Kabelbaum zuweisen**.
+
+Platzierte Einträge sind grau. Das Kontextmenü schließt einen Eintrag aus, markiert ihn zum Löschen im Schaltplan oder wählt sein Objekt im Dokument aus. **Platziereinstellung** bestimmt, wie er beim nächsten Mal platziert wird: als Bibliotheksartikel, als Rapid-Prototyp oder als Zubehör mit oder ohne Grafik. Das Kontextmenü der Überschrift blendet Spalten aus.
+
+**Filtereditor** baut Filter aus Bedingungen und behält sie beim Dokument oder für das ganze Projekt. **Quellen verwalten** ändert, was gezeigt wird, und **Trennen** macht Platz für eine andere Quelle.
+
+**Export in den Schaltplan** schreibt die ausgewählten Artikel, Drähte und Kabel mit ihren Längen in eine Austauschdatei. Synchronisieren Sie im Schaltplan die Kabelbäume mit dieser Datei.
+
+Unter **Schaltplaneigenschaften** zeigt das Dokumentfenster die Werte, die der Schaltplan einem ausgewählten Objekt gibt. Sie können in Beschriftungen und Eigenschafts-Tags stehen.
 
 <a id="harness-3d"></a>
 ### Den Kabelbaum in 3D entwerfen

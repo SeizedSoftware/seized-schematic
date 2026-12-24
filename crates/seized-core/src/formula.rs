@@ -49,17 +49,18 @@ pub enum Scope {
     /// The 3D or 2D document the drawing is in.
     Document,
     Project,
+    /// What the object has of the electrical project (HWS-046).
+    Platform,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 4] = [Scope::Object, Scope::Part, Scope::Document, Scope::Project];
-
     pub fn label(self) -> &'static str {
         match self {
             Scope::Object => "Object",
             Scope::Part => "Part",
             Scope::Document => "Document",
             Scope::Project => "Project",
+            Scope::Platform => "Schematic platform",
         }
     }
 }
@@ -79,7 +80,7 @@ pub enum Opener {
 
 impl Opener {
     /// The scopes offered, each with the class whose properties it has.
-    pub fn offers(self) -> [(Scope, &'static str); 4] {
+    pub fn offers(self) -> [(Scope, &'static str); 5] {
         use crate::harness_doc as hd;
         let object = match self {
             Opener::WireSymbol | Opener::Decoration("bundle" | "cable" | "wire" | "loop") => {
@@ -89,11 +90,17 @@ impl Opener {
             Opener::Document => crate::harness_project::DOCUMENT_CLASS,
             Opener::Symbol | Opener::Decoration(_) => hd::PLACEMENT_CLASS,
         };
+        let platform = if object == hd::PATH_CLASS {
+            crate::connection::CLASS
+        } else {
+            crate::function::CLASS
+        };
         [
             (Scope::Object, object),
             (Scope::Part, crate::parts::CLASS),
             (Scope::Document, crate::harness_project::DOCUMENT_CLASS),
             (Scope::Project, crate::props::class::PROJECT),
+            (Scope::Platform, platform),
         ]
     }
 }
@@ -284,7 +291,7 @@ pub struct Env<'a> {
 impl Env<'_> {
     fn scope(&self, s: Scope) -> Option<&Object> {
         match s {
-            Scope::Object => self.object,
+            Scope::Object | Scope::Platform => self.object,
             Scope::Part => self.part,
             Scope::Document => self.document,
             Scope::Project => self.project,
@@ -318,6 +325,14 @@ pub fn evaluate(f: &Formula, env: &Env) -> Val {
     let mut v = Val::Nothing;
     for s in &f.steps {
         v = match s {
+            Step::Property {
+                scope: Scope::Platform,
+                key,
+                ..
+            } => env
+                .object
+                .and_then(|o| crate::harness_platform::values(o).remove(key))
+                .map_or(Val::Nothing, Val::Text),
             Step::Property { scope, key, .. } => match env.scope(*scope).and_then(|o| o.get(key)) {
                 Some(Value::Bool(b)) => Val::Bool(*b),
                 Some(Value::Text(t)) if t.is_empty() => Val::Nothing,
