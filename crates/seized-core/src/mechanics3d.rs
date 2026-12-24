@@ -188,6 +188,9 @@ pub fn update_from_part(
     if kind == LengthKind::WiringComb {
         return Err("A wiring comb is drawn from its outline: place it again".into());
     }
+    if !o.text(OUTLINE_KEY).is_empty() {
+        return Err("The item is drawn from its outline: place it again".into());
+    }
     let (was, now) = (profile_of(o), (h.ok_or(NO_SIZE)?, d.ok_or(NO_SIZE)?));
     let length = length_of(o);
     let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, now.0, now.1)))?;
@@ -199,7 +202,7 @@ pub fn update_from_part(
     let across = (now.0 - was.0) / 2.0;
     let frame = p3::placement(o).then_inner(&at(0.0, -across, 0.0));
     changes.extend(p3::set_placement(id, &frame));
-    let logic = [was, now].map(|profile| length_logic(id, kind, profile, length));
+    let logic = [was, now].map(|(w, h)| length_logic(id, kind, &Section::Box(w, h), length));
     changes.extend(redraw_logic(doc, id, logic.into()));
     let by = v3(0.0, across, now.1 - was.1);
     let shifted = shift_mounted(doc, id, was.1, by, &changes);
