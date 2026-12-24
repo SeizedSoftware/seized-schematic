@@ -355,12 +355,8 @@ impl AppState {
         let cp = self.checkpoint(client, name).ok()?;
         let Some(steps) = self.steps_after(cp) else {
             let n = self.states_since_checkpoint(client, name).ok()?.ids.len();
-            return (n > 0).then(|| {
-                format!(
-                    "every change since {}: {n} objects",
-                    seized_core::datetime::iso(cp.at)
-                )
-            });
+            let at = self.display_format().date_time.date_time(cp.at);
+            return (n > 0).then(|| format!("every change since {at}: {n} objects"));
         };
         let n = steps
             .iter()

@@ -18,9 +18,9 @@ pub const DEFAULT_VARIANT_KEY: &str = "symbol_library_default_variant";
 pub const SYNCHRONIZE_KEY: &str = "symbol_library_synchronize";
 /// A single-line library (FLU-001, ADR-0107), from its [`crate::symbol::LibraryInfo`].
 pub const SINGLE_LINE_KEY: &str = "symbol_library_single_line";
-/// A symbol copy's number and name (catalog keys), for lists and finding.
 /// What the library is for, as its author describes it.
 pub const DESCRIPTION_KEY: &str = "symbol_library_description";
+/// A symbol copy's number and name (catalog keys), for lists and finding.
 pub const NUMBER_KEY: &str = "number";
 pub const SYMBOL_NAME_KEY: &str = "name";
 /// The project setting switching synchronisation on opening on (MD-013): libraries with
