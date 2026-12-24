@@ -323,6 +323,7 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
             "SELECT (SELECT COUNT(*) FROM items WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM parts_databases WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM config_models WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM generator_libraries WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM scheme_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)
@@ -491,7 +492,8 @@ const KEPT: [(Product, &str); 6] = [
     ),
     (
         Product::Typicals,
-        "SELECT sha256 FROM config_models WHERE organization = ?1",
+        "SELECT sha256 FROM config_models WHERE organization = ?1
+         UNION SELECT sha256 FROM generator_libraries WHERE organization = ?1",
     ),
     (
         Product::Worker,
@@ -834,7 +836,7 @@ pub(crate) fn put_item(
 
 /// Whether the caller may upload `name` of `kind` into `folder`: the existing item to replace,
 /// if any.
-fn may_upload(
+pub(crate) fn may_upload(
     c: &Connection,
     who: &Caller,
     folder: &str,

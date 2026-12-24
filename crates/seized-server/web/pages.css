@@ -130,6 +130,11 @@ dialog.wide { width: 1000px; }
 .gap { margin-top: 22px; }
 .sheet details { border-top: 1px solid var(--line); padding: 8px 0; }
 .sheet summary { cursor: pointer; font-weight: 600; }
+/* The questions of the project generator. */
+.even { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.nested { margin: 10px 0 0 14px; padding-left: 12px; border-left: 2px solid var(--line); }
+.instances { display: inline-flex; gap: 4px; align-items: center; width: 160px; }
+td input:not([type=checkbox]) { margin: 0; }
 .sheet .fields { margin-top: 10px; }
 .sheet .fields > label, .sheet .several { margin: 0 0 12px; }
 .several > div { display: flex; gap: 4px; margin-top: 3px; }

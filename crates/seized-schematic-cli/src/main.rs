@@ -60,6 +60,12 @@ commands:
   generate … --project <name> --storage <folder/sub-folder> --server <url>
         the same into a project of the organization's data management; the token
         comes from --token or $SEIZED_TOKEN
+  generate-shared <library.zip> <project backup> --answers <file.json>
+      --name <project> --messages <file.json> [--version <n>]
+      [--project <project backup> | --template <basic project>] [--config <folder>]
+        generate from a library shared on the server (ADR-0309) into a copy of the
+        project, or into a new one, and write it as a backup; the server generates
+        what people answer in the browser with this
   viewer-form <project backup> <file.json> [--config <folder>]
         draw the project for the web viewer into the file, as the server takes it
         (ADR-0304); the server publishes stored projects with this
@@ -1095,6 +1101,46 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 writeln!(out, "{m}").map_err(failed)?;
             }
             Ok(())
+        }
+        "generate-shared" => {
+            let options = [
+                "answers", "name", "messages", "version", "project", "template", "config",
+            ];
+            let a = Args::parse(rest, &options, &[])?;
+            let [package, backup] = a.exactly(2, "<library.zip> <backup>")? else {
+                unreachable!("two checked")
+            };
+            let need = |k: &str| {
+                a.value(k)
+                    .ok_or_else(|| Failure::Usage(format!("--{k} is needed")))
+            };
+            let version = a
+                .value("version")
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| Failure::Usage("--version is a number".into()))?;
+            let g = seized_schematic::engine::SharedGeneration {
+                package: Path::new(package),
+                version,
+                answers: Path::new(need("answers")?),
+                project: a.value("project").map(Path::new),
+                template: a.value("template").map(Path::new),
+                name: need("name")?,
+            };
+            let messages = Path::new(need("messages")?);
+            let mut engine = match a.value("config") {
+                Some(dir) => Engine::init_in(Path::new(dir)),
+                None => Engine::init("").map_err(failed)?,
+            };
+            let result = engine
+                .generate_shared(&g, Path::new(backup))
+                .and_then(|said| serde_json::to_vec(&said).map_err(|e| e.to_string()))
+                .and_then(|said| std::fs::write(messages, said).map_err(|e| e.to_string()));
+            for m in engine.messages() {
+                eprintln!("seized-schematic-cli: {m}");
+            }
+            engine.exit();
+            result.map_err(failed)
         }
         "viewer-form" => {
             let a = Args::parse(rest, &["config"], &[])?;

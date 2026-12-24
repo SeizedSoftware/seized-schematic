@@ -266,3 +266,57 @@ fn a_user_of_the_configurator_generates_from_published_libraries_only() {
         .generator_choose_library("Machines", Pick::Numbered(1))
         .unwrap();
 }
+
+#[test]
+fn a_shared_generator_library_reaches_another_workplace_with_its_macros() {
+    // BLD-001, BLD-006 (ADR-0309).
+    use crate::bld_area_ui::Area;
+    use seized_core::value::Value;
+    let s = Server::open();
+    let ada = s.company_of("Plant", "ada@example.com");
+    give(&ada, "ada@example.com", json!({"Typicals": "Designer"}));
+    let workplace = |dir: &std::path::Path| {
+        let mut h = at_server(&s, dir);
+        signed_in(&mut h, &ada, "ada@example.com");
+        let store = crate::bld_ui::tests::feeder_library(&mut h.state_mut().state, dir);
+        (h, store)
+    };
+    let press = |h: &mut Checked, dir: &std::path::Path, store: &std::path::Path, label: &str| {
+        let state = &mut h.state_mut().state;
+        let macros = Value::Text(dir.display().to_string());
+        state
+            .set_setting(crate::macro_ui::DIR_SETTING, macros)
+            .unwrap();
+        state.open_generator(Area::Authoring).unwrap();
+        let g = state.generator.as_mut().unwrap();
+        g.store = store.display().to_string();
+        g.library = Some("Machines".into());
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run_steps(3);
+        assert_eq!(h.state().state.errors, Vec::<String>::new());
+    };
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut h, store) = workplace(one.path());
+    press(&mut h, one.path(), &store, "Share");
+    assert_eq!(ada.get("/generator/libraries")[0]["name"], "Machines");
+    // What is there already is not taken again.
+    press(&mut h, one.path(), &store, "Import shared");
+    let said = |h: &Checked| h.state().state.generator.as_ref().unwrap().messages.clone();
+    assert!(said(&h).is_empty(), "{:?}", said(&h));
+
+    let (mut h, _) = workplace(two.path());
+    let (macros, store) = (two.path().join("macros"), two.path().join("mine.sbld"));
+    std::fs::create_dir_all(&macros).unwrap();
+    press(&mut h, &macros, &store, "Import shared");
+    assert_eq!(said(&h), ["Machines"]);
+    let state = &h.state().state;
+    assert_eq!(state.generator_libraries().unwrap(), ["Machines"]);
+    let lib = seized_store::bld_store::LibraryStore::open(&store).unwrap();
+    let lib = lib.load("Machines").unwrap().unwrap();
+    let files = seized_core::bld_share::files(&lib.editing);
+    assert_eq!(files.len(), 2, "the page macro and the window macro");
+    for f in files {
+        assert!(macros.join(&f).is_file(), "{f}");
+    }
+}

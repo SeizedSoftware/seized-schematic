@@ -276,6 +276,7 @@ fn product_of(path: &str) -> Option<Product> {
         "viewer" => Some(Product::Viewer),
         "documentations" => Some(Product::Documentation),
         "library" => Some(Product::Library),
+        "generator" => Some(Product::Typicals),
         // What the caller may use of the portal is asked by those who may not, too.
         "catalog" if path.ends_with("/catalog/access") => None,
         "catalog" if path.ends_with("/catalog/requests") => Some(Product::PartRequests),

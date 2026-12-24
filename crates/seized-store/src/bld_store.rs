@@ -50,6 +50,32 @@ struct LibraryFile {
     library: Library,
 }
 
+/// Library `lib` as a library file.
+pub(crate) fn library_text(lib: &Library) -> Result<String> {
+    json(&LibraryFile {
+        format: FILE_FORMAT.into(),
+        version: VERSION,
+        library: lib.clone(),
+    })
+}
+
+/// The library in library file `text`.
+pub(crate) fn read_library(text: &str) -> Result<Library> {
+    let file: LibraryFile = parse(text)?;
+    if file.format != FILE_FORMAT {
+        return Err(StoreError::Corrupt(
+            "This is no generator library file".into(),
+        ));
+    }
+    if file.version > VERSION {
+        return Err(StoreError::TooNew {
+            found: file.version,
+            supported: VERSION,
+        });
+    }
+    Ok(file.library)
+}
+
 /// What a library file carries (BLD-006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Export {
@@ -253,32 +279,21 @@ impl LibraryStore {
                 lib.versions = vec![v];
             }
         }
-        json(&LibraryFile {
-            format: FILE_FORMAT.into(),
-            version: VERSION,
-            library: lib,
-        })
+        library_text(&lib)
     }
 
     /// Creates the library library file `text` holds, with its versions (BLD-006); refused
     /// when the store has one of that name. The library imported.
     pub fn import(&mut self, text: &str) -> Result<Library> {
-        let file: LibraryFile = parse(text)?;
-        if file.format != FILE_FORMAT {
-            return Err(StoreError::Corrupt(
-                "This is no generator library file".into(),
-            ));
-        }
-        if file.version > VERSION {
-            return Err(StoreError::TooNew {
-                found: file.version,
-                supported: VERSION,
-            });
-        }
-        let lib = file.library;
-        self.create(&lib.name)?;
-        self.save(&lib.name, &lib)?;
+        let lib = read_library(text)?;
+        self.add(&lib)?;
         Ok(lib)
+    }
+
+    /// Adds library `lib` with its versions; refused when the store has one of that name.
+    pub fn add(&mut self, lib: &Library) -> Result<()> {
+        self.create(&lib.name)?;
+        self.save(&lib.name, lib)
     }
 
     /// The diagnostic report of library `name` (BLD-007), for a library that does not open:

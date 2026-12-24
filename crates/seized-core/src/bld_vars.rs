@@ -71,6 +71,14 @@ impl Variable {
         self.default.trim().is_empty() || f::is_formula(&self.default)
     }
 
+    /// The values to choose from; none for free entry.
+    pub fn offered(&self) -> Vec<String> {
+        if self.selection.is_empty() && self.ty == VarType::Boolean {
+            return vec!["true".into(), "false".into()];
+        }
+        self.selection.clone()
+    }
+
     /// Parses `text` as a value of this variable: of its type, one of its selection values
     /// when it has any (BLD-019).
     pub fn parse(&self, text: &str) -> Result<Value, String> {
@@ -90,8 +98,10 @@ impl Variable {
             VarType::Float => t
                 .replace(',', ".")
                 .parse()
+                .ok()
+                .filter(|x: &f64| x.is_finite())
                 .map(Value::Float)
-                .map_err(|_| format!("{}: {t} is no number", self.name)),
+                .ok_or_else(|| format!("{}: {t} is no number", self.name)),
             VarType::Boolean => match t.to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" => Ok(Value::Bool(true)),
                 "false" | "0" | "no" => Ok(Value::Bool(false)),

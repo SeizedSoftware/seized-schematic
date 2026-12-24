@@ -33,6 +33,18 @@ Ein Fertigungsauftrag ist eine Kopie der Daten, die die Werkstatt braucht: Schie
 
 **Antworten exportieren…** speichert die Antworten als Tabelle oder XML-Datei. **Antworten importieren…** liest eine solche Datei, zum Beispiel nachdem Sie sie anderswo ausgefüllt haben.
 
+<a id="generate-in-browser"></a>
+### Ein Projekt im Browser erzeugen
+
+Mit einer Rolle für den Dienst Konfigurator erzeugen Sie auch ohne das Programm. Öffnen Sie die Seite des Servers in einem Browser, melden Sie sich an und klicken Sie auf **Konfigurator**.
+
+1. Wählen Sie eine Version einer Bibliothek, die jemand mit der Rolle Designer geteilt hat.
+2. Wählen Sie ein Projekt in der Datenverwaltung oder geben Sie einem neuen einen Namen, einen Ordner und eine Vorlage. Dafür brauchen Sie auch die Rolle Designer für die Datenverwaltung. Vorlagen sind die Basisprojekte (`.sschb`), die dort liegen.
+3. Wählen Sie den Konfigurator und beantworten Sie die Fragen wie im Programm. Die Antworten bleiben, solange der Browser-Tab offen ist. Die Schaltflächen für den Export heben sie in einer Datei für später auf.
+4. Klicken Sie auf **Erzeugen**. Ist das Projekt fertig, zeigt es ein Link in der Datenverwaltung. In einem Projekt, das es schon gab, kommen die neuen Seiten hinzu.
+
+Ein Konfigurator, der einen Bauraum anlegt oder ein Skript ausführt, ist gekennzeichnet: Er geht nur im Programm.
+
 <a id="author"></a>
 ### Eine Generatorbibliothek pflegen
 
@@ -41,7 +53,7 @@ Für **Erstellung** brauchen Sie die Rolle eines Konstrukteurs. In einer Organis
 1. Wählen Sie links eine Art von Objekt, zum Beispiel **Bibliotheken**, **Makro-Typicals** oder **Konfiguratoren**.
 2. Geben Sie einen Namen ein und klicken Sie auf **Erstellen**. **Umbenennen**, **Vervielfältigen** und **Löschen** gelten für das gewählte Objekt.
 3. **Veröffentlichen** hält den Stand der Bibliothek als neue Version für ihre Anwender fest.
-4. **Teilen** legt die Bibliothek mit ihren Versionen in einen Ordner auf dem [Server](collaboration.md). **Freigegebene importieren** übernimmt eine von dort.
+4. **Teilen** legt die Bibliothek mit allen Versionen und den Dateien, die sie verwendet, auf den [Server](collaboration.md) Ihrer Organisation. Teilen Sie sie erneut, wird sie dort ersetzt. **Freigegebene importieren** übernimmt von dort die Bibliotheken, die Sie noch nicht haben, mit ihren Dateien. Eine gleichnamige Datei in Ihrem Makroverzeichnis bleibt, wie sie ist, und eine Meldung nennt sie, wenn sie sich unterscheidet.
 
 Jede Änderung wird sofort gespeichert. Die Version, die Anwender sehen, bleibt, wie sie war, bis Sie erneut veröffentlichen.
 

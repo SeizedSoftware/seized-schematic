@@ -432,7 +432,19 @@ pub type Rows = Vec<Vec<String>>;
 /// The cells of the first sheet of XLSX workbook `bytes` as text, row by row (PLC-030):
 /// inline and shared strings and plain values; empty cells keep their columns.
 pub fn read_xlsx(bytes: &[u8]) -> Result<Rows, String> {
-    let files = unzip(bytes)?;
+    first_sheet(unzip(bytes)?, MOST_CELLS)
+}
+
+/// [`read_xlsx`] for a workbook that is small by its nature, which a server reads for many: one
+/// that unpacks to more than 16 MB or a million cells is refused.
+pub fn read_small_xlsx(bytes: &[u8]) -> Result<Rows, String> {
+    first_sheet(unzip_within(bytes, 16 << 20)?, 1_000_000)
+}
+
+/// What the sheets of a workbook hold at most, each, empty cells before the last included.
+const MOST_CELLS: usize = 50_000_000;
+
+fn first_sheet(files: Vec<(String, Vec<u8>)>, most: usize) -> Result<Rows, String> {
     let get = |n: &str| {
         files
             .iter()
@@ -440,10 +452,8 @@ pub fn read_xlsx(bytes: &[u8]) -> Result<Rows, String> {
             .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
     };
     let sheet = get("xl/worksheets/sheet1.xml").ok_or("the workbook has no first sheet")?;
-    Ok(sheet_rows(
-        &sheet,
-        &shared_strings(get("xl/sharedStrings.xml")),
-    ))
+    let shared = shared_strings(get("xl/sharedStrings.xml"));
+    sheet_rows(&sheet, &shared, most)
 }
 
 /// The shared strings of a workbook's `xl/sharedStrings.xml`, if it has one.
@@ -523,8 +533,10 @@ fn workbook(bytes: &[u8]) -> Result<Workbook, String> {
 /// as [`read_xlsx`] reads them (T11.30: a schema file names its worksheet).
 pub fn read_xlsx_sheets(bytes: &[u8]) -> Result<Vec<(String, Rows)>, String> {
     let w = workbook(bytes)?;
-    let read = |(name, sheet): &(String, String)| (name.clone(), sheet_rows(sheet, &w.shared));
-    Ok(w.sheets.iter().map(read).collect())
+    let read = |(name, sheet): &(String, String)| {
+        Ok((name.clone(), sheet_rows(sheet, &w.shared, MOST_CELLS)?))
+    };
+    w.sheets.iter().map(read).collect()
 }
 
 /// What a table of a workbook is (PRE-037).
@@ -544,8 +556,11 @@ pub fn read_xlsx_tables(bytes: &[u8]) -> Result<Vec<(TableKind, String, Rows)>, 
     let mut out: Vec<_> = w
         .sheets
         .iter()
-        .map(|(n, xml)| (TableKind::Sheet, n.clone(), sheet_rows(xml, &w.shared)))
-        .collect();
+        .map(|(n, xml)| {
+            let rows = sheet_rows(xml, &w.shared, MOST_CELLS)?;
+            Ok((TableKind::Sheet, n.clone(), rows))
+        })
+        .collect::<Result<_, String>>()?;
     for d in w.xml.split("<definedName ").skip(1) {
         let Some((tag, rest)) = d.split_once('>') else {
             continue;
@@ -569,7 +584,7 @@ pub fn read_xlsx_tables(bytes: &[u8]) -> Result<Vec<(TableKind, String, Rows)>, 
         } else {
             Default::default()
         };
-        let rows = sheet_rows(xml, &w.shared)
+        let rows = sheet_rows(xml, &w.shared, MOST_CELLS)?
             .into_iter()
             .enumerate()
             .skip(from.1)
@@ -618,8 +633,9 @@ fn area_of(text: &str) -> Option<(String, Cell, Cell)> {
 fn column_of(r: &str) -> usize {
     r.chars()
         .take_while(char::is_ascii_alphabetic)
-        .fold(0, |n, ch| {
-            n * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
+        .fold(0_usize, |n, ch| {
+            n.saturating_mul(26)
+                .saturating_add(ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
         })
         .saturating_sub(1)
 }
@@ -636,7 +652,16 @@ fn hidden_rows(sheet: &str) -> std::collections::BTreeSet<usize> {
 }
 
 /// The rows of worksheet part `sheet`.
-fn sheet_rows(sheet: &str, shared: &[String]) -> Rows {
+fn sheet_rows(sheet: &str, shared: &[String], most: usize) -> Result<Rows, String> {
+    // A row or a cell names its place, which makes the empty ones before it: a few letters can
+    // ask for more than any memory holds.
+    let mut room = most;
+    let mut take = |n: usize| {
+        room = room
+            .checked_sub(n)
+            .ok_or("The workbook holds too many cells")?;
+        Ok::<(), String>(())
+    };
     let mut rows: Rows = Vec::new();
     for row in sheet.split("<row").skip(1) {
         // Rows keep their numbers as cells keep their columns: a workbook leaves empty rows
@@ -645,6 +670,7 @@ fn sheet_rows(sheet: &str, shared: &[String]) -> Rows {
         if let Some(n) = attr(row_tag, "r").and_then(|r| r.parse::<usize>().ok())
             && n > rows.len() + 1
         {
+            take(n - 1 - rows.len())?;
             rows.resize(n - 1, Vec::new());
         }
         let row = row.split("</row>").next().unwrap_or("");
@@ -679,14 +705,17 @@ fn sheet_rows(sheet: &str, shared: &[String]) -> Rows {
                     .map(xml_unescape)
                     .unwrap_or_default(),
             };
+            // One shared text can stand in every cell.
+            take(value.len() / size_of::<String>())?;
             if cells.len() <= col {
+                take(col.saturating_add(1) - cells.len())?;
                 cells.resize(col + 1, String::new());
             }
             cells[col] = value;
         }
         rows.push(cells);
     }
-    rows
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -781,12 +810,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_far_out_does_not_fill_the_memory() {
+        let far = |at: &str, row: &str| {
+            let sheet = format!("<row r=\"{row}\"><c r=\"{at}\"><v>1</v></c></row>");
+            sheet_rows(&sheet, &[], 1000)
+        };
+        assert_eq!(far("C2", "2").unwrap()[1][2], "1");
+        assert!(far("A1", "99999999999999").is_err());
+        assert!(far("ZZZZZZZZZZZZZZZZZZZZZZZZ1", "1").is_err());
+        let one = "x".repeat(10_000);
+        let cells = "<c t=\"s\"><v>0</v></c>".repeat(10);
+        assert!(sheet_rows(&format!("<row>{cells}</row>"), &[one], 1000).is_err());
+    }
+
+    #[test]
     fn rows_left_out_come_back_empty() {
         // A workbook writes no element for an empty row.
         let sheet = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row>\
                      <row r=\"3\"><c r=\"B3\"><v>3</v></c></row></sheetData>";
         assert_eq!(
-            sheet_rows(sheet, &[]),
+            sheet_rows(sheet, &[], 100).unwrap(),
             vec![
                 vec!["1".to_string()],
                 vec![],
