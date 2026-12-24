@@ -5620,6 +5620,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::cloud_services::register(&mut r);
     crate::assistant_ui::register(&mut r);
     crate::network_ui::register(&mut r);
+    crate::seats_ui::register(&mut r);
+    crate::seat_admin_ui::register(&mut r);
     crate::cloud_library::register(&mut r);
     crate::cloud_parts_upload::register(&mut r);
     crate::catalog_ui::register(&mut r);
@@ -6502,6 +6504,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("data.dashboard"),
                             button("tools.assistant"),
                             button("tools.network"),
+                            Item::Split {
+                                main: Entry::new("tools.seats"),
+                                more: vec![
+                                    Entry::new("tools.seat_administration"),
+                                    Entry::new("tools.seat_monitor"),
+                                ],
+                            },
                         ],
                     ),
                     group(

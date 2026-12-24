@@ -129,6 +129,17 @@ commands:
   admin demo-model <file>
         write the demo model (the tutorial's feeder libraries and a project with
         one feeder) to <file>, to check a new installation (ECA-001)
+  seats report --server <name:port> [--password-file <file>] --definition <file>
+      --last-full-days <n> | --last-days <n> | --last-hours <n>
+      | --from <DD.MM.YYYY HH:MM:SS> --to <DD.MM.YYYY HH:MM:SS>
+      [--time-zone UTC|Computer] [--language <language>] [--read-directly <folder>]
+      [--silent]
+        write a usage report of a seat server from its reporting service, or, with
+        --read-directly, from a folder with the daily files (SYS-034); the names of
+        the options are case-sensitive; the password comes from the file or
+        $SEIZED_SEATS_PASSWORD
+  seats monitor --server <name:port> [--password-file <file>] [--by bundle|user]
+        print who uses which modules now; without a password only the numbers
   reorganize <project> [--advanced]
         check and compact the project database; --advanced also removes objects whose
         parent no longer exists. Works on projects that no longer open.
@@ -224,6 +235,112 @@ impl<'a> Args<'a> {
             Err(Failure::Usage(format!("expected {what}")))
         }
     }
+}
+
+/// The administrator's password for the seat server: the first line of `file`, else from the
+/// environment, never from the command line, which everybody on the computer sees.
+fn seat_password(file: Option<&Path>) -> Result<Option<String>, Failure> {
+    let Some(f) = file else {
+        return Ok(std::env::var("SEIZED_SEATS_PASSWORD").ok());
+    };
+    let t = std::fs::read_to_string(f).map_err(|e| failed(format!("{}: {e}", f.display())))?;
+    Ok(Some(t.lines().next().unwrap_or_default().to_string()))
+}
+
+/// `seats report` and `seats monitor` (SYS-034, SYS-027).
+fn seats(rest: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<(), Failure> {
+    use seized_cloud::seats::{Client, reported};
+    match rest.first().map(String::as_str) {
+        Some("report") => {
+            let a =
+                seized_store::seat_report::Arguments::parse(&rest[1..]).map_err(Failure::Usage)?;
+            if a.logs.is_none() && a.server.is_empty() {
+                return Err(Failure::Usage(
+                    "a report needs --server or --read-directly".into(),
+                ));
+            }
+            let password = seat_password(a.password.as_deref())?.unwrap_or_default();
+            let (file, rows) = a
+                .make(env.user(), env.now(), |from, to| {
+                    Ok(reported(&a.server, &password, from, to)?)
+                })
+                .map_err(failed)?;
+            if !a.silent {
+                writeln!(out, "{} ({rows} lines)", file.display()).map_err(failed)?;
+            }
+            Ok(())
+        }
+        Some("monitor") => {
+            let a = Args::parse(&rest[1..], &["server", "password-file", "by"], &[])?;
+            let server = a
+                .value("server")
+                .ok_or_else(|| Failure::Usage("seats monitor needs --server".into()))?;
+            let by_user = match a.value("by") {
+                None | Some("bundle") => false,
+                Some("user") => true,
+                Some(o) => {
+                    return Err(Failure::Usage(format!("--by is bundle or user, not {o}")));
+                }
+            };
+            let c = Client::new(server).map_err(failed)?;
+            let o = match seat_password(a.value("password-file").map(Path::new))? {
+                Some(p) => {
+                    let admin = c.sign_in(&p).map_err(failed)?;
+                    let o = admin.overview();
+                    admin.sign_out();
+                    o
+                }
+                None => c.overview(""),
+            }
+            .map_err(failed)?;
+            print_seats(&o, by_user, out).map_err(failed)
+        }
+        _ => Err(Failure::Usage(
+            "expected seats report or seats monitor".into(),
+        )),
+    }
+}
+
+/// What the monitor shows, as columns between tabs.
+fn print_seats(
+    o: &seized_core::seats::Overview,
+    by_user: bool,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
+    let serving = if o.serving { "serving" } else { "not serving" };
+    writeln!(out, "{}\t{}\t{serving}", o.name, o.role.label())?;
+    if by_user {
+        let Some(sessions) = &o.sessions else {
+            return writeln!(
+                out,
+                "names are shown with the administrator's password only"
+            );
+        };
+        writeln!(out, "user\tcomputer\tversion\tmodules")?;
+        for s in sessions {
+            let modules: Vec<&str> = s.modules.iter().map(String::as_str).collect();
+            let modules = modules.join(", ");
+            writeln!(out, "{}\t{}\t{}\t{modules}", s.user, s.computer, s.version)?;
+        }
+        for l in o.loans.iter().flatten() {
+            let modules: Vec<&str> = l.modules.iter().map(String::as_str).collect();
+            let modules = modules.join(", ");
+            writeln!(out, "{}\t{}\tborrowed\t{modules}", l.user, l.computer)?;
+        }
+        return Ok(());
+    }
+    writeln!(out, "bundle\tmodule\tused\tborrowed\tfree\tby")?;
+    for r in &o.rows {
+        let free = r.counts.free.map_or("-".into(), |n| n.to_string());
+        let (used, borrowed) = (r.counts.used, r.counts.borrowed);
+        let by = r.holders.join(", ");
+        writeln!(
+            out,
+            "{}\t{}\t{used}\t{borrowed}\t{free}\t{by}",
+            r.bundle, r.module
+        )?;
+    }
+    Ok(())
 }
 
 /// `library import` (HLIB-013): the settings from the options, the import, the report.
@@ -794,6 +911,7 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
             }
             Ok(())
         }
+        "seats" => seats(rest, out, env),
         "admin" => {
             use seized_io::folder_archive::{self as fa, Kind, Paths};
             let a = Args::parse(
@@ -1108,6 +1226,25 @@ mod tests {
     fn run_err(args: &[&str]) -> Failure {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         run(&args, &mut Vec::new(), &env()).unwrap_err()
+    }
+
+    #[test]
+    fn a_usage_report_is_made_from_the_daily_files() {
+        // SYS-034: without the service, from a folder.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = |name: &str| tmp.path().join(name).to_str().unwrap().to_string();
+        std::fs::create_dir(s("logs")).unwrap();
+        std::fs::write(s("d.xml"), seized_store::seat_report::SAMPLE).unwrap();
+        let (definition, logs) = (s("d.xml"), s("logs"));
+        let mut args = vec!["seats", "report", "--definition", &definition];
+        args.extend(["--last-full-days", "1"]);
+        assert!(matches!(run_err(&args), Failure::Usage(e) if e.contains("--server")));
+        args.extend(["--read-directly", &logs]);
+        assert!(run_ok(&args).ends_with("(0 lines)\n"));
+        args.push("--silent");
+        assert_eq!(run_ok(&args), "");
+        assert!(matches!(run_err(&["seats"]), Failure::Usage(_)));
+        assert!(matches!(run_err(&["seats", "monitor"]), Failure::Usage(_)));
     }
 
     #[test]

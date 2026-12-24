@@ -6372,6 +6372,24 @@ Reports…: Generate reports
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `tools.seat_administration`
+
+Seat server administration…: Set up a seat server: bundles of modules, who may use and borrow them, the usage log and the standby server
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.seat_monitor`
+
+Seat monitor…: Show who uses which modules of a seat server now
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `tools.seats`
+
+Seats…: Connect to a seat server, choose a bundle of modules, borrow a seat for work without a connection, and ask for modules
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `tools.sql_server`
 
 SQL Server database…: Test the connection to an SQL Server database, create one, or use it for the parts

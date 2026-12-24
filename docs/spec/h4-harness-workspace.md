@@ -501,12 +501,12 @@ Wires, insulators and shields have end properties including *Stripping length* (
 - Placement settings icons: non-graphical accessory, graphical accessory (default where possible), library part, rapid prototype; changeable even for placed items but applied only on next placement; accessories need the parent placed.
 **Acceptance:** Change a source part number, Update, see yellow Replace state and execute it.
 
-### HWS-044 Licensing of schematic and panel data exchange `[later]`
-**Shall:** Seized Schematic shall define which installation and license conditions allow direct project import.
+### HWS-044 Modules needed for schematic and panel data exchange `[later]`
+**Shall:** Seized Schematic shall define which modules allow direct project import.
 **Details:**
-- Direct import from the schematic or panel layout project requires both applications installed on one machine; importing 3D macro/geometry from a layout space does not need an additional extension license when the harness module, cable module, schematic module or panel module is licensed. A file-based harness exchange import needs no schematic license and no co-installation.
-- A license type and version are chosen in the import wizard; a Select license dialog may appear (depending on a mode setting); the license is locked for the session of the component library application until restart; "always use selected license" skips the prompt.
-**Acceptance:** Import via exchange file on a machine without the schematic module and succeed without a license prompt.
+- Without a module policy or seat server (SYS-018) every import is available. With one, importing from the schematic or panel layout project, importing 3D macros or geometry from a layout space, and the file-based harness exchange import each need the harness module only.
+- A bundle is chosen in the seat window at the start, not in the import wizard; it holds until the program ends or another one is chosen. "Always use this bundle" skips the question.
+**Acceptance:** Import via exchange file at a workstation without the panel module and succeed without a question about modules.
 
 ### HWS-045 Schematic data mapping: product groups `[later]`
 **Shall:** Seized Schematic shall map schematic product groups to harness object categories on import.

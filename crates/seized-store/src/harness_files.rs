@@ -521,6 +521,7 @@ mod tests {
             files: true,
             backups: false,
         };
+        fs::remove_file(folder.join(WARNING_FILE)).unwrap();
         assert!(delete(&folder, files, &env()).is_err());
         assert!(folder.join("P.ssch").exists());
         fs::write(folder.join(WARNING_FILE), WARNING).unwrap();
@@ -533,7 +534,6 @@ mod tests {
         assert!(!folder.join("P.ssch").exists());
         // Both: the folder is gone.
         drop(harness(tmp.path(), "P"));
-        fs::write(folder.join(WARNING_FILE), WARNING).unwrap();
         delete(
             &folder,
             Deletion {

@@ -24,10 +24,9 @@ fn press(h: &mut Checked, name: &str) {
     h.run_steps(3);
 }
 
-/// Types `text` into field `field` of the window opened last.
 fn write(h: &mut Checked, field: &str, text: &str) {
-    let fields = h.get_all_by_role_and_label(egui::accesskit::Role::TextInput, field);
-    fields.last().unwrap().focus();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, field)
+        .focus();
     h.run_steps(2);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(1);
@@ -56,6 +55,8 @@ fn a_project_template_is_saved_and_a_project_made_from_it_on_the_start_page() {
     structure.selected = Some(Node::Project);
     h.run_steps(2);
     press(&mut h, "Save as template");
+    // Its name field is not the wizard's.
+    h.state_mut().state.harness_structure = None;
     let s = &mut h.state_mut().state;
     s.open_backstage(Some(s.new_page_state()), false);
     h.run_steps(3);

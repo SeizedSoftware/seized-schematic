@@ -117,6 +117,8 @@ impl SeizedSchematicApp {
         {
             s.report_error(format!("Command line: /PathsScheme: {e}"));
         }
+        // SYS-018, ECA-017: which modules this start may use, before anything uses one.
+        s.begin_seats(&cmd.seats);
         s.startup_checks = crate::session::self_check(&s.config.root, &s.projects_dir);
         // PART-041: no rights database, no start.
         if let Some(c) = s.rights_check() {
@@ -2829,6 +2831,8 @@ impl SeizedSchematicApp {
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
         crate::mcp_sessions::sessions_window(&mut self.state, &ctx);
+        // Before the screens: without a seat it stands in front of each of them.
+        crate::seats_ui::window(&mut self.state, &ctx);
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
@@ -3122,6 +3126,7 @@ impl SeizedSchematicApp {
         crate::assistant_ui::window(&mut self.state, &ctx);
         crate::improvement::question(&mut self.state, &ctx);
         crate::network_ui::window(&mut self.state, &ctx);
+        crate::seat_admin_ui::window(&mut self.state, &ctx);
         crate::cloud_parts::prompt(&mut self.state, &ctx);
         crate::cloud_parts_upload::window(&mut self.state, &ctx);
         crate::cloud_parts_upload::delete_question(&mut self.state, &ctx);
@@ -3304,6 +3309,7 @@ mod ui_tests {
     mod property_model;
     mod routing3d;
     mod routing_mouse;
+    mod seats;
     mod sequence;
     mod standard_change;
     mod translation;

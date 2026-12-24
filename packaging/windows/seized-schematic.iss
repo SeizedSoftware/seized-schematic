@@ -70,6 +70,12 @@ en.Programs=Seized Schematic, command-line tool and server
 de.Programs=Seized Schematic, Kommandozeilenprogramm und Server
 en.StartMenu=Create start menu entries
 de.StartMenu=Einträge im Startmenü anlegen
+en.SeatIcons=Create desktop icons to administer a seat server
+de.SeatIcons=Desktopsymbole zum Verwalten eines Platzservers anlegen
+en.SeatAdministration=Seat server administration
+de.SeatAdministration=Platzserver verwalten
+en.SeatMonitor=Seat monitor
+de.SeatMonitor=Platzmonitor
 en.Associate=Open project files (.ssch) with Seized Schematic
 de.Associate=Projektdateien (.ssch) mit Seized Schematic öffnen
 en.Demo=Install the demo project
@@ -89,6 +95,7 @@ Name: "program"; Description: "{cm:Programs}"; Types: standalone shared; Flags: 
 [Tasks]
 Name: "startmenu"; Description: "{cm:StartMenu}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "seaticons"; Description: "{cm:SeatIcons}"; Flags: unchecked
 Name: "associate"; Description: "{cm:Associate}"
 Name: "demo"; Description: "{cm:Demo}"
 
@@ -101,6 +108,8 @@ Source: "shared.ini"; DestDir: "{app}"; DestName: "seized-schematic.ini"; Flags:
 Name: "{group}\Seized Schematic"; Filename: "{app}\seized-schematic.exe"; Tasks: startmenu
 Name: "{group}\{cm:UninstallProgram,Seized Schematic}"; Filename: "{uninstallexe}"; Tasks: startmenu
 Name: "{autodesktop}\Seized Schematic {#Series}"; Filename: "{app}\seized-schematic.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{cm:SeatAdministration}"; Filename: "{app}\seized-schematic.exe"; Parameters: "--seat-administration"; Tasks: seaticons
+Name: "{autodesktop}\{cm:SeatMonitor}"; Filename: "{app}\seized-schematic.exe"; Parameters: "--seat-monitor"; Tasks: seaticons
 
 [Registry]
 Root: HKA; Subkey: "Software\Classes\.ssch\OpenWithProgids"; ValueType: string; ValueName: "SeizedSchematic.Project.{#Series}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
