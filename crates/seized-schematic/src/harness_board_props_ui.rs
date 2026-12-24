@@ -611,36 +611,42 @@ fn symbol_place(
     let pose = free_symbol::pose(doc, id);
     // Digits a map of the page leaves behind the seventh are no value anybody typed.
     let shown = |v: f64| ((v * 1e4).round() / 1e4 + 0.0).to_string();
-    let field = |ui: &mut egui::Ui, label: &str, at: f64| {
-        let l = ui.label(i.tr(label));
+    // `name` is what the field is called for who cannot see the row it stands in.
+    let field = |ui: &mut egui::Ui, label: &str, name: &str, at: f64| {
+        ui.label(i.tr(label));
         let mut text = shown(at);
-        let key = ("harness_board_symbol", label.to_owned(), id);
+        let key = ("harness_board_symbol", name.to_owned(), id);
         crate::widgets::kept(ui, key, &mut text, |ui, t| {
             ui.add(egui::TextEdit::singleline(t).desired_width(50.0))
-                .labelled_by(l.id)
+                .accessible_name(i.tr(name))
         })
         .then(|| text.trim().replace(',', ".").parse::<f64>().ok())
         .flatten()
     };
     ui.horizontal(|ui| {
-        if let Some(to) = field(ui, "Z", free_symbol::height(doc, id)) {
+        if let Some(to) = field(ui, "Z", "Z", free_symbol::height(doc, id)) {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.raise_board_symbol(page, id, to)
             }));
         }
         ui.label("mm");
-        if let Some(scale) = field(ui, "Scale", pose.scale) {
+        if let Some(scale) = field(ui, "Scale", "Scale", pose.scale) {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.pose_board_symbol(id, free_symbol::Pose { scale, ..pose })
             }));
         }
     });
     ui.horizontal(|ui| {
-        for (k, label) in ["Rotation X", "Rotation Y", "Rotation Z"]
-            .into_iter()
-            .enumerate()
+        ui.label(i.tr("Rotation"));
+        for (k, (axis, name)) in [
+            ("X", "Rotation X"),
+            ("Y", "Rotation Y"),
+            ("Z", "Rotation Z"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            if let Some(to) = field(ui, label, pose.turn[k]) {
+            if let Some(to) = field(ui, axis, name, pose.turn[k]) {
                 let mut to_pose = pose;
                 to_pose.turn[k] = to;
                 asks.push(Box::new(move |s: &mut AppState| {

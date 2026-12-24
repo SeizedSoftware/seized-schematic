@@ -88,7 +88,10 @@ impl Look {
             Shape::Line { a, b } => vec![*a, *b],
             Shape::Polyline { points, .. } => points.clone(),
             Shape::Spline { start, c1, c2, end } => vec![*start, *c1, *c2, *end],
-            Shape::Circle { center, .. } | Shape::Ellipse { center, .. } => vec![*center],
+            Shape::Circle { center, .. } => vec![*center],
+            Shape::Ellipse {
+                center, rx, angle, ..
+            } => vec![*center, center.polar(*rx, *angle)],
             s => {
                 let mut v = s.vertices();
                 if mirrored {

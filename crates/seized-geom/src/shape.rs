@@ -499,14 +499,52 @@ impl Shape {
             } if bulges.iter().all(|b| *b == 0.0) => {
                 Shape::polyline(points.iter().map(|p| t.apply(*p)).collect(), *closed)
             }
-            _ => match self.flatten(0.05).into_iter().next() {
-                Some(outline) => Shape::polyline(
-                    outline.into_iter().map(|p| t.apply(p)).collect(),
-                    self.is_closed(),
-                ),
-                None => self.transform(t),
-            },
+            Shape::Circle { center, radius } => {
+                Self::mapped_ellipse(*center, (*radius, *radius), 0.0, t)
+                    .unwrap_or_else(|| self.outline_mapped(t))
+            }
+            Shape::Ellipse {
+                center,
+                rx,
+                ry,
+                angle,
+            } => Self::mapped_ellipse(*center, (*rx, *ry), *angle, t)
+                .unwrap_or_else(|| self.outline_mapped(t)),
+            _ => self.outline_mapped(t),
         }
+    }
+
+    fn outline_mapped(&self, t: &Transform) -> Shape {
+        match self.flatten(0.05).into_iter().next() {
+            Some(outline) => Shape::polyline(
+                outline.into_iter().map(|p| t.apply(p)).collect(),
+                self.is_closed(),
+            ),
+            None => self.transform(t),
+        }
+    }
+
+    /// The ellipse a linear map makes of one; none if it falls flat.
+    fn mapped_ellipse(
+        center: Point,
+        (rx, ry): (f64, f64),
+        angle: f64,
+        t: &Transform,
+    ) -> Option<Shape> {
+        // The half axes' images span it; the longest and shortest radius of what they span
+        // are its new half axes (the singular values of the map from the unit circle).
+        let u = t.apply_vector(Point::ORIGIN.polar(rx, angle));
+        let v = t.apply_vector(Point::ORIGIN.polar(ry, angle + 90.0));
+        let (e, f) = ((u.x + v.y) / 2.0, (u.x - v.y) / 2.0);
+        let (g, h) = ((u.y + v.x) / 2.0, (u.y - v.x) / 2.0);
+        let (turned, mirrored) = (e.hypot(h), f.hypot(g));
+        let short = (turned - mirrored).abs();
+        (short > 1e-6).then(|| Shape::Ellipse {
+            center: t.apply(center),
+            rx: turned + mirrored,
+            ry: short,
+            angle: ((g.atan2(f) + h.atan2(e)) / 2.0).to_degrees(),
+        })
     }
 
     /// The shape moved, rotated, mirrored or scaled (GED-029).
@@ -1460,5 +1498,46 @@ mod tests {
         };
         assert_eq!(points.len(), 4);
         assert_eq!(bulges, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_stretched_circle_is_an_ellipse_wherever_it_lies() {
+        // Every point of the outline goes where the map takes it.
+        let ellipse = Shape::Ellipse {
+            center: pt(7.0, -2.0),
+            rx: 5.0,
+            ry: 2.0,
+            angle: 25.0,
+        };
+        let circle = Shape::Circle {
+            center: pt(3.0, 4.0),
+            radius: 5.0,
+        };
+        for m in [
+            [[1.0, 0.0], [0.0, 0.5]],
+            [[0.3, 0.9], [-0.4, 2.0]],
+            [[1.0, 0.2], [0.5, -1.0]],
+        ] {
+            let t = Transform::of_parts(m, pt(10.0, 20.0));
+            for s in [&circle, &ellipse] {
+                let Shape::Ellipse {
+                    center,
+                    rx,
+                    ry,
+                    angle,
+                } = s.mapped(&t)
+                else {
+                    panic!("no ellipse")
+                };
+                for p in s.flatten(1e-4).concat() {
+                    let q = Transform::rotate(-angle, center).apply(t.apply(p)) - center;
+                    let r = (q.x / rx).hypot(q.y / ry);
+                    assert!((r - 1.0).abs() < 1e-3, "{r}");
+                }
+            }
+        }
+        // Edge-on it is a line.
+        let flat = Transform::of_parts([[1.0, 0.0], [0.0, 0.0]], Point::ORIGIN);
+        assert!(matches!(circle.mapped(&flat), Shape::Polyline { .. }));
     }
 }

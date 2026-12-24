@@ -463,17 +463,9 @@ fn electrical_paths(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I1
         .button(i.tr("Load from installation"))
         .on_hover_text(i.tr("The folders and the parts database as the installation sets them"))
         .clicked()
+        && let Err(e) = state.load_installed_paths(&ELECTRICAL_PATHS)
     {
-        let done = state
-            .activate_directory_scheme(seized_core::scheme::DEFAULT_SCHEME)
-            .and_then(|()| {
-                ELECTRICAL_PATHS
-                    .iter()
-                    .try_for_each(|p| state.reset_settings(p))
-            });
-        if let Err(e) = done {
-            state.report_error(e);
-        }
+        state.report_error(e);
     }
 }
 
