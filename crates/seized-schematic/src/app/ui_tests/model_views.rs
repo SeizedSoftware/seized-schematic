@@ -300,3 +300,36 @@ fn drilling_views_and_unfolds_have_fields_of_their_own() {
     let name = h.state().state.item_name_3d(rail);
     assert!(h.query_by_label(&name).is_none(), "only copper is offered");
 }
+
+#[test]
+fn a_page_template_is_made_renamed_and_run_in_its_tab() {
+    // P3D-054: name counted from 1, descriptions put together, a page per rail.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _, _) = prepared(tmp.path());
+    run(&mut h, "tools.model_views");
+    click(&mut h, "Templates");
+    click(&mut h, "New");
+    let name = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name");
+    name.focus();
+    name.type_text("Panels ");
+    h.run_steps(4);
+    let automatic = h.get_all_by_label("Automatic").last().unwrap();
+    automatic.click();
+    h.run_steps(4);
+    click(&mut h, "Generate report");
+    let state = &h.state().state;
+    let templates = state.model_view_templates();
+    let names: Vec<&String> = templates.keys().collect();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].contains("Panels"), "{names:?}");
+    let doc = doc(&h);
+    let v = mv::views(doc)[0];
+    assert_eq!(
+        v.text(seized_core::view_template::TEMPLATE_KEY),
+        names[0].as_str()
+    );
+    let page = doc.get(v.parent.unwrap()).unwrap();
+    let lang = &state.lang;
+    let described = seized_core::page::PageRef(page).description(lang, lang);
+    assert!(described.starts_with("Model view "), "{described}");
+}

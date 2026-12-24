@@ -591,6 +591,7 @@
 "tools.enclosure_weight" = { kind = "own", from = "a weight" }
 "view.power_density_3d" = { kind = "own", from = "a cube with a flame" }
 "file.export_3d" = { kind = "own", from = "a cube with a download arrow" }
+"file.export_3d_pdf" = { kind = "own", from = "a cube on a sheet with a folded corner" }
 "file.export_design_space" = { kind = "own", from = "a cube in a frame with a download arrow" }
 "file.export_production_planning" = { kind = "own", from = "a cabinet outline with a download arrow" }
 "file.export_production_package" = { kind = "own", from = "a parcel with a download arrow" }

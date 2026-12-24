@@ -173,6 +173,7 @@ fn export(doc: &Document, page: ObjectId, frame: &PrintFrame, settings: &Setting
         created: 1_793_000_000,
         jump_zoom_mm: None,
         tree: Vec::new(),
+        models: Vec::new(),
     };
     seized_io::pdf::export(&pages, &options, &mut Bundled).expect("a PDF")
 }

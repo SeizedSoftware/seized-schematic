@@ -571,6 +571,22 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
     r.enabled_when("file.export_3d", AppState::has_project);
     r.register(
         ActionDef::new(
+            "file.export_3d_pdf",
+            "3D models as PDF…",
+            "Export layout spaces as PDF, with the pages that show them if wanted",
+        ),
+        |s: &mut AppState, _| {
+            let mut d = s.pdf_dialog();
+            d.source = crate::pdf_files_ui::Source::LayoutSpaces;
+            s.dialog = Some(crate::state::Dialog::ExportPdf(d));
+            Ok(())
+        },
+    );
+    r.enabled_when("file.export_3d_pdf", |s: &AppState| {
+        s.export_spaces(false).is_ok()
+    });
+    r.register(
+        ActionDef::new(
             "file.export_design_space",
             "Design space…",
             "Export layout spaces as one STEP file per part with an XML placement list",

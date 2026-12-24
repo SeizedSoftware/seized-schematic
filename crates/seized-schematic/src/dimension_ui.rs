@@ -114,6 +114,12 @@ impl DimTool {
         }
     }
 
+    /// The auxiliary line to `cursor` from the first of two points whose middle is measured
+    /// (GED-065): drawn in a colour of its own, so that it is not taken for the dimension.
+    pub fn middle_line(&self, cursor: Point) -> Option<Shape> {
+        self.mid.map(|a| Shape::Line { a, b: cursor })
+    }
+
     /// The rubber band with the cursor at `cursor`.
     pub fn preview(&self, cursor: Point) -> Vec<Shape> {
         if let Some(d) = self.dim_at(cursor) {
@@ -198,6 +204,15 @@ impl AppState {
         };
         let (id, mut change) =
             seized_core::dimension::new_dimension(page, dim.clone(), &self.settings);
+        // GED-065: in a model view the true length counts, not the one on paper.
+        if let seized_core::command::Change::Insert(o) = &mut change
+            && let Some(s) = self.session()
+            && let Some(n) = seized_core::model_view::scale_at(&s.doc, page, &dim.points)
+        {
+            let factor = seized_core::dimension::VALUE_FACTOR_KEY;
+            o.props
+                .insert_raw(factor, 0, seized_core::value::Value::Dec(n));
+        }
         // HDOC-072: nailboards and cable drawings have a look of their own for these.
         if let seized_core::command::Change::Insert(o) = &mut change
             && let Some(s) = self.session()

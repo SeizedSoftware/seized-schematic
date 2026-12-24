@@ -627,10 +627,14 @@ Channels: menus, command line, scripts.
 | `ANGLE` | 0 none, 1 rotated 90 degrees counter-clockwise, 2 clockwise | yes | 0 |  |
 | `STYLE` | 0 wire frame, 1 hidden lines, 2 shaded, 3 hidden lines simplified, 4 shaded simplified | yes | 1 |  |
 | `VIEWPOINT` | 0 default, 1 below, 2 above, 3 left, 4 right, 5 front, 6 back, 7 SE, 8 SW, 9 NE, 10 NW, or the name | yes | 0 |  |
-| `ROOTELEMENTS` | Basic items by their labels, separated by ; | yes |  |  |
+| `ROOTELEMENTS` | Basic items by their labels or ids, separated by ; or # | yes |  |  |
 | `SCALESETTING` | 0 automatic, 1 fit, 2 manual | yes | 0 |  |
 | `SCALE` | With SCALESETTING 2: n of 1:n | yes |  |  |
-| `OBJECTID` | Identifying name of the new view (not used) | yes |  |  |
+| `VIEWTYPE` | 0 undefined, 1 cabinet, 2 EMI (these three model views), 3 copper unfold, 4 2D drilling view | yes | 0 |  |
+| `SELECTIONSCHEME` | The item selection scheme of a model view; empty: the default one | yes |  |  |
+| `ITEMLABELING` | The item labeling scheme; empty: off | yes |  |  |
+| `DIMENSIONING` | The scheme for automatic dimensioning; empty: off | yes |  |  |
+| `OBJECTID` | Returned: the id of the new view | yes |  |  |
 
 ## `InsertSymbol`
 
@@ -3429,6 +3433,12 @@ Channels: menus, command line, scripts.
 ## `file.export_3d`
 
 3D data…: Export layout spaces as STEP, VRML, IFC or glTF
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `file.export_3d_pdf`
+
+3D models as PDF…: Export layout spaces as PDF, with the pages that show them if wanted
 
 Channels: menus, command line, scripts, ribbon customization.
 

@@ -298,9 +298,11 @@ To change a view, double-click its frame. With a view selected, these commands h
 
 A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a kind of 3D object, a function definition, or both. The first row that fits an object counts, so put the special ones above the general ones. **From layout space** takes the texts the layout space shows.
 
-A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours.
+A scheme for **Automatic dimensioning** says what the view dimensions by itself. The tab **Items** lists the objects, down to a hierarchy level. Rails and busbars get their length. Of other objects in a row, the first one is dimensioned, and again the first one after a gap. The tab **Dimensioning** sets where measuring begins and on which side the dimensions stand. **Dimension cut-outs** adds the cut-outs of mounting surfaces. A dimension is only right where the view looks straight at the mounting surface. If it does not, the program says so: turn on **Apply viewpoint to mounting surface**. Updating a view renews its automatic dimensions and keeps yours. A dimension you draw in a view shows the true length, not the one on paper. Hold Ctrl and pick two points to measure from their middle.
 
 {cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
+
+On the tab **Templates**, a template says which pages to generate. The **Filter** takes a scheme of the layout space navigator: each item that passes gets a page. Without a filter each layout space gets one. The format comes from the fields below, or from a **Macro**: draw one page the way you want it, save it as a window or page macro and choose the file here. The pages take their identifiers from **Start page** and, where **Page sorting** says so, from the item. Generating the project reports updates these views too and adds the missing ones.
 
 {cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
 
@@ -358,6 +360,7 @@ The values come from the parts. A part without a value counts as nothing. An ass
 * {cmd:tools.machining_export} writes holes and cut-outs of panels and doors as DXF or for a machine. A machine scheme assigns drills to diameters. The export uses the values in the window; saving the scheme keeps them for the next time.
 * The cutter runs inside the edge of a cut-out. An NC outline is milled by its record for the machine; without one the message after the export says that it was milled like a standard cut-out. With **Rework fins** a second program takes off what holds the sheet.
 * {cmd:file.export_3d} writes layout spaces as STEP, VRML, IFC or glTF. The settings of a format are kept as a **Scheme**. **Apply to entire project** takes all layout spaces.
+* {cmd:file.export_3d_pdf} writes layout spaces as a PDF whose 3D models can be turned, see [Export a PDF](pages.md#export-pdf).
 * {cmd:file.export_design_space} writes one STEP file per part and an XML list of where the parts stand, for a mechanical CAD system.
 * {cmd:file.export_production_planning} writes the machining of enclosures as AutomationML.
 * {cmd:view.drilling_view_3d} shows all holes through the devices.

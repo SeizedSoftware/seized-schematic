@@ -2407,7 +2407,8 @@ pub(crate) fn structure_editor(
         for (block, value) in structure.iter_mut() {
             let sign = syntax.sign(*block);
             let l = ui.label(format!("{} ({sign})", i.tr(block.label())));
-            ui.text_edit_singleline(value).labelled_by(l.id);
+            ui.add(egui::TextEdit::singleline(value).desired_width(200.0))
+                .labelled_by(l.id);
             if ui
                 .small_button("…")
                 .on_hover_text(i.tr("Select an identifier of this project"))
@@ -8106,8 +8107,8 @@ mod ui_tests {
         let mut d = s.pdf_dialog();
         d.file = tmp.path().join("pages/x.pdf").display().to_string();
         d.entire_project = true;
-        d.values.per_page = true;
-        d.values.tree_folders = true;
+        d.values.file_names = crate::pdf_files_ui::FileNames::Pages;
+        d.values.folders = crate::pdf_files_ui::Folders::PageTree;
         s.export_pdf(&d).unwrap();
         let folder = tmp.path().join("pages/=A1");
         let mut files: Vec<String> = std::fs::read_dir(&folder)

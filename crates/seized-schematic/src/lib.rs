@@ -322,6 +322,7 @@ mod parts_tab;
 mod parts_ui;
 mod parts_use;
 mod pdf_device_ui;
+mod pdf_files_ui;
 mod pdf_ui;
 mod pick3d_ui;
 mod picker;

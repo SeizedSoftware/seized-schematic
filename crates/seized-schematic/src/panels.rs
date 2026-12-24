@@ -12,6 +12,9 @@ use crate::state::AppState;
 pub const SHOW_CABLE_POINTS_SETTING: &str = "user.graphics.show_cable_connection_points";
 pub const SHOW_EXTERNAL_TARGETS_SETTING: &str = "user.graphics.show_external_targets";
 
+/// The line between two points whose middle is measured (GED-065).
+const MIDDLE_LINE: egui::Color32 = egui::Color32::from_rgb(0xf5, 0x7c, 0x00);
+
 /// Renders a docked panel.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
     state.in_window(tab.title(), |state| contents(state, ui, tab));
@@ -350,6 +353,10 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let look = crate::canvas::Look::of(&state.settings, paper);
         let mut tracked = vec![state.tracking_preview(id, look.background())];
         tracked.extend(state.route_preview(id, look.background()));
+        if let (crate::tools::Tool::Dimension(d), Some(c)) = (&state.tools.active, view.cursor_mm) {
+            let line = d.middle_line(state.constrain(geom(c)));
+            tracked.extend(line.map(|l| (vec![l], MIDDLE_LINE)));
+        }
         // MCP-002: what an agent changed stays marked for three seconds.
         let agent_marked: &[seized_core::object::ObjectId] = match &state.agent_marks {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
