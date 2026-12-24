@@ -468,6 +468,20 @@ pub fn file_name(name: &str) -> String {
     if n.is_empty() { "_".into() } else { n }
 }
 
+/// Writes `files`, their folders made where missing; the paths written.
+pub(crate) fn write_files(files: Vec<(PathBuf, Vec<u8>)>) -> Result<Vec<PathBuf>, String> {
+    files
+        .into_iter()
+        .map(|(path, bytes)| {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            Ok(path)
+        })
+        .collect()
+}
+
 /// What the PDF writer needs from the app.
 pub struct OutputResources<'a> {
     pub fonts: &'a mut crate::fonts::FontLibrary,
@@ -478,6 +492,8 @@ pub struct OutputResources<'a> {
     pub copy_linked: bool,
     /// Documents already copied next to the PDF: reference and the copy's name.
     pub copied: HashMap<String, String>,
+    /// Told of each page drawn (MCP-012).
+    pub progress: crate::mcp_progress::Progress,
 }
 
 fn font_data(f: &egui::FontData) -> FontData {
@@ -489,6 +505,11 @@ fn font_data(f: &egui::FontData) -> FontData {
 }
 
 impl output::Resources for OutputResources<'_> {
+    fn drawn(&mut self, page: &output::Page<'_>) -> Result<(), String> {
+        self.progress
+            .step(page.bookmark.last().map_or("", String::as_str))
+    }
+
     fn builtin(&mut self) -> Vec<FontData> {
         // egui's own: what the editor draws the built-in font with.
         let defs = egui::FontDefinitions::default();

@@ -3,9 +3,11 @@
 //! as a headless instance of its own. Both pass on what the server says unasked: progress,
 //! updates of subscribed resources, and a headless instance's questions (ADR-0298).
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -13,6 +15,7 @@ use seized_remote::registry;
 use serde_json::{Value as J, json};
 
 use crate::mcp::{Caller, Reply, STDIO_SESSION, error};
+use crate::mcp_progress::{CANCELLED, Pipe};
 use crate::state::AppState;
 
 /// The folder below remote control's in which a running MCP server announces itself.
@@ -60,27 +63,24 @@ fn elicits(msg: &J) -> Option<bool> {
         .then(|| msg.pointer("/params/capabilities/elicitation").is_some())
 }
 
-/// The client's lines, those put back first.
-struct Lines<R> {
-    input: std::io::Lines<R>,
-    back: VecDeque<String>,
-}
-
-impl<R: BufRead> Lines<R> {
-    fn next(&mut self) -> Option<std::io::Result<String>> {
-        self.back.pop_front().map(Ok).or_else(|| self.input.next())
-    }
+/// The lines of `input`, read by a thread of their own: a cancellation is seen while the call
+/// it names still runs (MCP-012). The thread ends with the input.
+pub fn lines_of(input: impl BufRead + Send + 'static) -> mpsc::Receiver<std::io::Result<String>> {
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in input.lines() {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    lines
 }
 
 /// Asks the client's user `question` about its request `call` (`elicitation/create`) and waits
 /// for the answer: whether they accept. What the client sends meanwhile is answered later, but
 /// cancelling the request declines.
-fn elicit<R: BufRead>(
-    lines: &mut Lines<R>,
-    output: &mut impl Write,
-    question: &str,
-    call: &J,
-) -> std::io::Result<bool> {
+fn elicit(pipe: &mut Pipe, question: &str, call: &J) -> std::io::Result<bool> {
     // Request ids are the client's own, so the question's cannot be mistaken for another's.
     let id = format!("ask-{}", call["id"].to_string().trim_matches('"'));
     let ask = json!({"jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": {
@@ -91,11 +91,10 @@ fn elicit<R: BufRead>(
             "required": ["allow"]
         }
     }});
-    writeln!(output, "{ask}")?;
-    output.flush()?;
+    pipe.send(&ask)?;
     let mut later = Vec::new();
     let mut allowed = false;
-    for line in lines.input.by_ref() {
+    while let Ok(line) = pipe.input.recv() {
         let line = line?;
         let msg: J = serde_json::from_str(&line).unwrap_or_default();
         if msg["id"] == id.as_str() && msg.get("method").is_none() {
@@ -108,22 +107,61 @@ fn elicit<R: BufRead>(
         }
         later.push(line);
     }
-    lines.back.extend(later);
+    pipe.back.extend(later);
     Ok(allowed)
+}
+
+/// What a stdio client that sends all of `text` at once is answered.
+#[cfg(test)]
+pub(crate) fn serve_text(state: &mut AppState, text: &str) -> Vec<J> {
+    /// The answers, kept after the server is done with them.
+    #[derive(Clone, Default)]
+    struct Out(Rc<RefCell<Vec<u8>>>);
+    impl Write for Out {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (send, lines) = mpsc::channel();
+    for l in text.lines() {
+        send.send(Ok(l.to_string())).unwrap();
+    }
+    drop(send);
+    let out = Out::default();
+    serve_stdio(state, lines, Box::new(out.clone())).unwrap();
+    String::from_utf8(out.0.take())
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 /// Answers the stdio transport in-process (a headless instance): one message per line of
 /// `input`, one answer per line on `output`, until the input ends.
 pub fn serve_stdio(
     state: &mut AppState,
-    input: impl BufRead,
-    mut output: impl Write,
+    input: mpsc::Receiver<std::io::Result<String>>,
+    output: Box<dyn Write>,
 ) -> std::io::Result<()> {
-    let mut lines = Lines {
-        input: input.lines(),
+    let pipe = Rc::new(RefCell::new(Pipe {
+        input,
         back: VecDeque::new(),
-    };
-    while let Some(line) = lines.next() {
+        output,
+    }));
+    state.mcp_pipe = Some(pipe.clone());
+    let r = serve(state, &pipe);
+    state.mcp_pipe = None;
+    r
+}
+
+fn serve(state: &mut AppState, pipe: &RefCell<Pipe>) -> std::io::Result<()> {
+    loop {
+        let Some(line) = pipe.borrow_mut().next() else {
+            return Ok(());
+        };
         let line = line?;
         if line.trim().is_empty() {
             continue;
@@ -144,7 +182,7 @@ pub fn serve_stdio(
             Ok(msg) => {
                 let mut reply = state.mcp_message(&caller, &msg);
                 if let Reply::Ask(held) = reply {
-                    let allow = elicit(&mut lines, &mut output, &held.question, &msg)?;
+                    let allow = elicit(&mut pipe.borrow_mut(), &held.question, &msg)?;
                     reply = state.answer_held(&held, allow);
                 }
                 match reply {
@@ -154,9 +192,11 @@ pub fn serve_stdio(
                         // ADR-0207: the steps' progress goes out as they run, the answer after.
                         while state.step_mcp() {
                             for n in state.take_notifications(STDIO_SESSION) {
-                                writeln!(output, "{n}")?;
+                                pipe.borrow_mut().send(&n)?;
                             }
-                            output.flush()?;
+                            if pipe.borrow_mut().cancelled(&msg["id"]) {
+                                state.end_batch(Err(CANCELLED.into()));
+                            }
                         }
                         state
                             .mcp_finished
@@ -170,16 +210,14 @@ pub fn serve_stdio(
             Err(e) => Some(error(&J::Null, -32700, &e.to_string())),
         };
         if let Some(a) = answer {
-            writeln!(output, "{a}")?;
+            pipe.borrow_mut().send(&a)?;
         }
         // MCP-009: what the subscriptions are owed, after the answer.
         state.publish_mcp_changes();
         for n in state.take_notifications(STDIO_SESSION) {
-            writeln!(output, "{n}")?;
+            pipe.borrow_mut().send(&n)?;
         }
-        output.flush()?;
     }
-    Ok(())
 }
 
 /// The running instance the bridge talks to.

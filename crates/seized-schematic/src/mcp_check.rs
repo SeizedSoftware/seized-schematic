@@ -8,30 +8,26 @@ use std::collections::BTreeSet;
 
 use seized_core::check;
 use seized_core::command::Change;
-use seized_core::object::{Object, ObjectId};
+use seized_core::object::ObjectId;
 use serde_json::{Value as J, json};
 
 use crate::state::AppState;
 
-/// A stored-to-be message from a check run, as agents read it.
-fn message_json(o: &Object) -> J {
-    let (number, category, args) = check::message_of(o);
-    let rule = check::rule(number);
-    let id = |key: &str| {
-        let t = o.text(key);
-        (!t.is_empty()).then(|| t.to_string())
-    };
-    let int = |key: &str| o.get(key).and_then(seized_core::value::Value::as_int);
+/// A message from a check run, as agents read it.
+fn message_json(s: &AppState, m: &check::Message) -> J {
+    let rule = check::rule(m.number);
+    let id = |id: ObjectId| id.0.to_string();
     json!({
-        "number": number,
-        "category": format!("{category:?}").to_lowercase(),
-        "text": rule.map(|r| check::render(r.text(), &args)),
-        "fix": rule.map(|r| r.help()),
-        "object": id(check::OBJECT_KEY),
-        "device_tag": o.text(check::DT_KEY),
-        "page": id(check::PAGE_KEY),
-        "related": o.text(check::RELATED_KEY).split_whitespace().collect::<Vec<_>>(),
-        "at_mm": int(check::X_KEY).zip(int(check::Y_KEY)).map(|(x, y)| [x, y]),
+        "number": m.number,
+        "category": format!("{:?}", m.category).to_lowercase(),
+        "text": rule.map(|r| check::render(r.text(), &m.args)),
+        "advice": rule.map(|r| r.help()),
+        "fixes": crate::mcp_fix::fixes(s, m),
+        "object": m.object.map(id),
+        "device_tag": m.dt,
+        "page": m.page.map(id),
+        "related": m.related.iter().map(|r| id(*r)).collect::<Vec<_>>(),
+        "at_mm": m.at.map(|(x, y)| [x, y]),
     })
 }
 
@@ -52,11 +48,8 @@ pub fn checks_input() -> J {
 impl AppState {
     /// The pages the objects changed since checkpoint `name` lie on, then or now.
     fn pages_since(&self, client: &str, name: &str) -> Result<Vec<ObjectId>, String> {
-        let cp = self.checkpoint(client, name)?;
+        let st = self.states_since_checkpoint(client, name)?;
         let s = self.session().ok_or("No project is open")?;
-        let st = s
-            .states_since(cp.seq)
-            .ok_or_else(|| format!("Checkpoint {name} is no longer in the undo history"))?;
         let mut pages = BTreeSet::new();
         for o in st.now.iter().chain(&st.then).flatten() {
             let page = if o.class == seized_core::props::class::PAGE {
@@ -137,7 +130,9 @@ impl AppState {
             .changes
             .iter()
             .filter_map(|c| match c {
-                Change::Insert(o) if o.class == check::MESSAGE_CLASS => Some(message_json(o)),
+                Change::Insert(o) if o.class == check::MESSAGE_CLASS => {
+                    Some(message_json(self, &check::Message::of(doc, o)))
+                }
                 _ => None,
             })
             .collect();
@@ -164,9 +159,21 @@ impl AppState {
             .get(id)
             .ok_or_else(|| format!("There is no object {}", id.0))?;
         let mut out = json!({"id": id.0.to_string(), "class": o.class});
+        if let Some(component) =
+            Some(o.text(crate::config_generate_ui::CONFIG_PAGE_KEY)).filter(|c| !c.is_empty())
+        {
+            out["generated_by"] = json!({
+                "component": component,
+                "explanation": "The configurator generated it from this component; explain one of the component's parameters for the formula behind a value",
+            });
+        }
+        if o.class == seized_core::connection::CLASS {
+            out["connection"] = self.explain_connection(o)?;
+        }
         if o.class != seized_core::function::CLASS {
             return Ok(out);
         }
+        out["numbering"] = self.explain_device_number(o);
         let c = self.completion();
         let ctx = seized_core::derived::Context::new(doc, &self.settings, self.display_format());
         let own: Vec<(String, String)> = device_tag::blocks_of(o)
@@ -277,7 +284,9 @@ pub fn explain_input() -> J {
     json!({
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "An object of the project: a device is explained by its tag, cross-reference and connections"},
+            "id": {"type": "string", "description": "An object of the project: a device is explained by its tag, numbering, cross-reference and connections, a connection by its course and definition points"},
+            "property": {"type": "string", "description": "With `id`: the property whose value is explained, by key"},
+            "index": {"type": "integer", "description": "The property's index, where it has several values"},
             "component": {"type": "string", "description": "A configurator component, by id or dotted name (P.M1)"},
             "parameter": {"type": "string", "description": "The component's parameter whose value is explained"}
         }
@@ -291,7 +300,15 @@ pub fn explain(s: &mut AppState, a: &J) -> Result<J, String> {
         a["parameter"].as_str(),
     ) {
         (Some(id), _, _) => {
-            s.explain_object(ObjectId::parse(id).ok_or_else(|| format!("{id} is no object id"))?)
+            let id = ObjectId::parse(id).ok_or_else(|| format!("{id} is no object id"))?;
+            match a["property"].as_str() {
+                Some(key) => {
+                    let index = a["index"].as_u64().unwrap_or(0);
+                    let index = u16::try_from(index).map_err(|_| "The index is too high")?;
+                    s.explain_property(id, key, index)
+                }
+                None => s.explain_object(id),
+            }
         }
         (None, Some(c), Some(p)) => s.explain_value(c, p),
         _ => Err("Give an object `id`, or a `component` and its `parameter`".into()),

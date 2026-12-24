@@ -134,38 +134,7 @@ pub(crate) fn protections(
 
 /// The text a label on a path shows: its part's with the variables resolved, else its name.
 fn label_text(doc: &Document, o: &Object) -> String {
-    let carrier =
-        ObjectId::parse(o.text(crate::harness_ties::ON_PATH_KEY)).and_then(|p| doc.get(p));
-    let end = |side| match carrier.map(|c| hpa::end(c, side)) {
-        Some(hpa::End::Pin { placement, pin }) => (
-            doc.get(placement)
-                .map(|x| x.text(hd::NAME_KEY).to_string())
-                .unwrap_or_default(),
-            doc.get(pin)
-                .map(|x| x.text(crate::harness_pins::DESIGNATION_KEY).to_string())
-                .unwrap_or_default(),
-        ),
-        _ => Default::default(),
-    };
-    let ((connector_1, pin_1), (connector_2, pin_2)) = (end(hpa::EndSide::A), end(hpa::EndSide::B));
-    let place = crate::harness_special::LabelPlace {
-        name: carrier
-            .map(|c| c.text(hd::NAME_KEY).to_string())
-            .unwrap_or_default(),
-        parent_cable: carrier
-            .and_then(crate::harness_cable_place::cable_of)
-            .and_then(|c| doc.get(c))
-            .map(|c| c.text(hd::NAME_KEY).to_string())
-            .unwrap_or_default(),
-        connector_1,
-        connector_2,
-        pin_1,
-        pin_2,
-        ..Default::default()
-    };
-    let text = part_of(doc, o)
-        .map(|p| crate::harness_special::resolve_label(doc, p, &place))
-        .unwrap_or_default();
+    let text = crate::harness_ties::label_text(doc, o);
     if text.trim().is_empty() {
         o.text(hd::NAME_KEY).to_string()
     } else {
@@ -458,9 +427,13 @@ impl Draw<'_> {
         Some((crate::format::COLOR_KEY, Value::Int(page_color(&text)?)))
     }
 
-    /// The hatch of `o`: the set's own for its kind, else the object's.
+    /// The hatch of `o`: the one it has on this drawing (HDOC-045), else the set's own for
+    /// its kind, else the object's.
     fn hatch(&self, kind: &str, o: &Object) -> Option<crate::harness_style::Hatch> {
         use crate::harness_style as hs;
+        if let Some(here) = hs::on_drawing(self.doc, self.board.id, o.id) {
+            return hs::hatch_of(self.doc, here);
+        }
         let name = self.set.text(&format!("{kind}.hatch"));
         hs::find(self.doc, hs::HATCH_CLASS, &name)
             .and_then(hs::hatch)
@@ -2000,6 +1973,41 @@ mod tests {
         assert!(squares(&s.doc, s.connectors[0]).is_empty());
         // The wire has a stretch of its own, and its symbol goes to the middle of that.
         assert_eq!(of(&s.doc, "wire_symbol", w1).len(), 1);
+    }
+
+    #[test]
+    fn a_hatch_of_one_drawing_leaves_the_object_and_the_other_drawings_as_they_are() {
+        // HDOC-045.
+        use crate::command::apply_raw;
+        use crate::harness_style as hs;
+        let mut s = sample::build(Document::new());
+        let settings = settings();
+        let (board, page) = s.drawing(DocKind::Nailboard, None, &settings);
+        let (second, other) = s.drawing(DocKind::Nailboard, None, &settings);
+        let bundle = s.bundles[0];
+        let drawn = |doc: &Document, page| of_role(doc, page, "bundle").len();
+        let before = (drawn(&s.doc, page), drawn(&s.doc, other));
+        let c = hs::add_to_drawing(&s.doc, board, bundle).unwrap();
+        apply_raw(&mut s.doc, vec![c]);
+        assert!(hs::add_to_drawing(&s.doc, board, bundle).is_err());
+        let here = hs::on_drawing(&s.doc, board, bundle).unwrap().id;
+        let hatch = hs::Hatch {
+            first: Some(hs::HatchLine {
+                angle: 45.0,
+                distance: 5.0,
+                thickness: 0.25,
+                offset: 0.0,
+            }),
+            ..hs::Hatch::default()
+        };
+        let c = hs::edit_own_hatch(here, &hatch).unwrap();
+        apply_raw(&mut s.doc, vec![c]);
+        for b in [board, second] {
+            s.update(b, &settings);
+        }
+        assert!(drawn(&s.doc, page) > before.0);
+        assert_eq!(drawn(&s.doc, other), before.1);
+        assert!(hs::hatch_of(&s.doc, s.doc.get(bundle).unwrap()).is_none());
     }
 
     #[test]

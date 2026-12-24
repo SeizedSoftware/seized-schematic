@@ -68,28 +68,11 @@ pub fn tray_mesh(
     o: &Object,
     polyline: &[seized_geom::view3d::Vec3],
     looks: &crate::harness_visibility_ui::Looks,
-) -> Option<([u64; 7], Mesh)> {
-    use std::hash::{Hash, Hasher};
+) -> Option<Mesh> {
     let t = ct::dimensions(o);
     let mut color = looks.of(o).color(TRAY_COLOR)?;
     color[3] = color[3].min(ct::opacity(o) as f32);
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for p in polyline {
-        [p.x, p.y, p.z].map(f64::to_bits).hash(&mut h);
-    }
-    let key = [
-        polyline.len() as u64,
-        h.finish(),
-        t.width.to_bits(),
-        t.height.to_bits(),
-        f64::from(color[0]).to_bits(),
-        f64::from(color[3]).to_bits(),
-        1,
-    ];
-    Some((
-        key,
-        Mesh::channel(polyline, t.width, t.height, up(o), color),
-    ))
+    Some(Mesh::channel(polyline, t.width, t.height, up(o), color))
 }
 
 /// Duct `o` drawn along `polyline` with its part's width and height.
@@ -98,31 +81,11 @@ pub fn duct_mesh(
     o: &Object,
     polyline: &[seized_geom::view3d::Vec3],
     looks: &crate::harness_visibility_ui::Looks,
-) -> Option<([u64; 7], Mesh)> {
-    use std::hash::{Hash, Hasher};
+) -> Option<Mesh> {
     let (w, h) = seized_core::harness_ducts::dimensions(doc, o);
     let color = looks.of(o).color(DUCT_COLOR)?;
-    let mut hs = std::collections::hash_map::DefaultHasher::new();
-    for p in polyline {
-        [p.x, p.y, p.z].map(f64::to_bits).hash(&mut hs);
-    }
-    let key = [
-        polyline.len() as u64,
-        hs.finish(),
-        w.to_bits(),
-        h.to_bits(),
-        f64::from(color[0]).to_bits(),
-        f64::from(color[3]).to_bits(),
-        2,
-    ];
-    let m = Mesh::channel(
-        polyline,
-        w.max(1.0),
-        h.max(1.0),
-        seized_core::harness_ducts::up(),
-        color,
-    );
-    Some((key, m))
+    let up = seized_core::harness_ducts::up();
+    Some(Mesh::channel(polyline, w.max(1.0), h.max(1.0), up, color))
 }
 
 /// The junctions of `document` (HWS-026): boxes as wide and tall as their largest trays.

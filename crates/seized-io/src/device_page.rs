@@ -88,6 +88,7 @@ fn text(id: ObjectId, line: &str, at: Point, size: f64, bold: bool) -> Item {
         layer: 0,
         placed: None,
         handle: false,
+        apart: false,
         jump: None,
     }
 }

@@ -8,3 +8,7 @@
 "Open the pages this agent works on" = "Die Seiten öffnen, an denen dieser Agent arbeitet"
 "End session" = "Sitzung beenden"
 "The MCP server agents work on this project through; click for the connected agents" = "Der MCP-Server, über den Agenten an diesem Projekt arbeiten; anklicken für die verbundenen Agenten"
+"Checkpoint" = "Prüfpunkt"
+"Reject all" = "Alle verwerfen"
+"Also rejected" = "Ebenfalls verworfen"
+"Takes the step back, and with it the agents' later steps that build on it" = "Nimmt den Schritt zurück und mit ihm die späteren Schritte der Agenten, die darauf aufbauen"

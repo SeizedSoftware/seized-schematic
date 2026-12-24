@@ -3,7 +3,10 @@
 #
 #   group      generic product group / product group / subgroup
 #   size       width, height, depth in mm
+#   current    rated current in A
 #   functions  the function templates: [definition key, connection point designations]
+#   conductors a cable's conductors by colour, GNYE being the protective one
+#   section    the conductors' cross-section in mm²
 #
 # A device of a sample project takes the first part whose first function is its main one.
 
@@ -12,6 +15,7 @@ number = "SAMPLE.K.9A-24V"
 description = "Contactor 9 A, 4 kW, coil 24 V, auxiliary contacts 2 NO + 1 NC"
 group = "electrical_engineering/relays_contactors/contactors"
 size = [45, 85, 90]
+current = 9.0
 functions = [
   ["coil_for_power_contactor", "A1 A2"],
   ["power_no_contact", "1 2"], ["power_no_contact", "3 4"], ["power_no_contact", "5 6"],
@@ -41,6 +45,7 @@ number = "SAMPLE.Q.MAIN-25A"
 description = "Main switch, 3-pole, 25 A, emergency stop version"
 group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
 size = [60, 60, 80]
+current = 25.0
 functions = [["switch_triple_no_contact", "1 2 3 4 5 6"]]
 
 [[part]]
@@ -48,6 +53,7 @@ number = "SAMPLE.Q.MPS-4A"
 description = "Motor protection switch 2.5 to 4 A, auxiliary contacts 1 NO + 1 NC"
 group = "electrical_engineering/protection_devices/motor_protection_circuit_breaker"
 size = [45, 95, 95]
+current = 4.0
 functions = [
   ["motor_overload_switch_three_pole", "1 2 3 4 5 6"],
   ["no_auxiliary_contact", "13 14"], ["nc_auxiliary_contact", "21 22"],
@@ -58,6 +64,7 @@ number = "SAMPLE.F.B6"
 description = "Miniature circuit breaker, 1-pole, B 6 A"
 group = "electrical_engineering/protection_devices/circuit_breaker"
 size = [18, 85, 75]
+current = 6.0
 functions = [["circuit_breaker", "1 2"]]
 
 [[part]]
@@ -65,6 +72,7 @@ number = "SAMPLE.F.C6-2P"
 description = "Miniature circuit breaker, 2-pole, C 6 A"
 group = "electrical_engineering/protection_devices/circuit_breaker"
 size = [36, 85, 75]
+current = 6.0
 functions = [["circuit_breaker", "1 2"], ["circuit_breaker", "3 4"]]
 
 [[part]]
@@ -72,6 +80,7 @@ number = "SAMPLE.F.C16-3P"
 description = "Miniature circuit breaker, 3-pole, C 16 A"
 group = "electrical_engineering/protection_devices/circuit_breaker"
 size = [54, 85, 75]
+current = 16.0
 functions = [["triple_circuit_breaker", "1 2 3 4 5 6"]]
 
 [[part]]
@@ -79,6 +88,7 @@ number = "SAMPLE.F.FUSE-2A"
 description = "Fuse terminal with fuse 2 A, 5 x 20 mm"
 group = "electrical_engineering/protection_devices/safety_fuse"
 size = [8, 60, 60]
+current = 2.0
 functions = [["safety_fuse", "1 2"]]
 
 [[part]]
@@ -86,6 +96,7 @@ number = "SAMPLE.F.OL-4A"
 description = "Thermal overload relay 2.8 to 4 A"
 group = "electrical_engineering/protection_devices/overload"
 size = [45, 80, 85]
+current = 4.0
 functions = [
   ["thermal_release_bimetal_relay", "1 2 3 4 5 6"],
   ["nc_contact_thermal_release", "95 96"], ["no_contact_thermal_release", "97 98"],
@@ -103,6 +114,7 @@ number = "SAMPLE.M.1K5"
 description = "Three-phase motor 1.5 kW, 400 V, 3.4 A, 1450 rpm"
 group = "electrical_engineering/motors/general"
 size = [180, 200, 330]
+current = 3.4
 functions = [["three_phase_motor", "U1 V1 W1 PE"]]
 
 [[part]]
@@ -208,6 +220,7 @@ number = "SAMPLE.G.24V-5A"
 description = "Voltage source 24 V DC, 5 A"
 group = "electrical_engineering/voltage_source_and_generator/voltage_source"
 size = [40, 125, 120]
+current = 5.0
 functions = [["voltage_source_2_connection_points", "+ -"]]
 
 [[part]]
@@ -256,6 +269,8 @@ number = "SAMPLE.W.4G1.5"
 description = "Control cable 4G1.5 mm², PVC, with protective conductor"
 group = "electrical_engineering/cables/general"
 functions = [["cable_definition", ""]]
+conductors = "BN BK GY GNYE"
+section = "1.5"
 
 [[part]]
 number = "SAMPLE.QM.4-3-NG6"

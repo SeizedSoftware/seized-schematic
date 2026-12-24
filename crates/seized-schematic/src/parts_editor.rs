@@ -1183,6 +1183,28 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
+    /// The contact or coil index of function template `id` of a harness library's relay goes
+    /// to its pins (HPRT-013).
+    fn parts_share_index(&mut self, id: ObjectId) {
+        use seized_core::value::Value;
+        let Ok(db) = self.parts_database() else {
+            return;
+        };
+        let doc = &db.session.doc;
+        let value = doc
+            .get(id)
+            .and_then(|t| t.props.get(function_template::INDEX_KEY, 1))
+            .and_then(Value::as_text)
+            .unwrap_or("")
+            .to_string();
+        let cs = seized_core::harness_functions::set_index(doc, id, &value);
+        if !cs.is_empty()
+            && let Err(e) = db.session.commit("Contact or coil index", cs)
+        {
+            self.status = e.to_string();
+        }
+    }
+
     /// Marks variant `id` for comparison, or unmarks it (FUN-049: at most ten).
     pub fn parts_toggle_compare(&self, ed: &mut PartsEditor, id: ObjectId) -> Result<(), String> {
         if let Some(k) = ed.compare.iter().position(|c| *c == id) {
@@ -2672,7 +2694,11 @@ fn templates_tab(
                     );
                 });
             if let Some(e) = edit {
+                let index = e.1.key == function_template::INDEX_KEY;
                 crate::property_panel::apply_edit(state, GridDoc::Parts, e, &fmt);
+                if index {
+                    state.parts_share_index(t);
+                }
             }
         });
     });

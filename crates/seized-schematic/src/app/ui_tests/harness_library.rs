@@ -111,6 +111,40 @@ fn a_connector_is_assigned_its_function_definitions_by_buttons() {
 }
 
 #[test]
+fn a_relays_contact_index_is_one_for_its_function_and_pins() {
+    // HPRT-013: typed at a pin in the part window or at the function in the parts editor.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    let id = draft(s, ItemType::RelayContactor, "K-1", "Relays");
+    s.harness_commit("group", |d| pn::add_group(d, id, None).map(|(_, c)| c))
+        .unwrap();
+    s.harness_commit("pins", |d| pn::add_table_pins(d, id, 2))
+        .unwrap();
+    let pins: Vec<ObjectId> = pn::pins(s.library_doc().unwrap(), id)
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    let of = |s: &AppState, k: usize| s.harness_text(pins[k], pn::INDEX_KEY);
+    let no = seized_core::function_definitions::library()
+        .definitions
+        .iter()
+        .find(|d| d.name() == "NO auxiliary contact" && d.point_count() == Some(2))
+        .unwrap();
+    s.edit_harness_functions(id, |x| x.assign_new(&no.key, &pins))
+        .unwrap();
+    s.set_harness_text(pins[0], pn::INDEX_KEY, "3").unwrap();
+    assert_eq!(of(s, 1), "3");
+    let doc = s.library_doc().unwrap();
+    let t = seized_core::function_template::templates(doc, id)[0];
+    let key = seized_core::function_template::INDEX_KEY;
+    assert_eq!(t.props.get(key, 1).and_then(|v| v.as_text()), Some("3"));
+    s.set_harness_text(pins[1], pn::INDEX_KEY, "").unwrap();
+    assert_eq!(of(s, 0), "");
+}
+
+#[test]
 fn categories_are_made_and_deleted_in_the_tree() {
     let tmp = tempfile::tempdir().unwrap();
     let mut h = harness(tmp.path());

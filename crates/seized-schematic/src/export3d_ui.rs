@@ -145,6 +145,7 @@ impl AppState {
         file: Option<&str>,
     ) -> Result<Vec<Written>, String> {
         let base = self.export_base(directory, &scheme.output);
+        self.progress.expect(spaces.len());
         self.exporting(|c| {
             // What each file stands for, and its text.
             let mut named: Vec<Named<'_>> = Vec::new();
@@ -182,6 +183,7 @@ impl AppState {
                             label,
                         });
                     }
+                    self.progress.step(name)?;
                     continue;
                 }
                 let solids = || ex::solids(c.doc, *space, c.models, scheme.detail.clamp(1, 3));
@@ -208,6 +210,7 @@ impl AppState {
                     objects: around.collect(),
                     label: name.to_string(),
                 });
+                self.progress.step(name)?;
             }
             let mut paths: Vec<PathBuf> = scheme
                 .output

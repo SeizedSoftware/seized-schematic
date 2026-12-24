@@ -197,8 +197,11 @@ impl AppState {
             out_dir: &dir,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut renderer = raster::Renderer::new(&mut res)?;
+        self.progress.expect(prepared.len());
+        // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
         let mut files = Vec::new();
         for p in &prepared {
             let target = single.clone().unwrap_or_else(|| {
@@ -207,14 +210,10 @@ impl AppState {
                     file_name(p.full_name.trim_start_matches('/'))
                 ))
             });
-            let bytes = renderer.page(&p.page(), &options)?;
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            // Existing files are overwritten (PAGE-041).
-            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-            files.push(target);
+            files.push((target, renderer.page(&p.page(), &options)?));
         }
+        // Existing files are overwritten (PAGE-041).
+        let files = crate::output_ui::write_files(files)?;
         self.status = format!("Exported {} image(s) to {}", files.len(), dir.display());
         Ok(files)
     }
@@ -301,14 +300,22 @@ impl AppState {
         self.with_renderer(p, width, |r, page, o| r.rgba(page, o))
     }
 
-    /// Runs `f` with a raster renderer and the options of a colour PNG `width` wide.
-    fn with_renderer<T>(
+    /// The printed elements of prepared page `p`, each with the page mm it covers as drawn.
+    pub(crate) fn page_extents<'p>(
         &mut self,
-        p: &crate::output_ui::Prepared,
+        p: &'p crate::output_ui::Prepared,
+    ) -> Result<Vec<(&'p seized_io::scene::Item, seized_geom::Rect)>, String> {
+        self.with_renderer(p, PREVIEW_WIDTH, |r, page, o| Ok(r.extents(page, o)))
+    }
+
+    /// Runs `f` with a raster renderer and the options of a colour PNG `width` wide.
+    fn with_renderer<'p, T>(
+        &mut self,
+        p: &'p crate::output_ui::Prepared,
         width: u32,
         f: impl FnOnce(
             &mut raster::Renderer<'_, OutputResources<'_>>,
-            &seized_io::output::Page<'_>,
+            &seized_io::output::Page<'p>,
             &raster::Options,
         ) -> Result<T, String>,
     ) -> Result<T, String> {
@@ -340,6 +347,7 @@ impl AppState {
             out_dir: &dir,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut renderer = raster::Renderer::new(&mut res)?;
         f(&mut renderer, &p.page(), &options)

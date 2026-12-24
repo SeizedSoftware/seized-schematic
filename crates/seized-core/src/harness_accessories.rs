@@ -254,7 +254,7 @@ mod tests {
         apply_raw(&mut doc, vec![c]);
         assert_eq!(doc.get(b).unwrap().text(hg::MEMBER_KEY), "WH");
         let bom = crate::harness_path_parts::bill_of_materials(&doc, document);
-        assert!(bom.iter().any(|l| l.number == "SP" && l.quantity == 2));
+        assert!(bom.iter().any(|l| l.number == "SP" && l.quantity == 2.0));
         // A graphical one is placed with its host.
         let sp = crate::part_reference::stored(&doc, "SP", "").unwrap();
         let (g, cs) = attach_graphical(&doc, document, x1, sp).unwrap();

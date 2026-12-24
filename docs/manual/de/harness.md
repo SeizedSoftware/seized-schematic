@@ -54,6 +54,10 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 
 Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es hat Abschnitte für Kabelbinder und Etiketten, Schutzschläuche, Optionen, Maße und Aufgaben. Dichtungen, Blindstopfen und Kontakte setzen Sie mit **Anbauteile automatisch platzieren** für alle Pins auf einmal.
 
+* Ein Kontakt bringt die Crimpapplikatoren seines Teils mit. Wählen Sie einen davon unter **Anbauteile**; Berichte und Drahtlisten zeigen ihn.
+* Ein Etikett zeigt seinen Text und den Wert jeder Variablen unter **Kabelbinder, Etiketten und Zubehör**.
+* Die Enden eines leitfähigen Schirms haben **Verbinden** und **Trennen** unter **Schirmenden**, sobald sein Kabel an einem Steckverbinder hängt.
+
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen
 
@@ -168,7 +172,7 @@ Unter **Einstellungen** legen Sie fest, wie oft der Synchronisierer nach Änderu
 
 1. Wählen Sie einen Körper, zum Beispiel **Zylinder**, und klicken Sie seine Punkte in der Ansicht an. Beim Bewegen wird das Maß angezeigt. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste wiederholt den letzten Befehl, Esc verlässt ihn.
 2. Wählen Sie mit einem Klick oder einem Rahmen; Strg erweitert die Auswahl. **Verschieben** und **Drehen** bei den Griffpunkten zeigen Pfeile und Ringe zum Ziehen. Mit Strg dreht ein Ring in Schritten von 15°. Entf löscht die Auswahl.
-3. **Importieren …** liest eine oder mehrere STEP-, glTF-, STL- oder OBJ-Dateien. Eine STEP-Baugruppe behält ihre Teile als Baum. **3D-Makro importieren** übernimmt Körper, Griffpunkte und Befestigungspunkte des Makros aus den Montagedaten; beim ersten Mal geschieht das von selbst. **Anschlussbild aktualisieren** setzt die Kontakte dorthin, wo das Makro oder das Anschlussbild sie hat.
+3. **Importieren …** liest eine oder mehrere Dateien: STEP (auch komprimiert), IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS oder DXF mit 3D-Objekten. Eine Baugruppe behält ihre Teile als Baum. Was sich nicht lesen lässt, nennt die Statusleiste. **3D-Makro importieren** übernimmt Körper, Griffpunkte und Befestigungspunkte des Makros aus den Montagedaten; beim ersten Mal geschieht das von selbst. **Anschlussbild aktualisieren** setzt die Kontakte dorthin, wo das Makro oder das Anschlussbild sie hat.
 4. Setzen Sie die Pins, die Griffpunkte und die Führungspfade. **Pinzuordnung** verbindet die Pins einer Baugruppe mit den Pins der Teile darin.
 
 Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.
@@ -189,6 +193,18 @@ Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Kl
 Die Eigenschaften eines 2D-Pins sagen, ob er rund oder quadratisch ist, wie groß er ist, welche Farbe er hat und ob Nagelbretter ihn zeigen. Ein Doppelklick auf einen Text öffnet seine Formel; in einem Adersymbol geht das bei jedem Element. Eine Formel kann die Ader prüfen: **Ist eines von** vergleicht mit einer Liste wie `black; GN`, und **Text wählen** macht aus Ja und Nein zwei Texte.
 
 Rückgängig und Wiederholen wirken auf das Teil, solange sein Fenster offen ist.
+
+<a id="harness-styles"></a>
+### Körpern einen Werkstoff und Pfaden eine Schraffur geben
+
+Ein Werkstoff sagt, wie ein Körper in 3D aussieht. Eine Schraffur sagt, wie ein Pfad in Nagelbrettern und Kabelzeichnungen aussieht. Beide haben einen Namen und liegen in der Kabelbaumbibliothek.
+
+1. Klicken Sie auf der Seite **Stilbibliothek** des Bibliotheksfensters neben **Erstellen** auf **Werkstoff** oder **Schraffur**, und geben Sie dem Stil einen Namen.
+2. Wählen Sie für einen Werkstoff die Farben und die Transparenz; die Kugel zeigt das Ergebnis. **Durchsuchen…** fügt dem Werkstoff ein Bild hinzu. Wählen Sie es als **Diffuse Textur**, um es auf den Körper zu legen, als **Normal-Map**, damit der Körper uneben aussieht, oder als **Reflexions-Map**, damit der Körper es spiegelt. Ein Bild deckt 100 mm ab.
+3. Schalten Sie für eine Schraffur die **Kontur** für Formen neben dem Pfad ein und die Linien, die quer über ihn laufen. Die Vorschau zeigt einen geraden Pfad.
+4. Wählen Sie einen Körper im 3D-Fenster eines Teils oder ein Objekt im 3D-Dokument aus, und wählen Sie den Stil. Ein Oberflächenschutz hat beides in seinen Teildaten.
+
+In einem Projekt ändert **Bearbeiten** neben der Auswahl nur das Aussehen dieses Objekts; die Bibliothek bleibt, wie sie ist. **Zurücksetzen** nimmt den Stil weg. Klicken Sie einen Stil in der Liste mit der rechten Maustaste an, um ihn zu kopieren oder zu löschen; auch Entf löscht ihn.
 
 <a id="harness-library-search"></a>
 ### Teile in der Bibliothek finden

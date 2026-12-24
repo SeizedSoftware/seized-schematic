@@ -58,6 +58,10 @@ Harness projects and libraries are files of their own, beside the schematic proj
 
 The document panel beside the view shows the properties of what is selected. It has sections for ties and labels, protections, options, dimensions and tasks. Seals, plugs and wire terminals can be placed for all pins at once with **Auto place attached parts**.
 
+* A wire terminal comes with the crimp applicators of its part. Choose one for it under **Attached parts**; reports and wire lists show it.
+* A label shows its text and the value of each variable under **Ties, labels and accessories**.
+* The ends of a conductive shield have **Connect** and **Disconnect** under **Shield ends**, once its cable is attached to a connector.
+
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->
 ### Route wires through bundles
@@ -180,7 +184,7 @@ Under **Settings** you set how often the synchronizer looks for changes, whether
 
 1. Choose a body, for example **Cylinder**, and click its points in the view. The size is shown while you move. The right mouse button ends a chain of points, Space repeats the last command, Esc leaves it.
 2. Select by a click or by a frame; Ctrl adds to the selection. **Move** and **Rotate** under the handles show arrows and rings to drag. With Ctrl a ring turns in steps of 15°. Del deletes the selection.
-3. **Import …** reads one or more STEP, glTF, STL or OBJ files. A STEP assembly keeps its parts as a tree. **Import 3D macro** takes the body, handles and mounting points of the macro named in the mounting data; the first time this happens by itself. **Update connection point pattern** puts the pins where the macro or the connection point pattern has them.
+3. **Import …** reads one or more files: STEP (also compressed), IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS, or DXF with 3D objects. An assembly keeps its parts as a tree. What cannot be read is named in the status bar. **Import 3D macro** takes the body, handles and mounting points of the macro named in the mounting data; the first time this happens by itself. **Update connection point pattern** puts the pins where the macro or the connection point pattern has them.
 4. Place the pins, the handles and the leading paths. **Pin mapping** connects the pins of an assembly with the pins of the parts inside it.
 
 Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.
@@ -202,6 +206,18 @@ Shift+click puts the object under the mouse into the middle of the view. Alt+cli
 The properties of a 2D pin say whether it is round or square, how large it is, its colour, and whether nailboards show it. A double click on a text opens its formula; in a wire symbol this works on every element. A formula can test the wire: **Is one of** compares with a list such as `black; GN`, and **Choose text** turns yes and no into two texts.
 
 Undo and Redo work on the part while its window is open.
+
+<a id="harness-styles"></a>
+### Give bodies a material and paths a hatch
+
+A material says how a body looks in 3D. A hatch says how a path looks in nailboards and cable drawings. Both have a name and lie in the harness library.
+
+1. On the page **Style library** of the library window click **Material** or **Hatch** beside **Create**, and give the style a name.
+2. For a material choose the colours and the transparency; the ball shows the result. **Browse…** adds an image to the material. Choose it as **Diffuse map** to lay it on the body, as **Normal map** to make the body look bumpy, or as **Reflection map** to let the body mirror it. One image covers 100 mm.
+3. For a hatch switch on **Outline** for shapes beside the path, and the lines that run across it. The preview shows a straight path.
+4. Select a body in the 3D window of a part, or an object in the 3D document, and choose the style. A surface protection has both in its part data.
+
+In a project, **Edit** beside the choice changes the look of this object alone; the library stays as it is. **Reset** takes the style away. Click a style in the list with the right mouse button to copy or delete it; Del deletes it too.
 
 <a id="harness-library-search"></a>
 ### Find parts in the library

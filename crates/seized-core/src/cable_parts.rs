@@ -460,6 +460,11 @@ pub fn give(doc: &Document, c: ObjectId, t: &Object, overwrite: bool) -> Vec<Cha
     for holder in data_holders(doc, o) {
         let Some(h) = doc.get(holder) else { continue };
         for (k, v) in template_data(t) {
+            // A definition point has no potential type: its connection's follows from the
+            // circuit, and a protective conductor only goes to a protective connection.
+            if k == crate::potential::TYPE_KEY && h.class != crate::connection::CLASS {
+                continue;
+            }
             let empty = h.get(k).is_none_or(cd::is_empty);
             if (overwrite || empty) && h.get(k) != Some(&v) {
                 out.push(Change::set(holder, k, v));

@@ -18,6 +18,8 @@ pub const DEFAULT_VARIANT_KEY: &str = "symbol_library_default_variant";
 pub const SYNCHRONIZE_KEY: &str = "symbol_library_synchronize";
 /// A single-line library (FLU-001, ADR-0107), from its [`crate::symbol::LibraryInfo`].
 pub const SINGLE_LINE_KEY: &str = "symbol_library_single_line";
+/// What the library is for, as its author describes it.
+pub const DESCRIPTION_KEY: &str = "symbol_library_description";
 /// A symbol copy's number and name (catalog keys), for lists and finding.
 pub const NUMBER_KEY: &str = "number";
 pub const SYMBOL_NAME_KEY: &str = "name";
@@ -35,6 +37,8 @@ pub struct ProjectLibrary {
     pub prefix: String,
     /// The library's symbols' default variant, unless a symbol names its own.
     pub default_variant: Option<VariantName>,
+    /// What it is for, as its author describes it.
+    pub description: String,
     /// Synchronised with the library on opening, when synchronisation is switched on.
     pub synchronize: bool,
 }
@@ -46,6 +50,10 @@ impl ProjectLibrary {
             name: o.text(NAME_KEY).to_string(),
             prefix: o.text(PREFIX_KEY).to_string(),
             default_variant: VariantName::parse(o.text(DEFAULT_VARIANT_KEY)),
+            description: match o.get(DESCRIPTION_KEY) {
+                Some(Value::MlText(m)) => m.0.values().next().cloned().unwrap_or_default(),
+                _ => String::new(),
+            },
             synchronize: matches!(o.get(SYNCHRONIZE_KEY), Some(Value::Bool(true))),
         }
     }
@@ -209,6 +217,15 @@ fn copy(lib: ObjectId, s: &Symbol) -> Object {
     o
 }
 
+/// The description of `lib` as the project's copy holds it.
+fn description_value(lib: &SymbolLibrary) -> Value {
+    let text = lib.info.description.clone();
+    Value::MlText(crate::value::MlText::single(
+        crate::value::Lang::new("en"),
+        text,
+    ))
+}
+
 /// Load `lib` into the project under `root` with the suggested preceding sign (its first
 /// letter); a library of that name must not be loaded already. Returns the new library
 /// object's id with the changes.
@@ -230,6 +247,10 @@ pub fn add(
         Value::Text(SymbolLibrary::suggested_prefix(&lib.name)),
     );
     o.props.insert_raw(SYNCHRONIZE_KEY, 0, Value::Bool(true));
+    if !lib.info.description.is_empty() {
+        o.props
+            .insert_raw(DESCRIPTION_KEY, 0, description_value(lib));
+    }
     if lib.info.single_line {
         o.props.insert_raw(SINGLE_LINE_KEY, 0, Value::Bool(true));
     }
@@ -283,6 +304,7 @@ pub fn replace(doc: &Document, id: ObjectId, lib: &SymbolLibrary) -> Vec<Change>
         .map(|o| Change::Remove(o.id))
         .collect();
     changes.push(Change::set(id, NAME_KEY, Value::Text(lib.name.clone())));
+    changes.push(Change::set(id, DESCRIPTION_KEY, description_value(lib)));
     changes.extend(lib.symbols.values().map(|s| Change::Insert(copy(id, s))));
     changes
 }

@@ -333,7 +333,7 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
     use crate::check::{Issue, numbers as n};
     let mut out = Vec::new();
     for p in plugs(doc, c) {
-        let mut seen: Vec<(PinEnd, &str)> = Vec::new();
+        let mut seen: Vec<(PinEnd, &str, ObjectId)> = Vec::new();
         for o in p.pins.iter().filter_map(|id| doc.get(*id)) {
             let d = terminal::designation(o);
             if d.is_empty() {
@@ -345,14 +345,12 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
                 continue;
             }
             let e = end(o);
-            if seen.contains(&(e, d)) {
-                out.push(Issue::new(
-                    o.id,
-                    n::PIN_DUPLICATE,
-                    [format!("{}:{d}", p.key)],
-                ));
+            if let Some((_, _, first)) = seen.iter().find(|(x, y, _)| (*x, *y) == (e, d)) {
+                out.push(
+                    Issue::new(o.id, n::PIN_DUPLICATE, [format!("{}:{d}", p.key)]).with([*first]),
+                );
             } else {
-                seen.push((e, d));
+                seen.push((e, d, o.id));
             }
         }
         for e in PinEnd::ALL {
@@ -363,11 +361,14 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
                 .filter(|d| doc.get(*d).is_some_and(|o| gender(o) == e))
                 .collect();
             if of_end.len() > 1 {
-                out.push(Issue::new(
-                    of_end[1],
-                    n::PLUG_DEFINITIONS,
-                    [p.key.clone(), of_end.len().to_string()],
-                ));
+                out.push(
+                    Issue::new(
+                        of_end[1],
+                        n::PLUG_DEFINITIONS,
+                        [p.key.clone(), of_end.len().to_string()],
+                    )
+                    .with(of_end),
+                );
             }
         }
     }

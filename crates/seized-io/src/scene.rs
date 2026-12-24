@@ -45,6 +45,8 @@ pub struct Item {
     /// Hit, selected and snapped to, but never drawn: where a connection symbol is picked
     /// whose look is its lines and marks, or nothing (an angle, ADR-0042).
     pub handle: bool,
+    /// Part of a contact image: drawn for its function, but away from its symbol.
+    pub apart: bool,
     /// The function an embedded contact image's reference leads to (EDT-012).
     pub jump: Option<ObjectId>,
 }
@@ -246,6 +248,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
                 layer: layer.id,
                 placed: None,
                 handle: false,
+                apart: false,
                 jump: None,
             })
         })
@@ -445,6 +448,7 @@ fn revision_clouds(
             layer: 0,
             placed: None,
             handle: false,
+            apart: false,
             jump: None,
         };
         let lines: Vec<String> = c
@@ -683,6 +687,7 @@ fn watermark(doc: &Document, page: ObjectId, settings: &Settings) -> Option<Item
         layer: 0,
         placed: None,
         handle: false,
+        apart: false,
         jump: None,
     })
 }
@@ -798,6 +803,7 @@ fn connection_lines(
                 layer: on.id,
                 placed: None,
                 handle: false,
+                apart: false,
                 jump: None,
             }
         })
@@ -924,6 +930,7 @@ fn routing_connections(
             layer: layer.id,
             placed: None,
             handle: false,
+            apart: false,
             jump: None,
         })
         .collect()
@@ -1263,6 +1270,7 @@ fn form_paths(
             layer: layer.id,
             placed: None,
             handle: false,
+            apart: false,
             jump: None,
         })
         .collect()
@@ -1657,6 +1665,7 @@ fn text_item_on(
         layer: layer.id,
         placed: None,
         handle: false,
+        apart: false,
         jump: None,
     }
 }
@@ -2176,6 +2185,7 @@ fn expand_components(
                 }
             };
             let at = |p: Point| Point::new(anchor.x + p.x, anchor.y + p.y);
+            let first = out.len();
             for t in image.texts {
                 let mut item = text_item(t.text, at(t.at), t.align, t.angle, layer.id);
                 if let Some(look) = item.text.as_mut() {
@@ -2233,6 +2243,9 @@ fn expand_components(
                         ..it.clone()
                     });
                 }
+            }
+            for part in &mut out[first..] {
+                part.apart = true;
             }
         }
     }

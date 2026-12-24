@@ -1,0 +1,60 @@
+// A recorded agent session (MCP-014): an agent wiring a cabinet with two motor starters from the
+// delivered macros and sample parts (MCP-005): parts, cables, terminals, connections, numbering.
+{"send": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "recorded-agent", "version": "1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": "seized://guidance/libraries"}}}
+{"send": {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "checkpoint.set", "arguments": {"name": "wiring"}}}}
+{"send": {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "page.create", "arguments": {"name": "2", "description": "Motor starters"}}}, "bind": {"page": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "macro.place", "arguments": {"file": "Seized Schematic/Electrical/Motors/Motor starter, direct on line.sschwm", "page": "$page", "x": 40, "y": 276}}}, "bind": {"first": "/result/structuredContent/objects/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "macro.place", "arguments": {"file": "Seized Schematic/Electrical/Motors/Motor starter, direct on line.sschwm", "page": "$page", "x": 160, "y": 276}}}}
+{"send": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "connections.update", "arguments": {}}}}
+{"send": {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "parts.find", "arguments": {"text": "motor protection"}}}}
+{"send": {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 1, "x": 280, "y": 160, "device_identifier": "K1"}}}, "bind": {"k1": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"relative_to": "$k1", "library": "IEC_Symbol", "number": 1, "x": 40, "y": 0, "device_identifier": "K2"}}}, "bind": {"k2": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 11, "method": "resources/read", "params": {"uri": "seized://guidance/symbols/IEC_Symbol"}}}
+{"send": {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "device_tag": "-Q1", "limit": 1}}}, "bind": {"q1": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$q1", "number": "SAMPLE.Q.MPS-4A"}}}}
+{"send": {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "device_tag": "-Q2", "limit": 1}}}, "bind": {"q2": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$q2", "number": "SAMPLE.Q.MPS-4A"}}}}
+{"send": {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$k1", "number": "SAMPLE.K.9A-24V"}}}}
+{"send": {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$k2", "number": "SAMPLE.K.9A-24V"}}}}
+{"send": {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "device_tag": "-M1", "limit": 1}}}, "bind": {"m1": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 19, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$m1", "number": "SAMPLE.M.1K5"}}}}
+{"send": {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "device_tag": "-M2", "limit": 1}}}, "bind": {"m2": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "device.assign_part", "arguments": {"id": "$m2", "number": "SAMPLE.M.1K5"}}}}
+{"send": {"jsonrpc": "2.0", "id": 22, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "where": [{"key": "part.current", "at_least": "1 A"}], "fields": ["part.current"]}}}}
+{"send": {"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "objects.query", "arguments": {"class": "function", "device_tag": "-W1", "limit": 1}}}, "bind": {"w1": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 24, "method": "tools/call", "params": {"name": "cable.set_part", "arguments": {"id": "$w1", "number": "SAMPLE.W.4G1.5"}}}}
+{"send": {"jsonrpc": "2.0", "id": 25, "method": "tools/call", "params": {"name": "connections.list", "arguments": {"page": "$page"}}}, "bind": {"c0": "/result/structuredContent/items/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 26, "method": "tools/call", "params": {"name": "connection.set", "arguments": {"ids": ["$c0"], "color": "BK", "cross_section": "2.5"}}}}
+{"send": {"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 280, "y": 240, "device_identifier": "X5"}}}, "bind": {"x5": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 28, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"relative_to": "$x5", "library": "IEC_Symbol", "number": 23, "x": 0, "y": -40, "device_identifier": "X5"}}}, "bind": {"x5b": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 29, "method": "tools/call", "params": {"name": "object.set_property", "arguments": {"id": "$x5b", "key": "terminal_pin_designation", "value": 2}}}}
+{"send": {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "connection.place_symbol", "arguments": {"kind": "angle", "relative_to": "$x5b", "x": 0, "y": -20}}}}
+{"send": {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "page.add_text", "arguments": {"relative_to": "$x5", "x": 0, "y": 20, "text": "Auxiliary circuit"}}}}
+{"send": {"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {"name": "connections.update", "arguments": {}}}}
+{"send": {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "terminal.create", "arguments": {"strip": "-X9", "designations": "1-4"}}}, "bind": {"t1": "/result/structuredContent/objects/0/id", "t2": "/result/structuredContent/objects/1/id", "t3": "/result/structuredContent/objects/2/id", "t4": "/result/structuredContent/objects/3/id"}}
+{"send": {"jsonrpc": "2.0", "id": 34, "method": "tools/call", "params": {"name": "connection.create", "arguments": {"source": {"id": "$t1", "point": 1}, "target": {"id": "$t3", "point": 1}, "color": "BN", "cross_section": "0.75"}}}, "bind": {"n1": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 35, "method": "tools/call", "params": {"name": "connection.create", "arguments": {"source": {"id": "$t2", "point": 1}, "target": {"id": "$t4", "point": 1}, "color": "BU"}}}, "bind": {"n2": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 36, "method": "tools/call", "params": {"name": "connection.create", "arguments": {"source": {"id": "$t1", "point": 2}, "target": {"id": "$t2", "point": 2}}}}, "bind": {"n3": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 37, "method": "tools/call", "params": {"name": "connection.delete", "arguments": {"ids": ["$n3"]}}}}
+{"send": {"jsonrpc": "2.0", "id": 38, "method": "tools/call", "params": {"name": "cable.create", "arguments": {"device_tag": "-W9", "connections": ["$n1", "$n2"], "part": "SAMPLE.W.4G1.5"}}}, "bind": {"w9": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 39, "method": "tools/call", "params": {"name": "numbering.run", "arguments": {"kind": "devices", "start": 1, "step": 1}}}}
+{"send": {"jsonrpc": "2.0", "id": 40, "method": "tools/call", "params": {"name": "numbering.run", "arguments": {"kind": "terminals", "ids": ["$t1", "$t2"], "start": 11}}}}
+{"send": {"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {"name": "page.move", "arguments": {"pages": ["$page"], "function": "M1", "location": "CAB1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 42, "method": "resources/read", "params": {"uri": "seized://project/parts"}}}
+{"send": {"jsonrpc": "2.0", "id": 43, "method": "resources/read", "params": {"uri": "seized://project/configurator"}}}
+{"send": {"jsonrpc": "2.0", "id": 44, "method": "tools/call", "params": {"name": "explain", "arguments": {"id": "$q1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 45, "method": "tools/call", "params": {"name": "objects.select", "arguments": {"ids": ["$q1", "$q2"]}}}}
+{"send": {"jsonrpc": "2.0", "id": 46, "method": "tools/call", "params": {"name": "view.show", "arguments": {"page": "$page", "ids": ["$q1"]}}}}
+{"send": {"jsonrpc": "2.0", "id": 47, "method": "tools/call", "params": {"name": "page.render", "arguments": {"page": "$page"}}}}
+{"send": {"jsonrpc": "2.0", "id": 48, "method": "tools/call", "params": {"name": "macro.insert_pages", "arguments": {"file": "Cover.sschpm", "name": "5", "location": "DOOR"}}}, "bind": {"cover": "/result/structuredContent/pages/0/id"}}
+{"send": {"jsonrpc": "2.0", "id": 49, "method": "tools/call", "params": {"name": "page.set_name", "arguments": {"page": "$cover", "name": "Cover"}}}}
+{"send": {"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params": {"name": "history.undo", "arguments": {}}}}
+{"send": {"jsonrpc": "2.0", "id": 51, "method": "tools/call", "params": {"name": "history.redo", "arguments": {}}}}
+{"send": {"jsonrpc": "2.0", "id": 52, "method": "tools/call", "params": {"name": "pages.delete", "arguments": {"pages": ["$cover"]}}}}
+{"send": {"jsonrpc": "2.0", "id": 53, "method": "tools/call", "params": {"name": "checkpoint.list", "arguments": {}}}}
+{"send": {"jsonrpc": "2.0", "id": 54, "method": "tools/call", "params": {"name": "checkpoint.diff", "arguments": {"name": "wiring"}}}}
+{"send": {"jsonrpc": "2.0", "id": 55, "method": "tools/call", "params": {"name": "checkpoint.set", "arguments": {"name": "done"}}}}
+{"send": {"jsonrpc": "2.0", "id": 56, "method": "tools/call", "params": {"name": "page.add_text", "arguments": {"page": "$page", "x": 10, "y": 10, "text": "Draft"}}}}
+{"send": {"jsonrpc": "2.0", "id": 57, "method": "tools/call", "params": {"name": "checkpoint.revert", "arguments": {"name": "done"}}}}
+{"send": {"jsonrpc": "2.0", "id": 58, "method": "tools/call", "params": {"name": "checks.run", "arguments": {"scope": "since_checkpoint", "checkpoint": "wiring"}}}}

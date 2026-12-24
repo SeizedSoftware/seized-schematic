@@ -363,7 +363,7 @@ fn touched_by(changes: &[Change]) -> Vec<ObjectId> {
 }
 
 /// The objects `steps` touched, each once, in order.
-fn touched<'a>(steps: impl Iterator<Item = &'a Transaction>) -> Vec<ObjectId> {
+pub fn touched<'a>(steps: impl Iterator<Item = &'a Transaction>) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for c in steps.flat_map(|t| &t.redo) {
@@ -383,6 +383,74 @@ fn touched<'a>(steps: impl Iterator<Item = &'a Transaction>) -> Vec<ObjectId> {
 /// checkpoint, rejecting a step).
 pub fn inverse<'a>(steps: impl DoubleEndedIterator<Item = &'a Transaction>) -> Vec<Change> {
     steps.rev().flat_map(|t| t.undo.iter().cloned()).collect()
+}
+
+/// The changes that take a document from the states `st.now` back to `st.then`: removals
+/// children first, insertions parents first.
+pub fn restoring(st: &States) -> Vec<Change> {
+    let (mut gone, mut back, mut set) = (Vec::new(), Vec::new(), Vec::new());
+    for ((id, then), now) in st.ids.iter().zip(&st.then).zip(&st.now) {
+        match (then, now) {
+            (Some(t), None) => back.push(t),
+            (None, Some(n)) => gone.push(n),
+            (Some(t), Some(n)) if t.class != n.class => {
+                gone.push(n);
+                back.push(t);
+            }
+            (Some(t), Some(n)) => {
+                if t.parent != n.parent {
+                    set.push(Change::SetParent {
+                        id: *id,
+                        parent: t.parent,
+                    });
+                }
+                let missing = n
+                    .props
+                    .iter()
+                    .filter(|(k, s, _)| t.props.get(k, *s).is_none());
+                let changed = t
+                    .props
+                    .iter()
+                    .filter(|(k, s, v)| n.props.get(k, *s) != Some(*v))
+                    .map(|(k, s, v)| (k, s, Some(v.clone())));
+                for (key, slot, value) in missing.map(|(k, s, _)| (k, s, None)).chain(changed) {
+                    set.push(Change::SetProp {
+                        id: *id,
+                        key: key.to_string(),
+                        slot,
+                        value,
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    let removals = parents_first(gone).into_iter().rev();
+    let insertions = parents_first(back).into_iter();
+    removals
+        .map(|o| Change::Remove(o.id))
+        .chain(insertions.map(|o| Change::Insert(o.clone())))
+        .chain(set)
+        .collect()
+}
+
+/// `objects` with every one after its parent, where that is among them.
+fn parents_first(objects: Vec<&Object>) -> Vec<&Object> {
+    let by_id: std::collections::HashMap<ObjectId, &Object> =
+        objects.iter().map(|o| (o.id, *o)).collect();
+    let depth = |o: &Object| {
+        let mut n = 0;
+        let mut at = o.parent;
+        // No deeper than there are objects, should their parents form a ring.
+        while let Some(p) = at.and_then(|p| by_id.get(&p)).filter(|_| n < by_id.len()) {
+            n += 1;
+            at = p.parent;
+        }
+        n
+    };
+    let mut v: Vec<(usize, &Object)> = objects.iter().map(|o| (depth(o), *o)).collect();
+    v.sort_by_key(|(d, _)| *d);
+    v.into_iter().map(|(_, o)| o).collect()
 }
 
 /// How many applied units a session's [`Feed`] keeps.
@@ -553,6 +621,11 @@ impl History {
     /// Labels, most recent first (for the undo list dialog, GED-057).
     pub fn undo_labels(&self) -> impl Iterator<Item = &str> {
         self.undo.iter().rev().map(|t| t.label.as_str())
+    }
+
+    /// The steps that can be undone, the most recent first.
+    pub fn undo_steps(&self) -> impl DoubleEndedIterator<Item = &Transaction> {
+        self.undo.iter().rev()
     }
 
     pub fn redo_labels(&self) -> impl Iterator<Item = &str> {

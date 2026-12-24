@@ -97,7 +97,9 @@ impl<'r, R: Resources> Renderer<'r, R> {
 
     /// The image file of `page`.
     pub fn page(&mut self, page: &Page<'_>, o: &Options) -> Result<Vec<u8>, String> {
-        encode(&self.render(page, o)?, o)
+        let file = encode(&self.render(page, o)?, o)?;
+        self.res.drawn(page)?;
+        Ok(file)
     }
 
     /// The pixels of `page` (RGBA, width, height), e.g. for a preview.
@@ -106,6 +108,16 @@ impl<'r, R: Resources> Renderer<'r, R> {
         let (w, h) = (p.width(), p.height());
         // On white paper every pixel is opaque: premultiplied equals straight.
         Ok((p.take(), w, h))
+    }
+
+    /// Each printed element of `page` with the rectangle (page mm) it covers as drawn.
+    pub fn extents<'p>(
+        &mut self,
+        page: &Page<'p>,
+        o: &Options,
+    ) -> Vec<(&'p crate::scene::Item, Rect)> {
+        let fonts = crate::output::page_fonts(page, &self.builtin, &mut self.loaded, self.res);
+        crate::output::extents(page, &self.builtin, &fonts, &o.draw)
     }
 
     fn render(&mut self, page: &Page<'_>, o: &Options) -> Result<Pixmap, String> {

@@ -11,7 +11,11 @@ use crate::state::AppState;
 /// The guidance resources.
 pub const CONVENTIONS_URI: &str = "seized://guidance/conventions";
 pub const LIBRARIES_URI: &str = "seized://guidance/libraries";
+/// The symbols of one library, by its name.
+pub const SYMBOLS_URI: &str = "seized://guidance/symbols/";
 pub const PROPERTIES_URI: &str = "seized://guidance/properties";
+/// The schema of form UI documents (MCP-008).
+pub const FORM_UI_URI: &str = "seized://guidance/form-ui";
 
 /// A prompt: its name, title, description and arguments (name, description, required).
 struct Prompt {
@@ -54,8 +58,8 @@ const PROMPTS: [Prompt; 4] = [
     Prompt {
         name: "configurator_form",
         title: "Configurator form",
-        description: "Fill a configurator component's parameters as a form would ask for them",
-        arguments: &[("component", "The component, by dotted name (P.M1)", true)],
+        description: "Build the form users configure the components of a class with",
+        arguments: &[("class", "The class, by dotted name (Feeders.Dol)", true)],
     },
 ];
 
@@ -97,7 +101,20 @@ impl AppState {
     /// The macros an agent should build from: the macro files of the project's macro folder
     /// and the macros already placed in the project, by name with their descriptions.
     fn macros_in_use(&self) -> (Vec<String>, Vec<String>) {
-        let files = macro_files(&self.macros_dir);
+        let files: Vec<String> = macro_files(&self.macros_dir)
+            .into_iter()
+            .map(|f| {
+                // One that does not read, or says nothing of itself, is told by its name.
+                let d =
+                    crate::macro_choice_ui::Details::read(&self.macros_dir.join(&f), &self.lang)
+                        .map(|d| d.description)
+                        .unwrap_or_default();
+                match d.trim() {
+                    "" => f,
+                    d => format!("{f}: {d}"),
+                }
+            })
+            .collect();
         let placed: Vec<String> = {
             let Some(s) = self.session() else {
                 return (files, Vec::new());
@@ -181,7 +198,9 @@ impl AppState {
                         json!({
                             "name": l.name,
                             "symbols": count,
-                            "purpose": if single { "single-line representation" } else { "multi-line schematics" },
+                            "representation": if single { "single-line" } else { "multi-line" },
+                            "purpose": l.description,
+                            "uri": format!("{SYMBOLS_URI}{}", l.name),
                         })
                     })
                     .collect()
@@ -192,11 +211,39 @@ impl AppState {
             "macro_folder": self.macros_dir.display().to_string(),
             "macro_files": files,
             "macros_in_project": placed,
-            "explanation": "Place symbols with symbol.place (library and number); macros insert whole circuits: prefer the project's macros over drawing from single symbols.",
+            "explanation": "Place symbols with symbol.place (library and number; a library's uri lists its symbols); macros insert whole circuits: prefer the project's macros over drawing from single symbols.",
         })
     }
 
-    /// The property catalogue (MCP-012): every class with its properties' keys and names.
+    /// The symbols of the project's library `name` (MCP-012): number, name, what each is for
+    /// and how many connection points it has.
+    fn symbols_resource(&self, name: &str) -> Option<J> {
+        let doc = &self.session()?.doc;
+        let lib = seized_core::project_symbols::libraries(doc)
+            .into_iter()
+            .find(|l| l.name == name)?;
+        let definitions = seized_core::function_definitions::library();
+        let symbols: Vec<J> = seized_core::project_symbols::symbols(doc, lib.id)
+            .unwrap_or_default()
+            .iter()
+            .filter(|y| !y.prevent_placement)
+            .map(|y| {
+                let function = y.function.as_deref();
+                json!({
+                    "number": y.number,
+                    "name": y.name,
+                    "description": y.description,
+                    "function": function.and_then(|k| definitions.get(k)).map(|d| d.name()),
+                    "connection_points": y.point_count(),
+                    "variants": y.variants.keys().map(|v| v.label()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Some(json!({"library": name, "purpose": lib.description, "symbols": symbols}))
+    }
+
+    /// The property catalogue (MCP-012): every class with its properties, what each means,
+    /// its type and its unit.
     pub fn properties_resource(&self) -> J {
         let Some(s) = self.session() else {
             return json!({"classes": {}});
@@ -208,7 +255,7 @@ impl AppState {
                 let props: Vec<J> = s
                     .registry
                     .listed(c)
-                    .map(|d| json!({"key": d.key, "name": d.name}))
+                    .map(crate::mcp_read::schema_of)
                     .collect();
                 (c.to_string(), J::Array(props))
             })
@@ -216,7 +263,7 @@ impl AppState {
             .collect();
         json!({
             "classes": classes,
-            "explanation": "seized://class/{name} gives one class's schema with types and units.",
+            "explanation": "seized://class/{name} gives one class alone.",
         })
     }
 
@@ -226,7 +273,8 @@ impl AppState {
             CONVENTIONS_URI => Some(self.conventions_resource()),
             LIBRARIES_URI => Some(self.libraries_resource()),
             PROPERTIES_URI => Some(self.properties_resource()),
-            _ => None,
+            FORM_UI_URI => Some(json!({"xsd": seized_io::config_form_schema::xsd()})),
+            _ => self.symbols_resource(uri.strip_prefix(SYMBOLS_URI)?),
         }
     }
 
@@ -301,17 +349,22 @@ impl AppState {
                     |c| format!("what changed since checkpoint {c} (scope since_checkpoint)"),
                 );
                 format!(
-                    "In project {project}, run checks.run over {scope}. For every error, read its fix and the objects \
-                     it names (explain helps), correct what you can with the editing tools as one batch with a dry run \
-                     first, and run the checks again. Report what is left with the objects concerned and why you did not \
+                    "In project {project}, run checks.run over {scope}. For every error, read its advice and \
+                     the objects it names (explain helps). Where it offers fixes, each is a list of tool calls: choose one \
+                     and run its calls; correct the rest with the editing tools. Do it as one batch with a dry run first, \
+                     and run the checks again. Report what is left with the objects concerned and why you did not \
                      change them."
                 )
             }
             "configurator_form" => format!(
-                "Fill configurator component {}: read its parameters (config.evaluate on each, or explain), ask the \
-                 user for the values a form would ask for one at a time, set them with config.set_value, and report \
-                 which components the choices switched on or off.",
-                arg("component")
+                "Build the form users configure components of class {} with. Read the class's parameters and what \
+                 forms it inherits (config.form_ui), and the elements a form may hold ({FORM_UI_URI}). Ask the user \
+                 which parameters whoever configures it has to choose, and leave the calculated ones out or read-only. \
+                 Group the fields in the order a person decides them, each with a label in the project's language. \
+                 Check the document with config.validate until it reports nothing, write it with config.set_form_ui, \
+                 then look at it on a component of the class (config.instantiate if there is none, \
+                 config.render_form) and correct what is cut off or unclear.",
+                arg("class")
             ),
             _ => unreachable!("listed"),
         };
@@ -344,7 +397,8 @@ pub fn guidance_list() -> Vec<J> {
     [
         (CONVENTIONS_URI, "conventions", "Project conventions", "How device tags and pages are named here, the structures in use, the check scheme"),
         (LIBRARIES_URI, "libraries", "Libraries and macros", "The symbol libraries and macros to build from, with what each is for"),
-        (PROPERTIES_URI, "properties", "Property catalogue", "Every class with its properties"),
+        (PROPERTIES_URI, "properties", "Property catalogue", "Every class with its properties, what they mean, their types and units"),
+        (FORM_UI_URI, "form-ui", "Form UI schema", "The elements of a configurator class's form UI document and what each may hold, as an XSD"),
     ]
     .iter()
     .map(|(uri, name, title, d)| json!({"uri": uri, "name": name, "title": title, "description": d, "mimeType": "application/json"}))

@@ -450,6 +450,7 @@ impl AppState {
             out_dir: &project,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let options = pdf::Options {
             title,
@@ -474,6 +475,7 @@ impl AppState {
                 })
             })
             .collect();
+        self.progress.expect(pages.len());
         pdf::export(&pages, &options, &mut res)
     }
 
@@ -631,6 +633,7 @@ impl AppState {
             out_dir: &project,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut r = seized_io::raster::Renderer::new(&mut res)?;
         let pixels = r.rgba(
