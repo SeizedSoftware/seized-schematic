@@ -161,12 +161,13 @@ jobs:
           cargo test -p seized-schematic --lib plugins::tests::the_template_plugin_built_by_the_compiler_runs -- --ignored
 
   # What the merge queue requires, by these names (a ruleset in the repository's settings): one
-  # result for each system, whatever parts it is tested in. It has to run and fail when a part was
-  # cancelled, because GitHub takes a skipped check for a passed one.
+  # result for each system, whatever parts it is tested in. In the queue it has to run and fail when
+  # the run was cancelled, because GitHub takes a skipped check for a passed one. In a pull request it
+  # must not: the newer commit's run waits until the replaced one has ended.
   test:
     name: test (${{ matrix.os }})
     needs: parts
-    if: ${{ always() && !inputs.os && contains(fromJSON('["pull_request","merge_group"]'), github.event_name) }}
+    if: ${{ !inputs.os && (github.event_name == 'merge_group' && always() || github.event_name == 'pull_request' && !cancelled()) }}
     strategy:
       matrix:
         os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
