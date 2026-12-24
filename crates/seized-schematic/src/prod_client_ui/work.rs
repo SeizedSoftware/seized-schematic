@@ -935,7 +935,13 @@ fn item_row(
                     egui::Rgba::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]).into(),
                 );
             }
-            ui.add(egui::Label::new(cell).selectable(false).truncate());
+            let label = egui::Label::new(cell).selectable(false);
+            // Without columns to widen, a column grows with a status that gets longer.
+            ui.add(if p.workflow.workflow.column_resizing {
+                label.truncate()
+            } else {
+                label.extend()
+            });
         });
     }
     let r = row.response();
