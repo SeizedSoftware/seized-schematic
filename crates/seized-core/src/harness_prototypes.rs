@@ -271,7 +271,12 @@ pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String
     make_as(doc, spec, next_number(doc, spec.item_type()))
 }
 
-fn make_as(doc: &Document, spec: &Spec, number: String) -> Result<(String, Vec<Change>), String> {
+/// [`make`] with a number of its own.
+pub(crate) fn make_as(
+    doc: &Document,
+    spec: &Spec,
+    number: String,
+) -> Result<(String, Vec<Change>), String> {
     let t = spec.item_type();
     let (pid, mut out) = new_part(doc, &number, t)?;
     let set = |out: &mut Vec<Change>, k: &str, v: Value| {
@@ -490,7 +495,7 @@ pub fn add_wires(
     let mut work = doc.clone();
     crate::command::apply_raw(&mut work, out.clone());
     let part = prototype_part(&work, c.text(hpa::PART_KEY))?;
-    let cs = crate::harness_replace::replace_cable(&work, document, cable, part)
+    let cs = crate::harness_replace::replace_cable(doc, &work, document, cable, part)
         .map_err(|m| m.join(", "))?;
     out.extend(cs);
     Ok(out)

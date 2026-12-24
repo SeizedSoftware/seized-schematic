@@ -1,8 +1,8 @@
 //! Imports into harness 3D documents (T10.56, T10.57; spec HPRJ-043 … HPRJ-046): the
 //! staged pattern every import wizard shares (a table read with separators and an ignore
 //! prefix, columns mapped to fields, options, settings saved as a template, a result log),
-//! and the bundle, connectable object name, connectable object position and wire imports. Text in,
-//! changes and a log out; the app reads the files and stores the library parts first.
+//! and the bundle, connectable object name and connectable object position imports; wires
+//! are in [`crate::harness_wire_import`]. Text in, changes and a log out.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_paths::{self as hpa, Draft, End, PathKind};
+use crate::harness_prototypes::Spec;
 use crate::object::{Document, Object, ObjectId};
+use crate::units::{Quantity, Unit, UnitGroup};
 use crate::value::Value;
 
 /// How a table is read (the data selection step).
@@ -23,6 +25,11 @@ pub struct Table {
     pub ignore: Option<char>,
     /// The first row names the columns.
     pub header: bool,
+    /// At most so many columns and rows are read; none: all there are.
+    #[serde(default)]
+    pub columns: Option<usize>,
+    #[serde(default)]
+    pub rows: Option<usize>,
 }
 
 impl Default for Table {
@@ -31,6 +38,8 @@ impl Default for Table {
             separators: vec![';'],
             ignore: Some('#'),
             header: true,
+            columns: None,
+            rows: None,
         }
     }
 }
@@ -39,28 +48,67 @@ impl Table {
     /// The rows of `text`: blank and ignored rows skipped, the header too when it has one,
     /// cells trimmed and unquoted.
     pub fn rows(&self, text: &str) -> Vec<Vec<String>> {
-        let mut out: Vec<Vec<String>> = text
-            .lines()
-            .map(|l| l.trim_end_matches('\r'))
+        text.lines()
             .filter(|l| !l.trim().is_empty())
             .filter(|l| self.ignore.is_none_or(|c| !l.trim_start().starts_with(c)))
+            .skip(usize::from(self.header))
+            .take(self.rows.unwrap_or(usize::MAX))
             .map(|l| {
-                l.split(|c| self.separators.contains(&c))
-                    .map(|c| c.trim().trim_matches('"').to_string())
-                    .collect()
+                let mut cells = self.cells(l);
+                cells.truncate(self.columns.unwrap_or(usize::MAX));
+                cells
             })
-            .collect();
-        if self.header && !out.is_empty() {
-            out.remove(0);
+            .collect()
+    }
+
+    /// The first row there is, whether or not it names the columns.
+    pub fn first(&self, text: &str) -> Vec<String> {
+        let all = Table {
+            header: false,
+            ..self.clone()
+        };
+        all.rows(text).into_iter().next().unwrap_or_default()
+    }
+
+    /// The cells of one line. A cell in quotes may hold separators, and a quote as two.
+    fn cells(&self, line: &str) -> Vec<String> {
+        let mut out = vec![String::new()];
+        let mut quoted = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            let cell = out.last_mut().expect("there is a cell");
+            match c {
+                '"' if quoted && chars.peek() == Some(&'"') => {
+                    chars.next();
+                    cell.push('"');
+                }
+                '"' if quoted => quoted = false,
+                '"' if cell.trim().is_empty() => quoted = true,
+                c if !quoted && self.separators.contains(&c) => out.push(String::new()),
+                c => cell.push(c),
+            }
         }
-        out
+        out.iter().map(|c| c.trim().to_string()).collect()
     }
 }
 
 /// The columns mapped to fields (the column mapping step): field name to column index.
 pub type Mapping = BTreeMap<String, usize>;
 
-fn cell<'a>(row: &'a [String], m: &Mapping, field: &str) -> &'a str {
+/// The mapping of `fields` to the columns of `header` with their names; none when fewer than
+/// two are there, so that a header in other words leaves the mapping as it is.
+pub fn mapping_by_name(fields: &[&str], header: &[String]) -> Option<Mapping> {
+    let named = |f: &str| header.iter().position(|h| h.trim().eq_ignore_ascii_case(f));
+    // The points of a bundle begin with its starting point; files head them either way.
+    let column = |f: &str| named(f).or_else(|| (f == "Starting point").then(|| named("Points"))?);
+    let out: Mapping = fields
+        .iter()
+        .filter_map(|f| Some((f.to_string(), column(f)?)))
+        .collect();
+    (out.len() > 1).then_some(out)
+}
+
+pub(crate) fn cell<'a>(row: &'a [String], m: &Mapping, field: &str) -> &'a str {
     m.get(field)
         .and_then(|k| row.get(*k))
         .map_or("", |c| c.as_str())
@@ -72,6 +120,17 @@ fn number(row: &[String], m: &Mapping, field: &str) -> Result<f64, String> {
         return Ok(0.0);
     }
     t.parse().map_err(|_| format!("{field} {t} is no number"))
+}
+
+/// A length of a row in mm: in the unit it names, else in `unit`.
+pub(crate) fn length(row: &[String], m: &Mapping, field: &str, unit: &Unit) -> Result<f64, String> {
+    let t = cell(row, m, field);
+    if t.is_empty() {
+        return Ok(0.0);
+    }
+    Quantity::parse(UnitGroup::Length, t, Some(unit))
+        .map(|q| q.base)
+        .map_err(|_| format!("{field} {t} is no length"))
 }
 
 /// A wizard's settings, saved as a template (HPRJ-043).
@@ -90,6 +149,214 @@ pub struct Settings {
     pub delete_all_before: bool,
     pub update_existing: bool,
     pub rapid_prototypes: bool,
+    /// Parts of the file the library holds newer are taken anew from it first.
+    #[serde(default)]
+    pub highest_version: bool,
+    /// Accessories the library gives the parts that come in.
+    #[serde(default)]
+    pub mandatory_accessories: bool,
+    #[serde(default)]
+    pub optional_accessories: bool,
+}
+
+/// What an import has beside its file: the open library, the unit of plain lengths and
+/// what a rapid prototype is like.
+#[derive(Debug, Clone)]
+pub struct With<'a> {
+    pub library: Option<&'a Document>,
+    pub unit: &'static Unit,
+    pub connectable: Spec,
+    pub wire: Spec,
+}
+
+impl With<'_> {
+    /// Without a library, in mm.
+    pub fn plain() -> With<'static> {
+        With {
+            library: None,
+            unit: UnitGroup::Length.base(),
+            connectable: Spec::Connectable {
+                ribbon: false,
+                shape: Default::default(),
+                size: 20.0,
+                color: "#404040".into(),
+                pins: 1,
+                group_diameter: 8.0,
+                prefix: String::new(),
+            },
+            wire: Spec::Wire {
+                cross_section: 0.5,
+                outside_diameter: 1.6,
+                color: "#404040".into(),
+            },
+        }
+    }
+}
+
+/// An import under way: the document as it is so far, and what made it so.
+pub(crate) struct Run<'a> {
+    pub document: ObjectId,
+    pub s: &'a Settings,
+    pub with: &'a With<'a>,
+    pub work: Document,
+    pub out: Vec<Change>,
+    pub log: Log,
+    pub missing: Vec<Named>,
+}
+
+impl<'a> Run<'a> {
+    pub fn new(doc: &Document, document: ObjectId, s: &'a Settings, with: &'a With<'a>) -> Run<'a> {
+        Run {
+            document,
+            s,
+            with,
+            work: doc.clone(),
+            out: Vec::new(),
+            log: Vec::new(),
+            missing: Vec::new(),
+        }
+    }
+
+    pub fn apply(&mut self, cs: Vec<Change>) {
+        crate::command::apply_raw(&mut self.work, cs.clone());
+        self.out.extend(cs);
+    }
+
+    pub fn same(&self, a: &str, b: &str) -> bool {
+        same(a, b, self.s.case_sensitive)
+    }
+
+    pub fn delete(&mut self, gone: &[ObjectId]) {
+        let cs = crate::harness_delete::delete(&self.work, self.document, gone);
+        self.apply(cs);
+    }
+
+    pub fn name(&self, id: ObjectId) -> String {
+        crate::harness_tasks::name(&self.work, id)
+    }
+
+    /// Part `number` as `doc` spells it.
+    fn spelled(&self, doc: &Document, number: &str) -> Option<String> {
+        let mut parts = doc.of_class(crate::parts::CLASS).map(crate::parts::Part);
+        parts
+            .find(|p| p.variant().is_empty() && self.same(p.number(), number))
+            .map(|p| p.number().to_string())
+    }
+
+    /// The project's copy of part `number`, stored from the library when it has none yet.
+    pub fn part(&mut self, number: &str) -> Result<Option<Object>, String> {
+        if number.is_empty() {
+            return Ok(None);
+        }
+        let held = self.spelled(&self.work, number);
+        let number = match (held, self.with.library) {
+            (Some(n), _) => n,
+            (None, Some(library)) => {
+                let Some(n) = self.spelled(library, number) else {
+                    return Ok(None);
+                };
+                let wanted = [(n.clone(), String::new())];
+                let cs = crate::part_reference::store_parts(&self.work, library, &wanted)?;
+                self.apply(cs);
+                n
+            }
+            (None, None) => return Ok(None),
+        };
+        Ok(crate::part_reference::stored(&self.work, &number, "").cloned())
+    }
+
+    /// [`Run::part`], or with Use rapid prototype parts a prototype of that number.
+    pub fn part_or_prototype(
+        &mut self,
+        number: &str,
+        spec: &Spec,
+    ) -> Result<Option<Object>, String> {
+        if let Some(p) = self.part(number)? {
+            return Ok(Some(p));
+        }
+        if !self.s.rapid_prototypes || number.is_empty() {
+            return Ok(None);
+        }
+        let (_, cs) = crate::harness_prototypes::make_as(&self.work, spec, number.to_string())?;
+        self.apply(cs);
+        Ok(crate::part_reference::stored(&self.work, number, "").cloned())
+    }
+
+    /// Check for highest library version (HPRJ-045, HPRJ-046): the parts `numbers` the
+    /// library holds newer, taken from it where the objects using them keep their pins.
+    pub fn newest(&mut self, numbers: impl Iterator<Item = String>) -> Result<(), String> {
+        let (true, Some(library)) = (self.s.highest_version, self.with.library) else {
+            return Ok(());
+        };
+        let numbers: Vec<String> = numbers.filter(|n| !n.is_empty()).collect();
+        let wanted: Vec<(String, String)> = crate::harness_replace::outdated(&self.work, library)
+            .into_iter()
+            .filter(|(n, _)| numbers.iter().any(|x| self.same(x, n)))
+            .collect();
+        let (result, cs) = crate::harness_replace::update(&self.work, library, &wanted)?;
+        self.apply(cs);
+        for r in result {
+            self.log.push(if r.problems.is_empty() {
+                format!("{}: taken anew from the library", r.number)
+            } else {
+                format!("{}: not updated, {}", r.number, r.problems.join(", "))
+            });
+        }
+        Ok(())
+    }
+
+    /// The accessories the library gives part `number`, on `host` as the options say.
+    pub fn accessories(&mut self, host: ObjectId, number: &str) -> Result<(), String> {
+        let Some(library) = self.with.library else {
+            return Ok(());
+        };
+        let Some(part) = crate::parts::find(library, number, "") else {
+            return Ok(());
+        };
+        let s = self.s;
+        let wanted: Vec<_> = crate::harness_accessories::choices(library, part.id)
+            .into_iter()
+            .filter(|c| {
+                if c.mandatory {
+                    s.mandatory_accessories
+                } else {
+                    s.optional_accessories
+                }
+            })
+            .collect();
+        let cs = crate::harness_accessories::attach_choices(
+            &self.work,
+            library,
+            self.document,
+            host,
+            &wanted,
+        )?;
+        self.apply(cs);
+        Ok(())
+    }
+
+    /// The electrical options of a cell on `id` (`|` separated), each of which must exist
+    /// (HPRJ-045, HPRJ-046).
+    pub fn options(&mut self, id: ObjectId, text: &str) -> Result<(), String> {
+        let names: Vec<String> = text
+            .split('|')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect();
+        if !names.is_empty() {
+            let cs = crate::harness_options::set_object_options(&self.work, id, &names)?;
+            self.apply(cs);
+        }
+        Ok(())
+    }
+
+    /// The changes and the log, with the tasks of what is missing.
+    pub fn finish(mut self) -> (Vec<Change>, Log) {
+        let missing = std::mem::take(&mut self.missing);
+        let note = note_missing(&self.work, self.document, missing);
+        self.out.extend(note);
+        (self.out, self.log)
+    }
 }
 
 impl Settings {
@@ -137,6 +404,11 @@ fn sections(text: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The section `name` (in lower case) of a bundle import's file (HPRJ-043).
+pub fn section(text: &str, name: &str) -> String {
+    sections(text).remove(name).unwrap_or_default()
+}
+
 /// Import bundles (HPRJ-043): `[ControlPoints]` (ID, X, Y, Z) and `[Bundles]` (ID, Color,
 /// Starting point: the points it passes through, in one cell or the following ones). A
 /// point several bundles name is where they meet. Existing bundles of the same name are
@@ -147,6 +419,7 @@ pub fn import_bundles(
     document: ObjectId,
     text: &str,
     s: &Settings,
+    with: &With,
 ) -> Result<(Vec<Change>, Log), String> {
     let secs = sections(text);
     let points_text = secs
@@ -162,9 +435,9 @@ pub fn import_bundles(
             continue;
         }
         let p = [
-            number(&row, &s.mapping, "X")?,
-            number(&row, &s.mapping, "Y")?,
-            number(&row, &s.mapping, "Z")?,
+            length(&row, &s.mapping, "X", with.unit)?,
+            length(&row, &s.mapping, "Y", with.unit)?,
+            length(&row, &s.mapping, "Z", with.unit)?,
         ];
         points.push((id, p));
     }
@@ -293,6 +566,8 @@ pub const NAMES_KEY: &str = "harness_document.imported_names";
 
 /// The third field of a line of [`NAMES_KEY`] for a wire or cable.
 const PATH_MARK: &str = "path";
+/// The same for an object made a rapid prototype when the library lacks its part.
+const PROTOTYPE_MARK: &str = "prototype";
 
 /// An object an import knows of.
 #[derive(Debug, Clone, PartialEq)]
@@ -301,6 +576,20 @@ pub struct Named {
     pub part: String,
     /// A wire or cable, else a connectable object. Both may carry one name.
     pub path: bool,
+    /// Resolved with a rapid prototype when the library lacks the part (HPRJ-044).
+    pub prototype: bool,
+}
+
+impl Named {
+    /// A connectable object, or a `path`, the document lacks.
+    pub fn lacking(name: impl Into<String>, part: impl Into<String>, path: bool) -> Named {
+        Named {
+            name: name.into(),
+            part: part.into(),
+            path,
+            prototype: false,
+        }
+    }
 }
 
 /// The imported names of `document`.
@@ -312,10 +601,13 @@ pub fn imported_names(doc: &Document, document: ObjectId) -> Vec<Named> {
         .filter_map(|l| {
             let mut f = l.split('\t').map(|x| x.trim().to_string());
             let name = f.next().filter(|n| !n.is_empty())?;
+            let part = f.next().unwrap_or_default();
+            let mark = f.next();
             Some(Named {
                 name,
-                part: f.next().unwrap_or_default(),
-                path: f.next().as_deref() == Some(PATH_MARK),
+                part,
+                path: mark.as_deref() == Some(PATH_MARK),
+                prototype: mark.as_deref() == Some(PROTOTYPE_MARK),
             })
         })
         .collect()
@@ -325,7 +617,11 @@ fn set_names(document: ObjectId, names: &[Named]) -> Change {
     let t: Vec<String> = names
         .iter()
         .map(|n| {
-            let mark = if n.path { PATH_MARK } else { "" };
+            let mark = match n {
+                _ if n.path => PATH_MARK,
+                _ if n.prototype => PROTOTYPE_MARK,
+                _ => "",
+            };
             format!("{}\t{}\t{mark}", n.name, n.part)
         })
         .collect();
@@ -364,11 +660,10 @@ pub fn import_names(
             .iter_mut()
             .find(|x| !x.path && same(&x.name, &n, s.case_sensitive))
         {
-            Some(e) => e.part = p,
+            Some(e) => (e.part, e.prototype) = (p, s.rapid_prototypes),
             None => names.push(Named {
-                name: n.clone(),
-                part: p,
-                path: false,
+                prototype: s.rapid_prototypes,
+                ..Named::lacking(n.clone(), p, false)
             }),
         }
         log.push(format!("{n}: imported"));
@@ -408,433 +703,128 @@ fn transform_changes(id: ObjectId, at: [f64; 3], r: [f64; 3]) -> Vec<Change> {
 }
 
 /// Import connectable objects (HPRJ-045): rows of ID, Part number, X, Y, Z, Rot X, Rot Y,
-/// Rot Z. A row whose part is not in the project's parts copy becomes an imported name (a
-/// task). Options: Delete all before import; Update existing ones with Update changed
-/// objects (moved and turned in place, their wires following) and Delete objects not in
-/// list.
+/// Rot Z. A row whose part neither the project nor the library has becomes an imported name
+/// (a task), or a rapid prototype. Options: Delete all before import; Update existing ones
+/// with Update changed objects (moved and turned in place, their wires following) and Delete
+/// objects not in list.
 pub fn import_positions(
     doc: &Document,
     document: ObjectId,
     text: &str,
     s: &Settings,
+    with: &With,
 ) -> Result<(Vec<Change>, Log), String> {
-    let mut out = Vec::new();
-    let mut log = Vec::new();
-    let mut work = doc.clone();
+    let mut run = Run::new(doc, document, s, with);
     let connectable = |o: &Object| {
         o.class == hd::PLACEMENT_CLASS && hd::item_type(o).is_some_and(|t| t.is_connectable())
     };
     if s.delete_all_before {
-        let all: Vec<ObjectId> = work
-            .children(document)
+        let children = || run.work.children(document);
+        let all: Vec<ObjectId> = children()
             .filter(|o| connectable(o))
             .map(|o| o.id)
             .collect();
         // Their wires and cables go too.
-        let mut gone = all.clone();
-        for p in work
-            .children(document)
+        let on = |p: &Object, side| matches!(hpa::end(p, side), End::Pin { placement, .. } if all.contains(&placement));
+        let paths = children()
             .filter(|o| o.class == hd::PATH_CLASS)
-        {
-            let on = [hpa::EndSide::A, hpa::EndSide::B]
-                .iter()
-                .any(|side| matches!(hpa::end(p, *side), End::Pin { placement, .. } if all.contains(&placement)));
-            if on {
-                gone.push(p.id);
-            }
-        }
-        let cs = crate::harness_delete::delete(&work, document, &gone);
-        crate::command::apply_raw(&mut work, cs.clone());
-        out.extend(cs);
-        log.push(format!("{} connectable objects deleted", all.len()));
+            .filter(|p| on(p, hpa::EndSide::A) || on(p, hpa::EndSide::B))
+            .map(|p| p.id);
+        let gone: Vec<ObjectId> = all.iter().copied().chain(paths).collect();
+        run.delete(&gone);
+        run.log
+            .push(format!("{} connectable objects deleted", all.len()));
     }
+    let rows = s.table.rows(text);
+    let numbers = rows.iter().map(|r| cell(r, &s.mapping, "Part number"));
+    run.newest(numbers.map(String::from))?;
     let mut listed: Vec<String> = Vec::new();
-    let mut missing: Vec<Named> = Vec::new();
-    for row in s.table.rows(text) {
-        let name = cell(&row, &s.mapping, "ID").to_string();
+    for row in &rows {
+        let name = cell(row, &s.mapping, "ID").to_string();
         if name.is_empty() {
             continue;
         }
         listed.push(name.clone());
-        let part = cell(&row, &s.mapping, "Part number").to_string();
+        let number_of = cell(row, &s.mapping, "Part number");
         let at = [
-            number(&row, &s.mapping, "X")?,
-            number(&row, &s.mapping, "Y")?,
-            number(&row, &s.mapping, "Z")?,
+            length(row, &s.mapping, "X", with.unit)?,
+            length(row, &s.mapping, "Y", with.unit)?,
+            length(row, &s.mapping, "Z", with.unit)?,
         ];
         let r = [
-            number(&row, &s.mapping, "Rot X")?,
-            number(&row, &s.mapping, "Rot Y")?,
-            number(&row, &s.mapping, "Rot Z")?,
+            number(row, &s.mapping, "Rot X")?,
+            number(row, &s.mapping, "Rot Y")?,
+            number(row, &s.mapping, "Rot Z")?,
         ];
-        let existing = work
+        let existing = run
+            .work
             .children(document)
             .find(|o| {
                 connectable(o)
-                    && same(o.text(hd::NAME_KEY), &name, s.case_sensitive)
-                    && o.text(hd::PART_KEY) == part
+                    && run.same(o.text(hd::NAME_KEY), &name)
+                    && run.same(o.text(hd::PART_KEY), number_of)
             })
             .map(|o| o.id);
-        let cs = match existing {
+        let id = match existing {
             Some(id) if s.update_existing && s.update_changed => {
-                log.push(format!("{name}: updated"));
-                transform_changes(id, at, r)
+                run.log.push(format!("{name}: updated"));
+                run.apply(transform_changes(id, at, r));
+                id
             }
             Some(_) if s.update_existing => {
-                log.push(format!("{name}: exists"));
+                run.log.push(format!("{name}: exists"));
                 continue;
             }
             _ => {
-                let Some(p) = crate::part_reference::stored(&work, &part, "") else {
-                    log.push(format!("{name}: part {part} not found, a task is added"));
-                    missing.push(Named {
-                        name,
-                        part,
-                        path: false,
-                    });
+                let Some(p) = run.part_or_prototype(number_of, &with.connectable)? else {
+                    run.log.push(format!(
+                        "{name}: part {number_of} not found, a task is added"
+                    ));
+                    run.missing.push(Named::lacking(name, number_of, false));
                     continue;
                 };
-                let p = p.clone();
-                let (id, mut cs) = crate::harness_navigator::place(
-                    &work,
-                    document,
-                    &p,
-                    crate::harness_navigator::At::Free(at),
-                )?;
-                cs.push(Change::set(id, hd::NAME_KEY, Value::Text(name.clone())));
-                cs.extend(transform_changes(id, at, r));
-                log.push(format!("{name}: imported"));
-                cs
+                let at_point = crate::harness_navigator::At::Free(at);
+                let (id, cs) = crate::harness_navigator::place(&run.work, document, &p, at_point)?;
+                run.apply(cs);
+                run.apply(vec![Change::set(
+                    id,
+                    hd::NAME_KEY,
+                    Value::Text(name.clone()),
+                )]);
+                run.apply(transform_changes(id, at, r));
+                run.log.push(format!("{name}: imported"));
+                run.accessories(id, crate::parts::Part(&p).number())?;
+                id
             }
         };
-        crate::command::apply_raw(&mut work, cs.clone());
-        out.extend(cs);
-        // HPRJ-045: the electrical options, which must exist.
-        let placed = work
-            .children(document)
-            .find(|o| connectable(o) && same(o.text(hd::NAME_KEY), &name, s.case_sensitive))
-            .map(|o| o.id);
-        if let Some(id) = placed {
-            let cs = options_changes(&work, id, cell(&row, &s.mapping, "Option"))?;
-            crate::command::apply_raw(&mut work, cs.clone());
-            out.extend(cs);
-        }
+        run.options(id, cell(row, &s.mapping, "Option"))?;
     }
     if s.update_existing && s.delete_not_in_list {
-        let gone: Vec<ObjectId> = work
+        let unlisted = |o: &&Object| {
+            connectable(o) && !listed.iter().any(|n| run.same(n, o.text(hd::NAME_KEY)))
+        };
+        let gone: Vec<ObjectId> = run
+            .work
             .children(document)
-            .filter(|o| {
-                connectable(o)
-                    && !listed
-                        .iter()
-                        .any(|n| same(n, o.text(hd::NAME_KEY), s.case_sensitive))
-            })
+            .filter(unlisted)
             .map(|o| o.id)
             .collect();
         for g in &gone {
-            log.push(format!(
-                "{}: deleted",
-                crate::harness_tasks::name(&work, *g)
-            ));
+            let line = format!("{}: deleted", run.name(*g));
+            run.log.push(line);
         }
-        out.extend(crate::harness_delete::delete(&work, document, &gone));
+        run.delete(&gone);
     }
-    out.extend(note_missing(&work, document, missing));
-    Ok((out, log))
-}
-
-/// The electrical options of a cell (`|` separated), each of which must exist (HPRJ-045,
-/// HPRJ-046).
-fn options_changes(doc: &Document, id: ObjectId, text: &str) -> Result<Vec<Change>, String> {
-    let names: Vec<String> = text
-        .split('|')
-        .map(|x| x.trim().to_string())
-        .filter(|x| !x.is_empty())
-        .collect();
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-    crate::harness_options::set_object_options(doc, id, &names)
-}
-
-/// The pin named `pin` of a placed part named `owner` (HPRJ-046): every part of that name
-/// is searched, by its pins' full names or designations.
-fn find_pin(doc: &Document, document: ObjectId, owner: &str, pin: &str, case: bool) -> Option<End> {
-    for o in doc
-        .children(document)
-        .filter(|o| o.class == hd::PLACEMENT_CLASS && same(o.text(hd::NAME_KEY), owner, case))
-    {
-        let t = hd::item_type(o)?;
-        for p in crate::harness_navigator::electrical_pins(doc, o) {
-            let full = crate::harness_navigator::placed_pin_name_by(t, o, p, &Default::default());
-            if same(&full, pin, case)
-                || same(p.text(crate::harness_pins::DESIGNATION_KEY), pin, case)
-            {
-                return Some(End::Pin {
-                    placement: o.id,
-                    pin: p.id,
-                });
-            }
-        }
-    }
-    None
-}
-
-/// Import wires (HPRJ-046): rows of ID, Part number, From, Pin from, To, Pin to,
-/// Stripping length from and to, Cable name, Cable wire ID, Option, Wire harness ID,
-/// Electrical class and Separation code. A stand-alone wire (no cable name) of the part
-/// number connects the two pins; a cable's wire (by its wire ID, or the next inactive one)
-/// is activated and connected. Harness IDs are made when missing. Options: Delete all
-/// before import and Delete objects not in list (stand-alone wires), Update existing ones
-/// with Update changed objects (reconnected), Use rapid prototype parts (a prototype cable
-/// out of inactive wires takes a new one).
-pub fn import_wires(
-    doc: &Document,
-    document: ObjectId,
-    text: &str,
-    s: &Settings,
-) -> Result<(Vec<Change>, Log), String> {
-    use crate::harness_cable_place as hcp;
-    let mut out = Vec::new();
-    let mut log = Vec::new();
-    let mut work = doc.clone();
-    let stand_alone = |o: &Object| {
-        o.class == hd::PATH_CLASS
-            && o.text(hd::PATH_KIND_KEY) == "wire"
-            && o.text(hcp::CABLE_KEY).is_empty()
-    };
-    if s.delete_all_before {
-        let all: Vec<ObjectId> = work
-            .children(document)
-            .filter(|o| stand_alone(o))
-            .map(|o| o.id)
-            .collect();
-        let cs = crate::harness_delete::delete(&work, document, &all);
-        crate::command::apply_raw(&mut work, cs.clone());
-        out.extend(cs);
-        log.push(format!("{} wires deleted", all.len()));
-    }
-    let mut listed: Vec<String> = Vec::new();
-    let mut missing: Vec<Named> = Vec::new();
-    for row in s.table.rows(text) {
-        let name = cell(&row, &s.mapping, "ID").to_string();
-        let cable_name = cell(&row, &s.mapping, "Cable name").to_string();
-        let part = cell(&row, &s.mapping, "Part number").to_string();
-        if name.is_empty() && cable_name.is_empty() {
-            continue;
-        }
-        let end = |side: &str| -> Result<End, String> {
-            let owner = cell(&row, &s.mapping, side);
-            let pin = cell(&row, &s.mapping, &format!("Pin {}", side.to_lowercase()));
-            find_pin(&work, document, owner, pin, s.case_sensitive)
-                .ok_or_else(|| format!("{name}: there is no pin {pin} of {owner}"))
-        };
-        let (a, b) = match (end("From"), end("To")) {
-            (Ok(a), Ok(b)) => (a, b),
-            (Err(e), _) | (_, Err(e)) => {
-                log.push(e);
-                // HWS-039: what the row names and the document lacks is a task.
-                for owner in ["From", "To"].map(|f| cell(&row, &s.mapping, f)) {
-                    let placed = work.children(document).any(|o| {
-                        o.class == hd::PLACEMENT_CLASS
-                            && same(o.text(hd::NAME_KEY), owner, s.case_sensitive)
-                    });
-                    if !owner.is_empty() && !placed {
-                        missing.push(Named {
-                            name: owner.to_string(),
-                            part: String::new(),
-                            path: false,
-                        });
-                    }
-                }
-                if cable_name.is_empty() {
-                    listed.push(name.clone());
-                    missing.push(Named {
-                        name,
-                        part,
-                        path: true,
-                    });
-                }
-                continue;
-            }
-        };
-        // The wire: a cable's, or a stand-alone one, new or existing.
-        let wire: ObjectId;
-        let mut cs: Vec<Change> = Vec::new();
-        if !cable_name.is_empty() {
-            let Some(cable) = work
-                .children(document)
-                .find(|o| {
-                    hcp::cable_of(o) == Some(o.id)
-                        && same(o.text(hd::NAME_KEY), &cable_name, s.case_sensitive)
-                })
-                .map(|o| o.id)
-            else {
-                log.push(format!("{name}: there is no cable {cable_name}"));
-                missing.push(Named {
-                    name: cable_name,
-                    part: String::new(),
-                    path: true,
-                });
-                continue;
-            };
-            let wire_id = cell(&row, &s.mapping, "Cable wire ID").to_string();
-            let pick = |work: &Document| {
-                hcp::content(work, document, cable)
-                    .into_iter()
-                    .filter(|w| w.text(hd::PATH_KIND_KEY) == "wire")
-                    .find(|w| {
-                        if wire_id.is_empty() {
-                            hcp::latent(w)
-                        } else {
-                            same(w.text(hd::NAME_KEY), &wire_id, s.case_sensitive)
-                        }
-                    })
-                    .map(|w| w.id)
-            };
-            let found = match pick(&work) {
-                Some(w) => Some(w),
-                // HPRJ-046: a prototype cable takes a new wire.
-                None if s.rapid_prototypes && wire_id.is_empty() => {
-                    let add = crate::harness_prototypes::add_wires(&work, document, cable, 1)?;
-                    crate::command::apply_raw(&mut work, add.clone());
-                    out.extend(add);
-                    pick(&work)
-                }
-                None => None,
-            };
-            let Some(w) = found else {
-                log.push(format!("{name}: {cable_name} has no free wire"));
-                continue;
-            };
-            wire = w;
-            cs.push(Change::set(w, hcp::LATENT_KEY, Value::Bool(false)));
-            cs.extend(hpa::end_changes(w, hpa::EndSide::A, a));
-            cs.extend(hpa::end_changes(w, hpa::EndSide::B, b));
-            log.push(format!("{name}: {cable_name} wire connected"));
-        } else {
-            listed.push(name.clone());
-            let existing = work
-                .children(document)
-                .find(|o| {
-                    stand_alone(o)
-                        && same(o.text(hd::NAME_KEY), &name, s.case_sensitive)
-                        && o.text(hpa::PART_KEY) == part
-                })
-                .map(|o| o.id);
-            match existing {
-                Some(id) if s.update_existing && s.update_changed => {
-                    cs.extend(hpa::end_changes(id, hpa::EndSide::A, a));
-                    cs.extend(hpa::end_changes(id, hpa::EndSide::B, b));
-                    wire = id;
-                    log.push(format!("{name}: updated"));
-                }
-                Some(_) if s.update_existing => {
-                    log.push(format!("{name}: exists"));
-                    continue;
-                }
-                _ => {
-                    if crate::part_reference::stored(&work, &part, "").is_none() {
-                        log.push(format!("{name}: part {part} not found, a task is added"));
-                        missing.push(Named {
-                            name,
-                            part,
-                            path: true,
-                        });
-                        continue;
-                    }
-                    let mut d = Draft::new(PathKind::Wire, Default::default());
-                    d.start = Some(a);
-                    let (id, made) = hpa::finish(&work, document, &d, b, Some((&part, "")))?;
-                    cs.extend(made);
-                    cs.push(Change::set(id, hd::NAME_KEY, Value::Text(name.clone())));
-                    wire = id;
-                    log.push(format!("{name}: imported"));
-                }
-            }
-            // Classes and the separation code belong to stand-alone wires.
-            let classes: Vec<String> = cell(&row, &s.mapping, "Electrical class")
-                .split(';')
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty())
-                .collect();
-            if !classes.is_empty() {
-                cs.push(crate::harness_route_class::set_classes(wire, &classes));
-            }
-            let code = cell(&row, &s.mapping, "Separation code");
-            if !code.is_empty() {
-                cs.push(Change::set(
-                    wire,
-                    crate::harness_route_class::SEPARATION_KEY,
-                    Value::Text(code.into()),
-                ));
-            }
-        }
-        for (side, field) in [
-            (hpa::EndSide::A, "Stripping length from"),
-            (hpa::EndSide::B, "Stripping length to"),
-        ] {
-            let t = cell(&row, &s.mapping, field);
-            if !t.is_empty() {
-                let v = number(&row, &s.mapping, field)?;
-                cs.push(Change::set(
-                    wire,
-                    hpa::EndField::StrippingLength.key(side),
-                    Value::Dec(v),
-                ));
-                cs.push(Change::set(
-                    wire,
-                    hpa::USER_DEFINED_KEYS[side.index()],
-                    Value::Bool(true),
-                ));
-            }
-        }
-        let harness = cell(&row, &s.mapping, "Wire harness ID");
-        if !harness.is_empty() {
-            let (h, made) = crate::harness_groups::ensure(&work, document, harness);
-            cs.extend(made);
-            cs.push(Change::set(
-                wire,
-                crate::harness_groups::MEMBER_KEY,
-                Value::Text(h.0.to_string()),
-            ));
-        }
-        crate::command::apply_raw(&mut work, cs.clone());
-        let options = options_changes(&work, wire, cell(&row, &s.mapping, "Option"))?;
-        crate::command::apply_raw(&mut work, options.clone());
-        cs.extend(options);
-        out.extend(cs);
-    }
-    if s.update_existing && s.delete_not_in_list {
-        let gone: Vec<ObjectId> = work
-            .children(document)
-            .filter(|o| {
-                stand_alone(o)
-                    && !listed
-                        .iter()
-                        .any(|n| same(n, o.text(hd::NAME_KEY), s.case_sensitive))
-            })
-            .map(|o| o.id)
-            .collect();
-        for g in &gone {
-            log.push(format!(
-                "{}: deleted",
-                crate::harness_tasks::name(&work, *g)
-            ));
-        }
-        out.extend(crate::harness_delete::delete(&work, document, &gone));
-    }
-    out.extend(note_missing(&work, document, missing));
-    Ok((out, log))
+    Ok(run.finish())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_library::{self as hl, ItemType};
 
-    fn project() -> (Document, ObjectId) {
+    pub(crate) fn project() -> (Document, ObjectId) {
         let mut doc = Document::new();
         let root = Object::new(crate::props::class::PROJECT);
         let mut store = Object::new(crate::parts::DATABASE_CLASS);
@@ -867,7 +857,7 @@ mod tests {
         (doc, document)
     }
 
-    fn map(fields: &[&str]) -> Mapping {
+    pub(crate) fn map(fields: &[&str]) -> Mapping {
         fields
             .iter()
             .enumerate()
@@ -889,9 +879,22 @@ mod tests {
     }
 
     #[test]
+    fn quoted_cells_hold_separators_and_columns_and_rows_have_limits() {
+        let t = Table {
+            separators: vec![';', '\t'],
+            columns: Some(3),
+            rows: Some(2),
+            ..Table::default()
+        };
+        let text = "a;b;c;d\n#x\n1;\"2;\"\"two\"\"\"\t3;4\n 5 ;6\n7;8;9\n";
+        assert_eq!(t.rows(text), [vec!["1", "2;\"two\"", "3"], vec!["5", "6"]]);
+    }
+
+    #[test]
     fn three_bundles_sharing_a_point_import_and_meet_there() {
         let (mut doc, document) = project();
-        let (cs, log) = import_bundles(&doc, document, BUNDLES, &bundle_settings()).unwrap();
+        let (cs, log) =
+            import_bundles(&doc, document, BUNDLES, &bundle_settings(), &With::plain()).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(log.len(), 3);
         let bundles: Vec<&Object> = doc
@@ -929,7 +932,7 @@ mod tests {
             delete_not_in_list: true,
             ..bundle_settings()
         };
-        let (cs, log) = import_bundles(&doc, document, &changed, &s).unwrap();
+        let (cs, log) = import_bundles(&doc, document, &changed, &s, &With::plain()).unwrap();
         apply_raw(&mut doc, cs);
         assert!(log.iter().any(|l| l == "B3: deleted"), "{log:?}");
         assert_eq!(
@@ -961,7 +964,7 @@ mod tests {
             ..Settings::default()
         };
         let text = "ID;Part;X;Y;Z;RX;RY;RZ\nX1;C;0;0;0;0;0;0\nX9;MISSING;0;0;0;0;0;0\n";
-        let (cs, log) = import_positions(&doc, document, text, &s).unwrap();
+        let (cs, log) = import_positions(&doc, document, text, &s, &With::plain()).unwrap();
         apply_raw(&mut doc, cs);
         assert!(
             log.iter()
@@ -975,11 +978,7 @@ mod tests {
         // The missing one became a task's name.
         assert_eq!(
             unplaced_names(&doc, document),
-            vec![Named {
-                name: "X9".into(),
-                part: "MISSING".into(),
-                path: false,
-            }]
+            vec![Named::lacking("X9", "MISSING", false)]
         );
         // A wire from X1's pin 1 to an auxiliary pin.
         let pin = crate::harness_pins::pins(
@@ -994,8 +993,14 @@ mod tests {
         let (w, cs) = hpa::finish(&doc, document, &d, End::Aux(aux), None).unwrap();
         apply_raw(&mut doc, cs);
         let before = hpa::points(&doc, doc.get(w).unwrap())[0].at;
-        let (cs, _) =
-            import_positions(&doc, document, &text.replace("X1;C;0;", "X1;C;40;"), &s).unwrap();
+        let (cs, _) = import_positions(
+            &doc,
+            document,
+            &text.replace("X1;C;0;", "X1;C;40;"),
+            &s,
+            &With::plain(),
+        )
+        .unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(hd::position(doc.get(x1).unwrap()), [40.0, 0.0, 0.0]);
         let after = hpa::points(&doc, doc.get(w).unwrap())[0].at;
@@ -1012,147 +1017,5 @@ mod tests {
             .map(|n| n.name)
             .collect();
         assert_eq!(unplaced, ["X9", "X2"]);
-    }
-
-    #[test]
-    fn two_stand_alone_and_two_cable_wires_connect_with_their_harness_and_options() {
-        let (mut doc, document) = project();
-        // Connector part C gets a pin 2; wire part W; cable CAB of two wires a and b; option O1.
-        let c = crate::part_reference::stored(&doc, "C", "").unwrap().id;
-        let mut pin2 = Object::new(crate::harness_pins::PIN_CLASS);
-        pin2.parent = Some(c);
-        pin2.props.insert_raw(
-            crate::harness_pins::DESIGNATION_KEY,
-            0,
-            Value::Text("2".into()),
-        );
-        doc.insert(pin2);
-        let store = crate::part_reference::store(&doc).unwrap().id;
-        for (n, t) in [("W", ItemType::Wire), ("CAB", ItemType::Cable)] {
-            let mut p = Object::new(crate::parts::CLASS);
-            p.parent = Some(store);
-            p.props
-                .insert_raw(crate::parts::NUMBER_KEY, 0, Value::Text(n.into()));
-            p.props
-                .insert_raw(hl::TYPE_KEY, 0, Value::Text(t.key().into()));
-            let pid = p.id;
-            doc.insert(p);
-            if t == ItemType::Cable {
-                for w in ["a", "b"] {
-                    let mut node = Object::new(crate::harness_cable::NODE_CLASS);
-                    node.parent = Some(pid);
-                    node.props.insert_raw(
-                        crate::harness_cable::NODE_KIND_KEY,
-                        0,
-                        Value::Text(crate::harness_cable::Node::Wire.key().into()),
-                    );
-                    node.props.insert_raw(
-                        crate::harness_cable::NODE_NAME_KEY,
-                        0,
-                        Value::Text(w.into()),
-                    );
-                    doc.insert(node);
-                }
-            }
-        }
-        let (_, c) = crate::harness_options::add_option(&doc, "O1", "").unwrap();
-        apply_raw(&mut doc, vec![c]);
-        for (n, x) in [("X1", 0.0), ("X2", 300.0)] {
-            let (_, c) =
-                hd::new_placement(document, "C", "", ItemType::Connector, n, [x, 0.0, 0.0]);
-            apply_raw(&mut doc, vec![c]);
-        }
-        let (cable, cs) = crate::harness_cable_place::place(
-            &doc,
-            document,
-            "CAB",
-            "",
-            End::Free([0.0; 3]),
-            &[],
-            End::Free([300.0, 0.0, 0.0]),
-            true,
-        )
-        .unwrap();
-        apply_raw(&mut doc, cs);
-        apply_raw(
-            &mut doc,
-            vec![Change::set(cable, hd::NAME_KEY, Value::Text("K1".into()))],
-        );
-        let fields = [
-            "ID",
-            "Part number",
-            "From",
-            "Pin from",
-            "To",
-            "Pin to",
-            "Cable name",
-            "Cable wire ID",
-            "Option",
-            "Wire harness ID",
-            "Electrical class",
-            "Separation code",
-            "Stripping length from",
-        ];
-        let s = Settings {
-            mapping: map(&fields),
-            ..Settings::default()
-        };
-        let text = "ID;Part;From;PinFrom;To;PinTo;Cable;CableWire;Option;Harness;Class;Code;Strip\n\
-                    W1;W;X1;1;X2;1;;;O1;H1;LV;S1;7\n\
-                    W2;W;X1;2;X2;2;;;;H1;;;\n\
-                    ;;X1;1;X2;2;K1;;;H2;;;\n\
-                    ;;X1;2;X2;1;K1;b;;H2;;;\n";
-        let (cs, log) = import_wires(&doc, document, text, &s).unwrap();
-        apply_raw(&mut doc, cs);
-        assert_eq!(log.len(), 4, "{log:?}");
-        let by_name = |n: &str| {
-            doc.children(document)
-                .find(|o| o.text(hd::NAME_KEY) == n)
-                .unwrap()
-        };
-        let w1 = by_name("W1");
-        let x1 = by_name("X1").id;
-        assert!(
-            matches!(hpa::end(w1, hpa::EndSide::A), End::Pin { placement, .. } if placement == x1)
-        );
-        assert_eq!(
-            crate::harness_options::object_options(w1),
-            vec!["O1".to_string()]
-        );
-        assert_eq!(w1.text(crate::harness_route_class::SEPARATION_KEY), "S1");
-        assert_eq!(
-            w1.get(hpa::EndField::StrippingLength.key(hpa::EndSide::A))
-                .and_then(Value::as_dec),
-            Some(7.0)
-        );
-        // Harness IDs were made.
-        let hs: Vec<&str> = crate::harness_groups::harnesses(&doc, document)
-            .iter()
-            .map(|h| h.text(hd::NAME_KEY))
-            .collect();
-        assert_eq!(hs, ["H1", "H2"]);
-        // Both cable wires are active and connected.
-        for w in crate::harness_cable_place::content(&doc, document, cable) {
-            assert!(
-                !crate::harness_cable_place::latent(w),
-                "{}",
-                w.text(hd::NAME_KEY)
-            );
-            assert!(matches!(hpa::end(w, hpa::EndSide::A), End::Pin { .. }));
-        }
-        // HWS-039: what a file names and the document lacks is noted, each once.
-        let absent = "ID;P;F;PF;T;PT;C\nW7;NONE;X1;1;X2;1;\nW8;W;X1;1;X8;1;\n;;X1;1;X2;1;K7\nW8;W;X1;1;X8;1;\n";
-        let mut other = doc.clone();
-        let (cs, _) = import_wires(&other, document, absent, &s).unwrap();
-        apply_raw(&mut other, cs);
-        let noted: Vec<(String, bool)> = unplaced_names(&other, document)
-            .into_iter()
-            .map(|n| (n.name, n.path))
-            .collect();
-        let want = [("W7", true), ("X8", false), ("W8", true), ("K7", true)];
-        assert_eq!(noted, want.map(|(n, p)| (n.to_string(), p)));
-        // An unknown option is refused.
-        let bad = "ID;P;F;PF;T;PT;C;CW;O\nW9;W;X1;1;X2;1;;;NOPE\n";
-        assert!(import_wires(&doc, document, bad, &s).is_err());
     }
 }

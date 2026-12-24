@@ -38,6 +38,9 @@ pub const LENGTH_KEY: &str = "harness_pin.length";
 pub const INLINE_KEY: &str = "harness_pin.inline";
 /// A connection pin's mapped pins, their ids one per line (HLIB-050).
 pub const MAPPED_KEY: &str = "harness_pin.mapped";
+/// On a pin of an assembly's copy in a project: the name in the assembly of the connectable
+/// object the pin is on.
+pub const ITEM_KEY: &str = "harness_pin.item";
 
 /// The kinds of pin (HLIB-050).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -256,6 +259,15 @@ pub fn full_name(t: ItemType, pin: &Object) -> String {
 /// [`full_name`] with separators `by`: what is stored or read from files has the default
 /// ones, whoever works on it.
 pub fn full_name_by(t: ItemType, pin: &Object, by: &crate::harness_prefs::Naming) -> String {
+    let own = name_in_item(t, pin, by);
+    match pin.text(ITEM_KEY) {
+        "" => own,
+        item => format!("{item}/{own}"),
+    }
+}
+
+/// [`full_name_by`] without the connectable object an assembly's pin is on.
+pub fn name_in_item(t: ItemType, pin: &Object, by: &crate::harness_prefs::Naming) -> String {
     let cp = pin.text(CP_KEY);
     let join = |a: &str| {
         if cp.is_empty() {

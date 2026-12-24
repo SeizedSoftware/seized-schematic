@@ -385,6 +385,11 @@ pub fn copy_parts_into(
                 out.push(Change::Insert(c));
             }
         }
+        // HWS-011: an assembly has the pins of the connectable objects in it.
+        for mut pin in crate::harness_part_logic::contained_pins(central, part) {
+            pin.parent = Some(copy_id);
+            out.push(Change::Insert(pin));
+        }
         // ADR-0160: its 2D windows whole, for nailboard symbols (HPRT-042).
         for w in crate::harness_window2d::windows(central, part.id) {
             out.extend(

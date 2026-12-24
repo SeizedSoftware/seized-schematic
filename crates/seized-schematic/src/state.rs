@@ -754,6 +754,8 @@ pub struct AppState {
     pub harness_auto_place: Option<crate::harness_attached_ui::AutoPlace>,
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
+    /// The import into the harness document (HPRJ-043).
+    pub harness_import: Option<crate::harness_doc_import_ui::ImportWizard>,
     /// Restore backup and Delete project from history (HPRJ-012, HPRJ-011).
     pub harness_restore: Option<crate::harness_files_ui::RestoreBackup>,
     pub harness_delete: Option<crate::harness_files_ui::DeleteProject>,
@@ -1552,6 +1554,7 @@ impl AppState {
             },
             harness_route_clicks: None,
             harness_connections_editor: None,
+            harness_import: None,
             harness_restore: None,
             harness_delete: None,
             harness_pictures: Default::default(),
