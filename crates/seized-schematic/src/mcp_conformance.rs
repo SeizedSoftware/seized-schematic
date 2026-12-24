@@ -10,7 +10,7 @@ use serde_json::{Value as J, json};
 
 use crate::actions::tests::{Checked, test_state};
 use crate::mcp::{ENABLED_SETTING, PROTOCOL, STDIO_SESSION, TOKENS_SETTING};
-use crate::mcp_stdio::serve_stdio;
+use crate::mcp_stdio::serve_text;
 use crate::state::AppState;
 use crate::web_config::Request;
 
@@ -23,9 +23,6 @@ trait Transport {
     fn send(&mut self, s: &mut AppState, msg: &J) -> Vec<J> {
         self.send_text(s, &msg.to_string())
     }
-
-    /// Whether a request still running can be cancelled before it ends.
-    fn cancels(&self) -> bool;
 
     /// Starts `msg`, steps its running work `steps` frames, then sends `then`; what came back.
     fn interleave(&mut self, s: &mut AppState, msg: &J, steps: usize, then: &J) -> Vec<J>;
@@ -96,10 +93,6 @@ impl Transport for Http {
         self.collect(s, &r)
     }
 
-    fn cancels(&self) -> bool {
-        true
-    }
-
     fn interleave(&mut self, s: &mut AppState, msg: &J, steps: usize, then: &J) -> Vec<J> {
         let r = s.handle_mcp_http(&self.request(&msg.to_string()));
         assert_eq!(r.status, 0, "running");
@@ -130,24 +123,11 @@ struct Stdio;
 
 impl Transport for Stdio {
     fn send_text(&mut self, s: &mut AppState, text: &str) -> Vec<J> {
-        let mut out = Vec::new();
-        serve_stdio(s, text.as_bytes(), &mut out).unwrap();
-        String::from_utf8(out)
-            .unwrap()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
-    }
-
-    /// A stdio instance reads its next line once the running work ended.
-    fn cancels(&self) -> bool {
-        false
+        serve_text(s, text)
     }
 
     fn interleave(&mut self, s: &mut AppState, msg: &J, _: usize, then: &J) -> Vec<J> {
-        let mut out = self.send(s, msg);
-        out.extend(self.send(s, then));
-        out
+        serve_text(s, &format!("{msg}\n{then}"))
     }
 
     fn holds(&self) -> bool {
@@ -363,7 +343,11 @@ fn suite(t: &mut dyn Transport) {
         "view.render_3d",
         json!({"space": space.0.to_string(), "width": 200, "height": 150}),
     );
+    run(s, t, "checkpoint.set", json!({"name": "suite"}));
     run(s, t, "page.create", json!({"name": "9"}));
+    let review = run(s, t, "checkpoint.review", json!({"name": "suite"}));
+    assert_eq!(review["steps"][0]["decision"], "pending", "{review}");
+    run(s, t, "checkpoint.delete", json!({"name": "suite"}));
     run(s, t, "checks.run", json!({}));
     run(s, t, "changes.since", json!({}));
     run(s, t, "batch", json!({"calls": [{"name": "project.tree"}]}));
@@ -478,22 +462,17 @@ fn suite(t: &mut dyn Transport) {
     assert_eq!(progress[1]["params"]["progress"], 2);
     assert_eq!(answer(&out, 16)["result"]["structuredContent"]["calls"], 2);
 
-    // Cancellation: over HTTP a running request is cancelled; stdio reads the next line only
-    // once the work ended, so the cancellation of an answered request is ignored.
+    // Cancellation: a running request ends between two of its steps.
     let long = json!({"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "checks.run",
         "arguments": {}, "_meta": {"progressToken": "p17"}}});
     let cancel =
         json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 17}});
     let out = t.interleave(s, &long, 1, &cancel);
     let a = answer(&out, 17);
-    if t.cancels() {
-        assert_eq!(
-            a["result"]["structuredContent"]["error"], "cancelled",
-            "{who}: {a}"
-        );
-    } else {
-        assert_eq!(a["result"]["isError"], false, "{who}: {a}");
-    }
+    assert_eq!(
+        a["result"]["structuredContent"]["error"], "cancelled",
+        "{who}: {a}"
+    );
 
     // Elicitation: the user at the window is asked (the call is held); without a window the
     // client asks its own user (ADR-0298).

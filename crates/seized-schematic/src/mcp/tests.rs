@@ -3,12 +3,14 @@
 use super::*;
 use crate::actions::tests::test_state;
 use crate::mcp_offer::offered_to_agents;
-use crate::mcp_stdio::{announcements, bridge, discovered, serve_stdio, stdio_args};
+use crate::mcp_stdio::{announcements, bridge, discovered, serve_text, stdio_args};
 use crate::mcp_tools::action_tool;
 use seized_core::value::Value;
 
 mod fixes;
 mod model;
+mod progress;
+mod review;
 
 fn request(token: Option<&str>, session: Option<&str>, body: J) -> Request {
     let mut headers = Vec::new();
@@ -148,13 +150,7 @@ fn the_stdio_transport_answers_line_by_line() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, input.as_bytes(), &mut out).unwrap();
-    let lines: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let lines = serve_text(&mut s, &input);
     assert_eq!(lines.len(), 3, "the notification has no answer");
     assert_eq!(lines[1]["result"]["tools"][0]["name"], "project.tree");
     assert_eq!(lines[2]["result"]["structuredContent"]["project"], "Plant");
@@ -171,15 +167,12 @@ fn the_stdio_transport_answers_line_by_line() {
         "batch",
         json!({"calls": [add_text(&page, 1), add_text(&page, 2)]}),
     );
-    let mut out = Vec::new();
-    serve_stdio(&mut s, batch.to_string().as_bytes(), &mut out).unwrap();
-    let answer: J = serde_json::from_slice(&out).unwrap();
+    let answer = serve_text(&mut s, &batch.to_string()).remove(0);
     assert_eq!(answer["result"]["structuredContent"]["calls"], 2);
     assert_eq!(texts_on(&s, page), 2);
     // A line that is no JSON is a parse error.
-    let mut out = Vec::new();
-    serve_stdio(&mut s, "{nope".as_bytes(), &mut out).unwrap();
-    assert!(String::from_utf8(out).unwrap().contains("-32700"));
+    let answer = serve_text(&mut s, "{nope").remove(0);
+    assert_eq!(answer["error"]["code"], -32700);
 }
 
 /// The real listener and the stdio bridge over loopback sockets.
@@ -1194,8 +1187,8 @@ fn rejecting_two_of_ten_agent_steps_leaves_the_checkpoint_plus_the_eight() {
         rows.iter()
             .all(|r| r.label == "Agent writer: page.add_text" && r.objects == 1)
     );
-    s.reject_step(rows[2].seq).unwrap();
-    s.reject_step(rows[6].seq).unwrap();
+    s.reject_steps(&[rows[2].seq]).unwrap();
+    s.reject_steps(&[rows[6].seq]).unwrap();
     for r in &rows {
         if r.seq != rows[2].seq && r.seq != rows[6].seq {
             s.accept_step(r.seq);
@@ -1305,7 +1298,7 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
         json!({"calls": [{"name": "history.undo"}]}),
     );
     assert_eq!(r["structuredContent"]["error"], "unknown_tool");
-    // A later step changed the text: rejecting its creation alone is refused.
+    // A later step changed the text; that one alone can go.
     let r = call(
         &mut s,
         "object.set_property",
@@ -1313,19 +1306,9 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
     );
     assert_eq!(r["isError"], false, "{r}");
     s.open_review("writer", "cp").unwrap();
-    let rows = s.review_rows();
-    let first = rows
-        .iter()
-        .find(|r| r.label.ends_with("page.add_text"))
-        .unwrap();
-    let e = s.reject_step(first.seq).unwrap_err();
-    assert!(e.contains("object.set_property"), "{e}");
-    // The later one alone can go.
-    let later = rows
-        .iter()
-        .find(|r| r.label.ends_with("object.set_property"))
-        .unwrap();
-    s.reject_step(later.seq).unwrap();
+    let later = s.review_rows().pop().unwrap();
+    assert!(later.label.ends_with("object.set_property"));
+    s.reject_steps(&[later.seq]).unwrap();
     assert!(contents(&s, page).contains(&"Device 1".to_string()));
     // Reverting would take back the user's step: held for the user.
     let before = steps(&s);
@@ -1339,16 +1322,15 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
     assert_eq!(steps(&s), before);
     s.answer_mcp(false);
     assert_eq!(steps(&s), before, "refused: nothing changed");
-    // A checkpoint undone past is gone from the history.
+    // Undone past the checkpoint, its copy still says what differs: the page undone too.
     s.undo(10).unwrap();
     let r = call(&mut s, "checkpoint.diff", json!({"name": "cp"}));
-    assert!(
-        r["structuredContent"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("no longer"),
-        "{r}"
-    );
+    assert_eq!(r["structuredContent"]["diff"]["created"], json!([]), "{r}");
+    let deleted = r["structuredContent"]["diff"]["deleted"]
+        .as_array()
+        .unwrap();
+    assert_eq!(deleted.len(), 1, "{r}");
+    assert_eq!(deleted[0]["class"], "page", "{r}");
 }
 
 #[test]
@@ -2175,13 +2157,7 @@ fn a_stdio_client_gets_its_notifications_after_each_answer() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, lines.as_bytes(), &mut out).unwrap();
-    let out: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let out = serve_text(&mut s, &lines);
     assert_eq!(out.len(), 3, "{out:?}");
     assert_eq!(out[0]["id"], 1);
     assert_eq!(out[1]["id"], 9, "the call's answer first");
@@ -2242,6 +2218,29 @@ fn prompts_name_the_projects_macros_and_a_long_check_reports_progress_and_cancel
         json!({"name": "plc_documentation", "arguments": {}}),
     );
     assert_eq!(missing["error"]["code"], -32602);
+    // Building a form names the class and the tools for it; every tool a prompt names exists.
+    let form = rpc(
+        &mut s,
+        "prompts/get",
+        json!({"name": "configurator_form", "arguments": {"class": "Feeders.Dol"}}),
+    );
+    let form = form["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(form.contains("Feeders.Dol"), "{form}");
+    let named: Vec<&str> = crate::mcp_tools::curated()
+        .map(|t| t.name)
+        .filter(|t| form.contains(t))
+        .collect();
+    let want = [
+        "config.render_form",
+        "config.instantiate",
+        "config.validate",
+        "config.form_ui",
+        "config.set_form_ui",
+    ];
+    assert!(want.iter().all(|t| named.contains(t)), "{named:?}");
     // The guidance resources.
     let list = rpc(&mut s, "resources/list", json!({}));
     let uris: Vec<&str> = list["result"]["resources"]
@@ -2491,13 +2490,7 @@ fn a_headless_agent_opens_edits_checks_renders_and_saves() {
     .map(J::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mut out = Vec::new();
-    serve_stdio(&mut s, script.as_bytes(), &mut out).unwrap();
-    let answers: Vec<J> = String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let answers = serve_text(&mut s, &script);
     assert_eq!(answers.len(), 4, "{answers:?}");
     for a in &answers[1..] {
         assert_eq!(a["result"]["isError"], false, "{a}");

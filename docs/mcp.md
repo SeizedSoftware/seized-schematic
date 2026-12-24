@@ -85,7 +85,7 @@ Several agents can work at once, each with its own token: their steps carry thei
 has its own profile, checkpoints and subscriptions, and undo through `history.undo` only reaches its own steps. Their
 calls are answered one at a time, in the order they arrive; a call that comes while a batch runs waits for it.
 
-## What it offers so far
+## What it offers
 
 Every action scripts may call is also a tool, named by its id ([ADR-0195](adr/0195-agent-tool-surface.md)): its
 parameters are the tool's arguments, typed, and the answer is the calling context after the call, with
@@ -125,12 +125,16 @@ The curated tools:
 | Tool | `objects.move` (edit) | Moves elements by millimetres |
 | Tool | `view.show` (read) | Opens a page in your editor, zooms to objects or a region and highlights the objects |
 | Tool | `checks.run` (read) | Runs the project checks over the project, pages or what changed since a checkpoint; stores nothing |
-| Tool | `explain` (read) | Explains a device (tag, cross-reference, connections) or a configurator value (formula, what it read) |
+| Tool | `explain` (read) | Explains a device, a connection, a property or a configurator value |
 | Tool | `config.instantiate`, `config.set_value`, `config.enable` (edit) | Builds a configured machine: components, values, on and off |
 | Tool | `config.evaluate` (read) | Evaluates a formula on a component, with its trace |
+| Tool | `config.validate`, `config.form_ui`, `config.commands` (read) | Checks a formula, form or model with line and column; reads a class's form; lists the commands |
+| Tool | `config.set_form_ui`, `config.run_command` (edit) | Writes a class's form; runs a configurator command or sequence action |
+| Tool | `config.generate_discipline` (external) | Generates the 3D layout, or text and PLC files, with the message log |
 | Tool | `config.generate_schematic` (external) | Generates a configurator project's schematic as a new project and opens it; asks first |
 | Tool | `changes.since` (read) | What anyone changed since a position or a checkpoint |
-| Tool | `checkpoint.set`, `checkpoint.list` (read) | Names the point the history stands at; lists the checkpoints |
+| Tool | `checkpoint.set`, `checkpoint.list`, `checkpoint.delete` (read) | Names the project as it is now, saved with the project; lists, deletes checkpoints |
+| Tool | `checkpoint.review` (read) | What the user decided about each step since a checkpoint |
 | Tool | `checkpoint.diff` (read) | The steps and the object-level diff since a checkpoint |
 | Tool | `checkpoint.revert` (edit) | Takes the project back to a checkpoint as one step; asks when that takes back your own work |
 | Tool | `history.undo`, `history.redo` (edit) | Undo or redo, only the agent's own steps |
@@ -144,6 +148,7 @@ The project is readable as typed data ([ADR-0201](adr/0201-reading-the-model.md)
 | Resource | What |
 |---|---|
 | `seized://project` | Name, pages, the number of objects of each class, the symbol and harness libraries in use |
+| `seized://project/tree` | What `project.tree` answers |
 | `seized://page/{id}` | A page and the objects placed on it |
 | `seized://project/object/{id}` | Every property of an object, its connection points and its parts |
 | `seized://project/parts` | The parts in use with their data, and the devices carrying each |
@@ -195,17 +200,25 @@ page of a component's form UI.
 ## Checking and explaining
 
 `checks.run` ([ADR-0204](adr/0204-agent-checks-and-explanation.md)) runs the checks of the project's check scheme and
-answers every message with its `category`, `text`, the rule's advice as `fix`, the `object`, the other objects involved
-(`related`: both devices of a duplicate device tag), its page and position. Your own message list is not touched.
-`explain` with an `id` describes a device's tag, cross-reference and connections; with a `component` and `parameter` it
-shows the formula behind a configurator value and the parameters it read.
+answers every message with its `category`, `text`, the rule's `advice`, the `object`, the other objects involved
+(`related`: both devices of a duplicate device tag), its page and position. Your own message list is not touched. Where a
+message can be put right by a change, `fixes` offers it: each has a `title` and the `calls` that make it, which the agent runs
+as they are, for example as a `batch`, first with `dry_run`.
+
+`explain` says why something is what it is: a device's tag, number, cross-reference and connections; a connection's ends, the
+drawing it came from, its number and where its colour and cross-section come from; a `property` of an object (typed, or
+calculated from what); and with a `component` and `parameter` the formula behind a configurator value and what it read.
 
 ## The configurator
 
 With a model open in the configurator, agents instantiate classes (`config.instantiate`), set values
 (`config.set_value`), switch components on and off (`config.enable`), evaluate formulas with their trace
 (`config.evaluate`) and generate the schematic (`config.generate_schematic`, which asks you first because it opens the
-new project) ([ADR-0205](adr/0205-agent-configurator.md)). Their changes are steps named after the agent in the model's
+new project) ([ADR-0205](adr/0205-agent-configurator.md)). `config.generate_discipline` generates the 3D layout, or the text
+and PLC files; both answer the message log. `config.commands` lists the commands and `config.run_command` runs one.
+`config.validate` checks a formula, a form UI document or the whole model and names line and column of each problem.
+`config.form_ui` and `config.set_form_ui` read and write a class's form UI document, which `seized://guidance/form-ui`
+describes; one that breaks the schema is refused. Their changes are steps named after the agent in the model's
 undo history too.
 
 ## Following what you do
@@ -219,18 +232,26 @@ checkpoint.
 ## Prompts, guidance and long operations
 
 The server offers prompts for a motor starter (built from this project's macros), PLC documentation, check and fix,
-and filling a configurator component ([ADR-0207](adr/0207-agent-prompts-guidance-and-long-operations.md)); agents read
+and building a class's configurator form ([ADR-0207](adr/0207-agent-prompts-guidance-and-long-operations.md)); agents read
 the project's conventions, libraries and property catalogue from `seized://guidance/conventions`,
 `seized://guidance/libraries` and `seized://guidance/properties`. A request with a progress token reports its progress:
-a batch per call, a full `checks.run` per check class while the window shows it and can cancel it.
+a batch per call, a full `checks.run` per check class while the window shows it and can cancel it, and generation, reports,
+exports and printing per page, report or file. `notifications/cancelled` stops any of them: what was done of the project is
+taken back, and files are written only once all are ready.
 
 ## Checkpoints and review
 
 An agent sets a checkpoint before a larger piece of work (`checkpoint.set` with a name), and can see everything since
-(`checkpoint.diff`) or go back (`checkpoint.revert`) ([ADR-0203](adr/0203-checkpoints-and-review.md)). **Review agent
-changes** in the status bar lists every agent step since the newest checkpoint: **Accept** keeps one, **Reject** takes
-it back as a step of its own (which Undo can take back in turn). A step a later step built on cannot be rejected alone;
-reject the later one first.
+(`checkpoint.diff`) or go back (`checkpoint.revert`) ([ADR-0203](adr/0203-checkpoints-and-review.md),
+[ADR-0300](adr/0300-agent-views-fixes-and-checkpoints.md)). A checkpoint keeps a copy of the project's database in the
+folder `checkpoints` of the project's data, so it lasts when the project is closed; `checkpoint.delete` removes it. After
+the project was opened again it is no longer known who made which change since, so a revert asks you.
+
+**Review agent changes** in the status bar lists every agent step since the checkpoint chosen at the top: **Accept** keeps
+one, **Reject** takes it back as a step of its own (which Undo can take back in turn), and with it the agents' later steps
+that cannot be without it. What later steps set stays. A step you built on yourself, or one you accepted, is never taken
+back along: the rejection is refused and names it. The agent is told each decision (`notifications/message`, logger
+`review`), and `checkpoint.review` lists them.
 
 ## Errors
 
@@ -256,8 +277,3 @@ A `batch` lands one call per frame, so you see it build up, and is one undo step
 runs, a window shows its progress and holds your input, so your own edits never fall inside the agent's step;
 **Cancel** there, Stop agents, or the agent's own cancellation takes back everything the batch did. A batch that
 contains a call needing your confirmation is refused: such calls go alone.
-| Resource | `seized://project/tree` | The same, as a resource |
-| Resource | `seized://tools` | Every tool with its schema, profile and requirements |
-
-The tools generated from the action registry, the reading resources, editing, checkpoints and review come with the
-following tasks of Phase 13.

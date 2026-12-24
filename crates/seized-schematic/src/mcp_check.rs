@@ -48,11 +48,8 @@ pub fn checks_input() -> J {
 impl AppState {
     /// The pages the objects changed since checkpoint `name` lie on, then or now.
     fn pages_since(&self, client: &str, name: &str) -> Result<Vec<ObjectId>, String> {
-        let cp = self.checkpoint(client, name)?;
+        let st = self.states_since_checkpoint(client, name)?;
         let s = self.session().ok_or("No project is open")?;
-        let st = s
-            .states_since(cp.seq)
-            .ok_or_else(|| format!("Checkpoint {name} is no longer in the undo history"))?;
         let mut pages = BTreeSet::new();
         for o in st.now.iter().chain(&st.then).flatten() {
             let page = if o.class == seized_core::props::class::PAGE {

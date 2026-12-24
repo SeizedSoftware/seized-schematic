@@ -187,7 +187,9 @@ pub struct LastCall {
 
 /// The running server: its listener, its sessions and the stdio bridge's token.
 pub struct McpServer {
-    listener: Listener,
+    listener: std::rc::Rc<Listener>,
+    /// Requests that came while a call ran (MCP-012).
+    waiting: crate::mcp_progress::Waiting,
     pub address: String,
     pub sessions: BTreeMap<String, McpSession>,
     /// Calls waiting for the user, oldest first.
@@ -202,6 +204,20 @@ pub struct McpServer {
 }
 
 impl McpServer {
+    /// What a call of session `session` is watched with while it runs (MCP-012): where new
+    /// requests come in, where they wait, and the session's stream of notifications.
+    pub(crate) fn client(
+        &self,
+        session: &str,
+    ) -> (
+        std::rc::Rc<Listener>,
+        crate::mcp_progress::Waiting,
+        Option<std::net::TcpStream>,
+    ) {
+        let stream = self.streams.get(session).and_then(|s| s.try_clone().ok());
+        (self.listener.clone(), self.waiting.clone(), stream)
+    }
+
     /// Ends session `id`: its stream closes, and its calls that wait are dropped.
     pub(crate) fn end_session(&mut self, id: &str) {
         self.sessions.remove(id);
@@ -274,7 +290,11 @@ impl AppState {
                 request,
                 mut stream,
                 ..
-            }) = m.listener.next()
+            }) = m
+                .waiting
+                .borrow_mut()
+                .pop_front()
+                .or_else(|| m.listener.next())
             else {
                 return;
             };
@@ -365,10 +385,7 @@ impl AppState {
             let Some(stream) = m.streams.get_mut(&session) else {
                 continue;
             };
-            let text: String = owed
-                .iter()
-                .map(|n| format!("event: message\ndata: {n}\n\n"))
-                .collect();
+            let text: String = owed.iter().map(crate::mcp_progress::event).collect();
             if stream
                 .write_all(text.as_bytes())
                 .and_then(|()| stream.flush())
@@ -426,7 +443,8 @@ impl AppState {
                 .map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         self.mcp = Some(McpServer {
-            listener,
+            listener: std::rc::Rc::new(listener),
+            waiting: Default::default(),
             address: format!("http://{interface}:{port}/mcp"),
             sessions: BTreeMap::new(),
             pending: Vec::new(),
@@ -588,7 +606,7 @@ impl AppState {
                     .as_ref()
                     .is_some_and(|r| r.id == *request && r.caller.client == caller.client)
             {
-                self.end_batch(Err("cancelled by the agent".into()));
+                self.end_batch(Err(crate::mcp_progress::CANCELLED.into()));
             }
             return Reply::Nothing;
         };
@@ -604,12 +622,14 @@ impl AppState {
                 &id,
                 json!({
                     "protocolVersion": PROTOCOL,
-                    "capabilities": {"tools": {"listChanged": true}, "resources": {"subscribe": true, "listChanged": false}, "prompts": {"listChanged": false}},
+                    "capabilities": {"tools": {"listChanged": true}, "resources": {"subscribe": true, "listChanged": false}, "prompts": {"listChanged": false}, "logging": {}},
                     "serverInfo": {"name": "seized-schematic", "version": seized_core::APP_VERSION},
                     "instructions": "Seized Schematic: the project the user has open. Read it with project.tree or the resource seized://project/tree."
                 }),
             ),
-            "ping" => result(&id, json!({})),
+            // Every message a client gets (the user's decisions) is a notice; none is chatter
+            // to turn down.
+            "ping" | "logging/setLevel" => result(&id, json!({})),
             "tools/list" => result(&id, json!({"tools": self.tool_list()})),
             "tools/call" => return self.call_tool(caller, &id, msg, &params, false),
             "resources/list" => {
@@ -802,15 +822,19 @@ impl AppState {
         }
         // The schemas offer `dry_run` only to tools that edit the project alone.
         if take_dry_run(&mut args) {
-            let r = self.dry_run(|s| s.run_tool_named(caller, name, &args));
+            let (r, cancelled) = self.watched(caller, id, progress_token(params), |s| {
+                s.dry_run(|s| s.run_tool_named(caller, name, &args))
+            });
+            let failed = if cancelled { "cancelled" } else { "failed" };
             let (outcome, text) = match &r {
                 Ok(_) => ("dry_run", String::new()),
+                Err(_) if cancelled => ("cancelled", String::new()),
                 Err(e) => ("error", e.clone()),
             };
             self.audit(caller, name, &args, (outcome, &text), log);
             return Reply::Answer(match r {
                 Ok(v) => result(id, success(v)),
-                Err(e) => refuse("failed", e, json!({})),
+                Err(e) => refuse(failed, e, json!({})),
             });
         }
         if !confirmed && let Some(question) = self.needs_confirmation(caller, name, &args) {
@@ -828,7 +852,10 @@ impl AppState {
         // ADR-0196: one call, one step named after the agent and the tool; a failure leaves
         // nothing behind.
         let marks = self.agent_marks_now();
-        let r = self.run_tool_named(caller, name, &args);
+        let (r, cancelled) = self.watched(caller, id, progress_token(params), |s| {
+            s.run_tool_named(caller, name, &args)
+        });
+        let failed = if cancelled { "cancelled" } else { "failed" };
         match &r {
             Ok(_) => {
                 log.step =
@@ -839,12 +866,13 @@ impl AppState {
         }
         let (outcome, text) = match &r {
             Ok(_) => ("ok", String::new()),
+            Err(_) if cancelled => ("cancelled", String::new()),
             Err(e) => ("error", e.clone()),
         };
         self.audit(caller, name, &args, (outcome, &text), log);
         Reply::Answer(match r {
             Ok(v) => result(id, success(v)),
-            Err(e) => refuse("failed", e, json!({})),
+            Err(e) => refuse(failed, e, json!({})),
         })
     }
 
@@ -880,14 +908,12 @@ impl AppState {
         }
         if name == "checkpoint.revert"
             && let Some(cp) = args.get("name").and_then(J::as_str)
+            && let Some(what) = self.revert_takes_back(&caller.client, cp)
         {
-            let n = self.user_steps_since(&caller.client, cp);
-            if n > 0 {
-                return Some(format!(
-                    "Agent {} wants to revert to checkpoint {cp}, taking back {n} of your own steps",
-                    caller.client
-                ));
-            }
+            return Some(format!(
+                "Agent {} wants to revert to checkpoint {cp}, taking back {what}",
+                caller.client
+            ));
         }
         if name == "pages.delete"
             && let Some(doc) = self.session().map(|s| &s.doc)
@@ -1084,7 +1110,16 @@ impl AppState {
             }
             return false;
         };
-        match self.run_tool_named(&caller, &name, &args) {
+        // Its operations count towards no progress of their own, but can be cancelled.
+        let id = self.mcp_running.as_ref().map(|r| r.id.clone());
+        let (r, cancelled) = self.watched(&caller, &id.unwrap_or_default(), None, |s| {
+            s.run_tool_named(&caller, &name, &args)
+        });
+        match r {
+            _ if cancelled => {
+                self.end_batch(Err(crate::mcp_progress::CANCELLED.into()));
+                false
+            }
             Ok(v) => {
                 let mut report = None;
                 if let Some(r) = self.mcp_running.as_mut() {

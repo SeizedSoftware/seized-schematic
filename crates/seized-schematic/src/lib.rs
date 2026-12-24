@@ -236,6 +236,7 @@ mod mcp_form_view;
 mod mcp_live;
 mod mcp_model;
 mod mcp_offer;
+mod mcp_progress;
 mod mcp_prompts;
 mod mcp_read;
 mod mcp_review;
@@ -469,7 +470,7 @@ pub fn run() {
     if args.first().map(String::as_str) == Some("--mcp") {
         let startup = cmd.startup.clone();
         let stdin = std::io::BufReader::new(std::io::stdin());
-        let stdout = std::io::stdout().lock();
+        let stdout = std::io::stdout();
         let (headless, project) = mcp_stdio::stdio_args(&args);
         let running = seized_remote::registry::dir()
             .filter(|_| !headless)
@@ -487,7 +488,7 @@ pub fn run() {
                     eprintln!("{APP_NAME}: {project}: {e}");
                     exit(2);
                 }
-                mcp_stdio::serve_stdio(&mut s, stdin, stdout)
+                mcp_stdio::serve_stdio(&mut s, mcp_stdio::lines_of(stdin), Box::new(stdout))
             }
         };
         if let Err(e) = result {

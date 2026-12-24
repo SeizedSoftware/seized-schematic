@@ -34,7 +34,7 @@ pub(crate) fn logged<T>(s: &mut AppState, f: impl FnOnce(&mut AppState) -> T) ->
     let r = f(s);
     let mut out = Vec::new();
     if let (Some(mut log), Some(w)) = (kept, s.config_workbench.as_mut()) {
-        let new = std::mem::replace(&mut w.log, Log::default());
+        let new = std::mem::take(&mut w.log);
         let doc = w.model.as_ref().map(|m| &m.session.doc);
         for e in &new.actions {
             messages(doc, e, &mut out);

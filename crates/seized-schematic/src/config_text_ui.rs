@@ -162,6 +162,9 @@ impl AppState {
         };
         let g =
             self.with_config_context(&doc, Some(&s), |ctx| td::generate(ctx, &s, &d, &mut read));
+        // The last place to stop: from here on the old files go.
+        self.progress.expect(1);
+        self.progress.step(discipline)?;
         let out = self.text_output_dir(project, &d.name);
         // ECM-018: obsolete files go before regenerating.
         if out.exists() {

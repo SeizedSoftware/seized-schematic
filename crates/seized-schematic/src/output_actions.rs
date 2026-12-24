@@ -444,10 +444,8 @@ impl AppState {
         match ty.as_str() {
             "PROJECT" => self.generate_project_reports().map(drop).map_err(failed),
             "UPDATEPROJECT" => {
-                for b in blocks_of(self, None) {
-                    self.update_report(b).map_err(failed)?;
-                }
-                Ok(())
+                let blocks = blocks_of(self, None);
+                self.update_reports(&blocks).map_err(failed)
             }
             "PAGES" => {
                 let pages = match self.output_pages(c, false)? {
@@ -477,10 +475,8 @@ impl AppState {
                 if types.is_empty() {
                     return Err(failed("None of the pages is a report page".into()));
                 }
-                for b in blocks_of(self, Some(&types)) {
-                    self.update_report(b).map_err(failed)?;
-                }
-                Ok(())
+                let blocks = blocks_of(self, Some(&types));
+                self.update_reports(&blocks).map_err(failed)
             }
             "UPDATEMODELVIEWPAGES" => {
                 let pages = match self.output_pages(c, false)? {

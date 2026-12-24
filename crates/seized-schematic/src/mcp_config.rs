@@ -235,9 +235,26 @@ pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
     let doc = model(s)?;
     let id = project(doc, text(a, "project"))?;
     let folder = PathBuf::from(text(a, "folder"));
+    let before = s.project.as_ref().map(|p| p.path.clone());
     let (g, log) =
         crate::mcp_model::logged(s, |s| s.generate_schematic(id, &folder, text(a, "name")));
-    let g = g?;
+    let g = match g {
+        Ok(g) => g,
+        Err(e) => {
+            // What was made of the new project goes, so a cancelled generation leaves the
+            // one before it open and nothing else (MCP-012).
+            let made = s.project.as_ref().map(|p| p.path.clone());
+            if let Some(made) = made.filter(|p| Some(p) != before.as_ref()) {
+                if let Some(path) = &before {
+                    s.make_current(path)?;
+                }
+                s.close_path(&made);
+                seized_store::project_file::delete(&made, s.env.as_ref())
+                    .map_err(|x| format!("{e}; {}: {x}", made.display()))?;
+            }
+            return Err(e);
+        }
+    };
     Ok(json!({
         "path": g.path.display().to_string(),
         "messages": g.messages,

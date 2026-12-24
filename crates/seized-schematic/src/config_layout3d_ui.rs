@@ -71,7 +71,9 @@ impl AppState {
             cs.extend([ch, mark]);
         }
         self.harness_project_commit("Generate layout spaces", cs)?;
-        self.place_layout3d(&cdoc, &s)
+        self.progress.expect(1);
+        self.place_layout3d(&cdoc, &s)?;
+        self.progress.step("layout3d")
     }
 
     /// The contents of the generated layout spaces (ADR-0186, T11.40): every component of

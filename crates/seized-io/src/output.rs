@@ -100,6 +100,10 @@ pub trait Resources {
     fn link(&mut self, _target: &str) -> Option<String> {
         None
     }
+    /// `page` is drawn: where a long export tells how far it is and can be stopped.
+    fn drawn(&mut self, _page: &Page<'_>) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// One page to export.

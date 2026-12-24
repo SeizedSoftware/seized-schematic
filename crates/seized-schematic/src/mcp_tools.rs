@@ -273,7 +273,7 @@ impl AppState {
 }
 
 /// The tools of the project, its pages, the user's view and the history.
-const TOOLS: [Tool; 36] = [
+const TOOLS: [Tool; 38] = [
     Tool {
         name: "project.tree",
         title: "Project tree",
@@ -663,7 +663,7 @@ const TOOLS: [Tool; 36] = [
     Tool {
         name: "checkpoint.set",
         title: "Set a checkpoint",
-        description: "Names the point the project's history stands at now as checkpoint `name`, for diffs, reverts and the user's review (MCP-011)",
+        description: "Names the project as it is now checkpoint `name`, for diffs, reverts and the user's review; it is saved with the project (MCP-011)",
         effect: Effect::Read,
         dry_run: false,
         input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
@@ -679,6 +679,26 @@ const TOOLS: [Tool; 36] = [
         input: no_input,
         output: no_output,
         run: |s, c, _| Ok(s.checkpoint_list(&c.client)),
+    },
+    Tool {
+        name: "checkpoint.delete",
+        title: "Delete a checkpoint",
+        description: "Deletes your checkpoint `name` with its copy of the project; the project stays as it is (MCP-011)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        output: no_output,
+        run: |s, c, a| s.delete_checkpoint(&c.client, a["name"].as_str().unwrap_or("")),
+    },
+    Tool {
+        name: "checkpoint.review",
+        title: "The user's review",
+        description: "The agents' steps since checkpoint `name` with what the user decided in the review about each: pending, accepted or rejected (MCP-011)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: || json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        output: no_output,
+        run: |s, c, a| s.review_status(&c.client, a["name"].as_str().unwrap_or("")),
     },
     Tool {
         name: "checkpoint.diff",

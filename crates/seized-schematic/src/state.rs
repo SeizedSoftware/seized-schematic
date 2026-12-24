@@ -1141,6 +1141,10 @@ pub struct AppState {
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
+    /// The client on standard input, while it is served.
+    pub(crate) mcp_pipe: Option<std::rc::Rc<std::cell::RefCell<crate::mcp_progress::Pipe>>>,
+    /// What long operations report their steps to (MCP-012).
+    pub progress: crate::mcp_progress::Progress,
     /// Whether the client on standard input can ask its own user (ADR-0298).
     pub mcp_stdio_elicits: bool,
     /// The window of the connected agents is open.
@@ -1149,6 +1153,8 @@ pub struct AppState {
     pub agent_marks: Option<(Vec<ObjectId>, std::time::Instant)>,
     /// Agents' checkpoints and the user's review of their steps (MCP-011).
     pub checkpoints: Vec<crate::mcp_review::Checkpoint>,
+    /// What the user decided about agents' steps, by project and step.
+    pub agent_decisions: BTreeMap<(PathBuf, u64), crate::mcp_review::Decision>,
     pub agent_review: Option<crate::mcp_review::Review>,
     /// Agents' subscriptions and the notifications they are owed (MCP-009).
     pub mcp_subscribers: crate::mcp_live::Subscribers,
@@ -1617,10 +1623,13 @@ impl AppState {
             remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
+            mcp_pipe: None,
+            progress: Default::default(),
             mcp_stdio_elicits: false,
             mcp_sessions_open: false,
             agent_marks: None,
             checkpoints: Vec::new(),
+            agent_decisions: Default::default(),
             agent_review: None,
             mcp_subscribers: Default::default(),
             paths_prompt: false,
@@ -3182,6 +3191,7 @@ impl AppState {
             self.recent.opened(&p.path, p.mode, self.env.now(), max);
         }
         self.project = Some(p);
+        self.load_checkpoints();
         if remember {
             self.save_recent();
         }

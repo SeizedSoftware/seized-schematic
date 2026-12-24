@@ -197,8 +197,11 @@ impl AppState {
             out_dir: &dir,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut renderer = raster::Renderer::new(&mut res)?;
+        self.progress.expect(prepared.len());
+        // Written once all are drawn: a cancelled export leaves no file behind (MCP-012).
         let mut files = Vec::new();
         for p in &prepared {
             let target = single.clone().unwrap_or_else(|| {
@@ -207,14 +210,10 @@ impl AppState {
                     file_name(p.full_name.trim_start_matches('/'))
                 ))
             });
-            let bytes = renderer.page(&p.page(), &options)?;
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            // Existing files are overwritten (PAGE-041).
-            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-            files.push(target);
+            files.push((target, renderer.page(&p.page(), &options)?));
         }
+        // Existing files are overwritten (PAGE-041).
+        let files = crate::output_ui::write_files(files)?;
         self.status = format!("Exported {} image(s) to {}", files.len(), dir.display());
         Ok(files)
     }
@@ -348,6 +347,7 @@ impl AppState {
             out_dir: &dir,
             copy_linked: false,
             copied: HashMap::new(),
+            progress: self.progress.clone(),
         };
         let mut renderer = raster::Renderer::new(&mut res)?;
         f(&mut renderer, &p.page(), &options)

@@ -58,8 +58,8 @@ const PROMPTS: [Prompt; 4] = [
     Prompt {
         name: "configurator_form",
         title: "Configurator form",
-        description: "Fill a configurator component's parameters as a form would ask for them",
-        arguments: &[("component", "The component, by dotted name (P.M1)", true)],
+        description: "Build the form users configure the components of a class with",
+        arguments: &[("class", "The class, by dotted name (Feeders.Dol)", true)],
     },
 ];
 
@@ -101,7 +101,20 @@ impl AppState {
     /// The macros an agent should build from: the macro files of the project's macro folder
     /// and the macros already placed in the project, by name with their descriptions.
     fn macros_in_use(&self) -> (Vec<String>, Vec<String>) {
-        let files = macro_files(&self.macros_dir);
+        let files: Vec<String> = macro_files(&self.macros_dir)
+            .into_iter()
+            .map(|f| {
+                // One that does not read, or says nothing of itself, is told by its name.
+                let d =
+                    crate::macro_choice_ui::Details::read(&self.macros_dir.join(&f), &self.lang)
+                        .map(|d| d.description)
+                        .unwrap_or_default();
+                match d.trim() {
+                    "" => f,
+                    d => format!("{f}: {d}"),
+                }
+            })
+            .collect();
         let placed: Vec<String> = {
             let Some(s) = self.session() else {
                 return (files, Vec::new());
@@ -336,17 +349,22 @@ impl AppState {
                     |c| format!("what changed since checkpoint {c} (scope since_checkpoint)"),
                 );
                 format!(
-                    "In project {project}, run checks.run over {scope}. For every error, read its fix and the objects \
-                     it names (explain helps), correct what you can with the editing tools as one batch with a dry run \
-                     first, and run the checks again. Report what is left with the objects concerned and why you did not \
+                    "In project {project}, run checks.run over {scope}. For every error, read its advice and \
+                     the objects it names (explain helps). Where it offers fixes, each is a list of tool calls: choose one \
+                     and run its calls; correct the rest with the editing tools. Do it as one batch with a dry run first, \
+                     and run the checks again. Report what is left with the objects concerned and why you did not \
                      change them."
                 )
             }
             "configurator_form" => format!(
-                "Fill configurator component {}: read its parameters (config.evaluate on each, or explain), ask the \
-                 user for the values a form would ask for one at a time, set them with config.set_value, and report \
-                 which components the choices switched on or off.",
-                arg("component")
+                "Build the form users configure components of class {} with. Read the class's parameters and what \
+                 forms it inherits (config.form_ui), and the elements a form may hold ({FORM_UI_URI}). Ask the user \
+                 which parameters whoever configures it has to choose, and leave the calculated ones out or read-only. \
+                 Group the fields in the order a person decides them, each with a label in the project's language. \
+                 Check the document with config.validate until it reports nothing, write it with config.set_form_ui, \
+                 then look at it on a component of the class (config.instantiate if there is none, \
+                 config.render_form) and correct what is cut off or unclear.",
+                arg("class")
             ),
             _ => unreachable!("listed"),
         };
