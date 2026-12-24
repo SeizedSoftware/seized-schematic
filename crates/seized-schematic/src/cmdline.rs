@@ -587,6 +587,30 @@ mod tests {
     }
 
     #[test]
+    fn parameters_about_modules_choose_a_seat() {
+        // AUTO-009, SYS-023, SYS-025.
+        let c = parse(
+            "/Variant:Panels /License:m.toml /User:ada /Password:secret /ReturnLicense \
+             /RequestOfflineLicense:a.json /OfflineLicense:b.json",
+        );
+        assert!(c.notes.is_empty(), "{:?}", c.notes);
+        let s = &c.seats;
+        assert_eq!(s.bundle.as_deref(), Some("Panels"));
+        assert_eq!(s.policy.as_deref(), Some(Path::new("m.toml")));
+        assert_eq!(s.account, Some(("ada".into(), "secret".into())));
+        assert_eq!(s.request.as_deref(), Some(Path::new("a.json")));
+        assert_eq!(s.confirmation.as_deref(), Some(Path::new("b.json")));
+        assert!(s.give_back && !s.silent);
+        // Where nobody looks nobody is asked.
+        for line in ["/NoLicenseDialog", "/Auto", "/Frame:0"] {
+            assert!(parse(line).seats.silent, "{line}");
+        }
+        assert_eq!(parse("/Password:secret").notes.len(), 1);
+        assert_eq!(parse("--seat-administration").seat_tool, Some(true));
+        assert_eq!(parse("--seat-monitor").seat_tool, Some(false));
+    }
+
+    #[test]
     fn station_company_and_setup_choose_and_reset_settings() {
         // AUTO-009: /Station and /Company pick those settings; /Setup resets a level with
         // its file kept as a backup.

@@ -60,13 +60,16 @@ const TABS: [(Tab, &str); 3] = [
     (Tab::General, "General"),
 ];
 
+/// What a look at the server brings, with the way to look again.
+type Look = Result<(Client, Option<Admin>, Overview), Error>;
+
 pub struct Monitor {
     address: String,
     password: String,
     client: Option<Client>,
     admin: Option<Admin>,
     overview: Option<Overview>,
-    asking: Option<Work<Result<(Client, Option<Admin>, Overview), Error>>>,
+    asking: Option<Work<Look>>,
     asked: Instant,
     /// Seconds between two looks.
     interval: u32,

@@ -357,7 +357,8 @@ struct Asked {
     body: Value,
 }
 
-/// Only the browser's pages, which are files anybody may load, are registered elsewhere.
+/// Only the browser's pages, which are files anybody may load, are registered elsewhere, and
+/// the seat server, a service of its own whose routes `tests/seats.rs` tries.
 #[test]
 fn the_routes_are_all_in_one_place() {
     let mut dirs = vec![std::path::PathBuf::from(concat!(
@@ -368,7 +369,9 @@ fn the_routes_are_all_in_one_place() {
     while let Some(dir) = dirs.pop() {
         for file in std::fs::read_dir(dir).unwrap() {
             let file = file.unwrap().path();
-            if file.is_dir() {
+            if file.file_stem().unwrap() == "seats" {
+                continue;
+            } else if file.is_dir() {
                 dirs.push(file);
             } else if std::fs::read_to_string(&file).unwrap().contains(".route(") {
                 found.push(file.file_name().unwrap().to_owned());

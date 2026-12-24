@@ -1210,6 +1210,25 @@ mod tests {
     }
 
     #[test]
+    fn a_usage_report_is_made_from_the_daily_files() {
+        // SYS-034: without the service, from a folder.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = |name: &str| tmp.path().join(name).to_str().unwrap().to_string();
+        std::fs::create_dir(s("logs")).unwrap();
+        std::fs::write(s("d.xml"), seized_store::seat_report::SAMPLE).unwrap();
+        let (definition, logs) = (s("d.xml"), s("logs"));
+        let mut args = vec!["seats", "report", "--definition", &definition];
+        args.extend(["--last-full-days", "1"]);
+        assert!(matches!(run_err(&args), Failure::Usage(e) if e.contains("--server")));
+        args.extend(["--read-directly", &logs]);
+        assert!(run_ok(&args).ends_with("(0 lines)\n"));
+        args.push("--silent");
+        assert_eq!(run_ok(&args), "");
+        assert!(matches!(run_err(&["seats"]), Failure::Usage(_)));
+        assert!(matches!(run_err(&["seats", "monitor"]), Failure::Usage(_)));
+    }
+
+    #[test]
     fn admin_backs_up_restores_and_writes_the_demo_model() {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("configuration");

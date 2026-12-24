@@ -83,7 +83,7 @@ const STANDBY_TABS: [(Tab, &str); 2] = [
 
 enum Done {
     /// Everything the window shows.
-    State(Result<(Admin, Administration, Overview), Error>),
+    State(Result<Box<(Admin, Administration, Overview)>, Error>),
     Found(Result<Vec<DirectoryEntry>, Error>),
     /// Something was done; how the server stands is asked anew.
     Did(Result<String, Error>),
@@ -199,7 +199,7 @@ impl SeatAdmin {
             Done::State(Client::new(&address).and_then(|c| {
                 let a = c.sign_in(&password)?;
                 let (s, o) = (a.administration()?, a.overview()?);
-                Ok((a, s, o))
+                Ok(Box::new((a, s, o)))
             }))
         }));
     }
@@ -208,7 +208,7 @@ impl SeatAdmin {
         self.with_admin(|a| {
             Done::State(
                 a.administration()
-                    .and_then(|s| a.overview().map(|o| (a.clone(), s, o))),
+                    .and_then(|s| a.overview().map(|o| Box::new((a.clone(), s, o)))),
             )
         });
     }
@@ -231,7 +231,8 @@ impl SeatAdmin {
 
     fn poll(&mut self, ctx: &egui::Context) {
         match take(&mut self.running, ctx) {
-            Some(Done::State(Ok((admin, s, o)))) => {
+            Some(Done::State(Ok(state))) => {
+                let (admin, s, o) = *state;
                 // What is edited here and not applied stays.
                 if !self.dirty() {
                     self.c = s.configuration.clone();
@@ -839,7 +840,7 @@ impl SeatAdmin {
             .show(ui, |ui| {
                 for (key, n) in &b.modules {
                     if pick(ui, &mut self.inside, key, i) {
-                        self.shift(i, &[key.clone()], -1);
+                        self.shift(i, std::slice::from_ref(key), -1);
                     }
                     if b.kind == Kind::Static {
                         let mut count = *n;

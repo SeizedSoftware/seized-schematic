@@ -236,6 +236,7 @@ const SYSTEMS: [Module; 9] = [
             "edit.update_copper_lengths",
             "export3D",
             "file.export_3d",
+            "file.export_3d_pdf",
             "import3d",
             "insert.copper_busbar",
             "insert.copper_unfold",

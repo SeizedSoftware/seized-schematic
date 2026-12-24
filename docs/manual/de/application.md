@@ -190,7 +190,7 @@ Ein ausgeliehener Platz gilt ohne Verbindung bis zum Ende seiner Frist, zum Beis
 
 1. **Modulbündel**: Klicken Sie auf **Neues Bündel…**, wählen Sie rechts Module aus und fügen Sie sie hinzu. Ein statisches Bündel hält seine Module frei, ein variables nimmt sie, wenn es gestartet wird.
 2. **Rechteverwaltung**: Wählen Sie, wer jedes Bündel verwenden und ausleihen darf. Wem ein Eintrag es nicht erlaubt, der darf es nicht, was immer ein anderer erlaubt.
-3. **Übernehmen** behält Ihre Änderungen. Sie gelten erst nach **Dienst aktualisieren**.
+3. **Anwenden** behält Ihre Änderungen. Sie gelten erst nach **Dienst aktualisieren**.
 
 **Anforderungsdatei bestätigen…** antwortet denen, die ohne Verbindung ausleihen. {cmd:tools.seat_monitor} zeigt, wer gerade was verwendet, und **Bericht erstellen…** schreibt die Nutzung eines Zeitraums in eine Datei. Wie man den Server, einen Ersatzserver und die Ports einrichtet, steht in `docs/seat-server.md` im Quelltext des Programms.
 
