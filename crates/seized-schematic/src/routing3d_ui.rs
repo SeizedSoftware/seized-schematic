@@ -721,7 +721,7 @@ pub(crate) mod routing_tests {
             &fs[..1],
             (100.0, 600.0),
             &Default::default(),
-            (40.0, 80.0, 60.0),
+            |_| (40.0, 80.0, 60.0),
         )
         .unwrap();
         s.place_devices_3d(
@@ -729,7 +729,7 @@ pub(crate) mod routing_tests {
             &fs[1..],
             (600.0, 600.0),
             &Default::default(),
-            (40.0, 80.0, 60.0),
+            |_| (40.0, 80.0, 60.0),
         )
         .unwrap();
         let mut k = Object::new(seized_core::connection::CLASS);

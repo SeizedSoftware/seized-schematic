@@ -78,13 +78,13 @@ Double-click a placed part or a mounting panel.
 A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
 <a id="panel-3d"></a>
-<!-- help: panel:Layout spaces; panel:3D mounting layout -->
+<!-- help: panel:Layout spaces; panel:3D mounting layout; Device dimensions -->
 ### Build a cabinet in 3D
 
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. When a part has no width, height or depth, the program asks for them first. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. If a part can be mounted in several ways, **Used drilling pattern** above the view chooses which holes it needs. The preview turns red where items would collide, and the program refuses such a place.
 
@@ -94,7 +94,8 @@ The preview shows where a click places. If a part can be mounted in several ways
 * {cmd:view3d.next_handle} changes the handle the item hangs on. **With regard to mounting clearance** keeps the free space that the part needs between the handle and the item. On a rail, devices are held by their middle. A device whose 3D macro has a handle of its own can hang on that: choose **Graphical macro** under **Handle** above the view.
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
-* You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+* Lines lead from the device in hand to the devices it is connected with, as far as they are placed. **Connection preview** above the view hides them.
+* You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it. The first digit opens an input box beside the mouse, Enter takes the value and Esc closes the box. Tick **Input box** above the view to keep it open while a command runs.
 * A mounting panel or an enclosure stands free in the layout space. Tick **Integrate into enclosure hierarchy** above the view to hang it below the item you put it on, so that both move together. To change this later, start {cmd:view3d.move}, tick or untick the option and put it down again.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
@@ -109,7 +110,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
-<!-- help: #view3d_measurement -->
+<!-- help: #view3d_measurement; Update part placement; #enclosure_part; Choose the macro variant -->
 ### Change a 3D layout
 
 1. Select the items in the 3D view.
@@ -119,7 +120,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | Command | What it does |
 |---|---|
 | {cmd:view3d.move} | Moves the selection from a base point to a target. **Move by offset** above the view moves it by **Offset X**, **Offset Y** and **Offset Z** without a click. An item put down on another surface belongs to it from then on |
-| {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
+| {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all. The project's insertion mode decides whether the copies get new numbers in their device tags and grouping signs; set to ask, the program shows the **Insertion mode** first. The same goes for a pasted layout space |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
 | {cmd:view3d.rotate} | Turns the selection about its middle by any **Angle**. The edge or auxiliary line you pick gives the direction of the axis; while the mounting aids are shown, the axes of mounting points can be picked too. The end you click nearer to sets the direction |
@@ -138,6 +139,14 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.field_size} | Sets in the same way the area of a mounting surface that is machined. Without it the whole surface counts |
 
 A double click on a handle in the layout space navigator opens its properties, as on every mounting aid. They have the tab **Handle logic**. Untick **All mounting points permitted** and assign the mounting points the handle may go to. The list on the left holds the points of the project. **New** adds the name of a point that the project does not have yet. Do this before you save the 3D macro.
+
+When a part has got new dimensions or another 3D macro, right-click its placements in the layout space navigator and choose **Update part placement**. This also updates what is below the entry. The program lists the devices first. Each is drawn anew on the same corner, and what is mounted on it stays. When you chose parts in the 3D layout first, **Update main elements** in the menu of the layout space gives them to the devices on the schematic pages with the same full device tag.
+
+To see several layout spaces at once, right-click one in the layout space navigator and choose **Open in new window**. The commands above a view work in the window you clicked last. A command that is still running ends when you click into another window.
+
+To replace an enclosure, right-click it in the layout space navigator and choose **Exchange parts…**. Choose the new part and, when its 3D macro has several, the variant. What is mounted in the enclosure stays on the same spot of the same panel. What has no mounting surface in the new enclosure is listed below **Incorrectly placed** until you move it to a surface. Accessories stay when the new part names them too. Close gaps to the enclosures beside it by hand.
+
+To exchange what stands on two mounting surfaces, choose {cmd:view3d.exchange_surfaces} and click the first one, or a device on it. It turns light green, its items darker green. Then click the other one, which is yellow. The view shows where everything goes before you click. Instead of clicking, press Tab to go through the mounting surfaces and the space bar to take the one shown. Shift+Tab goes back.
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 
@@ -194,7 +203,7 @@ A click on a wire selects its connection.
 Pipes have straight segments and elbows. {cmd:view3d.move_bend} moves a segment or an elbow, {cmd:view3d.new_bend} pulls a new bend out of one, {cmd:view3d.delete_bend} takes an elbow out, {cmd:view3d.bend_radius} gives an elbow a radius of its own, and {cmd:view3d.bend_angle} an angle other than 90°. Click the ring, then one of the arrows, then the new place, or type the distance. A radius needs no arrow: pull inwards, or type it. An elbow tighter than the part allows is bright blue.
 
 <a id="nets"></a>
-<!-- help: #phase_busbars; #assign_phase_busbar; #phase_busbar_dt; #phase_busbar_dimensions; #phase_busbar_part; #optimize_nets; #net_preview; #net_chains -->
+<!-- help: #phase_busbars; #assign_phase_busbar; #phase_busbar_dt; #phase_busbar_part; #optimize_nets; #net_preview; #net_chains -->
 ### Join devices with fewer wires
 
 To use a phase busbar, choose {cmd:routing3d.phase_busbars} and drag a frame around the devices. The window lists the connections that start and end inside it. Select those the busbar makes and click **Generate phase busbar connection**: they need no wire any more. **Assign phase busbar…** gives them a DT and a part. Place the busbar from the 3D mounting layout navigator: near the points it joins, it lies down on them. A busbar without a 3D macro asks for its size.
@@ -266,6 +275,8 @@ A scheme for **Item labeling** or **Selection scheme** holds rows. Each is for a
 {cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
 
 {cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
+
+Auxiliary lines of the layout space appear dashed. A view of single items shows only the lines beside them.
 
 <a id="busbars"></a>
 <!-- help: Busbar (bending); Copper rail; Bending tables -->

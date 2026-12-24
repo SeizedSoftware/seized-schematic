@@ -65,6 +65,8 @@ pub enum Tab {
     Comments,
     /// The 3D view (ADR-0118, P3D-008).
     View3d,
+    /// A layout space in a 3D window of its own (P3D-004).
+    LayoutSpace(ObjectId),
     /// The layout space navigator (P3D-001).
     LayoutSpaces,
     /// The 3D mounting layout navigator: devices to place (P3D-006).
@@ -197,7 +199,7 @@ impl Tab {
             Tab::Pipings => "Pipings",
             Tab::ProjectOptions => "Project options",
             Tab::Comments => "Comments",
-            Tab::View3d => "3D view",
+            Tab::View3d | Tab::LayoutSpace(_) => "3D view",
             Tab::LayoutSpaces => "Layout spaces",
             Tab::MountingLayout3d => "3D mounting layout",
             Tab::WiringManager => "Wiring manager",
@@ -289,7 +291,7 @@ pub fn toggle(layout: &mut Layout, tab: Tab) {
                 | Tab::ConfigProjects
                 | Tab::Plc => 0.22,
                 Tab::Preview => 0.7,
-                Tab::View3d => 0.5,
+                Tab::View3d | Tab::LayoutSpace(_) => 0.5,
                 _ => 0.78,
             };
             let root = NodeIndex::root();
@@ -521,33 +523,41 @@ pub fn open_in_window(
         layout.push_to_focused_leaf(Tab::Page(id));
         return surface;
     }
-    let surface = layout.add_window(vec![Tab::Page(id)]);
-    if let Some(w) = layout.get_window_state_mut(surface) {
-        // Below the main window's ribbon, not over it.
-        w.set_size(egui::vec2(1000.0, 640.0))
-            .set_position(egui::pos2(120.0, 150.0));
-    }
+    let surface = add_window(layout, Tab::Page(id), LARGE);
     keep_editor_area(layout);
     surface
 }
 
-/// Shows `tab` in a window of its own, in front if it is open already.
-pub fn open_window(layout: &mut Layout, tab: Tab) {
-    if let Some(p) = layout.find_tab(&tab) {
-        // It was just found there.
-        let _ = layout.set_active_tab(p);
-        layout.set_focused_node_and_surface(NodePath {
-            surface: p.surface,
-            node: p.node,
-        });
-        return;
-    }
+/// An undocked window of `size` with `tab`.
+fn add_window(layout: &mut Layout, tab: Tab, size: egui::Vec2) -> SurfaceIndex {
     let surface = layout.add_window(vec![tab]);
     if let Some(w) = layout.get_window_state_mut(surface) {
         // Below the main window's ribbon, not over it.
-        w.set_size(egui::vec2(420.0, 560.0))
-            .set_position(egui::pos2(160.0, 170.0));
+        w.set_size(size).set_position(egui::pos2(120.0, 150.0));
     }
+    surface
+}
+
+/// The size of a window for pages, or for a 3D view.
+pub const LARGE: egui::Vec2 = egui::vec2(1000.0, 640.0);
+
+/// Shows `tab` where it is, else in a new undocked window of `size`, and focuses it.
+pub fn open_window(layout: &mut Layout, tab: Tab, size: egui::Vec2) {
+    if layout.find_tab(&tab).is_none() {
+        add_window(layout, tab, size);
+    }
+    focus(layout, tab);
+}
+
+/// The layout spaces open in 3D windows of their own.
+pub fn layout_space_tabs(layout: &Layout) -> Vec<ObjectId> {
+    layout
+        .iter_all_tabs()
+        .filter_map(|(_, t)| match t {
+            Tab::LayoutSpace(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Docks `tab` back into the main window (UI-017, pop-up "Dock"): a page beside the docked
@@ -666,6 +676,7 @@ impl Tab {
             Tab::ConfigExchange => Some("config_exchange"),
             Tab::Editor
             | Tab::Page(_)
+            | Tab::LayoutSpace(_)
             | Tab::Navigator(_)
             | Tab::ConfigEditor(_)
             | Tab::ConfigProject(_)
@@ -794,6 +805,11 @@ pub fn show_panel(layout: &mut Layout, flyouts: &mut Flyouts, tab: Tab) {
     if layout.find_tab(&tab).is_none() {
         toggle(layout, tab);
     }
+    focus(layout, tab);
+}
+
+/// Brings `tab` to the front and focuses it, where it is open.
+fn focus(layout: &mut Layout, tab: Tab) {
     if let Some(path) = layout.find_tab(&tab) {
         let _ = layout.set_active_tab(path);
         layout.set_focused_node_and_surface(NodePath {

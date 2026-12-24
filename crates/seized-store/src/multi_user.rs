@@ -290,6 +290,8 @@ impl ProjectDb {
         let Some(shared) = self.shared.clone() else {
             return Ok(Vec::new());
         };
+        // What others write meanwhile is of the next refresh, as a whole.
+        let moment = self.conn.unchecked_transaction()?;
         let (ids, last) = {
             let mut q = self
                 .conn
@@ -311,6 +313,7 @@ impl ProjectDb {
         for id in ids {
             out.push((id, self.load_object(id)?));
         }
+        drop(moment);
         if let Some(s) = self.shared.as_mut() {
             s.seen = last;
         }

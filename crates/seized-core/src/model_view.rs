@@ -666,6 +666,36 @@ fn drawn<'a>(doc: &'a Document, s: &Settings) -> Vec<&'a Object> {
         .collect()
 }
 
+/// The auxiliary lines view `s` draws (P3D-039), projected: those of its layout space, and
+/// with basic items only the ones beside them, inside the bounds `of` of what is drawn.
+fn auxiliary_lines(
+    doc: &Document,
+    s: &Settings,
+    basis: &Basis,
+    of: Option<(pj::P2, pj::P2)>,
+) -> Vec<(pj::P2, pj::P2)> {
+    let flat = |p| {
+        let (x, y, _) = basis.project(p);
+        (x, y)
+    };
+    let beside = |p: pj::P2| {
+        s.items.is_empty()
+            || of.is_some_and(|(lo, hi)| {
+                p.0 > lo.0 - 1e-6 && p.0 < hi.0 + 1e-6 && p.1 > lo.1 - 1e-6 && p.1 < hi.1 + 1e-6
+            })
+    };
+    doc.children(s.space)
+        .filter(|o| o.class == crate::edit3d::AUX_CLASS && !s.hidden.contains(&o.id))
+        .map(|o| {
+            let (a, b) = crate::edit3d::aux_ends(o);
+            (flat(a), flat(b))
+        })
+        .filter(|(a, b)| beside(*a) && beside(*b))
+        // Seen end on there is nothing to draw.
+        .filter(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) > 1e-6)
+        .collect()
+}
+
 /// The items view `o` shows (P3D-055: what its enclosure legend lists).
 pub fn shown<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
     Settings::of(o).map(|s| drawn(doc, &s)).unwrap_or_default()
@@ -866,6 +896,11 @@ pub fn signature(doc: &Document, o: &Object, ctx: &Context<'_>) -> String {
             }
         }
     }
+    for o in doc.children(s.space) {
+        if o.class == crate::edit3d::AUX_CLASS {
+            format!("{:?}", crate::edit3d::aux_ends(o)).hash(&mut h);
+        }
+    }
     format!("{:016x}", h.finish())
 }
 
@@ -956,7 +991,19 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             tag: *k,
         })
         .collect();
-    let Some((lo, hi)) = pj::bounds(&refs, &basis) else {
+    let drawn_bounds = pj::bounds(&refs, &basis);
+    let auxiliary = auxiliary_lines(doc, &s, &basis, drawn_bounds);
+    let bounds = auxiliary
+        .iter()
+        .flat_map(|(a, b)| [*a, *b])
+        .fold(drawn_bounds, |all, p| {
+            let (lo, hi) = all.unwrap_or((p, p));
+            Some((
+                (lo.0.min(p.0), lo.1.min(p.1)),
+                (hi.0.max(p.0), hi.1.max(p.1)),
+            ))
+        });
+    let Some((lo, hi)) = bounds else {
         changes.push(done);
         return Ok(changes);
     };
@@ -1043,6 +1090,17 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
             );
             let item = items[r.tag].id.to_string();
             o.props.insert_raw(ITEM_KEY, 0, Value::Text(item));
+        }
+        changes.push(tag(c));
+    }
+    for (a, b) in auxiliary {
+        let (a, b) = (to_paper(a), to_paper(b));
+        let (_, mut c) = crate::graphics::new_element(page, Shape::Line { a, b });
+        if let Change::Insert(o) = &mut c {
+            use crate::format::{COLOR_KEY, LINE_TYPE_KEY, LineType};
+            o.props.insert_raw(COLOR_KEY, 0, Value::Int(look.hidden));
+            let dashed = Value::Int(LineType::Dashed.code());
+            o.props.insert_raw(LINE_TYPE_KEY, 0, dashed);
         }
         changes.push(tag(c));
     }
@@ -1543,6 +1601,46 @@ mod tests {
         )
         .unwrap();
         assert!(updated(&s.doc, view).is_err());
+    }
+
+    #[test]
+    fn auxiliary_lines_show_in_model_views() {
+        // P3D-039. The panel is 600 x 800 seen from the top viewpoint.
+        let (mut s, page, space, panel) = project();
+        let mut set_ = Settings::new(space);
+        set_.viewpoint = Viewpoint::Top;
+        set_.scale_mode = ScaleMode::Manual;
+        set_.scale = 5.0;
+        let draw = |s: &mut Session, view| {
+            let c = updated(&s.doc, view).unwrap();
+            s.commit("update", c).unwrap();
+            lines(s, view).len()
+        };
+        let (whole, c) = new(&s.doc, page, frame(), &set_);
+        s.commit("view", vec![c]).unwrap();
+        set_.items = vec![panel];
+        let (of_panel, c) = new(&s.doc, page, frame(), &set_);
+        s.commit("view", vec![c]).unwrap();
+        let (all, one) = (draw(&mut s, whole), draw(&mut s, of_panel));
+        let line = |a, b| Change::Insert(crate::edit3d::auxiliary_line(space, a, b));
+        let c = vec![
+            line(v3(100.0, 100.0, 10.0), v3(500.0, 100.0, 10.0)),
+            // Beside the panel, and one seen end on.
+            line(v3(700.0, 0.0, 0.0), v3(700.0, 800.0, 0.0)),
+            line(v3(300.0, 300.0, 0.0), v3(300.0, 300.0, 50.0)),
+        ];
+        s.commit("lines", c).unwrap();
+        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), &none, &fmt()));
+        assert_eq!(draw(&mut s, whole), all + 2);
+        assert_eq!(draw(&mut s, of_panel), one + 1);
+        let xs: Vec<f64> = lines(&s, whole)
+            .iter()
+            .flat_map(|(a, b)| [a.x, b.x])
+            .collect();
+        let (lo, hi) = xs
+            .iter()
+            .fold((f64::MAX, f64::MIN), |m, x| (m.0.min(*x), m.1.max(*x)));
+        assert!((hi - lo - 140.0).abs() < 1e-6, "700 mm at 1:5: {lo} {hi}");
     }
 
     #[test]

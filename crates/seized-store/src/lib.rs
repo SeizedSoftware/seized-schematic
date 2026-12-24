@@ -325,8 +325,10 @@ impl ProjectDb {
             .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 
-    /// Loads every object into a fresh document.
+    /// Loads every object into a fresh document, all as of one moment.
     pub fn load(&self) -> Result<Document> {
+        // Otherwise another connection could write between the objects and their properties.
+        let _moment = self.conn.unchecked_transaction()?;
         let mut doc = Document::new();
         let mut objs = self.conn.prepare("SELECT id, class, parent FROM objects")?;
         let rows = objs.query_map([], |r| {
@@ -778,5 +780,35 @@ mod tests {
             ProjectDb::open(&path, false),
             Err(StoreError::TooNew { found: 99, .. })
         ));
+    }
+
+    #[test]
+    fn a_database_is_read_as_it_was_at_one_moment() {
+        // Another connection adds and removes objects with properties meanwhile.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("p.db");
+        let mut writer = ProjectDb::create(&path).unwrap();
+        let reader = ProjectDb::open(&path, false).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let mut o = Object::new("function");
+                    for k in 0..20 {
+                        o.props.insert_raw("text", k, Value::Int(1));
+                    }
+                    let id = o.id;
+                    writer.write(&[Change::Insert(o)]).unwrap();
+                    writer.write(&[Change::Remove(id)]).unwrap();
+                }
+            });
+            let read: Vec<_> = (0..2000).map(|_| reader.load()).collect();
+            done.store(true, Ordering::Relaxed);
+            for doc in read {
+                let doc = doc.unwrap();
+                assert!(doc.iter().all(|o| o.props.iter().count() == 20));
+            }
+        });
     }
 }
