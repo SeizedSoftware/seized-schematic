@@ -50,9 +50,11 @@ Formulare können Schaltflächen enthalten, die einzelne Seiten oder 3D-Bauräum
 4. Legen Sie im Projektkatalog ein Projekt an und ziehen Sie Klassen darauf, um Komponenten zu bilden.
 5. Wählen Sie eine Komponente und geben Sie zum Testen Werte in den Eigenschaften ein.
 
-In einem Formelfeld listet Strg+Leertaste auf, was dort stehen kann.
+In einem Formelfeld listet Strg+Leertaste auf, was dort stehen kann. Die Klammer an der Schreibmarke und ihr Gegenstück sind markiert. F2 oder die Schaltfläche neben dem Feld öffnet den Formeleditor mit Suchen und Ersetzen, Rückgängig und einer Zeile für das, was an der Formel falsch ist.
 
-Das Kontextmenü eines Objekts enthält, was sich mit ihm tun lässt: öffnen, löschen, eine Komponente aus einer Klasse bilden oder ein Projekt in der Projektperspektive öffnen, in diesem Fenster oder in einem eigenen. Strg+Klick markiert mehrere Objekte. **Ansicht zeigen** im Bibliothekskatalog öffnet die anderen Ansichten. **Anheften** in einem Editor hält eine Seite neben der nächsten gewählten sichtbar.
+Eine Formel, die im Projekt stimmt, kann die der Klasse werden. **In die Bibliothek verschieben** in den Eigenschaften schreibt sie in die Klasse der Komponente. **In die installierte Komponente verschieben** schreibt sie in die Klasse, die die Komponente mitgebracht hat. Im Klasseneditor macht **In diese Komponente verschieben** aus einem Wert einer installierten Komponente einen Parameter der Klasse, den die installierte dann liest.
+
+Das Kontextmenü eines Objekts enthält, was sich mit ihm tun lässt: öffnen, löschen, eine Komponente aus einer Klasse bilden oder ein Projekt in der Projektperspektive öffnen, in diesem Fenster oder in einem eigenen. Strg+Klick markiert mehrere Objekte, Alt+Klick öffnet die Klasse einer Komponente. **Vervielfältigen** kopiert eine Klasse; die Kopie kennt ihr Original. In einem noch leeren Projekt fragt **Hinzufügen** nach einer Ebene und listet dann deren Komponenten auf, von denen sich mehrere auf einmal einfügen lassen. **Ansicht zeigen** im Bibliothekskatalog öffnet die anderen Ansichten. **Anheften** in einem Editor hält eine Seite neben der nächsten gewählten sichtbar.
 
 Eine Aktion stellt Befehle in ein Kontextmenü. Geben Sie im Bibliothekskatalog einen Namen ein und klicken Sie auf **Neue Aktion**. Wählen Sie dann die Klasse, für die sie gilt, wo sie angeboten wird und die Befehle, die sie der Reihe nach ausführt.
 
@@ -64,9 +66,10 @@ Ein Formular ist ein XML-Dokument in einer Klasse. Das Fenster mit dem Formularq
 <a id="config-analysis"></a>
 ### Fehler in einem Modell finden
 
-* Die Suche findet Text in Formeln, Objekte nach Art, **Fehlgeschlagene Formelergebnisse** und **Unbenutzte Objekte**. **Modell prüfen** sucht im ganzen Modell nach Fehlern.
-* In der Analyse zeigt **Beziehungen**, was ein gewähltes Objekt benutzt und was es benutzt. **Formelinspektor** berechnet einen Parameter Schritt für Schritt und zeigt die gelesenen Werte.
-* Das Meldungsprotokoll listet auf, was in der Arbeitsumgebung getan wurde, mit Warnungen und Fehlern. Neue Meldungen sind fett.
+* Die Suche findet Text in Formeln, Objekte nach Art, **Fehlgeschlagene Formelergebnisse** und **Unbenutzte Objekte**. **Modell prüfen** sucht im ganzen Modell nach Fehlern, auch nach fehlenden Ressourcendateien. Eine Suche läuft neben dem Fenster und lässt sich abbrechen.
+* **Kopierquellen pflegen** und **Absolute Typnamen pflegen** bringen in Ordnung, worauf Kopien und Formeln verweisen, nachdem Klassen gelöscht und neu angelegt wurden.
+* In der Analyse zeigt **Beziehungen**, was ein gewähltes Objekt benutzt und was es benutzt. **Formelinspektor** berechnet einen Parameter Schritt für Schritt und zeigt die gelesenen Werte. Ein Ergebnis, das Komponenten nennt, öffnet sie.
+* Das Meldungsprotokoll listet auf, was in der Arbeitsumgebung getan wurde, mit Warnungen und Fehlern. Neue Meldungen sind fett. Das Protokoll bleibt erhalten, wenn das Programm geschlossen wird.
 
 <a id="config-exchange"></a>
 ### Gemeinsam an einem Modell arbeiten
@@ -79,7 +82,28 @@ Das Fenster für die Teamarbeit verbindet Ihr Modell mit einem gemeinsamen Model
 
 Ein Modell kann auch auf dem Server liegen, mit dem das Programm verbunden ist. **Datenbasis wechseln** im Bibliothekskatalog listet die Modelle des Servers auf und legt neue an. **Speichern** sendet Ihre Änderungen dorthin und übernimmt, was andere inzwischen gespeichert haben. Ohne Verbindung bleiben Ihre Änderungen auf Ihrem Computer, bis Sie erneut speichern.
 
-Das Fenster für die Teamarbeit exportiert außerdem Bibliotheken und Projekte in eine Datei und importiert sie. **Modellvariablen…** öffnet Werte außerhalb der Klassen, zum Beispiel eine Preisliste für einen Kunden.
+Während jemand veröffentlicht, warten die anderen. **Veröffentlichen** sagt, wer es ist.
+
+**Modelldaten exportieren…** schreibt Bibliotheken und Projekte in eine Datei. Was eine Bibliothek oder ein Projekt braucht, geht mit. Eine Einheit ohne Häkchen bleibt weg; wer die Datei importiert, behält die eigene. **Modelldaten importieren…** liest eine solche Datei und fragt, wie:
+
+* **Hinzufügen** übernimmt, was neu ist, und ändert nichts, was Sie haben.
+* **Überschreiben** macht Ihr Modell zu dem, was die Datei enthält, und löscht, was in der Datei fehlt.
+* **Hinzufügen/Überschreiben (zusammenführen)** vergleicht beide mit einem gemeinsamen Stand und zeigt die Konflikte, über die Sie entscheiden.
+
+**Modellvariablen…** öffnet Werte außerhalb der Klassen, zum Beispiel eine Preisliste für einen Kunden.
+
+<a id="config-sources"></a>
+### Daten und Bilder aus Dateien und Datenbanken verwenden
+
+Über eine Datenquelle lesen Formeln Tabellen. Geben Sie im Bibliothekskatalog einen Namen ein und klicken Sie auf **Neue Datenquelle**. Das Programm liest CSV-Dateien, SQLite-Dateien, Datenbanken eines Office-Pakets, PostgreSQL und SQL Server. Oracle, Java DB und andere Datenbanken brauchen den Java-Treiber ihres Herstellers und Java auf Ihrem Computer.
+
+* **Zeilen anzeigen** zeigt, was die Datenquelle antwortet.
+* Das Kennwort wird verschlüsselt gespeichert. Es öffnet sich nur auf Computern mit demselben Schlüssel; andere geben es also neu ein.
+* **Internalisieren** legt die Datei in das Modell, damit das Modell ohne sie auskommt. **Ressource bearbeiten** öffnet die Datei. Haben Sie eine Datei aus dem Modell geändert, klicken Sie auf **Bearbeitete Datei übernehmen**.
+
+**Neues Bild** stellt Formularen ein Bild bereit. Ein Bildregister sagt, welches Bild zu welcher Komponente gehört; klicken Sie auf **Neues Bildregister** und füllen Sie seine Tabelle aus. **Bildregister erweitern** ergänzt Bilder aus einer anderen Bibliothek, ohne das Register zu ändern.
+
+Einen ganzen Ordner mit Bildern oder Datendateien importieren Sie mit **Modell aus Ressourcen erzeugen** in den Eigenschaften einer Bibliothek.
 
 <a id="config-import"></a>
 ### Werte aus anderen Programmen lesen

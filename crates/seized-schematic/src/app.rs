@@ -2606,7 +2606,17 @@ impl egui_stack::TabViewer for DockViewer<'_> {
             )
             .into();
         }
-        let title = self.state.i18n.tr(tab.title()).to_string();
+        let title = self.state.i18n.tr(tab.title());
+        // HDOC-061: names, icons or both.
+        let look = self
+            .state
+            .settings
+            .text(seized_core::harness_prefs::TABS_SETTING);
+        let title = match (look.as_str(), tab.glyph()) {
+            ("icons", Some(g)) => g.to_string(),
+            ("names and icons", Some(g)) => format!("{g} {title}"),
+            _ => title.to_string(),
+        };
         if tab.is_navigator() {
             self.state.section_title(title).into()
         } else {
@@ -2693,6 +2703,7 @@ impl eframe::App for SeizedSchematicApp {
         self.state.exit_plugins();
         // Session writes are throttled; keep the last page change.
         crate::session::flush(&mut self.state);
+        self.state.keep_config_log();
     }
 
     /// What goes on between frames, and also while the window is minimized, hidden or covered,
@@ -2700,6 +2711,7 @@ impl eframe::App for SeizedSchematicApp {
     /// something else.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.state.wake.set(ctx);
+        seized_core::harness_prefs::use_naming(&self.state.settings);
         // ECU-002: the browser renderer's requests, answered against the open model; MCP-001,
         // API-017: agents' and other programs' requests, never inside a user's edit.
         self.state.poll_local_web();

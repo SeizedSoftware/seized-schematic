@@ -74,7 +74,7 @@ impl AppState {
         Ok(id)
     }
 
-    /// Update part placement (P3D-041) of the devices with parts among `ids` and all below
+    /// Update part placement (P3D-041) of the devices, rails, ducts and panels with parts among `ids` and all below
     /// them, once the user has agreed to the list of them.
     pub fn ask_update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -82,8 +82,7 @@ impl AppState {
         for id in ids.iter().flat_map(|id| doc.subtree(*id)) {
             let device = doc.get(id).is_some_and(|o| {
                 p3::is_item(o)
-                    && !o.text(Block::Device.key()).is_empty()
-                    && seized_core::mechanics3d::length_kind(o).is_none()
+                    && (!o.text(Block::Device.key()).is_empty() || drawn_by_size(o))
                     && p3::part_of(doc, o).is_some()
             });
             if device && !devices.contains(&id) {
@@ -91,7 +90,7 @@ impl AppState {
             }
         }
         if devices.is_empty() {
-            return Err("No device with a part is selected".into());
+            return Err("No item with a part is selected".into());
         }
         if self.tools3d.update_unasked {
             return self.update_placements(&devices);
@@ -113,6 +112,18 @@ impl AppState {
             let mut changes = Vec::new();
             let mut failed = Vec::new();
             for id in ids {
+                if let Some(o) = copy.get(*id).filter(|o| drawn_by_size(o)) {
+                    let size =
+                        p3::part_of(&copy, o).map_or([None; 3], seized_core::devices3d::dimensions);
+                    match m3::update_from_part(&copy, *id, size, store) {
+                        Ok(c) => {
+                            c3::apply(&mut copy, &c);
+                            changes.extend(c);
+                        }
+                        Err(_) => failed.push(*id),
+                    }
+                    continue;
+                }
                 let none = Default::default();
                 let mut to =
                     crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, |_| (0.0, 0.0, 0.0));
@@ -151,6 +162,10 @@ impl AppState {
         let Some((doc, o)) = doc.and_then(|d| Some((d, d.get(id)?))) else {
             return String::new();
         };
+        if o.text(Block::Device.key()).is_empty() {
+            let part = p3::part_of(doc, o).map_or("", |p| p.text(seized_core::parts::NUMBER_KEY));
+            return format!("{} ({part})", seized_core::devices3d::label(doc, o));
+        }
         let tag: Vec<&str> = DEVICE_BLOCKS
             .iter()
             .map(|b| o.text(b.key()))
@@ -277,6 +292,12 @@ impl AppState {
     }
 }
 
+/// Whether item `o` is a rail, a duct or a mounting panel drawn by its size, not by a macro.
+fn drawn_by_size(o: &Object) -> bool {
+    o.text(seized_core::macros::INSTANCE_KEY).is_empty()
+        && (m3::length_kind(o).is_some() || m3::panel_size(o).is_some())
+}
+
 /// The mounting surface a click on `surface` means in an exchange (P3D-042): of a device the
 /// one it stands on.
 pub(crate) fn below_device(doc: &Document, surface: ObjectId) -> ObjectId {
@@ -361,6 +382,76 @@ mod tests {
         .unwrap();
         assert!(s.view3d.collisions.is_empty());
         let _ = tmp;
+    }
+
+    #[test]
+    fn a_rail_and_a_panel_are_updated_from_their_parts() {
+        // P3D-041: with the entries below the panel, those without a size are named.
+        use seized_core::command::Change;
+        use seized_core::object::Object;
+        use seized_core::value::Value;
+        use seized_core::{mechanics3d as m3, part_data, part_reference, parts};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        let panel = s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let surface = crate::devices3d_ui::surfaces(doc, space)[0].0;
+        let mut place = |kind, y| {
+            let ends = ((50.0, y), (450.0, y));
+            s.place_length_item(surface, kind, (35.0, 7.5), ends)
+                .unwrap()
+        };
+        let rail = place(LengthKind::MountingRail, 300.0);
+        let duct = place(LengthKind::WireDuct, 600.0);
+        // Rails and ducts carry parts once they are ticked as main functions (GED-080).
+        let main = [rail, duct]
+            .map(|id| Change::set(id, seized_core::function::MAIN_KEY, Value::Bool(true)));
+        s.commit_3d("main", main.into()).unwrap();
+        let mut store = Object::new(parts::DATABASE_CLASS);
+        store.parent = Some(s.project.as_ref().unwrap().root);
+        let parts_of_project = store.id;
+        let mut changes = vec![Change::Insert(store)];
+        for (id, number, size) in [
+            (panel, "PANEL", [700.0, 900.0, 2.0]),
+            (rail, "RAIL", [2000.0, 40.0, 15.0]),
+            (duct, "DUCT", [2000.0, 60.0, 0.0]),
+        ] {
+            let mut part = Object::new(parts::CLASS);
+            part.parent = Some(parts_of_project);
+            part.props
+                .insert_raw(parts::NUMBER_KEY, 0, Value::Text(number.into()));
+            let keys = [
+                part_data::WIDTH_KEY,
+                part_data::HEIGHT_KEY,
+                seized_core::devices3d::PART_DEPTH_KEY,
+            ];
+            for (key, v) in keys.into_iter().zip(size) {
+                part.props.insert_raw(key, 0, Value::Dec(v));
+            }
+            changes.push(Change::Insert(part));
+            let rows = [part_reference::Row::new(number, "")];
+            let doc = &s.session().unwrap().doc;
+            changes.extend(part_reference::set_rows(doc, id, &rows).unwrap());
+        }
+        let session = &mut s.project.as_mut().unwrap().session;
+        session.commit_system("parts", changes).unwrap();
+        s.ask_update_placements(&[space]).unwrap();
+        let asked = s.tools3d.updating.take().unwrap();
+        assert_eq!(asked.len(), 3);
+        let e = s.update_placements(&asked).unwrap_err();
+        assert!(e.contains("(DUCT)") && !e.contains("(RAIL)"), "{e}");
+        let doc = &s.session().unwrap().doc;
+        let size = |id| m3::panel_size(doc.get(id).unwrap());
+        assert_eq!(size(panel), Some((700.0, 900.0, 2.0)));
+        let of = |id| {
+            let o = doc.get(id).unwrap();
+            let z = seized_core::placement3d::world(doc, o).translation.z;
+            (m3::profile_of(o), m3::length_of(o), z)
+        };
+        assert_eq!(of(rail), ((40.0, 15.0), 400.0, 2.0));
+        assert_eq!(of(duct), ((35.0, 7.5), 400.0, 2.0), "it stays on the panel");
     }
 
     #[test]

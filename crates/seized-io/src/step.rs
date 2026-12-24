@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use seized_geom::model3d::{Model, Rigid};
 
-pub use structure::Node;
+pub use structure::{Aid, Node};
 use structure::{File, strings};
 
 /// The import settings (P3D-048), project settings in the application.
@@ -28,6 +28,8 @@ pub struct Settings {
     pub separate: bool,
     /// Closed objects facing inward turned round; not combined with `separate`.
     pub correct_normals: bool,
+    /// Surface models that enclose nothing are read too (HLIB-069).
+    pub surfaces: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             detail: 3,
             separate: false,
             correct_normals: false,
+            surfaces: true,
         }
     }
 }
@@ -60,6 +63,8 @@ pub struct Item {
     pub placement: Rigid,
     /// The node of [`Imported::nodes`] it belongs to.
     pub node: Option<usize>,
+    /// It comes from a surface model.
+    pub surface: bool,
 }
 
 /// What an import gives: its items, and whether the file was an assembly (P3D-048: then
@@ -72,6 +77,8 @@ pub struct Imported {
     pub nodes: Vec<Node>,
     /// The faces left out because they could not be read, each with the reason.
     pub missing: Vec<String>,
+    /// The file's named coordinate systems and planes.
+    pub aids: Vec<Aid>,
 }
 
 /// How far an import has come, and the wish to end it: shared with the thread it runs on.
@@ -136,10 +143,19 @@ pub fn import_with(
     if solids.is_empty() {
         return Err("The STEP file has no solid or surface model".into());
     }
+    if !settings.surfaces {
+        solids.retain(|s| !s.surface);
+        if solids.is_empty() {
+            return Err(
+                "The STEP file has only surfaces, which the settings leave out of imports".into(),
+            );
+        }
+    }
     let structure::Placements {
         of: placements,
         nodes,
         assembly,
+        aids,
     } = file.placements(&mut solids)?;
     let mut shapes = shape::Shapes::new(&file);
     let models = shapes.models(&solids, tolerance_share(settings.detail), progress)?;
@@ -155,6 +171,7 @@ pub fn import_with(
                 model: model.clone(),
                 placement: *placement,
                 node: *node,
+                surface: solid.surface,
             });
         }
     }
@@ -176,6 +193,7 @@ pub fn import_with(
             model: merged,
             placement: Rigid::IDENTITY,
             node: None,
+            surface: false,
         }];
     }
     Ok(Imported {
@@ -183,6 +201,7 @@ pub fn import_with(
         assembly,
         nodes,
         missing: shapes.missing,
+        aids,
     })
 }
 

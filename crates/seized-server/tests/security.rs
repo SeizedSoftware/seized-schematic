@@ -49,14 +49,11 @@ fn in_an_hour() -> i64 {
 fn a_token_creates_none_that_outlives_it() {
     let s = server();
     let end = in_an_hour();
-    let short = s.client(&s.acme.new_token(Some(end)).unwrap().secret);
-    for expires in [None, Some(end + 1)] {
-        let e = short.new_token(expires).unwrap_err();
-        assert!(e.contains("outlive"), "{expires:?}: {e}");
-    }
-    assert_eq!(short.new_token(Some(end)).unwrap().expires, Some(end));
-    // Nor through the administrator's way, for themselves or for a member they add.
-    let me = short.me().unwrap().account.id;
+    let me = s.acme.me().unwrap().account.id;
+    let short = s.client(&s.acme.token_for(&me, Some(end)).unwrap().secret);
+    let e = short.token_for(&me, Some(end + 1)).unwrap_err();
+    assert!(e.contains("outlive"), "{e}");
+    // Neither for themselves nor for a member they add.
     let member = short
         .add_account(&NewAccount {
             email: "b@example.com".into(),
@@ -71,7 +68,6 @@ fn a_token_creates_none_that_outlives_it() {
         assert!(short.token_for(account, Some(end)).is_ok());
     }
     // A token without end still creates any.
-    assert_eq!(s.acme.new_token(None).unwrap().expires, None);
     assert_eq!(s.acme.token_for(&member, None).unwrap().expires, None);
 }
 

@@ -273,12 +273,7 @@ impl Client {
         self.post("/accounts", a)
     }
 
-    /// A new token for the caller.
-    pub fn new_token(&self, expires: Option<i64>) -> Result<Token, String> {
-        self.post("/tokens", &NewToken { expires })
-    }
-
-    /// A new token for member `account` (Admin only).
+    /// A new token for member `account`, who has no sign-in (Admin only).
     pub fn token_for(&self, account: &str, expires: Option<i64>) -> Result<Token, String> {
         self.post(
             &format!("/accounts/{account}/tokens"),

@@ -13,8 +13,8 @@ use seized_geom::view3d::{Mesh, v3};
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
-const TRAY_COLOR: [f32; 4] = [0.55, 0.6, 0.65, 1.0];
-const DUCT_COLOR: [f32; 4] = [0.75, 0.75, 0.7, 1.0];
+pub(crate) const TRAY_COLOR: [f32; 4] = [0.55, 0.6, 0.65, 1.0];
+pub(crate) const DUCT_COLOR: [f32; 4] = [0.75, 0.75, 0.7, 1.0];
 
 impl AppState {
     /// Straighten path (HWS-026) on tray `id`.
@@ -65,14 +65,18 @@ fn up(o: &Object) -> seized_geom::view3d::Vec3 {
 
 /// Tray `o` drawn along `polyline` as its look says, at its opacity.
 pub fn tray_mesh(
+    doc: &Document,
     o: &Object,
     polyline: &[seized_geom::view3d::Vec3],
     looks: &crate::harness_visibility_ui::Looks,
 ) -> Option<Mesh> {
-    let t = ct::dimensions(o);
-    let mut color = looks.of(o).color(TRAY_COLOR)?;
+    let mut color = looks
+        .of(o)
+        .color(crate::harness_draw_ui::path_color(doc, o))?;
     color[3] = color[3].min(ct::opacity(o) as f32);
-    Some(Mesh::channel(polyline, t.width, t.height, up(o), color))
+    let mut m = seized_core::harness_doc_exchange::path_mesh(doc, o, polyline);
+    m.color = color;
+    Some(m)
 }
 
 /// Duct `o` drawn along `polyline` with its part's width and height.
@@ -82,10 +86,11 @@ pub fn duct_mesh(
     polyline: &[seized_geom::view3d::Vec3],
     looks: &crate::harness_visibility_ui::Looks,
 ) -> Option<Mesh> {
-    let (w, h) = seized_core::harness_ducts::dimensions(doc, o);
-    let color = looks.of(o).color(DUCT_COLOR)?;
-    let up = seized_core::harness_ducts::up();
-    Some(Mesh::channel(polyline, w.max(1.0), h.max(1.0), up, color))
+    let mut m = seized_core::harness_doc_exchange::path_mesh(doc, o, polyline);
+    m.color = looks
+        .of(o)
+        .color(crate::harness_draw_ui::path_color(doc, o))?;
+    Some(m)
 }
 
 /// The junctions of `document` (HWS-026): boxes as wide and tall as their largest trays.
@@ -157,6 +162,10 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     if (r.drag_stopped() || r.lost_focus()) && v != value {
                         let text = v.to_string();
                         asks.push(Box::new(move |s: &mut AppState| {
+                            if key == ct::HEIGHT_KEY {
+                                let cs = ct::set_height(s.project_doc()?, id, v)?;
+                                return s.harness_project_commit("Height", cs);
+                            }
                             s.set_harness_object_text(id, key, &text)
                         }));
                     }

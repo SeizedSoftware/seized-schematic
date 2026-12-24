@@ -427,13 +427,15 @@ fn is_web_address(text: &str) -> bool {
 }
 
 /// Text shown in an editor for a value (multilingual: the UI language only). Units always
-/// follow a blank here, whatever the display setting, so the text parses back.
+/// follow a blank here, whatever the display setting, and no digit is left out, so the text
+/// parses back to the value.
 pub(crate) fn edit_text(v: Option<&Value>, fmt: &DisplayFormat) -> String {
     match v {
         None => String::new(),
         Some(Value::MlText(m)) => m.get_exact(&fmt.lang).unwrap_or("").to_string(),
         Some(other) => other.display(&DisplayFormat {
             unit_blank: true,
+            units: fmt.units.clone().with_decimals(8),
             ..fmt.clone()
         }),
     }
@@ -1340,11 +1342,11 @@ impl AppState {
                     && !(src == GridDoc::Parts && self.part_property_protected(&d.key))
             })
             .collect();
-        let lang = self.lang.clone();
+        let fmt = self.display_format();
         let label = self.i18n.tr("Paste properties / values").to_string();
         let result = edits.into_iter().try_for_each(|(def, text)| {
             let current = common_value(self, src, objs, &def.key, 0).ok().flatten();
-            let value = seized_core::props::parse_value(&def, &text, current.as_ref(), &lang)
+            let value = seized_core::props::parse_typed(&def, &text, current.as_ref(), &fmt)
                 .map_err(|e| format!("{}: {e}", def.name))?;
             store_property(self, src, objs, &def, 0, value)
         });
@@ -1373,7 +1375,7 @@ pub fn apply_edit(
     let current = common_value(state, src, &objs, &def.key, slot)
         .ok()
         .flatten();
-    let result = seized_core::props::parse_value(&def, &text, current.as_ref(), &fmt.lang)
+    let result = seized_core::props::parse_typed(&def, &text, current.as_ref(), fmt)
         .and_then(|v| store_property(state, src, &objs, &def, slot, v));
     // EDT-057: a typed value joins a self-extending list.
     if result.is_ok() && matches!(def.editor, Editor::Suggest(_)) {

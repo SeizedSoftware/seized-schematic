@@ -471,7 +471,10 @@ pub fn style(s: &DisplaySet, role: &str, class_of: &str) -> Vec<(&'static str, V
         "fan" => "fan_point",
         "symbol" => "connectable_symbol",
         "spider" => "special",
-        r => r.strip_suffix("_tag").unwrap_or(r),
+        r => ["_tag", VIEW]
+            .iter()
+            .find_map(|end| r.strip_suffix(end))
+            .unwrap_or(r),
     };
     let key = |setting: &str| format!("{kind}.{setting}");
     let has = |setting: &str| schema::def(&key(setting)).is_some();
@@ -558,6 +561,9 @@ pub fn style(s: &DisplaySet, role: &str, class_of: &str) -> Vec<(&'static str, V
     }
     out
 }
+
+/// How the role of a symbol's additional views ends (HDOC-014), after its kind.
+pub const VIEW: &str = "_view";
 
 /// Which of its source's elements of a role an element is: elements are told apart by
 /// their source, their role and their place among those, in drawing order. Update makes

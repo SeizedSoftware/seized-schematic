@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::primitives::Placement;
-use crate::view3d::{Vec3, basis, v3};
+use crate::view3d::{Vec3, v3};
 
 /// A decoded image, rows from the top.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,8 +48,8 @@ pub const TILE: f64 = 100.0;
 
 /// The light of a scene: a headlight from above and to the right of the eye, so faces at
 /// equal angles to the view still differ in shade.
-pub fn headlight(view: crate::view3d::View) -> Vec3 {
-    let (right, up, forward) = basis(view);
+pub fn headlight(camera: &crate::view3d::Camera) -> Vec3 {
+    let (right, up, forward) = camera.basis();
     (-forward + right * 0.5 + up * 0.25).normalized()
 }
 

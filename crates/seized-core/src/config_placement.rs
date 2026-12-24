@@ -612,14 +612,9 @@ pub fn reorder(
 /// The order of two sort keys (ECS-025): texts by the configurator's string comparator
 /// (ECS-032), numbers by value.
 fn key_order(a: &Datum, b: &Datum) -> Result<Ordering, String> {
-    let num = |d: &Datum| match d {
-        Datum::Int(i) => Some(f64::from(*i)),
-        Datum::Real(r) => Some(*r),
-        _ => None,
-    };
     match (a, b) {
         (Datum::Str(x), Datum::Str(y)) => Ok(cf::natural_cmp(x, y)),
-        _ => match (num(a), num(b)) {
+        _ => match (a.number(), b.number()) {
             (Some(x), Some(y)) => x
                 .partial_cmp(&y)
                 .ok_or_else(|| "NaN has no order".to_string()),

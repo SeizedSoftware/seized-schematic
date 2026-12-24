@@ -159,6 +159,9 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     }
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
+    view.invert_zoom = state
+        .settings
+        .bool(seized_core::settings::INVERT_ZOOM_SETTING);
     // TRM-022: placing a terminal tells which strip it joins; GED-074: placing parts, the
     // position on their mounting panel.
     let hint = view.pick_point().and_then(|c| {
@@ -328,11 +331,23 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         } else {
             &none
         };
-        let background = seized_core::color::Background::from_key(
-            &state.settings.text("user.graphics.background"),
-        );
-        let mut tracked = vec![state.tracking_preview(id, background)];
-        tracked.extend(state.route_preview(id, background));
+        // HDOC-066: nailboards and cable drawings have a paper of their own.
+        let paper = state
+            .project_doc()
+            .ok()
+            .and_then(|d| {
+                let drawing = seized_core::harness_nailboard::of_page(d, id)?;
+                seized_core::harness_project::kind(d.get(drawing)?)
+            })
+            .map(|kind| match kind {
+                seized_core::harness_project::DocKind::CableDrawing => {
+                    seized_core::harness_prefs::CABLE_DRAWING_SETTING
+                }
+                _ => seized_core::harness_prefs::NAILBOARD_SETTING,
+            });
+        let look = crate::canvas::Look::of(&state.settings, paper);
+        let mut tracked = vec![state.tracking_preview(id, look.background())];
+        tracked.extend(state.route_preview(id, look.background()));
         // MCP-002: what an agent changed stays marked for three seconds.
         let agent_marked: &[seized_core::object::ObjectId] = match &state.agent_marks {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
@@ -357,7 +372,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 .coords
                 .base
                 .map(|b| egui::pos2(b.x as f32, b.y as f32)),
-            background,
+            look,
             crosshairs: state.settings.text("user.graphics.cursor") == "crosshairs",
             insertion_points: state.settings.bool("user.graphics.show_insertion_points"),
             point_arrows: &point_arrows,

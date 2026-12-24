@@ -326,6 +326,9 @@ pub struct Camera {
     pub view: View,
     /// Millimetres per pixel.
     pub scale: f64,
+    /// The Y axis points up instead of Z (HDOC-064); the view's angles are about it.
+    #[serde(default)]
+    pub y_up: bool,
 }
 
 impl Default for Camera {
@@ -334,11 +337,24 @@ impl Default for Camera {
             target: Vec3::default(),
             view: Viewpoint::SouthWest.view(),
             scale: 1.0,
+            y_up: false,
         }
     }
 }
 
 impl Camera {
+    /// The camera's right, up and forward directions in world coordinates.
+    pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let (r, u, f) = basis(self.view);
+        if !self.y_up {
+            return (r, u, f);
+        }
+        // The axes in turn, so the scene stays right-handed: Y takes the place of Z, Z that
+        // of X and X that of Y.
+        let turned = |d: Vec3| v3(d.y, d.z, d.x);
+        (turned(r), turned(u), turned(f))
+    }
+
     /// Orbits by a drag of `(dx, dy)` pixels: azimuth with the horizontal drag, elevation
     /// with the vertical one, clamped to straight down or up.
     pub fn orbit(&mut self, dx: f64, dy: f64) {
@@ -352,7 +368,7 @@ impl Camera {
     pub fn orbit_about(&mut self, pivot: Vec3, dx: f64, dy: f64) {
         let (x, y) = self.to_screen(pivot);
         self.orbit(dx, dy);
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         let (nx, ny) = self.to_screen(pivot);
         self.target = self.target + right * ((nx - x) * self.scale) - up * ((ny - y) * self.scale);
     }
@@ -364,7 +380,7 @@ impl Camera {
         if w < 1.0 || h < 1.0 {
             return;
         }
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         let c = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
         self.target = self.target + right * (c.0 * self.scale) - up * (c.1 * self.scale);
         self.scale = (self.scale * (w / size.0.max(1.0)).max(h / size.1.max(1.0))).max(1e-4);
@@ -372,14 +388,14 @@ impl Camera {
 
     /// Pans by a drag of `(dx, dy)` pixels: the scene follows the cursor.
     pub fn pan(&mut self, dx: f64, dy: f64) {
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         self.target = self.target - right * (dx * self.scale) + up * (dy * self.scale);
     }
 
     /// Zooms by `steps` wheel notches (positive in) keeping the point under `cursor` (pixels
     /// from the centre) where it is.
     pub fn zoom_at(&mut self, cursor: (f64, f64), steps: f64) {
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         let under = self.target + right * (cursor.0 * self.scale) - up * (cursor.1 * self.scale);
         self.scale = (self.scale / ZOOM_STEP.powf(steps)).clamp(1e-4, 1e5);
         self.target = under - right * (cursor.0 * self.scale) + up * (cursor.1 * self.scale);
@@ -393,7 +409,7 @@ impl Camera {
 
     /// Where world point `p` lies on the screen, in pixels from the centre, y down.
     pub fn to_screen(&self, p: Vec3) -> (f64, f64) {
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         let d = p - self.target;
         (d.dot(right) / self.scale, -d.dot(up) / self.scale)
     }
@@ -401,7 +417,7 @@ impl Camera {
     /// The picking ray through screen point `p` (pixels from the centre): its origin far in
     /// front of the scene and its direction, the view's.
     pub fn ray(&self, p: (f64, f64), depth: f64) -> (Vec3, Vec3) {
-        let (right, up, forward) = basis(self.view);
+        let (right, up, forward) = self.basis();
         let origin =
             self.target + right * (p.0 * self.scale) - up * (p.1 * self.scale) - forward * depth;
         (origin, forward)
@@ -409,7 +425,7 @@ impl Camera {
 
     /// Fits the box `min..max` into a viewport of `size` pixels, keeping the view.
     pub fn fit(&mut self, min: Vec3, max: Vec3, size: (f64, f64)) {
-        let (right, up, _) = basis(self.view);
+        let (right, up, _) = self.basis();
         self.target = (min + max) * 0.5;
         let corners = [
             v3(min.x, min.y, min.z),
@@ -437,7 +453,7 @@ impl Camera {
     /// depth from 0 (near) to 1 (far) over ±`depth` mm about the target; column-major, as
     /// WGSL reads it.
     pub fn clip_matrix(&self, size: (f64, f64), depth: f64) -> [[f32; 4]; 4] {
-        let (right, up, forward) = basis(self.view);
+        let (right, up, forward) = self.basis();
         let sx = 2.0 / (size.0.max(1.0) * self.scale);
         let sy = 2.0 / (size.1.max(1.0) * self.scale);
         let sz = 0.5 / depth.max(1e-6);
@@ -534,6 +550,38 @@ pub struct Mesh {
     /// The material (ADR-0287) its faces are drawn in; `color` then gives the alpha, and
     /// the colour where materials are not drawn.
     pub surface: Option<crate::texture::Surface>,
+}
+
+/// Two directions across `polyline` at each of its points, square to it and to each other,
+/// turning no more along the way than its bends make them.
+pub fn frames(polyline: &[Vec3]) -> Vec<(Vec3, Vec3)> {
+    let Some(last) = polyline.len().checked_sub(1).filter(|k| *k > 0) else {
+        return Vec::new();
+    };
+    let tangent = |k: usize| {
+        let a = polyline[k.saturating_sub(1)];
+        let b = polyline[(k + 1).min(last)];
+        (b - a).normalized()
+    };
+    // A first normal: any direction not along the first tangent.
+    let t0 = tangent(0);
+    let seed = if t0.z.abs() < 0.9 {
+        v3(0.0, 0.0, 1.0)
+    } else {
+        v3(1.0, 0.0, 0.0)
+    };
+    let mut normal = t0.cross(seed).normalized();
+    (0..=last)
+        .map(|k| {
+            let t = tangent(k);
+            // Project the previous normal off the new tangent.
+            let projected = normal - t * normal.dot(t);
+            if projected.length() > 1e-9 {
+                normal = projected.normalized();
+            }
+            (normal, t.cross(normal))
+        })
+        .collect()
 }
 
 impl Mesh {
@@ -685,27 +733,7 @@ impl Mesh {
         if n < 2 || sides < 3 {
             return m;
         }
-        let tangent = |k: usize| {
-            let a = polyline[k.saturating_sub(1)];
-            let b = polyline[(k + 1).min(n - 1)];
-            (b - a).normalized()
-        };
-        // A first normal: any direction not along the first tangent.
-        let t0 = tangent(0);
-        let seed = if t0.z.abs() < 0.9 {
-            v3(0.0, 0.0, 1.0)
-        } else {
-            v3(1.0, 0.0, 0.0)
-        };
-        let mut normal = t0.cross(seed).normalized();
-        for (k, p) in polyline.iter().enumerate() {
-            let t = tangent(k);
-            // Project the previous normal off the new tangent.
-            let projected = normal - t * normal.dot(t);
-            if projected.length() > 1e-9 {
-                normal = projected.normalized();
-            }
-            let binormal = t.cross(normal);
+        for (p, (normal, binormal)) in polyline.iter().zip(frames(polyline)) {
             for s in 0..sides {
                 let a = std::f64::consts::TAU * s as f64 / sides as f64;
                 m.positions
@@ -1053,5 +1081,23 @@ mod tests {
         let before = c;
         c.zoom_area((0.0, 0.0), (0.0, 0.0), (800.0, 400.0));
         assert_eq!(c, before);
+    }
+
+    #[test]
+    fn with_y_up_the_y_axis_points_up_and_turning_keeps_it_there() {
+        // HDOC-064: the up axis.
+        let mut c = Camera {
+            y_up: true,
+            ..Camera::default()
+        };
+        for _ in 0..3 {
+            let (right, up, forward) = c.basis();
+            assert!(up.y > 0.3 && right.y.abs() < 1e-12, "{up:?}");
+            assert!((right.cross(forward) - up).length() < 1e-9, "right-handed");
+            c.orbit(70.0, 10.0);
+        }
+        c.view = Viewpoint::Front.view();
+        let (x, y) = c.to_screen(v3(0.0, 10.0, 0.0));
+        assert!(x.abs() < 1e-9 && (y + 10.0).abs() < 1e-9, "{x} {y}");
     }
 }

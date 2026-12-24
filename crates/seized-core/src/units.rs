@@ -538,7 +538,9 @@ impl Quantity {
 
     /// The number of [`Quantity::format`] without the unit.
     pub fn format_number(&self, unit: &Unit, decimals: usize) -> String {
-        let v = self.value_in(unit);
+        // A half is stored a hair below itself as often as above: 1252.9875 is 1252.988 to
+        // whoever typed it (HLIB-071).
+        let v = self.value_in(unit) * (1.0 + 4.0 * f64::EPSILON);
         let mut s = format!("{v:.decimals$}");
         if s.contains('.') {
             while s.ends_with('0') {
@@ -552,6 +554,46 @@ impl Quantity {
             s = "0".into();
         }
         s
+    }
+}
+
+/// The units quantities are shown in, and how many decimals (HDOC-068). A quantity without a
+/// choice shows its base unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayUnits {
+    // Symbols, as a unit's factors make it no key.
+    chosen: Vec<(UnitGroup, &'static str)>,
+    pub decimals: usize,
+}
+
+impl Default for DisplayUnits {
+    fn default() -> Self {
+        DisplayUnits::new([], 3)
+    }
+}
+
+impl DisplayUnits {
+    pub fn new(
+        chosen: impl IntoIterator<Item = (UnitGroup, &'static Unit)>,
+        decimals: usize,
+    ) -> Self {
+        DisplayUnits {
+            chosen: chosen.into_iter().map(|(g, u)| (g, u.symbol)).collect(),
+            decimals,
+        }
+    }
+
+    /// The same units with `decimals`.
+    pub fn with_decimals(self, decimals: usize) -> Self {
+        DisplayUnits { decimals, ..self }
+    }
+
+    pub fn of(&self, g: UnitGroup) -> &'static Unit {
+        self.chosen
+            .iter()
+            .find(|(c, _)| *c == g)
+            .and_then(|(_, u)| g.unit(u))
+            .unwrap_or(g.base())
     }
 }
 

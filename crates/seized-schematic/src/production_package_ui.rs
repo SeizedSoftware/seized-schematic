@@ -80,7 +80,7 @@ impl AppState {
             let solids = ex::solids(doc, *id, &models, 3);
             files.push((
                 &space.graphics_file,
-                seized_io::export3d::gltf(&space.name, &solids).into_bytes(),
+                seized_io::export3d::gltf(&space.name, &solids, false).into_bytes(),
             ));
         }
         Ok(seized_io::list_file::zip(&files))

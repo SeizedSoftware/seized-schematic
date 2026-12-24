@@ -982,9 +982,9 @@ impl Extra<'_> {
     }
 }
 
-/// The table's cells: the header's captions and a row per item passing the filter, which
-/// sees only the shown columns (HDOC-019).
-pub fn cells(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<String>> {
+/// The table's columns and a row per item passing the filter, which sees only the shown
+/// columns (HDOC-019).
+fn listed(doc: &Document, board: &Object, spec: &Spec) -> (Vec<Column>, Vec<(Entry, Vec<String>)>) {
     let s = spec.settings(doc, board);
     let shown: Vec<(Shown, Column)> = s
         .shown(spec.kind)
@@ -1023,26 +1023,41 @@ pub fn cells(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<String>> {
         t.and_then(|t| s.types_first.iter().position(|k| k == t.key()))
             .unwrap_or(usize::MAX)
     };
-    let columns: Vec<Shown> = shown.into_iter().map(|(c, _)| c).collect();
-    let listed =
-        crate::harness_reports::arrange(rows, &columns, &captions, s.filter.as_ref(), &place);
-    std::iter::once(captions)
-        .chain(listed.into_iter().map(|(_, r)| r))
+    let (order, columns): (Vec<Shown>, Vec<Column>) = shown.into_iter().unzip();
+    let rows = crate::harness_reports::arrange(rows, &order, &captions, s.filter.as_ref(), &place);
+    (columns, rows)
+}
+
+/// The table's cells: the captions a filter names the columns by, then the rows.
+pub fn cells(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<String>> {
+    let (columns, rows) = listed(doc, board, spec);
+    std::iter::once(columns.iter().map(|c| c.caption.to_string()).collect())
+        .chain(rows.into_iter().map(|(_, r)| r))
         .collect()
 }
 
 /// The table `spec` is drawn as on `board`.
 fn table(doc: &Document, board: &Object, spec: &Spec) -> Table {
     let s = spec.settings(doc, board);
-    let mut cells = cells(doc, board, spec);
-    if !s.use_header && !cells.is_empty() {
-        cells.remove(0);
+    let tr = crate::harness_translation::kept(board);
+    let (columns, rows) = listed(doc, board, spec);
+    let mut cells = Vec::with_capacity(rows.len() + 1);
+    if s.use_header {
+        let parts = || rows.iter().map(|(e, _)| &e.part);
+        cells.push(
+            columns
+                .iter()
+                .map(|c| crate::harness_reports::heading(doc, board, c, parts(), tr.as_ref()))
+                .collect(),
+        );
     }
+    cells.extend(rows.into_iter().map(|(_, r)| r));
     let title = if s.title.is_empty() {
         spec.kind.label()
     } else {
         &s.title
     };
+    let title = crate::harness_translation::shown(board, tr.as_ref(), title);
     let mut look = s.look;
     if let Some(k) = spec.scale {
         for t in [
@@ -1055,7 +1070,7 @@ fn table(doc: &Document, board: &Object, spec: &Spec) -> Table {
         }
     }
     Table {
-        title: s.use_title.then(|| title.to_string()),
+        title: s.use_title.then_some(title),
         note: s.use_note.then_some(s.note),
         header: s.use_header,
         cells,
@@ -1409,6 +1424,36 @@ pub(crate) mod tests {
 
     fn header(doc: &Document, g: ObjectId) -> Vec<String> {
         ht::of(doc, g).unwrap().cells[0].clone()
+    }
+
+    #[test]
+    fn a_translated_drawing_shows_its_tables_in_the_language_without_the_file() {
+        // HDOC-049: table headers and titles; a filter goes on naming columns by captions.
+        use crate::harness_translation as trn;
+        let (mut doc, n, page, _) = board();
+        let mut spec = Spec::new(Kind::Bom);
+        spec.own = Some(Settings {
+            use_title: true,
+            title: "Parts".into(),
+            ..spec.settings(&doc, doc.get(n).unwrap())
+        });
+        let cs = place(&doc, doc.get(n).unwrap(), &spec, pt(0.0, 200.0)).unwrap();
+        apply_raw(&mut doc, cs);
+        let g = tables(&doc, page)[0].id;
+        apply_raw(&mut doc, trn::set(n, Some("de")));
+        let file =
+            trn::Translations::parse("en,de\nPart number,Artikelnummer\nParts,Teile\n").unwrap();
+        let c = trn::keep(doc.get(n).unwrap(), &file).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        assert_eq!(trn::keep(doc.get(n).unwrap(), &file), None);
+        update(&mut doc, n);
+        assert_eq!(header(&doc, g)[1], "Artikelnummer");
+        assert_eq!(ht::of(&doc, g).unwrap().title.as_deref(), Some("Teile"));
+        let spec = Spec::of(doc.get(g).unwrap()).unwrap();
+        assert_eq!(cells(&doc, doc.get(n).unwrap(), &spec)[0][1], "Part number");
+        apply_raw(&mut doc, trn::set(n, None));
+        update(&mut doc, n);
+        assert_eq!(header(&doc, g)[1], "Part number");
     }
 
     #[test]

@@ -52,9 +52,7 @@ component, which leaves the project value empty and derived from the default aga
   * Covered: `BOOL`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `SINT`, `INT`, `DINT`, `USINT`, `UINT`, `UDINT`, `ULINT`,
     `REAL`, `LREAL`, `CHAR`, and `STRING` (at most 254 characters).
   * Literals may be written in IEC notation (`16#FF`, `2#1010`).
-  * A whole number that does not fit the 32-bit Integer is held as a Real. It is exact up to 2^53, which the full
-    `ULINT`/`LWORD` range exceeds (KNOWN-GAPS).
-  * The date, time, address and data-block types are accepted as strings until their formats are built.
+  * How the wide, date, time, address and data-block types are held: see the amendment.
 * **Project values may be formulas.**
   * A value written with `=` on a project component is stored as the component's formula. The mechanism is the same
     as for a value taken from its installed component, and a fixed value takes precedence over it.
@@ -70,3 +68,23 @@ component, which leaves the project value empty and derived from the default aga
   name. That is the failure ECM-016 exists to prevent.
 * **Wider integers (`i64`) for every Integer.** The spec defines Integer as 32-bit, and formulas compare and overflow
   on that width. Widening it would change the meaning of existing formulas in order to serve two PLC types.
+
+## Amendment (2026-12-24, T14.26): the whole PLC catalogue, moving formulas both ways, types to choose
+
+* **Whole numbers are exact at any width.** A number outside the 32-bit Integer is a value kind of its own, `Whole`,
+  with 128 bits. Comparing, adding and multiplying whole numbers stays exact, so the full `ULINT` and `LWORD` range
+  holds every digit. An Integer still overflows at 32 bits, as the spec defines it: only an operation in which one
+  side is already wider gives a wider result.
+* **The remaining PLC types check their text.** Dates, times, `S5TIME`, timers, pointers, `ANY`, process addresses and
+  block names are texts of a fixed format (`config_plc_types`). A text that does not have the format is refused when it
+  is set, and an error when a formula gives it. An address type takes a value of its width too, signed or unsigned. A
+  block type takes `DB10` or a symbolic name, but not the number of another kind of block.
+* **`Image`** is a text naming a picture file, chosen in a file dialog.
+* **A formula also moves along the components a class installs.**
+  * From an installed component to the class around it: the class gets a parameter with the formula, and
+    `=mc.$Parameter` stays behind. The formula is rewritten for its new place: `this` becomes `§Name`, `mc` becomes
+    `this`. The rewritten text is generated from the syntax tree, so comments in the formula are lost.
+  * From a project component to the installed component it came from. The project component is recognised by its name
+    and class in the class around it. Other project components keep the value they were made with.
+* **Text tokens are filled.** `<Type:Name=Default//Comment>` in a macro's text gives a parameter (ECM-043). At
+  generation the token is now replaced by the parameter's value, as a placeholder's variable is.

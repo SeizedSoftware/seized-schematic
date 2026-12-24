@@ -7,6 +7,7 @@
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_measure as hme;
+use seized_core::harness_prefs as prefs;
 use seized_core::object::ObjectId;
 use seized_geom::primitives::chain;
 use seized_geom::view3d::{Mesh, Vec3, v3};
@@ -73,6 +74,18 @@ impl Measuring {
 }
 
 impl AppState {
+    /// Lengths and names over 3D views in the font of the settings (HDOC-064, HLIB-067).
+    pub(crate) fn set_label_font(&mut self, ctx: &egui::Context) {
+        let size = self.settings.int(prefs::MEASURE_SIZE_SETTING) as f32;
+        let name = self.settings.text(prefs::MEASURE_FONT_SETTING);
+        let family = (!name.is_empty())
+            .then(|| self.fonts.family(ctx, &name, false, false))
+            .flatten()
+            .map_or(egui::FontFamily::Proportional, |(f, _)| f);
+        self.view3d.point_size = self.settings.int(prefs::KEY_POINT_SIZE_SETTING) as f32;
+        self.view3d.label_font = egui::FontId::new(size, family);
+    }
+
     /// The point the click ray from `origin` along `dir` measures to in `document`, by
     /// `mode`.
     fn measured_point(

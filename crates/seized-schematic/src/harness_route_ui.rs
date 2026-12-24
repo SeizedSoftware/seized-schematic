@@ -375,7 +375,37 @@ fn classes_section(
     let all = rc::classes(doc, o).join(", ");
     let organizer = hr::is_organizer(o.text(hd::PATH_KIND_KEY));
     let (mode, listed) = rc::filter(o);
-    let known = document.map(|d| rc::known(doc, d)).unwrap_or_default();
+    // HDOC-069: the project's default classes, then those in use.
+    let mut known = seized_core::harness_project_prefs::electrical_classes(&state.settings);
+    for c in document.map(|d| rc::known(doc, d)).unwrap_or_default() {
+        if !known.iter().any(|k| k.eq_ignore_ascii_case(&c)) {
+            known.push(c);
+        }
+    }
+    let offer = |ui: &mut egui::Ui, text: &mut String, salt: &str| {
+        ui.push_id(salt, |ui| {
+            ui.add_enabled_ui(!known.is_empty(), |ui| {
+                ui.menu_button("⏷", |ui| {
+                    for c in &known {
+                        let mut has = text.split(',').any(|t| t.trim().eq_ignore_ascii_case(c));
+                        if ui.checkbox(&mut has, c).changed() {
+                            let mut all: Vec<&str> = text
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case(c))
+                                .collect();
+                            if has {
+                                all.push(c);
+                            }
+                            *text = all.join(", ");
+                        }
+                    }
+                })
+                .response
+                .accessible_name(i.tr("Choose electrical classes"));
+            });
+        });
+    };
     let salt = egui::Id::unique(("harness_classes", id));
     let mut own_text = ui
         .data_mut(|d| d.get_temp::<String>(salt.with("own")))
@@ -391,6 +421,7 @@ fn classes_section(
             ui.horizontal(|ui| {
                 ui.label(i.tr("Added to this path"));
                 ui.text_edit_singleline(&mut own_text);
+                offer(ui, &mut own_text, "own");
                 if ui.button(i.tr("Set")).clicked() {
                     let t = own_text.clone();
                     *msg = state.set_harness_classes(id, &t).err();
@@ -404,8 +435,8 @@ fn classes_section(
                 });
                 ui.horizontal(|ui| {
                     ui.label(i.tr("Routing filter"));
-                    ui.text_edit_singleline(&mut filter_text)
-                        .on_hover_text(known.join(", "));
+                    ui.text_edit_singleline(&mut filter_text);
+                    offer(ui, &mut filter_text, "filter");
                     if ui.button(i.tr("Set")).clicked() || new_mode != mode {
                         let t = filter_text.clone();
                         *msg = state.set_harness_class_filter(id, new_mode, &t).err();

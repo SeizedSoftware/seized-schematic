@@ -130,8 +130,12 @@ fn groups(
         }],
         (false, false) => Vec::new(),
         (prefer, true) => {
-            let places =
-                crate::harness_drawing::symbol_places(doc, nb::is_cable_drawing(board), l, o.id);
+            let cable = nb::is_cable_drawing(board);
+            // One balloon per object: at its first place, as `targets` has it.
+            let end = l.symbols.iter().find(|(x, ..)| *x == o.id);
+            let places = end
+                .map(|e| crate::harness_drawing::symbol_places(doc, cable, l, *e))
+                .unwrap_or_default();
             let mut inside = Some(count(inside));
             types::contents(doc, part, o, RowKind::Main)
                 .into_iter()

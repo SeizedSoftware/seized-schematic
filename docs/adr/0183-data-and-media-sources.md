@@ -77,3 +77,32 @@ The first run against a real SQL Server showed that dates, times, XML and binary
 also for NULL, whole decimals with `.0`, an empty result without its columns, and that the source's user and password were
 ignored. They now come as from the other databases: dates as `2026-12-24 10:20:30`, binary values as `<binary>`. A
 user given next to a connection string logs in instead of the string's own.
+
+## Amended 2026-12-24: passwords, Java drivers, files in the model (T14.26)
+
+* **A password may be stored in the model, encrypted.** The spec asks for it, and the objection above was a recoverable
+  secret in a file that is handed on. The key is therefore never in the model: each installation makes its own
+  (`configurator.key` in the settings folder, readable by its owner only), and `SEIZED_CONFIG_KEY` replaces it where
+  several computers or a job server share models. The value is encrypted and authenticated (XChaCha20-Poly1305). Without
+  the right key the program says so and asks for the password; the environment still wins over what is stored. A
+  formula's `systemProperty` does not give out these variables.
+* **Startup options** name the same overrides: `-Dconfigurator.source.<absolute name>.<url|user|password|table>=…`.
+* **Oracle, Java DB and everything else with a Java driver** are one kind, `java`, with a JDBC URL as the spec writes it.
+  * A small Java program runs beside ours, with the driver the user has, and answers queries over its standard input and
+    output. Neither the drivers nor Java are ours to deliver, and the program needs no build step: Java 11 and later
+    run it from its source text, which takes a development kit.
+  * The alternatives were a native client per database (Oracle's needs its own installed libraries, Java DB has none) and
+    ODBC (a library linked into the program, missing on many Linux and macOS computers).
+* **Office database documents** (`office`) are read through the same program with the HSQLDB driver the office suite
+  brings, or one named. Each connection unpacks a copy, so the document is never written and may be open elsewhere. A
+  document whose embedded database is Firebird is refused with that reason.
+* **Every kind is pooled**, SQL Server and Java too. A connection whose query failed is closed rather than given back,
+  because it may be what is broken. A file's pool is known by the file's date as well: a file saved anew is read anew.
+* **Files can be in the model.** File sources and images are internalized and externalized like a discipline's
+  resources, and "Create model from resources" makes them from a folder. An internal file is edited as a copy
+  that is taken over when its editor says so.
+* **CSV files** have an encoding. Bytes it does not know are an error that names the encoding, not question marks.
+* **Of several register extensions** the context's own library comes first, then the order of its imports.
+* **A disabled image** is drawn in shades of grey.
+
+Java DB and HSQLDB were run for real, Oracle was not: there was no server.

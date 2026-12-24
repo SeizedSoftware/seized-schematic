@@ -19,7 +19,7 @@ fn members_teams_tokens_and_folders() {
     let admin = client(&admin_token);
     let me = admin.me().unwrap();
     assert_eq!(me.organization_name, "Acme");
-    assert_eq!(me.account.role, Role::Admin);
+    assert_eq!(me.account.role, Some(Role::Admin));
     // A wrong token is refused.
     assert!(client("nonsense").me().is_err());
     // The administrator adds a designer and a guest, each with a token.
@@ -59,7 +59,7 @@ fn members_teams_tokens_and_folders() {
         })
         .is_err()
     );
-    let old = d.new_token(Some(1)).unwrap();
+    let old = admin.token_for(&designer.id, Some(1)).unwrap();
     assert!(client(&old.secret).me().is_err());
     // Teams group members.
     let team = admin

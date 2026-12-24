@@ -149,7 +149,7 @@ fn wanted(doc: &Document, part: &Object) -> Vec<Wanted> {
         for p in pn::top_pins(doc, part.id) {
             let (square, name) = match pn::kind(p) {
                 pn::PinKind::Connection => continue,
-                pn::PinKind::Single => (false, pn::full_name(t, p)),
+                pn::PinKind::Single => (false, pn::full_name_by(t, p, &Default::default())),
                 _ => (true, p.text(pn::DESIGNATION_KEY).to_string()),
             };
             let at = w3::pin_position(p);

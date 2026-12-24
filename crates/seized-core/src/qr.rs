@@ -117,6 +117,7 @@ mod tests {
             source: crate::value::Lang::new("en"),
             date_time: Default::default(),
             unit_blank: false,
+            units: Default::default(),
         };
         assert_eq!(
             content(&doc, &qr, pid, &f),

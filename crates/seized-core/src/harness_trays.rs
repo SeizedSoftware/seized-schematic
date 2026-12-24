@@ -358,6 +358,45 @@ pub fn place(
     Ok((id, out))
 }
 
+/// The changes giving tray `id` the height `h`: its path runs along its bottom, so its
+/// points move when the document holds the middle or the top in place (HDOC-073).
+pub fn set_height(doc: &Document, id: ObjectId, h: f64) -> Result<Vec<Change>, String> {
+    use crate::harness_doc_prefs as prefs;
+    let o = tray(doc, id)?;
+    if h <= 0.0 {
+        return Err("Width and height must be positive".into());
+    }
+    let t = dimensions(o);
+    let grows = h - t.height;
+    let pin = o
+        .parent
+        .and_then(|d| doc.get(d))
+        .map(|d| prefs::text(d, prefs::HEIGHT_PIN_KEY))
+        .unwrap_or_default();
+    let down = match pin.as_str() {
+        prefs::PIN_CENTRE => grows / 2.0,
+        prefs::PIN_TOP => grows,
+        _ => 0.0,
+    };
+    let mut out = vec![Change::set(id, HEIGHT_KEY, Value::Dec(h))];
+    if down == 0.0 {
+        return Ok(out);
+    }
+    let by = v(t.up).normalized() * -down;
+    for c in hpa::control_points(doc, id) {
+        let p = v(hpa::CP_POSITION_KEYS.map(|k| dec(c, k, 0.0))) + by;
+        for (k, x) in hpa::CP_POSITION_KEYS.iter().zip(a(p)) {
+            out.push(Change::set(c.id, k, Value::Dec(x)));
+        }
+    }
+    for side in [hpa::EndSide::A, hpa::EndSide::B] {
+        if let End::Free(p) = hpa::end(o, side) {
+            out.extend(hpa::end_changes(id, side, End::Free(a(v(p) + by))));
+        }
+    }
+    Ok(out)
+}
+
 /// Straighten path (HWS-026): tray `id`'s control points brought to its start's height
 /// along its up direction, so a move along it no longer drags a section.
 pub fn straighten(doc: &Document, id: ObjectId) -> Result<Vec<Change>, String> {

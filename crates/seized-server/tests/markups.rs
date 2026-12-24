@@ -134,6 +134,43 @@ impl World {
 }
 
 #[test]
+fn mails_go_to_members_who_are_still_there() {
+    let w = World::new();
+    let (bob, _) = w.member("bob@example.com", Role::Designer);
+    w.share(&[(Subject::Account(bob.id.clone()), Permission::Edit)]);
+    let r = w
+        .admin
+        .create_redlining(
+            &w.project,
+            1,
+            &NewRedlining {
+                description: "Wrong cable".into(),
+                elements: rect(),
+                assignee: Some(bob.id.clone()),
+                ..NewRedlining::default()
+            },
+        )
+        .unwrap();
+    // He leaves the company; the red-lining stays his.
+    rusqlite::Connection::open(w.data.join("server.db"))
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET state = 'left' WHERE id = ?1",
+            [&bob.id],
+        )
+        .unwrap();
+    let change = StatusChange {
+        status: Status::Review,
+        comment: "Please check".into(),
+    };
+    w.admin
+        .set_redlining_status(&w.project, 1, &r.id, &change)
+        .unwrap();
+    let mails = w.admin.outbox().unwrap();
+    assert!(mails.iter().all(|m| m.to != "bob@example.com"));
+}
+
+#[test]
 fn redlining_rights_workflow_and_mails() {
     let w = World::new();
     let p = &w.project;

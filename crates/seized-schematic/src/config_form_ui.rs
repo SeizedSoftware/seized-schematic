@@ -161,21 +161,34 @@ pub type Selection = (Vec<(usize, usize)>, Option<(usize, usize)>);
 /// The texture of image file `path` for a page list (ECU-006), loaded once per file and kept
 /// in the context's memory; none when it cannot be read.
 pub fn page_image(ui: &egui::Ui, path: &std::path::Path) -> Option<egui::TextureId> {
-    image_texture(ui, path).map(|(t, _)| t)
+    image_texture(ui, ("config_form_page_image", path), false, || {
+        image::open(path).ok()
+    })
+    .map(|(t, _)| t)
 }
 
-/// The texture of image file `path` and its size in points, loaded once per file and kept
-/// in the context's memory; none when it cannot be read.
-fn image_texture(ui: &egui::Ui, path: &std::path::Path) -> Option<(egui::TextureId, egui::Vec2)> {
-    let key = egui::Id::unique(("config_form_page_image", path));
+/// The texture of the image `load` gives and its size in points, in shades of grey with
+/// `grey` (ECF-039); loaded once per `key` and kept in the context's memory. None when it
+/// cannot be read.
+fn image_texture(
+    ui: &egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    grey: bool,
+    load: impl FnOnce() -> Option<image::DynamicImage>,
+) -> Option<(egui::TextureId, egui::Vec2)> {
+    let key = egui::Id::unique((key, grey));
     if let Some(t) = ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(key)) {
         return t.map(|t| (t.id(), t.size_vec2()));
     }
-    let loaded = image::open(path).ok().map(|i| {
-        let rgba = i.to_rgba8();
+    let loaded = load().map(|i| {
+        let rgba = if grey {
+            i.grayscale().to_rgba8()
+        } else {
+            i.to_rgba8()
+        };
         let size = [rgba.width() as usize, rgba.height() as usize];
         ui.ctx().load_texture(
-            path.to_string_lossy(),
+            format!("{key:?}"),
             egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
             egui::TextureOptions::LINEAR,
         )
@@ -1078,7 +1091,7 @@ fn area_image(ui: &mut egui::Ui, p: &Page, img: &str) -> Result<(), String> {
         Some(f) => cfm::image(p.doc, &p.scope().eval(f)?)?,
         None => cfm::image(p.doc, &Datum::Str(img.to_string()))?,
     };
-    draw_image(ui, &p.images, &spec, &spec.file).map(drop)
+    draw_image(ui, p.doc, &p.images, &spec, &spec.file).map(drop)
 }
 
 fn report(state: &mut AppState, asks: Vec<Ask>) {
@@ -1447,7 +1460,11 @@ fn element(
         Element::Instantiation(inst) => {
             if cfm::flag(&p.scope(), &inst.visible, true)? {
                 let ro = cfm::readonly(&p.scope(), inst.readonly.as_deref(), ro)?;
-                instantiation(ui, p, inst, ro, path)?;
+                let r = ui.scope(|ui| instantiation(ui, p, inst, ro, path));
+                r.inner?;
+                if !ro {
+                    instantiation_drop(ui, p, inst, &r.response)?;
+                }
             }
         }
         Element::Include {
@@ -1506,13 +1523,14 @@ const MAX_TREE_DEPTH: usize = 32;
 
 /// Draws image `spec` (ECU-023) from its file in `images`: scaled, flipped, then
 /// turned clockwise, greyed when disabled; `label` names it for assistive technology.
-fn draw_image(
+pub(crate) fn draw_image(
     ui: &mut egui::Ui,
+    doc: &Document,
     images: &crate::prefs_ui::ImageFolders,
     spec: &cfm::ImageSpec,
     label: &str,
 ) -> Result<egui::Response, String> {
-    let pic = picture(ui, images, spec)?;
+    let pic = picture(ui, doc, images, spec)?;
     let (rect, r) = ui.allocate_exact_size(pic.size, egui::Sense::hover());
     pic.paint(ui, rect);
     let label = label.to_string();
@@ -1532,7 +1550,7 @@ fn img(
         Some(cfm::Tooltip::Text(t)) => cfm::text_attr(&p.scope(), t)?,
         _ => spec.file.clone(),
     };
-    let r = draw_image(ui, &p.images, &spec, &label)?;
+    let r = draw_image(ui, p.doc, &p.images, &spec, &label)?;
     show_tooltip(p, &r, tip)
 }
 
@@ -1615,7 +1633,7 @@ fn tree_node(
         let mut failed = None;
         let mut header = |ui: &mut egui::Ui, p: &Page| {
             if let Some(spec) = &icon
-                && let Err(e) = draw_image(ui, &p.images, spec, &format!("{label} icon"))
+                && let Err(e) = draw_image(ui, p.doc, &p.images, spec, &format!("{label} icon"))
             {
                 failed = Some(e);
             }
@@ -1790,6 +1808,31 @@ fn instantiation(
                 return Err(e);
             }
         }
+    }
+    Ok(())
+}
+
+/// A component dragged from the component selector or the library catalog onto an
+/// instantiation goes onto its placeholder (ECM-017).
+fn instantiation_drop(
+    ui: &egui::Ui,
+    p: &mut Page,
+    inst: &cfm::Instantiation,
+    drawn: &egui::Response,
+) -> Result<(), String> {
+    use crate::config_workbench_ui::DraggedClass;
+    if drawn.dnd_hover_payload::<DraggedClass>().is_some() {
+        let stroke = ui.visuals().selection.stroke;
+        ui.painter()
+            .rect_stroke(drawn.rect, 2.0, stroke, egui::StrokeKind::Outside);
+    }
+    if let Some(class) = crate::widgets::dropped::<DraggedClass>(drawn) {
+        let (owner, placeholder) = cfm::placeholder_of(&p.scope(), &inst.receiver)?;
+        let name = inst.name.clone();
+        p.asks.push(Box::new(move |s: &mut AppState| {
+            s.instantiate_on_placeholder(owner, &placeholder, &class.0, name.as_deref(), 1)
+                .map(drop)
+        }));
     }
     Ok(())
 }
@@ -4028,6 +4071,29 @@ pub(crate) mod tests {
         h.run();
         assert_eq!(children(&h).len(), 3);
         assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
+        // ECM-017: a component dragged onto an instantiation goes onto its placeholder.
+        let count = children(&h).len();
+        let onto = h.get_all_by_label("Add").next().unwrap().rect().center();
+        egui::DragAndDrop::set_payload(
+            &h.ctx,
+            crate::config_workbench_ui::DraggedClass("L.Motor".into()),
+        );
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerMoved(onto));
+            if !pressed {
+                h.event(egui::Event::PointerButton {
+                    pos: onto,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            h.step();
+        }
+        h.run();
+        let after = children(&h);
+        assert_eq!(after.len(), count + 1);
+        assert_eq!(after.last().unwrap().1, "Slots");
     }
 
     const NAV: &str = r##"<?xml version="1.0" encoding="UTF-8"?>

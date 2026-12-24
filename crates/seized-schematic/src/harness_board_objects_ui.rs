@@ -196,7 +196,11 @@ fn points(ui: &mut egui::Ui, v: &View<'_>, o: &mut BoardOptions, asks: &mut Vec<
                 0.0..=1000.0,
                 " mm",
             );
-            number(ui, i, "Size", &mut o.nail_size, 0.1..=1000.0, " mm");
+            // HDOC-075: the nailboard's own, so the next session places the same nails.
+            use seized_core::harness_doc_prefs as prefs;
+            for key in [prefs::NAIL_SIZE_KEY, prefs::NAIL_SYMBOL_KEY] {
+                crate::harness_doc_settings_ui::one(ui, i, v.board, key, asks);
+            }
         });
     }
     ui.horizontal_wrapped(|ui| {
@@ -544,6 +548,44 @@ fn annotations(ui: &mut egui::Ui, v: &View<'_>, o: &mut BoardOptions, asks: &mut
     }
 }
 
+fn formula_draft(salt: &str) -> egui::Id {
+    egui::Id::unique(("harness_board_formula", salt.to_string()))
+}
+
+/// What a text of a drawing is bound to, and the buttons that change and clear that.
+pub(crate) fn formula_buttons(ui: &mut egui::Ui, i: &I18n, salt: &str, f: &mut Option<Formula>) {
+    if let Some(f) = f {
+        ui.label(f.describe());
+    }
+    if ui.small_button(i.tr("Formula…")).clicked() {
+        let draft = f.clone().unwrap_or_default();
+        ui.data_mut(|d| d.insert_temp(formula_draft(salt), draft));
+    }
+    if f.is_some() && ui.small_button(i.tr("Clear")).clicked() {
+        *f = None;
+    }
+}
+
+/// The editor [`formula_buttons`] opens, below them.
+pub(crate) fn formula_editor(ui: &mut egui::Ui, i: &I18n, salt: &str, f: &mut Option<Formula>) {
+    let id = formula_draft(salt);
+    let Some(mut draft) = ui.data(|d| d.get_temp::<Formula>(id)) else {
+        return;
+    };
+    let opener = seized_core::formula::Opener::Document;
+    match crate::formula_ui::editor(ui, i, opener, &mut draft, Type::Text) {
+        Some(ok) => {
+            ui.data_mut(|d| d.remove::<Formula>(id));
+            if ok {
+                *f = Some(draft);
+            }
+        }
+        None => ui.data_mut(|d| {
+            d.insert_temp(id, draft);
+        }),
+    }
+}
+
 /// An annotation's text or formula, and its look.
 fn annotation(
     ui: &mut egui::Ui,
@@ -553,52 +595,21 @@ fn annotation(
     a: &mut Annotation,
 ) {
     let i = v.i;
-    let pending = egui::Id::unique(("harness_annotation_formula", salt.to_string()));
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Text"));
-        match &a.formula {
-            Some(f) => {
-                ui.label(f.describe());
-            }
-            None => {
-                crate::widgets::kept(ui, (salt, "text"), &mut a.text, |ui, t| {
-                    ui.add(
-                        crate::widgets::multiline(t)
-                            .desired_width(180.0)
-                            .desired_rows(1),
-                    )
-                    .labelled_by(l.id)
-                });
-            }
+        if a.formula.is_none() {
+            crate::widgets::kept(ui, (salt, "text"), &mut a.text, |ui, t| {
+                ui.add(
+                    crate::widgets::multiline(t)
+                        .desired_width(180.0)
+                        .desired_rows(1),
+                )
+                .labelled_by(l.id)
+            });
         }
-        if ui.small_button(i.tr("Formula…")).clicked() {
-            let f = a.formula.clone().unwrap_or_default();
-            ui.data_mut(|d| d.insert_temp(pending, f));
-        }
-        if a.formula.is_some() && ui.small_button(i.tr("Clear")).clicked() {
-            a.formula = None;
-        }
+        formula_buttons(ui, i, salt, &mut a.formula);
     });
-    if let Some(mut f) = ui.data(|d| d.get_temp::<Formula>(pending)) {
-        let done = crate::formula_ui::editor(
-            ui,
-            i,
-            seized_core::formula::Opener::Document,
-            &mut f,
-            Type::Text,
-        );
-        match done {
-            Some(ok) => {
-                ui.data_mut(|d| d.remove::<Formula>(pending));
-                if ok {
-                    a.formula = Some(f);
-                }
-            }
-            None => ui.data_mut(|d| {
-                d.insert_temp(pending, f);
-            }),
-        }
-    }
+    formula_editor(ui, i, salt, &mut a.formula);
     let mut own = a.style.is_some();
     if ui.checkbox(&mut own, i.tr("Own look")).changed() {
         a.style = own.then(|| Style::of(set, "annotation"));

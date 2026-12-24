@@ -668,6 +668,7 @@ mod tests {
             source: crate::value::Lang::new("en"),
             date_time: Default::default(),
             unit_blank: false,
+            units: Default::default(),
         };
         let shown: Vec<String> = s
             .doc

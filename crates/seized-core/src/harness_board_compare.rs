@@ -6,12 +6,15 @@
 //! and the properties) and kept there, so Update compares again after either changed. The
 //! results are worked out when asked, never stored: they would be stale after the next edit.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_nailboard as nb;
 use crate::harness_paths::{self as hpa, End, EndSide};
+use crate::harness_project as hpj;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -64,7 +67,11 @@ pub const PROPERTIES: &[(&str, &str)] = &[
     ("length", "Length"),
     ("from", "Source"),
     ("to", "Target"),
+    (FREE, "Free properties"),
 ];
+
+/// Every free property of the two objects, a result each.
+const FREE: &str = "free";
 
 /// The property row of an object one nailboard lacks.
 pub const PRESENT: &str = "Present";
@@ -117,7 +124,7 @@ pub fn store(id: ObjectId, s: &Setup) -> Result<Change, String> {
 pub struct Difference {
     pub kind: Kind,
     pub name: String,
-    pub property: &'static str,
+    pub property: String,
     pub first: String,
     pub second: String,
     pub first_object: Option<ObjectId>,
@@ -132,12 +139,11 @@ fn name_of(doc: &Document, id: ObjectId) -> String {
 
 fn end_text(doc: &Document, o: &Object, side: EndSide) -> String {
     match hpa::end(o, side) {
-        End::Pin { placement, pin } => format!(
-            "{}:{}",
-            name_of(doc, placement),
-            doc.get(pin)
+        End::Pin { placement, pin } => crate::harness_prefs::device_pin(
+            &name_of(doc, placement),
+            &doc.get(pin)
                 .map(|p| p.text(crate::harness_pins::DESIGNATION_KEY).to_string())
-                .unwrap_or_default()
+                .unwrap_or_default(),
         ),
         End::Aux(a) => name_of(doc, a),
         End::Free(_) => String::new(),
@@ -167,6 +173,18 @@ fn value(doc: &Document, o: &Object, key: &str) -> String {
         "to" if path => end_text(doc, o, EndSide::B),
         _ => String::new(),
     }
+}
+
+/// The free properties `x` or `y` has, by name, with the value in each.
+fn free_values(x: &Object, y: &Object) -> Vec<(String, String, String)> {
+    let list = |o: &Object| crate::harness_part_extras::free_list(o.text(hpj::FREE_KEY));
+    let mut all: BTreeMap<String, [String; 2]> = BTreeMap::new();
+    for (k, o) in [x, y].into_iter().enumerate() {
+        for f in list(o) {
+            all.entry(f.name).or_default()[k] = format!("{} {}", f.value, f.unit).trim().into();
+        }
+    }
+    all.into_iter().map(|(n, [p, q])| (n, p, q)).collect()
 }
 
 /// Nailboard `o`'s objects of `kinds`, by kind and then name.
@@ -199,7 +217,7 @@ pub fn compare(doc: &Document, first: &Object) -> Result<Vec<Difference>, String
         |kind, name: &str, first: Option<ObjectId>, second: Option<ObjectId>| Difference {
             kind,
             name: name.to_string(),
-            property: PRESENT,
+            property: PRESENT.to_string(),
             first: if first.is_some() { "Yes" } else { "No" }.to_string(),
             second: if second.is_some() { "Yes" } else { "No" }.to_string(),
             first_object: first,
@@ -215,20 +233,25 @@ pub fn compare(doc: &Document, first: &Object) -> Result<Vec<Difference>, String
             continue;
         };
         let (_, y) = b.remove(k);
-        for (key, caption) in &props {
-            let (p, q) = (value(doc, x, key), value(doc, y, key));
-            if p != q {
-                out.push(Difference {
+        let values = props.iter().flat_map(|(key, caption)| {
+            if *key == FREE {
+                return free_values(x, y);
+            }
+            vec![(caption.to_string(), value(doc, x, key), value(doc, y, key))]
+        });
+        out.extend(
+            values
+                .filter(|(_, p, q)| p != q)
+                .map(|(property, first, second)| Difference {
                     kind,
                     name: name.to_string(),
-                    property: caption,
-                    first: p,
-                    second: q,
+                    property,
+                    first,
+                    second,
                     first_object: Some(x.id),
                     second_object: Some(y.id),
-                });
-            }
-        }
+                }),
+        );
     }
     out.extend(
         b.into_iter()
@@ -250,7 +273,7 @@ pub fn to_csv(first: &str, second: &str, diffs: &[Difference]) -> String {
         vec![
             d.kind.label().to_string(),
             d.name.clone(),
-            d.property.to_string(),
+            d.property.clone(),
             d.first.clone(),
             d.second.clone(),
         ]
@@ -262,7 +285,6 @@ pub fn to_csv(first: &str, second: &str, diffs: &[Difference]) -> String {
 mod tests {
     use super::*;
     use crate::command::apply_raw;
-    use crate::harness_project as hpj;
 
     #[test]
     fn a_changed_wire_length_shows_in_the_comparison() {

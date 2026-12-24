@@ -191,6 +191,8 @@ pub struct Adjust {
     /// Applied to a part about its first node, before the offsets.
     pub turns: BTreeMap<Spot, [f64; 4]>,
     pub shrinks: Vec<Shrink>,
+    /// The parts stand where they do on the workdesk (HDOC-013's Retain positions).
+    pub retained: bool,
 }
 
 impl Adjust {
@@ -232,6 +234,7 @@ impl Adjust {
                     })
                 })
                 .collect(),
+            retained: false,
         }
     }
 

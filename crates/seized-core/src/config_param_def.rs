@@ -46,12 +46,7 @@ pub fn add_definition(
     {
         return Err(format!("There is a parameter named {name} here already"));
     }
-    // The type must be one the model knows: a literal of it parses, or it is a class.
-    cc::parse_literal(doc, ty, "")?;
-    if !cc::BASIC_TYPES.contains(&ty)
-        && !cc::PLC_TYPES.iter().any(|(n, _)| *n == ty)
-        && cc::class_named(doc, ty).is_none()
-    {
+    if !cc::is_type(doc, ty) {
         return Err(format!("There is no type {ty}"));
     }
     let mut o = Object::new(DEF_CLASS);
@@ -278,11 +273,24 @@ fn clear_project_value(doc: &Document, instance: ObjectId, name: &str) -> Vec<Ch
 }
 
 /// Clear values (ECU-063): every project value and formula below `root` (a mechatronic
-/// root or a component) removed, so library defaults and formulas apply again.
+/// root, a component, or the root of a discipline structure with what that structure puts
+/// below it) removed, so library defaults and formulas apply again.
 pub fn clear_values(doc: &Document, root: ObjectId) -> Vec<Change> {
     let mut out = Vec::new();
     let mut todo = vec![root];
+    let top = cm::assembly_of(doc, root).and_then(|a| cm::mechatronic_root_of(doc, a.id));
+    if let Some(top) = top.filter(|t| *t != root) {
+        for s in crate::config_discipline::structures(doc, top) {
+            if s.contains(root) {
+                todo.extend(s.all().into_iter().filter(|c| s.is_below(*c, root)));
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
     while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
         for o in doc.children(id) {
             match o.class.as_str() {
                 cc::INSTANCE_CLASS => todo.push(o.id),
@@ -347,12 +355,117 @@ pub fn move_to_library(
     Ok(out)
 }
 
+/// The installed component project component `instance` was made from (ECM-016): the one of
+/// its name and class in the class of the component around it.
+pub fn installed_source(doc: &Document, instance: ObjectId) -> Option<&Object> {
+    let i = doc
+        .get(instance)
+        .filter(|o| o.class == cc::INSTANCE_CLASS)?;
+    let around = doc
+        .get(i.parent?)
+        .filter(|o| o.class == cc::INSTANCE_CLASS)?;
+    let class = cc::class_named(doc, around.text(cc::OF_KEY))?;
+    cc::installed(doc, class)
+        .into_iter()
+        .find(|x| cm::name(x) == cm::name(i) && x.text(cc::OF_KEY) == i.text(cc::OF_KEY))
+}
+
+/// Move formula to the installed library component (ECM-016): the project value or formula
+/// of a component a class brought becomes that class's setting on its installed component;
+/// this component keeps it as what it was installed with, and its project value is cleared.
+pub fn move_to_installed(
+    doc: &Document,
+    instance: ObjectId,
+    name: &str,
+) -> Result<Vec<Change>, String> {
+    let source = installed_source(doc, instance).ok_or("No class brought this component")?;
+    let text = match (
+        cc::stored_value(doc, instance, name),
+        project_formula(doc, instance, name),
+    ) {
+        (Some(d), _) => literal_of(&d?)?,
+        (None, Some(f)) => f.to_string(),
+        (None, None) => return Err(format!("{name} has no project value to move")),
+    };
+    if text.is_empty() {
+        return Err(format!("{name} is null: there is nothing to move"));
+    }
+    let v = value_object(doc, instance, name).ok_or("The value is gone")?;
+    Ok(vec![
+        cc::set_installed_value(doc, source.id, name, &text)?,
+        Change::set(v.id, cc::FORMULA_KEY, Value::Text(text)),
+        unset(v.id, cc::DATUM_KEY),
+        unset(v.id, PROJECT_FORMULA_KEY),
+    ])
+}
+
+/// Move formula to the superordinate component (ECM-016): what installed component
+/// `installed` sets for `name` becomes a parameter of the class it is installed in, named
+/// `as_name`, and `=mc.$as_name` stays behind as the interface. A formula is rewritten for
+/// its new place ([`cf::seen_from_outside`]); a parameter the class has already is refused.
+pub fn move_to_superordinate(
+    doc: &Document,
+    installed: ObjectId,
+    name: &str,
+    as_name: &str,
+) -> Result<Vec<Change>, String> {
+    let i = doc
+        .get(installed)
+        .filter(|o| o.class == cc::INSTALLED_CLASS)
+        .ok_or("No such installed component")?;
+    let class = i
+        .parent
+        .and_then(|p| doc.get(p))
+        .ok_or("The component around it is gone")?;
+    let v = value_object(doc, installed, name)
+        .map(|v| v.text(cc::FORMULA_KEY))
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| format!("{name} has no formula here to move"))?;
+    if cc::parameters(doc, class)
+        .iter()
+        .any(|p| cm::name(p) == as_name)
+    {
+        return Err(format!(
+            "{} has a parameter {as_name} already",
+            cm::name(class)
+        ));
+    }
+    let of = cc::class_named(doc, i.text(cc::OF_KEY)).ok_or("The component's class is gone")?;
+    let known = cc::parameters(doc, of);
+    let p = known
+        .iter()
+        .find(|p| cm::name(p) == name)
+        .ok_or_else(|| format!("There is no parameter {name}"))?;
+    let text = if cf::is_formula(v) {
+        let is_parameter = |n: &str| known.iter().any(|p| cm::name(p) == n);
+        format!(
+            "={}",
+            cf::seen_from_outside(&cf::parse(v)?, cm::name(i), &is_parameter)
+        )
+    } else {
+        v.to_string()
+    };
+    let (_, c) = cc::add_parameter(
+        doc,
+        class.id,
+        as_name,
+        &cc::param_type(doc, p),
+        p.text(cm::COMMENT_KEY),
+        &text,
+    )?;
+    let mut after = doc.clone();
+    crate::command::apply_raw(&mut after, vec![c.clone()]);
+    let interface = cc::set_installed_value(&after, installed, name, &format!("=mc.${as_name}"))?;
+    Ok(vec![c, interface])
+}
+
 /// A fixed value as the literal a class formula holds.
 fn literal_of(d: &Datum) -> Result<String, String> {
     Ok(match d {
         Datum::Null => String::new(),
         Datum::Bool(b) => b.to_string(),
         Datum::Int(i) => i.to_string(),
+        Datum::Whole(i) => i.to_string(),
         Datum::Real(r) => r.to_string(),
         Datum::Str(s) if !cf::is_formula(s) => s.clone(),
         other => {
@@ -492,6 +605,63 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_moves_to_the_component_around_and_to_the_installed_one() {
+        // ECM-016: from a pre-installed library component to its superordinate one, an
+        // interface formula staying; from a pre-installed project component to the installed
+        // library component.
+        let mut m = model();
+        let (cell, c) = cc::add_class(&m.doc, m.lib, "Cell", cc::MECHATRONIC, &[]).unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        apply_raw(&mut m.doc, cc::set_levels(cell, &["Motor".into()], true));
+        let (_, c) = cc::add_parameter(&m.doc, cell, "Base", "Integer", "", "40").unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        let (_, c) = cc::add_parameter(&m.doc, m.class, "Extra", "Integer", "", "5").unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        let (inst, c) = cc::add_installed(&m.doc, cell, "M", "L.Motor").unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        let formula = "=let x = $Extra in mc.$Base + x + Extra + List{1, 2}.select(y | y > 1).size";
+        let c = cc::set_installed_value(&m.doc, inst, "Speed", formula).unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        let root = m.doc.get(m.m1).unwrap().parent.unwrap();
+        let place = |doc: &mut Document, n: &str| {
+            let (id, cs) = cc::instantiate(doc, root, "L.Cell", n, None).unwrap();
+            apply_raw(doc, cs);
+            let motor = doc
+                .children(id)
+                .find(|o| o.class == cc::INSTANCE_CLASS)
+                .unwrap()
+                .id;
+            (id, motor)
+        };
+        let (_, before) = place(&mut m.doc, "C1");
+        assert_eq!(cc::value(&m.doc, before, "Speed"), Ok(Datum::Int(51)));
+        assert!(move_to_superordinate(&m.doc, inst, "Speed", "Base").is_err());
+        let cs = move_to_superordinate(&m.doc, inst, "Speed", "MotorSpeed").unwrap();
+        apply_raw(&mut m.doc, cs);
+        assert_eq!(
+            cc::installed_values(&m.doc, inst),
+            [("Speed".to_string(), "=mc.$MotorSpeed".to_string())]
+        );
+        let (cell2, motor) = place(&mut m.doc, "C2");
+        assert_eq!(cc::value(&m.doc, cell2, "MotorSpeed"), Ok(Datum::Int(51)));
+        assert_eq!(cc::value(&m.doc, motor, "Speed"), Ok(Datum::Int(51)));
+
+        assert!(move_to_installed(&m.doc, motor, "Speed").is_err());
+        let cs = set_project_formula(&m.doc, motor, "Speed", "=60 + 1").unwrap();
+        apply_raw(&mut m.doc, cs);
+        let cs = move_to_installed(&m.doc, motor, "Speed").unwrap();
+        apply_raw(&mut m.doc, cs);
+        assert!(!has_project_value(&m.doc, motor, "Speed"));
+        assert_eq!(cc::value(&m.doc, motor, "Speed"), Ok(Datum::Int(61)));
+        let (_, third) = place(&mut m.doc, "C3");
+        assert_eq!(cc::value(&m.doc, third, "Speed"), Ok(Datum::Int(61)));
+        assert!(
+            move_to_installed(&m.doc, m.m1, "Speed").is_err(),
+            "no class brought it"
+        );
+    }
+
+    #[test]
     fn collections_and_plc_types() {
         // ECM-013 AC, ECM-015 AC.
         let doc = Document::new();
@@ -525,7 +695,7 @@ mod tests {
         assert!(cc::parse_literal(&doc, "SINT", "-129").is_err());
         assert_eq!(
             cc::parse_literal(&doc, "UDINT", "4294967295"),
-            Ok(Datum::Real(4_294_967_295.0))
+            Ok(Datum::Whole(4_294_967_295))
         );
         assert_eq!(
             cc::parse_literal(&doc, "WORD", "2#1010"),

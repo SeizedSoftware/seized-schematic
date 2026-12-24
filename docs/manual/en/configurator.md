@@ -43,7 +43,7 @@ Select the project in the project catalog. The buttons below the tree then work 
 Forms can hold buttons that generate single pages or 3D layout spaces.
 
 <a id="workbench"></a>
-<!-- help: panel:Library catalog; panel:Project catalog; panel:Component; panel:Configurator properties; panel:Configurator project; Insert components -->
+<!-- help: panel:Library catalog; panel:Project catalog; panel:Component; panel:Configurator properties; panel:Configurator project; Insert components; #formula_editor -->
 ### Build a model
 
 1. In the library catalog create a library, a unit and a class.
@@ -52,9 +52,11 @@ Forms can hold buttons that generate single pages or 3D layout spaces.
 4. Create a project in the project catalog and drag classes onto it to make components.
 5. Select a component and enter values in the properties to test it.
 
-In a formula field, Ctrl+Space lists what can stand there.
+In a formula field, Ctrl+Space lists what can stand there, and the bracket at the cursor and its partner are marked. F2 or the button beside the field opens the formula editor, with search and replace, undo and a line for what is wrong with the formula.
 
-The context menu of an object holds what can be done with it: open it, delete it, make a component from a class, or open a project in the project perspective, in this window or in one of its own. Ctrl+click marks several objects. **Show view** in the library catalog opens the other views. **Pin** in an editor keeps a page in view beside the one you choose next.
+A formula that works in a project can become the class's own. **Move to library** in the properties writes it into the component's class. **Move to installed component** writes it into the class that brought the component. In the class editor, **Move to this component** makes a parameter of the class out of a value of an installed component, which then reads that parameter.
+
+The context menu of an object holds what can be done with it: open it, delete it, make a component from a class, or open a project in the project perspective, in this window or in one of its own. Ctrl+click marks several objects, Alt+click opens the class of a component. **Duplicate** copies a class; the copy knows its original. In a project that is still empty, **Add** asks for a level and then lists its components, of which several can be inserted at once. **Show view** in the library catalog opens the other views. **Pin** in an editor keeps a page in view beside the one you choose next.
 
 An action puts commands on a context menu. Enter a name in the library catalog and click **New action**, then choose the class it is for, where it is offered and the commands it runs in order.
 
@@ -68,12 +70,13 @@ A form is an XML document inside a class. The form source panel edits it, as tex
 <!-- help: panel:Configurator search; panel:Analysis; panel:Message log -->
 ### Find errors in a model
 
-* The search finds text in formulas, objects by type, **Failed formula results** and **Unused objects**. **Check model** looks for mistakes in the whole model.
-* In the analysis, **Relations** shows what a selected object uses and what uses it. **Formula inspector** calculates a parameter step by step and shows the values it read.
-* The message log lists what was done in the workbench, with warnings and errors. New messages are bold.
+* The search finds text in formulas, objects by type, **Failed formula results** and **Unused objects**. **Check model** looks for mistakes in the whole model, also for resource files that are missing. A search runs beside the window and can be cancelled.
+* **Maintain copy sources** and **Maintain absolute type names** repair what copies and formulas refer to after classes were deleted and made again.
+* In the analysis, **Relations** shows what a selected object uses and what uses it. **Formula inspector** calculates a parameter step by step and shows the values it read. A result that names components opens them.
+* The message log lists what was done in the workbench, with warnings and errors. New messages are bold. The log is kept when the program is closed.
 
 <a id="config-exchange"></a>
-<!-- help: panel:Team work; Model variables -->
+<!-- help: panel:Team work; Model variables; #config_export_wizard; #config_import_wizard -->
 ### Work on a model together
 
 The team work panel connects your model with a common model, a file on a shared drive that the settings name.
@@ -84,7 +87,29 @@ The team work panel connects your model with a common model, a file on a shared 
 
 A model can also be kept on the server the program is connected to. **Switch back-end** in the library catalog lists the server's models and makes new ones. **Save** sends your changes there and takes over what others saved in the meantime. Without a connection your changes stay on your computer until you save again.
 
-The team work panel also exports libraries and projects to a file and imports them. **Model variables…** opens values outside the classes, for example a price list for one customer.
+While one person publishes, the others wait. **Publish** says who it is.
+
+**Export model data…** writes libraries and projects to a file. What a library or project needs goes along. Untick a unit to leave it out; whoever imports the file keeps their own. **Import model data…** reads such a file and asks how:
+
+* **Add** brings in what is new and changes nothing you have.
+* **Overwrite** makes your model what the file holds, and deletes what the file does not have.
+* **Add/overwrite (merge)** compares both with a common state, and shows the conflicts for you to decide.
+
+**Model variables…** opens values outside the classes, for example a price list for one customer.
+
+<a id="config-sources"></a>
+<!-- help: #config_office_warning -->
+### Use data and pictures from files and databases
+
+A data source lets formulas read tables. Enter a name in the library catalog and click **New data source**. The program reads CSV files, SQLite files, databases of an office suite, PostgreSQL and SQL Server. Oracle, Java DB and other databases need their maker's Java driver, and Java on your computer.
+
+* **Show rows** shows what the data source answers.
+* The password is stored encrypted. It opens only on computers with the same key, so other people enter it again.
+* **Internalize** puts the file into the model, so that the model works without it. **Edit resource** opens the file. After you changed a file from the model, click **Take over the edited file**.
+
+**New image** makes a picture available to forms. An image register says which picture belongs to which component; click **New image register** and fill in its table. **Extend image register** adds pictures from another library without changing the register.
+
+To import a whole folder of pictures or data files, use **Create model from resources** in the properties of a library.
 
 <a id="config-import"></a>
 ### Read values from other programs

@@ -10,7 +10,7 @@ use eframe::egui;
 use seized_core::cloud::{
     ExternalGrant, Folder, Grant, Item, ItemKind, NewFolder, Shares, Subject,
 };
-use seized_core::cloud_access::{External, Op, Permission, permission_allows, role_allows};
+use seized_core::cloud_access::{External, Op, Permission, permission_allows};
 use seized_store::backup::{self, BACKUP_EXT, BackupOptions};
 use seized_store::project_file::{PROJECT_EXT, data_dir_of};
 
@@ -232,7 +232,7 @@ impl AppState {
 /// Whether the caller may do `op` on `item`: their role allows it and so does their permission
 /// on it (CLD-028; the server enforces the same).
 pub fn may(o: &Overview, item: &Item, op: Op) -> bool {
-    role_allows(o.me.account.role, op) && item.permission.is_some_and(|p| permission_allows(p, op))
+    o.me.account.may(op) && item.permission.is_some_and(|p| permission_allows(p, op))
 }
 
 /// A request from the storage part of the window, run after it is drawn.

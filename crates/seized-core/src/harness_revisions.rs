@@ -129,11 +129,7 @@ pub fn create(
         let Some(copy) = planned.get(*new) else {
             continue;
         };
-        if !matches!(
-            hpj::kind(copy),
-            Some(DocKind::Nailboard | DocKind::CableDrawing)
-        ) || nb::outdated(doc, old)
-        {
+        if !hpj::is_drawing(copy) || nb::outdated(doc, old) {
             continue;
         }
         let sig = nb::current_signature(&planned, copy);
@@ -167,8 +163,9 @@ pub fn indexed_name(doc: &Document, parent: ObjectId, kind: DocKind, base: &str)
         .iter()
         .map(|d| d.text(hpj::NAME_KEY).to_lowercase())
         .collect();
+    let by = crate::harness_prefs::naming().index;
     (1..)
-        .map(|n| format!("{base}_{n}"))
+        .map(|n| format!("{base}{by}{n}"))
         .find(|c| !taken.contains(&c.to_lowercase()))
         .expect("a free name")
 }

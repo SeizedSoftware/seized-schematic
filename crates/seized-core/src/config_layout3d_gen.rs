@@ -175,10 +175,10 @@ fn text_of(d: &Datum) -> Option<String> {
 
 fn number_of(d: &Datum) -> Result<f64, String> {
     match d {
-        Datum::Int(i) => Ok(f64::from(*i)),
-        Datum::Real(r) => Ok(*r),
         Datum::Str(s) => s.trim().parse().map_err(|_| format!("{s} is no number")),
-        other => Err(format!("{other:?} is no number")),
+        other => other
+            .number()
+            .ok_or_else(|| format!("{other:?} is no number")),
     }
 }
 

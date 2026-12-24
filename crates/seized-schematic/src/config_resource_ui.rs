@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use seized_core::config_component as cc;
 use seized_core::config_model as cm;
+use seized_core::config_prefs as cp;
 use seized_core::config_resource::{self as cr, Diff, Interface, Resolution, Row};
 use seized_core::object::ObjectId;
 
@@ -88,7 +89,11 @@ impl AppState {
     /// the resource cache, else the resource path (ECM-010).
     pub(crate) fn resource_file(&self, id: ObjectId, path: &str) -> Result<PathBuf, String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
-        if let Some(holder) = holder(doc, id)
+        // An image or a data source holds its own; a component's class may inherit it.
+        let own = doc
+            .get(id)
+            .is_some_and(|o| seized_core::config_source::is_source(&o.class));
+        if let Some(holder) = if own { Some(id) } else { holder(doc, id) }
             && let Some(bytes) = cr::internal(doc, holder)
         {
             let bytes = bytes?;
@@ -98,10 +103,34 @@ impl AppState {
             let dir = self.config_temp_dir().join("seized-resources");
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let file = dir.join(format!("{holder}-{name}"));
-            std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            // Written once: a data source may have it open, and its date says when it changed.
+            if std::fs::read(&file).ok().as_deref() != Some(&bytes[..]) {
+                std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
             return Ok(file);
         }
-        self.model_resource(path)
+        self.external_file(id, path)
+    }
+
+    /// The file outside the model that object `id` names as `path`: a component's resource, an
+    /// image in the folders for images, a data file beside the model or in the folder of the
+    /// preferences (ECA-025).
+    fn external_file(&self, id: ObjectId, path: &str) -> Result<PathBuf, String> {
+        use seized_core::config_source as cs;
+        let class = self.config_doc().and_then(|d| d.get(id)).map(|o| &*o.class);
+        if class == Some(cs::IMAGE_CLASS) {
+            let path = self.project_path_vars().expand(path);
+            return Ok(self.image_folders().file(&path.map_err(|e| e.to_string())?));
+        }
+        let beside = self.model_resource(path)?;
+        if class == Some(cs::SOURCE_CLASS) && !beside.exists() {
+            let folder = self.settings.text(cp::DATA_FOLDER_SETTING);
+            let there = self.resolve_resource_path(&folder)?.join(path.trim());
+            if there.exists() {
+                return Ok(there);
+            }
+        }
+        Ok(beside)
     }
 
     /// The configurator's macro folder (ECA-045): an absolute value as it is, a relative one
@@ -277,23 +306,19 @@ impl AppState {
         let mut w = cr::create(&doc, at, rows, &res, &mut read)?;
         let created: Vec<ObjectId> = w
             .doc
-            .of_class(cc::CLASS_CLASS)
-            .filter(|c| doc.get(c.id).is_none())
+            .iter()
+            .filter(|c| cr::path_key(c).is_some() && doc.get(c.id).is_none())
             .map(|c| c.id)
             .collect();
         if self.model_flag(INTERNAL_VAR) {
             for c in &created {
-                let path = w.doc.get(*c).map(|o| {
-                    o.text(seized_core::config_discipline::RESOURCE_KEY)
-                        .to_string()
-                });
-                if let Some(path) = path {
-                    let bytes = std::fs::read(self.model_resource(&path)?)
-                        .map_err(|e| format!("{path}: {e}"))?;
-                    let ch = cr::internalize(*c, &bytes);
-                    seized_core::command::apply_raw(&mut w.doc, vec![ch.clone()]);
-                    w.changes.push(ch);
-                }
+                // Scanned files are named in full or beside the model, whatever they become.
+                let path = cr::path(&w.doc, *c);
+                let bytes = std::fs::read(self.model_resource(&path)?)
+                    .map_err(|e| format!("{path}: {e}"))?;
+                let ch = cr::internalize(*c, &bytes);
+                seized_core::command::apply_raw(&mut w.doc, vec![ch.clone()]);
+                w.changes.push(ch);
             }
         }
         for m in &w.messages {
@@ -398,22 +423,13 @@ impl AppState {
         self.config_commit("Synchronize", w.changes)
     }
 
-    /// Internalize the external resources of `scope` (ECM-010).
+    /// Internalize the external files of `scope` (ECM-010, ECM-026, ECM-027).
     pub fn internalize_resources(&mut self, scope: ObjectId) -> Result<usize, String> {
-        let doc = self.config_doc().ok_or("Choose a model file")?.clone();
+        let doc = self.config_doc().ok_or("Choose a model file")?;
         let mut cs = Vec::new();
-        for c in cr::resource_classes(&doc, scope) {
-            if cr::internal(&doc, c).is_none() {
-                let path = doc
-                    .get(c)
-                    .map(|o| {
-                        o.text(seized_core::config_discipline::RESOURCE_KEY)
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                let bytes = std::fs::read(self.model_resource(&path)?)
-                    .map_err(|e| format!("{path}: {e}"))?;
-                cs.push(cr::internalize(c, &bytes));
+        for c in cr::with_files(doc, scope) {
+            if cr::internal(doc, c).is_none() {
+                cs.push(self.internalized(c, &cr::path(doc, c))?);
             }
         }
         let n = cs.len();
@@ -423,33 +439,47 @@ impl AppState {
         Ok(n)
     }
 
-    /// Externalize the internal resources of `scope` into `folder` (ECM-010): each written
-    /// under its file name and referenced there.
+    /// The change taking the file `path` of object `id` into the model.
+    pub(crate) fn internalized(
+        &self,
+        id: ObjectId,
+        path: &str,
+    ) -> Result<seized_core::command::Change, String> {
+        let file = self.external_file(id, path)?;
+        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(cr::internalize(id, &bytes))
+    }
+
+    /// Externalize the internal files of `scope` into `folder` (ECM-010): each written under
+    /// its file name and referenced there. A file of the same name with another content is not
+    /// overwritten.
     pub fn externalize_resources(
         &mut self,
         scope: ObjectId,
         folder: &Path,
     ) -> Result<usize, String> {
-        let doc = self.config_doc().ok_or("Choose a model file")?.clone();
+        let doc = self.config_doc().ok_or("Choose a model file")?;
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut cs = Vec::new();
-        for c in cr::resource_classes(&doc, scope) {
-            let Some(bytes) = cr::internal(&doc, c) else {
+        for c in cr::with_files(doc, scope) {
+            let Some(bytes) = cr::internal(doc, c) else {
                 continue;
             };
-            let path = doc
-                .get(c)
-                .map(|o| {
-                    o.text(seized_core::config_discipline::RESOURCE_KEY)
-                        .to_string()
-                })
-                .unwrap_or_default();
+            let bytes = bytes?;
+            let path = cr::path(doc, c);
             let name = Path::new(&path)
                 .file_name()
                 .map_or_else(|| format!("{c}"), |n| n.to_string_lossy().into_owned());
             let file = folder.join(name);
-            std::fs::write(&file, bytes?).map_err(|e| format!("{}: {e}", file.display()))?;
-            cs.extend(cr::externalize(c, &file.display().to_string()));
+            if std::fs::read(&file).is_ok_and(|there| there != bytes) {
+                return Err(format!(
+                    "{} exists with another content; externalize {} into another folder",
+                    file.display(),
+                    cm::absolute_name(doc, c)
+                ));
+            }
+            std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            cs.extend(cr::externalize(doc, c, &file.display().to_string()));
         }
         let n = cs.len() / 2;
         if n > 0 {

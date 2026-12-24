@@ -9,6 +9,7 @@ use seized_core::color::Background;
 use seized_core::formula::{Formula, Opener, Type};
 use seized_core::harness_display::{self as dc, Decoration, DisplaySet, Setting};
 use seized_core::harness_display_schema as schema;
+use seized_core::harness_prefs::DISPLAY_DIR_SETTING;
 use seized_core::object::{Document, Object, ObjectId};
 
 use crate::harness_chooser_ui::Purpose;
@@ -227,33 +228,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ui.horizontal_top(|ui| {
                 kinds(ui, &i, &mut w);
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("harness_display_page")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match w.group {
-                        Some(DECORATIONS) => decorations(ui, &i, bg, set, &mut w, &mut asks),
-                        Some(NUMBERS) => numbering(ui, &i, set, &mut asks),
-                        Some(TABLES) => {
-                            let mut error = None;
-                            if let Some((kind, s)) = crate::harness_table_ui::defaults(
-                                ui,
-                                &i,
-                                bg,
-                                set,
-                                w.cable_drawing,
-                                &mut error,
-                            ) {
-                                put(set, &mut asks, "Table settings", move |set| {
-                                    set.tables.insert(kind.key().to_string(), s);
-                                    Ok(())
-                                });
-                            }
-                            if let Some(e) = error {
-                                asks.push(Box::new(move |_: &mut AppState| Err(e)));
-                            }
-                        }
-                        g => settings(ui, &i, bg, set, w.cable_drawing, g, &mut asks),
-                    });
+                // The scroll area lays its page out as the row around it would.
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("harness_display_page")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| page(ui, &i, bg, set, &mut w, &mut asks));
+                });
             });
         });
     if open {
@@ -263,6 +244,36 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         if let Err(e) = a(state) {
             state.report_error(e);
         }
+    }
+}
+
+/// The page of the group chosen at the left.
+fn page(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    bg: Background,
+    set: &DisplaySet,
+    w: &mut DisplayWindow,
+    asks: &mut Vec<Ask>,
+) {
+    match w.group {
+        Some(DECORATIONS) => decorations(ui, i, bg, set, w, asks),
+        Some(NUMBERS) => numbering(ui, i, set, asks),
+        Some(TABLES) => {
+            let mut error = None;
+            if let Some((kind, s)) =
+                crate::harness_table_ui::defaults(ui, i, bg, set, w.cable_drawing, &mut error)
+            {
+                put(set, asks, "Table settings", move |set| {
+                    set.tables.insert(kind.key().to_string(), s);
+                    Ok(())
+                });
+            }
+            if let Some(e) = error {
+                asks.push(Box::new(move |_: &mut AppState| Err(e)));
+            }
+        }
+        g => settings(ui, i, bg, set, w.cable_drawing, g, asks),
     }
 }
 
@@ -354,16 +365,18 @@ fn sets_bar(
         let l = ui.label(i.tr("File"));
         ui.add(egui::TextEdit::singleline(&mut w.path).desired_width(160.0))
             .labelled_by(l.id);
-        let p = std::path::PathBuf::from(w.path.trim());
+        let typed = w.path.trim().to_string();
         if ui.button(i.tr("Export")).clicked() {
-            let (p, n) = (p.clone(), w.chosen.clone());
+            let (typed, n) = (typed.clone(), w.chosen.clone());
             asks.push(Box::new(move |s: &mut AppState| {
+                let p = s.harness_dir(DISPLAY_DIR_SETTING).join(typed);
                 let text = dc::export(s.project_doc()?, &n)?;
                 std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))
             }));
         }
         if ui.button(i.tr("Import")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
+                let p = s.harness_dir(DISPLAY_DIR_SETTING).join(typed);
                 let text =
                     std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
                 s.display_sets("Import display configuration", |d| dc::import(d, &text))
@@ -477,8 +490,14 @@ fn settings(
                     Setting::Color(c) => color(ui, i, bg, c, i.tr(def.label)),
                     Setting::Bool(b) => ui.checkbox(b, "").labelled_by(l.id).changed(),
                     Setting::Number(x) => {
-                        let r = ui.add(egui::DragValue::new(x).speed(0.5)).labelled_by(l.id);
-                        r.changed()
+                        let drag = egui::DragValue::new(x);
+                        // A font is a number too, but one of a list.
+                        let drag = if def.key.ends_with(".font") {
+                            drag.speed(0.1).max_decimals(0)
+                        } else {
+                            drag.speed(0.5)
+                        };
+                        ui.add(drag).labelled_by(l.id).changed()
                     }
                     Setting::Text(t) if def.key == SYMBOL_PART => {
                         library_symbol(ui, i, t, Purpose::WireSymbol, asks)
@@ -801,6 +820,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_settings_of_tables_stand_below_each_other() {
+        // In a row they ran out of the window.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = open(tmp.path());
+        click(&mut h, TABLES);
+        let at = |label| h.get_by_label(label).rect().min;
+        let (kind, title, header) = (at("Kind of table"), at("Use title"), at("Use header"));
+        assert!(kind.y < title.y && title.y < header.y);
+        assert_eq!(title.x, header.x);
     }
 
     #[test]

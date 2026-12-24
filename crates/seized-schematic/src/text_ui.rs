@@ -212,6 +212,22 @@ impl TextDialog {
     }
 }
 
+impl AppState {
+    /// The dialog for a new text: on nailboards and cable drawings in their project's font
+    /// (HDOC-072).
+    pub fn new_text_dialog(&self) -> TextDialog {
+        let mut d = TextDialog::insert(self.lang.clone());
+        if let (Some(p), Some(s)) = (self.selected_page, self.session())
+            && seized_core::harness_board::document_of_page(&s.doc, p).is_some()
+        {
+            d.font = self
+                .settings
+                .int(seized_core::harness_project_prefs::FONT_SETTING);
+        }
+        d
+    }
+}
+
 /// The dialog's contents; true when it closes.
 pub fn text_dialog_ui(
     state: &mut AppState,
@@ -633,7 +649,7 @@ impl AppState {
             if crate::property_panel::edit_text(current, &fmt) == d.text {
                 return Ok(());
             }
-            let value = seized_core::props::parse_value(def, &d.text, current, &fmt.lang)?;
+            let value = seized_core::props::parse_typed(def, &d.text, current, &fmt)?;
             vec![Change::SetProp {
                 id: d.id,
                 key: key.to_string(),
