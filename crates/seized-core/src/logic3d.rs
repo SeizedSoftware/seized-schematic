@@ -182,6 +182,14 @@ const FLIP: Quat = Quat {
     z: 0.0,
 };
 
+/// Between a face and what stands on it: Z turned round, X kept.
+pub fn flip() -> Rigid {
+    Rigid {
+        translation: v3(0.0, 0.0, 0.0),
+        rotation: FLIP,
+    }
+}
+
 /// A rotation of `degrees` about Z.
 pub fn about_z(degrees: f64) -> Rigid {
     let h = degrees.to_radians() / 2.0;
@@ -199,13 +207,9 @@ pub fn about_z(degrees: f64) -> Rigid {
 /// The world transform of an item placed with its handle frame `handle` (item coordinates)
 /// on mounting frame `target` (world), turned `degrees` about the target's Z (ADR-0128).
 pub fn place(handle: &Rigid, target: &Rigid, degrees: f64) -> Rigid {
-    let flip = Rigid {
-        translation: v3(0.0, 0.0, 0.0),
-        rotation: FLIP,
-    };
     target
         .then_inner(&about_z(degrees))
-        .then_inner(&flip)
+        .then_inner(&flip())
         .then_inner(&handle.inverse())
 }
 

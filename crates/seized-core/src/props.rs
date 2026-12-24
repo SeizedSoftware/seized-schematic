@@ -387,6 +387,7 @@ impl PropertyRegistry {
                 .category("Layout space"),
         );
         // 3D items (ADR-0120): the model and transform are internal, the name shown.
+        use crate::assembly3d as a3;
         use crate::placement3d as p3;
         self.define(
             crate::function::CLASS,
@@ -399,6 +400,19 @@ impl PropertyRegistry {
         self.define(
             crate::function::CLASS,
             PropertyDef::new(p3::CORNER_KEY, "Corner of the device", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(a3::NODE_KEY, "Assembly", ValueType::Bool).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                a3::POSITIONS_KEY,
+                "Positions of the assembly",
+                ValueType::Text,
+            )
+            .internal(),
         );
         for key in p3::PLACEMENT_KEYS {
             self.define(

@@ -345,6 +345,7 @@ pub fn paste(
     let mut ids = Vec::new();
     for (copy, row) in copies.iter().zip(rows) {
         let mut out = clone_objects(doc, &copy.objects, root);
+        crate::placeholder::follow(&copy.objects, &mut out, None, Some(root));
         renumber(doc, &changes, &mut out, mode);
         for (block, value) in &row.structure {
             let was = copy.objects[0].text(block.key());
