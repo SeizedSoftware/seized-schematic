@@ -913,7 +913,7 @@ mod tests {
         assert_eq!(Flavour::of(&doc).groups().len(), 6);
         assert_eq!(
             commands(&doc, &Node::Group(v, DocKind::Report), false),
-            vec![Command::Add]
+            vec![Command::Add, Command::Update]
         );
         assert_eq!(
             commands(&doc, &Node::Group(v, DocKind::Workspace), false),
