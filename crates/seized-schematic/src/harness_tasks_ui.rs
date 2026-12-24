@@ -193,7 +193,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                                 s.set_harness_task_filters(&all, &c)
                             }));
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Filter"));
                 ui.toggle_value(&mut p.manager, i.tr("Task manager"));
             });
             let shown: Vec<&seized_core::object::Object> = tk::tasks(doc, document)

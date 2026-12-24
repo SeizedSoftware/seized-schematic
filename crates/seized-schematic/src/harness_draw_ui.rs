@@ -9,7 +9,6 @@
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_library::ItemType;
-use seized_core::harness_navigator::At;
 use seized_core::harness_paths::{self as hpa, Draft, End, EndField, EndSide, PathKind};
 use seized_core::harness_trays as ct;
 use seized_core::object::{Document, Object, ObjectId};
@@ -96,7 +95,25 @@ impl AppState {
     /// A point clicked or typed: the start of a bundle, else the next control point; a
     /// cable tray's held to its placement mode (HWS-026).
     pub fn harness_path_point(&mut self, at: [f64; 3]) -> Result<(), String> {
-        let at = match &self.harness_drawing {
+        let at = self.held_harness_point(at);
+        let d = self
+            .harness_drawing
+            .as_mut()
+            .ok_or("Nothing is being drawn")?;
+        match d.draft.start {
+            None if d.draft.kind == PathKind::Wire => {
+                return Err("A wire starts at a pin or an auxiliary pin".into());
+            }
+            None => d.draft.start = Some(End::Free(at)),
+            Some(_) => d.draft.points.push(at),
+        }
+        Ok(())
+    }
+
+    /// `at` as the path being drawn takes it: a cable tray's point is held to its placement
+    /// mode (HWS-026).
+    pub(crate) fn held_harness_point(&self, at: [f64; 3]) -> [f64; 3] {
+        match &self.harness_drawing {
             Some(d) if d.draft.kind == PathKind::Tray => {
                 let mut placed: Vec<[f64; 3]> = d
                     .draft
@@ -111,19 +128,7 @@ impl AppState {
                 ct::constrain(d.mode, d.tray.up, &placed, at)
             }
             _ => at,
-        };
-        let d = self
-            .harness_drawing
-            .as_mut()
-            .ok_or("Nothing is being drawn")?;
-        match d.draft.start {
-            None if d.draft.kind == PathKind::Wire => {
-                return Err("A wire starts at a pin or an auxiliary pin".into());
-            }
-            None => d.draft.start = Some(End::Free(at)),
-            Some(_) => d.draft.points.push(at),
         }
-        Ok(())
     }
 
     /// A pin or auxiliary pin chosen: the start, else the end, which finishes the path.
@@ -341,53 +346,37 @@ impl AppState {
         })
     }
 
-    /// Takes the 3D view's click while drawing: the point where it lands (a mounting point,
-    /// a part's face, or the ground). `true` when the click was taken.
+    /// Takes the 3D view's click while drawing: the point aimed at, a wire's ends on the pins
+    /// clicked. `true` when the click was taken.
     pub fn take_harness_draw_click(&mut self) -> bool {
-        let Some(document) = self.open_harness_document_id() else {
-            return false;
-        };
-        if self.harness_drawing.is_none() && self.harness_add_point.is_none() {
+        if self.open_harness_document_id().is_none()
+            || (self.harness_drawing.is_none() && self.harness_add_point.is_none())
+        {
             return false;
         }
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let Some(s) = self.session() else {
-            return true;
-        };
-        let at = match crate::harness_place_ui::click_target(
-            &s.doc,
-            document,
-            c.origin,
-            c.dir,
-            0.0,
-            &|h| self.model_by_hash(h),
-        ) {
-            Some(At::Free(p)) => Some(p),
-            Some(At::Surface { point, .. }) => Some(point),
-            Some(At::MountingPoint { target, index }) => s.doc.get(target).and_then(|o| {
-                seized_core::harness_part_logic::placed_mounting_points(&s.doc, o)
-                    .get(index)
-                    .map(|m| m.1)
-            }),
-            None => None,
-        };
+        let last = self.harness_last_point();
+        let aim = self.harness_aim(&c, last).ok_or("Nothing there to aim at");
         // HWS-024: Add control point takes the next click on its path.
         if let Some(path) = self.harness_add_point.take() {
-            let r = match at {
-                Some(p) => self.add_harness_control_point(path, p),
-                None => Err("Click on a part or the ground".into()),
-            };
+            let r = aim
+                .map_err(String::from)
+                .and_then(|a| self.add_harness_control_point(path, a.point()));
             if let (Err(e), Some(panel)) = (r, &mut self.harness_panel) {
                 panel.message = Some(e);
             }
             return true;
         }
-        let r = match at {
-            Some(p) => self.harness_path_point(p),
-            None => Err("Click on a part or the ground".into()),
-        };
+        let wire = self
+            .harness_drawing
+            .as_ref()
+            .is_some_and(|d| d.draft.kind == PathKind::Wire);
+        let r = aim.map_err(String::from).and_then(|a| match a.on {
+            crate::harness_aim_ui::On::Pin(e) if wire => self.harness_path_end(e).map(drop),
+            _ => self.harness_path_point(a.point()),
+        });
         if let Some(d) = &mut self.harness_drawing {
             d.message = r.err();
         }

@@ -1,0 +1,265 @@
+//! A harness workspace worked with the mouse, through the application (T14.23, ADR-0280; spec
+//! HPRJ-060 to HPRJ-080, HWS-001, HWS-002).
+
+use super::view3d_mouse::{click, click_with, doc, point};
+use super::*;
+use seized_core::harness_doc as hd;
+use seized_core::harness_navigator::At;
+use seized_core::harness_paths::{self as hpa, End, EndSide, PathKind};
+use seized_core::harness_project as hpj;
+use seized_core::object::ObjectId;
+use seized_geom::view3d::{Vec3, Viewpoint, v3};
+
+use crate::handles3d::Handles;
+use crate::harness_place_ui::Source;
+use crate::viewport3d::Mark3d;
+
+/// An open workspace with the library beside it that has connector C-1.
+fn workspace(dir: &std::path::Path) -> (Checked, ObjectId) {
+    // Wide, so that the document panel and the windows lie beside the middle of the view.
+    let mut h = harness_sized(dir, 3000.0);
+    let s = &mut h.state_mut().state;
+    let lib = s.create_harness_library(dir, "Lib", "").unwrap();
+    s.create_harness_project(
+        &dir.join("work"),
+        "Car",
+        &["A".to_string()],
+        Some(&lib.display().to_string()),
+        hpj::Flavour::Harness,
+    )
+    .unwrap();
+    crate::harness_place_ui::tests::library_connector(s, "C-1");
+    let d = &s.session().unwrap().doc;
+    let v = hpj::variants(d)[0].id;
+    let ws = hpj::documents(d, v, hpj::DocKind::Workspace)[0].id;
+    s.open_harness_document(ws).unwrap();
+    h.run_steps(4);
+    (h, ws)
+}
+
+fn connector(h: &mut Checked, ws: ObjectId, x: f64) -> ObjectId {
+    let at = At::Free([x, 0.0, 0.0]);
+    let s = &mut h.state_mut().state;
+    s.place_harness_part(ws, Source::Library, "C-1", "", at)
+        .unwrap()
+}
+
+/// `width` mm of the scene each way around the origin, so that a click lands where the test
+/// means whatever the document holds.
+fn look(h: &mut Checked, from: Viewpoint) {
+    let s = &mut h.state_mut().state;
+    s.selection3d.clear();
+    s.view3d.go_to(from.view(), false);
+    s.view3d
+        .zoom_to(v3(-150.0, -150.0, -150.0), v3(150.0, 150.0, 150.0));
+    h.run_steps(3);
+}
+
+fn key(h: &mut Checked, modifiers: egui::Modifiers, k: egui::Key) {
+    h.key_press_modifiers(modifiers, k);
+    h.run_steps(2);
+}
+
+fn right_click(h: &mut Checked, p: Vec3) {
+    let pos = point(h, p);
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+fn position(h: &Checked, id: ObjectId) -> Vec3 {
+    let [x, y, z] = hd::position(doc(h).get(id).unwrap());
+    v3(x, y, z)
+}
+
+fn near(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() < 1.5
+}
+
+fn on(h: &Checked, p: Vec3) -> egui::Pos2 {
+    h.state().state.view3d.on_screen(p)
+}
+
+fn message(h: &Checked) -> Option<String> {
+    let p = h.state().state.harness_panel.as_ref()?;
+    p.message.clone()
+}
+
+#[test]
+fn a_frame_selects_and_the_handles_move_and_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let (a, b) = (connector(&mut h, ws, 0.0), connector(&mut h, ws, 60.0));
+    look(&mut h, Viewpoint::Top);
+    let (from, to) = (on(&h, v3(-20.0, 25.0, 0.0)), on(&h, v3(80.0, -25.0, 0.0)));
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    let mut both = h.state().state.selection3d.clone();
+    both.sort();
+    assert_eq!(both, [a, b]);
+    // Drawn to the left it takes what it touches.
+    let (from, to) = (on(&h, v3(75.0, 25.0, 0.0)), on(&h, v3(60.0, -25.0, 0.0)));
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert_eq!(h.state().state.selection3d, [b]);
+    // HPRJ-005: M shows the handles, an arrow moves along its axis only.
+    point(&mut h, v3(100.0, 100.0, 0.0));
+    key(&mut h, egui::Modifiers::NONE, egui::Key::M);
+    assert_eq!(h.state().state.harness_mouse.handles, Some(Handles::Move));
+    let grip = 60.0 * h.state().state.view3d.camera.scale;
+    let (from, to) = (
+        on(&h, v3(60.0, grip, 0.0)),
+        on(&h, v3(67.0, grip + 40.0, 0.0)),
+    );
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert_eq!(message(&h), None);
+    assert!(near(position(&h, b), v3(60.0, 40.0, 0.0)));
+    assert_eq!(position(&h, a), v3(0.0, 0.0, 0.0));
+    // HPRJ-071: what is anchored says why it stays.
+    h.state_mut()
+        .state
+        .anchor_harness_objects(&[b], true)
+        .unwrap();
+    h.run_steps(2);
+    let (from, to) = (
+        on(&h, v3(60.0, 40.0 + grip, 0.0)),
+        on(&h, v3(60.0, grip, 0.0)),
+    );
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert!(near(position(&h, b), v3(60.0, 40.0, 0.0)));
+    assert!(message(&h).unwrap().contains("anchored"));
+    // Esc puts the handles away, Delete the object.
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(h.state().state.harness_mouse.handles, None);
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Delete);
+    assert!(doc(&h).get(b).is_none() && doc(&h).get(a).is_some());
+}
+
+#[test]
+fn a_wire_is_drawn_from_pin_to_pin_and_its_point_dragged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let (a, b) = (connector(&mut h, ws, -60.0), connector(&mut h, ws, 60.0));
+    look(&mut h, Viewpoint::Top);
+    point(&mut h, v3(100.0, 100.0, 0.0));
+    key(&mut h, egui::Modifiers::NONE, egui::Key::W);
+    assert!(h.state().state.harness_drawing.is_some());
+    click(&mut h, v3(-60.0, 0.0, 0.0));
+    let start = h.state().state.harness_drawing.as_ref().unwrap();
+    assert!(matches!(start.draft.start, Some(End::Pin { placement, .. }) if placement == a));
+    // HPRJ-003: Y holds the next point to the Y axis through the last one.
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Y);
+    click(&mut h, v3(-20.0, 50.0, 0.0));
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Y);
+    let d = h.state().state.harness_drawing.as_ref().unwrap();
+    let p = d.draft.points[0];
+    assert!(
+        (p[0] + 60.0).abs() < 1e-6 && (p[1] - 50.0).abs() < 1.5,
+        "{p:?}"
+    );
+    // The path is seen before it is there.
+    point(&mut h, v3(40.0, 50.0, 0.0));
+    let seen = h.state().state.view3d.overlay.iter();
+    assert!(seen.clone().any(|m| matches!(m, Mark3d::Text { .. })));
+    click(&mut h, v3(60.0, 0.0, 0.0));
+    assert!(h.state().state.harness_drawing.is_none());
+    let wire = h.state().state.selection3d[0];
+    let o = doc(&h).get(wire).unwrap();
+    assert!(matches!(hpa::end(o, EndSide::B), End::Pin { placement, .. } if placement == b));
+    // HWS-023: its control point goes with the mouse.
+    let (from, to) = (on(&h, v3(-60.0, 50.0, 0.0)), on(&h, v3(0.0, 80.0, 0.0)));
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert_eq!(message(&h), None);
+    let points = hpa::points(doc(&h), doc(&h).get(wire).unwrap());
+    assert!(near(points[1].at, v3(0.0, 80.0, 0.0)), "{points:?}");
+    // The chosen point is deleted, not the wire.
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Delete);
+    let points = hpa::points(doc(&h), doc(&h).get(wire).unwrap());
+    assert_eq!(points.len(), 2);
+}
+
+#[test]
+fn the_right_button_ends_a_bundle_and_opens_the_menu() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let a = connector(&mut h, ws, 0.0);
+    look(&mut h, Viewpoint::Top);
+    point(&mut h, v3(100.0, 100.0, 0.0));
+    key(&mut h, egui::Modifiers::NONE, egui::Key::B);
+    for x in [-90.0, -40.0, 90.0] {
+        click(&mut h, v3(x, 70.0, 0.0));
+    }
+    right_click(&mut h, v3(90.0, -70.0, 0.0));
+    let s = &h.state().state;
+    assert!(s.harness_drawing.is_none());
+    let o = doc(&h).get(s.selection3d[0]).unwrap();
+    assert_eq!(o.text(hd::PATH_KIND_KEY), PathKind::Bundle.key());
+    assert_eq!(hpa::points(doc(&h), o).len(), 3);
+    // HPRJ-026: the menu is for the object under the button.
+    right_click(&mut h, v3(3.0, 3.0, 10.0));
+    assert_eq!(h.state().state.selection3d, [a]);
+    // The panel has a button of this name too; the menu's lies at the pointer.
+    let at = on(&h, v3(3.0, 3.0, 10.0));
+    h.get_all_by_role_and_label(Role::Button, "Hide")
+        .min_by(|a, b| {
+            let far = |n: &egui_kittest::Node| n.rect().distance_to_pos(at);
+            far(a).total_cmp(&far(b))
+        })
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    assert!(hd::hidden(doc(&h).get(a).unwrap()));
+    // HPRJ-065: what is not drawn is not picked; interactive visibility shows it with a click.
+    click(&mut h, v3(3.0, 3.0, 10.0));
+    assert!(h.state().state.selection3d.is_empty());
+    key(&mut h, egui::Modifiers::NONE, egui::Key::A);
+    click(&mut h, v3(3.0, 3.0, 10.0));
+    assert!(!hd::hidden(doc(&h).get(a).unwrap()));
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    let panel = h.state().state.harness_panel.as_ref().unwrap();
+    assert!(!panel.view.interactive);
+}
+
+#[test]
+fn a_part_in_hand_is_seen_turned_and_put_on_a_face() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let a = connector(&mut h, ws, 0.0);
+    look(&mut h, Viewpoint::Top);
+    h.state_mut().state.harness_navigator = Some(crate::harness_place_ui::PartNavigator {
+        chosen: Some(("C-1".into(), String::new())),
+        armed: true,
+        angle: 90.0,
+        ..Default::default()
+    });
+    h.run_steps(2);
+    let quiet = h.state().state.view3d.overlay.len();
+    point(&mut h, v3(5.0, 5.0, 10.0));
+    assert!(h.state().state.view3d.overlay.len() > quiet + 11);
+    key(&mut h, egui::Modifiers::NONE, egui::Key::R);
+    click(&mut h, v3(5.0, 5.0, 10.0));
+    let id = h.state().state.selection3d[0];
+    assert_ne!(id, a);
+    assert!(near(position(&h, id), v3(5.0, 5.0, 10.0)));
+    let x = hd::frame(doc(&h).get(id).unwrap())
+        .q
+        .rotate(v3(1.0, 0.0, 0.0));
+    assert!((x - v3(0.0, 1.0, 0.0)).length() < 1e-9);
+    // It follows what it stands on.
+    let s = &mut h.state_mut().state;
+    s.move_harness_objects(&[a], [0.0, 0.0, 20.0], false)
+        .unwrap();
+    assert!(near(position(&h, id), v3(5.0, 5.0, 30.0)));
+    // The right button puts the part away; Ctrl adds to the selection.
+    right_click(&mut h, v3(-90.0, -90.0, 0.0));
+    assert!(!h.state().state.harness_navigator.as_ref().unwrap().armed);
+    click(&mut h, v3(-90.0, -90.0, 0.0));
+    click(&mut h, v3(-8.0, -8.0, 30.0));
+    click_with(&mut h, v3(12.0, 12.0, 40.0), egui::Modifiers::COMMAND);
+    assert_eq!(h.state().state.selection3d, [a, id]);
+}

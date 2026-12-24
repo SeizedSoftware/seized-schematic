@@ -418,9 +418,9 @@ impl AppState {
 
     /// Takes the 3D view's click for an armed hub item. `true` when taken.
     pub fn take_hub_place_click(&mut self) -> bool {
-        let Some(document) = self.open_harness_document_id() else {
+        if self.open_harness_document_id().is_none() {
             return false;
-        };
+        }
         let Some(key) = self
             .harness_hub_window
             .as_ref()
@@ -431,14 +431,9 @@ impl AppState {
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let at = self.session().and_then(|s| {
-            crate::harness_place_ui::click_target(&s.doc, document, c.origin, c.dir, 0.0, &|h| {
-                self.model_by_hash(h)
-            })
-        });
-        let r = match at {
-            Some(at) => self.place_from_hub(&key, at).map(drop),
-            None => Err("Click on a part or the ground".into()),
+        let r = match self.harness_aim(&c, None) {
+            Some(aim) => self.place_from_hub(&key, aim.placed(0.0)).map(drop),
+            None => Err("Nothing there to place on".into()),
         };
         if let Some(w) = &mut self.harness_hub_window {
             w.placing = None;

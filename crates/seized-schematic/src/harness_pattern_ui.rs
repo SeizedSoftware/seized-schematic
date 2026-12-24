@@ -240,7 +240,9 @@ pub fn section(
                             for (k, f) in Face::ALL.iter().enumerate() {
                                 ui.selectable_value(v, k, f.label());
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Face"));
                 }
                 // N flips the face (HPRJ-070).
                 if ui.input(|k| k.key_pressed(egui::Key::N))
