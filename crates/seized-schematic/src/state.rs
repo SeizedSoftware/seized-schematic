@@ -728,7 +728,15 @@ pub struct AppState {
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
     /// Reconnect in progress (HPRJ-073).
-    pub harness_reconnect: Option<crate::harness_connections_ui::Reconnect>,
+    pub harness_reconnect: Option<crate::harness_reconnect_ui::Reconnect>,
+    /// Add to cable unit waiting for its objects (HWS-033).
+    pub harness_cable_unit: Option<crate::harness_cable_units_ui::Adding>,
+    /// Why the last Replace was refused (HPRJ-063), until it is read.
+    pub harness_mismatch: Option<crate::harness_replace_ui::DataMismatch>,
+    /// Update parts from library, while its window is open (HPRJ-064).
+    pub harness_updating: Option<crate::harness_replace_ui::Updating>,
+    /// The rapid prototype in hand (HWS-052).
+    pub harness_prototype: Option<crate::harness_prototypes_ui::Prototype>,
     /// The surface protection that clicks stretch onto bundles and shrink off them (HPRJ-084).
     pub harness_reshape: Option<ObjectId>,
     /// The part being attached to what is clicked (HWS-014 … HWS-019).
@@ -1488,6 +1496,10 @@ impl AppState {
             harness_route_clicks: None,
             harness_connections_editor: None,
             harness_reconnect: None,
+            harness_prototype: None,
+            harness_mismatch: None,
+            harness_updating: None,
+            harness_cable_unit: None,
             harness_reshape: None,
             harness_attaching: None,
             harness_points: None,

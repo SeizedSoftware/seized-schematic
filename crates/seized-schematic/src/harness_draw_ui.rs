@@ -16,6 +16,7 @@ use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 use seized_geom::harness_path::Interpolation;
 
+use crate::harness_place_ui::Source;
 use crate::harness_visibility_ui::Look;
 use crate::state::AppState;
 
@@ -25,6 +26,8 @@ pub struct Drawing {
     pub draft: Draft,
     /// A wire's or cable's part number and variant in the library.
     pub part: (String, String),
+    /// Where that part is read from.
+    pub from: Source,
     /// Place an empty cable: its wires latent (HWS-006).
     pub empty: bool,
     /// A surface protection of that part along the points, not a path (HWS-028).
@@ -79,9 +82,11 @@ impl AppState {
     pub fn start_harness_path(&mut self, kind: PathKind) -> Result<(), String> {
         self.required_harness_document()?;
         self.harness_clicks_anew();
+        let (from, part) = self.harness_part_in_hand(kind);
         self.harness_drawing = Some(Drawing {
             draft: self.harness_remembered.start(kind),
-            part: self.harness_part_in_hand(kind),
+            from,
+            part,
             empty: false,
             protection: false,
             placement: None,
@@ -114,7 +119,7 @@ impl AppState {
     }
 
     /// The part chosen in the part navigator, when paths of `kind` are made of such parts.
-    fn harness_part_in_hand(&self, kind: PathKind) -> (String, String) {
+    fn harness_part_in_hand(&self, kind: PathKind) -> (Source, (String, String)) {
         let chosen = || {
             let nav = self.harness_navigator.as_ref()?;
             let (number, variant) = nav.chosen.clone()?;
@@ -130,7 +135,7 @@ impl AppState {
                 PathKind::Duct => t == ItemType::CableDuct,
                 _ => false,
             };
-            fits.then_some((number, variant))
+            fits.then_some((nav.from, (number, variant)))
         };
         chosen().unwrap_or_default()
     }
@@ -270,19 +275,15 @@ impl AppState {
         if let Some((n, v)) = part {
             // The wire or cable part comes into the project's parts copy (ADR-0155), a cable
             // with the objects it carries (HPRT-022).
-            let lib = self
-                .harness_library
-                .as_ref()
-                .ok_or("Open the harness library first")?;
+            let lib = self.harness_part_source(d.from)?;
             let project = &self.session().ok_or("No project is open")?.doc;
             let mut wanted = vec![(n.to_string(), v.to_string())];
-            if let Some(c) = seized_core::parts::find(&lib.db.session.doc, n, v) {
+            if let Some(c) = seized_core::parts::find(lib, n, v) {
                 for side in [EndSide::A, EndSide::B] {
                     wanted.extend(seized_core::harness_cable_map::end_object(c, side));
                 }
             }
-            changes =
-                seized_core::part_reference::store_parts(project, &lib.db.session.doc, &wanted)?;
+            changes = seized_core::part_reference::store_parts(project, lib, &wanted)?;
         }
         let id = if d.draft.kind == PathKind::Tray {
             // HWS-026: through its points, joining trays its ends lie on.
@@ -455,14 +456,11 @@ impl AppState {
             return self.harness_duct_done(d, id, made);
         }
         let (n, v) = (d.part.0.trim(), d.part.1.trim());
-        let lib = self
-            .harness_library
-            .as_ref()
-            .ok_or("Open the harness library first")?;
+        let lib = self.harness_part_source(d.from)?;
         let project = &self.session().ok_or("No project is open")?.doc;
         let stored = seized_core::part_reference::store_parts(
             project,
-            &lib.db.session.doc,
+            lib,
             &[(n.to_string(), v.to_string())],
         )?;
         if !stored.is_empty() {
@@ -490,6 +488,9 @@ impl AppState {
 
     /// The space bar (HWS-022): the last drawing command again.
     pub fn repeat_harness_path(&mut self) -> Result<(), String> {
+        if self.repeat_harness_prototype() {
+            return Ok(());
+        }
         let kind = self
             .harness_remembered
             .last

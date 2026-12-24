@@ -192,6 +192,7 @@ mod harness_properties_ui;
 mod harness_protection_ui;
 mod harness_prototypes_ui;
 mod harness_query_ui;
+mod harness_reconnect_ui;
 mod harness_replace_ui;
 mod harness_report_ui;
 mod harness_route_ui;

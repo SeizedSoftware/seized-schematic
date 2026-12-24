@@ -115,7 +115,44 @@ Eine Rinne, die auf einer anderen beginnt oder endet, wird mit ihr verbunden. Zi
 * {cmd:harness.split}: Klicken Sie ein Bündel oder eine Kabelrinne dort an, wo geteilt wird.
 * {cmd:harness.place_loop}: Klicken Sie an, wo ein Pfad Mehrlänge speichert. Durchmesser, Windungen oder die Länge stellen Sie unter **Organisatoren** ein.
 
+* {cmd:harness.remove_special}: Klicken Sie einen Spleiß, eine Sicherung, eine Leuchte, einen Kondensator oder einen Widerstand auf einem Pfad an, dann das Ziel. Auf dem Pfad bleibt ein Kontrollpunkt.
+
 Jeder Befehl läuft weiter, bis Sie Esc drücken. Clips und Bauteile können Sie auch im Baum anklicken.
+
+Ein Spleiß oder eine andere Sonderkomponente, die Sie auf einen Pfad setzen, sitzt darauf und bewegt sich mit ihm.
+
+<a id="harness-prototypes"></a>
+### Ohne Bibliothek arbeiten
+
+Ein Rapid-Prototyp steht für ein Teil, das Sie noch nicht haben. Eine Bibliothek ist nicht nötig.
+
+1. Öffnen Sie **Rapid-Prototypen** im Dokumentbereich und klicken Sie eine Art an, oder nehmen Sie ihren Befehl, zum Beispiel {cmd:harness.prototype_cable}.
+2. Stellen Sie Größe, Farbe, Drähte oder Pins ein und klicken Sie **Fortfahren** oder drücken Sie die rechte Maustaste. Ohne **Vor dem Platzieren anzeigen** gelten sofort die Vorgaben des Projekts.
+3. Zeichnen Sie den Draht oder das Kabel wie jedes andere, oder klicken Sie an, wohin das Teil kommt. Die Leertaste nimmt den letzten Prototyp wieder auf.
+
+Ein gestricheltes Quadrat kennzeichnet Prototypen im Baum. Ist einer ausgewählt, ergänzt derselbe Abschnitt Drähte und Pins und ändert seine Eigenschaften. {cmd:harness.replace} setzt ein Teil der Bibliothek an seine Stelle.
+
+<a id="harness-replace"></a>
+### Teile ersetzen und aktualisieren
+
+1. Wählen Sie das neue Teil im Teilenavigator und wählen Sie aus, was es ersetzt: Objekte einer Art.
+2. {cmd:harness.replace}. Namen, Orte und Drahtenden bleiben. Fehlt dem neuen Teil etwas, das benutzt wird, zum Beispiel ein Pin mit Draht, wird nichts ersetzt, und ein Fenster nennt, was fehlt.
+
+{cmd:harness.update_parts} nennt die Teile, die in der Bibliothek neuer sind. Haken Sie die gewünschten an und klicken Sie auf **Aktualisieren**.
+
+<a id="harness-reconnect"></a>
+### Einen Draht an einen anderen Pin setzen
+
+{cmd:harness.reconnect}: Klicken Sie den Draht oder das Flachbandkabel an, dann den Pin, den das Ende verlässt, dann den neuen. Hat das Teil mehrere Pins, wählen Sie den Pin im Fenster. Wiederholen Sie das, oder drücken Sie Esc.
+
+<a id="harness-cable-units"></a>
+### Objekte in Kabeleinheiten aufnehmen
+
+1. Wählen Sie die Objekte aus und nehmen Sie {cmd:harness.add_to_cable_unit}. Ein einzelnes Objekt kommt sofort in die einzige Einheit.
+2. Sonst wählen Sie die Einheit und haken an, was hineinkommt: Zu einem Kabel werden auch seine Stecker, Etiketten, Kabelbinder und Schutzhüllen angeboten. Sie können dabei weitere Objekte auswählen.
+3. **OK** nimmt sie auf. Ist nichts angehakt, entsteht eine leere Einheit.
+
+Ein Objekt gehört höchstens einer Einheit an. **Kabeleinheit ändern** im Menü einer Einheit zeigt ihren Inhalt.
 
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen

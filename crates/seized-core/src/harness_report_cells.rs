@@ -173,6 +173,9 @@ const CONNECTABLE: Set = &[
     ("terminal_core_size", "Terminal core size"),
     ("terminal_material", "Terminal material"),
     ("terminal_outside_diameter", "Terminal outside diameter"),
+    ("coating", "Coating"),
+    ("coating_length", "Coating length"),
+    ("coating_material", "Coating material"),
     ("parent_assembly", "Parent assembly"),
     ("parent_cable", "Parent cable"),
     ("position_x", "Position X"),
@@ -214,7 +217,12 @@ const PROTECTION: Set = &[
 /// Each type's own keywords, its first columns; the rest of its set follows.
 fn own(t: ReportType) -> Set {
     match t {
-        ReportType::Accessory => &[("name", "Name"), ("host", "Host"), ("amount", "Amount")],
+        ReportType::Accessory => &[
+            ("name", "Name"),
+            ("host", "Host"),
+            ("amount", "Amount"),
+            ("category", "Category"),
+        ],
         ReportType::AssemblyDevice => &[
             ("name", "Name"),
             ("assembly_name", "Assembly name"),
@@ -952,6 +960,20 @@ pub fn pin_cells(
             of_terminal(pn::OUTSIDE_DIAMETER_KEY),
         ),
     ];
+    // HPRJ-085: the coatings of the wire ends there.
+    let coatings: Vec<(f64, String)> = wires
+        .iter()
+        .filter_map(|(w, s)| crate::harness_connections::coating(doc.get(*w)?, *s))
+        .collect();
+    let listed = |of: &dyn Fn(&(f64, String)) -> String| {
+        let cells: Vec<String> = coatings.iter().map(of).collect();
+        cells.join(&crate::harness_prefs::naming().values)
+    };
+    out.extend([
+        ("coating", listed(&|_| "Yes".to_string())),
+        ("coating_length", listed(&|c| mm(c.0))),
+        ("coating_material", listed(&|c| c.1.clone())),
+    ]);
     out.extend(crimp);
     out
 }

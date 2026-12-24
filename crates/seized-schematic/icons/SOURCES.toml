@@ -51,9 +51,22 @@
 "data.plc_import" = { kind = "own", from = "a PLC rack with an import arrow" }
 "data.cloud" = { kind = "own", from = "a cloud with a folder" }
 "data.cloud_master_data" = { kind = "own", from = "a cloud with arrows up and down" }
+"harness.add_to_cable_unit" = { kind = "own", from = "a frame around two lines and a plus" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
 "harness.place_loop" = { kind = "own", from = "a line with a loop in it" }
+"harness.prototype_cable" = { kind = "own", from = "a cable with its cores in a dashed square" }
+"harness.prototype_capacitor" = { kind = "own", from = "a capacitor in a dashed square" }
+"harness.prototype_connectable" = { kind = "own", from = "a connector in a dashed square" }
+"harness.prototype_fuse" = { kind = "own", from = "a fuse in a dashed square" }
+"harness.prototype_light" = { kind = "own", from = "a lamp in a dashed square" }
+"harness.prototype_resistor" = { kind = "own", from = "a resistor in a dashed square" }
+"harness.prototype_ribbon_cable" = { kind = "own", from = "a ribbon cable in a dashed square" }
+"harness.prototype_splice" = { kind = "own", from = "a splice in a dashed square" }
+"harness.prototype_wire" = { kind = "own", from = "a wire in a dashed square" }
+"harness.reconnect" = { kind = "own", from = "a wire end moving from one pin to the next" }
+"harness.remove_special" = { kind = "own", from = "a component lifted off a line" }
+"harness.replace" = { kind = "own", from = "two boxes changing places" }
 "harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
@@ -80,6 +93,7 @@
 "harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
 "harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }
 "harness.project_from_schematic" = { kind = "own", from = "a schematic sheet, a wire and a plus" }
+"harness.update_parts" = { kind = "own", from = "library books with a refresh arc" }
 "harness.wire_harness_create" = { kind = "own", from = "a branching harness with a plus" }
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }

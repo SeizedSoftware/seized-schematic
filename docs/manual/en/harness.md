@@ -121,7 +121,48 @@ A tray that starts or ends on another is joined to it. Drag the common end and a
 * {cmd:harness.split}: click a bundle or a cable tray where it is to be split.
 * {cmd:harness.place_loop}: click where a path stores extra length. Set diameter, turns or the length under **Organizers**.
 
+* {cmd:harness.remove_special}: click a splice, fuse, light, capacitor or resistor on a path, then where it goes. A control point stays on the path.
+
 Each command goes on until you press Esc. In the tree you can click clips and components too.
+
+A splice or another special component you place on a path sits on it and moves with it.
+
+<a id="harness-prototypes"></a>
+<!-- help: #harness_prototype -->
+### Work without a library
+
+A rapid prototype stands for a part you do not have yet. No library is needed.
+
+1. Open **Rapid prototypes** in the document panel and click a kind, or use its command, for example {cmd:harness.prototype_cable}.
+2. Set size, colour, wires or pins, then click **Continue** or press the right mouse button. Without **Show before placing**, the project's defaults are used at once.
+3. Draw the wire or cable as any other, or click where the part goes. The space bar takes the last prototype up again.
+
+A dashed square marks prototypes in the tree. With one selected, the same section adds wires and pins and changes its properties. {cmd:harness.replace} puts a library part in its place.
+
+<a id="harness-replace"></a>
+<!-- help: #harness_mismatch; #harness_update_parts -->
+### Replace and update parts
+
+1. Choose the new part in the part navigator and select what it replaces, objects of one kind.
+2. {cmd:harness.replace}. Names, places and wire ends stay. If the new part lacks something that is in use, for example a pin with a wire, nothing is replaced and a window lists what is missing.
+
+{cmd:harness.update_parts} lists the parts that are newer in the library. Tick those you want and click **Update**.
+
+<a id="harness-reconnect"></a>
+<!-- help: #harness_reconnect -->
+### Move a wire to another pin
+
+{cmd:harness.reconnect}: click the wire or ribbon cable, then the pin its end leaves, then the pin it goes to. On a part with several pins, choose the pin in the window. Repeat, or press Esc.
+
+<a id="harness-cable-units"></a>
+<!-- help: #harness_cable_unit -->
+### Put objects into cable units
+
+1. Select the objects and choose {cmd:harness.add_to_cable_unit}. A single object goes straight into the only unit there is.
+2. Otherwise choose the unit and tick what goes in: with a cable, its connectors, labels, ties and protections are offered too. You can select more objects meanwhile.
+3. **OK** adds them. With nothing ticked, an empty unit is made.
+
+An object is in one unit at most. **Modify cable unit** in the menu of a unit shows its content.
 
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->

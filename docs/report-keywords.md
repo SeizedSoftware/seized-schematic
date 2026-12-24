@@ -25,6 +25,7 @@ Templates may also use `$project$`, `$date$` and `$time$` anywhere.
 | `name` | Name |
 | `host` | Host |
 | `amount` | Amount |
+| `category` | Category |
 | `project` | Project |
 | `document` | Document |
 | `harness` | Wire harness |
@@ -474,6 +475,9 @@ Templates may also use `$project$`, `$date$` and `$time$` anywhere.
 | `terminal_core_size` | Terminal core size |
 | `terminal_material` | Terminal material |
 | `terminal_outside_diameter` | Terminal outside diameter |
+| `coating` | Coating |
+| `coating_length` | Coating length |
+| `coating_material` | Coating material |
 | `parent_assembly` | Parent assembly |
 | `parent_cable` | Parent cable |
 | `position_x` | Position X |
@@ -549,6 +553,9 @@ Templates may also use `$project$`, `$date$` and `$time$` anywhere.
 | `terminal_core_size` | Terminal core size |
 | `terminal_material` | Terminal material |
 | `terminal_outside_diameter` | Terminal outside diameter |
+| `coating` | Coating |
+| `coating_length` | Coating length |
+| `coating_material` | Coating material |
 | `parent_assembly` | Parent assembly |
 | `parent_cable` | Parent cable |
 | `position_x` | Position X |

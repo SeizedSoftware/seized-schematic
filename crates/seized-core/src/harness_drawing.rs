@@ -1197,7 +1197,7 @@ impl<'a> Draw<'a> {
 
     /// Coatings on wire ends (HDOC-014): a filled stretch of the wire.
     fn coatings(&mut self) {
-        if !self.cable || !self.set.flag("coating.place") {
+        if !self.set.flag("coating.place") {
             return;
         }
         for p in self.l.pins.clone() {
@@ -1663,7 +1663,7 @@ pub(crate) fn symbol_places(
     };
     let part = doc.get(pl).and_then(|o| part_of(doc, o));
     let inside: Vec<Option<ObjectId>> = part
-        .filter(|p| crate::harness_board_tables::is_assembly(p))
+        .filter(|p| crate::harness_report_types::is_assembly(p))
         .filter(|p| !crate::harness_board_tables::prefers_symbol(p))
         .map(|p| crate::harness_part_logic::contents(doc, p.id))
         .unwrap_or_default()

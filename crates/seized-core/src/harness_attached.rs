@@ -179,7 +179,102 @@ pub fn place_terminal_at(
         .into_iter()
         .find(|(w, s)| !taken(*w, *s))
         .ok_or("Every wire there has its terminal")?;
-    place_terminal_on_end(doc, document, w, s, number, variant)
+    let (id, change) = place_terminal_on_end(doc, document, w, s, number, variant)?;
+    let Change::Insert(mut o) = change else {
+        return Ok((id, change));
+    };
+    // The same part again where the wires share one: it is the first one's.
+    if let Some(first) = first_of(doc, document, placement, pin)
+        && one_terminal(doc, document, placement, pin)
+        && (first.text(PART_KEY), first.text(VARIANT_KEY)) == (number, variant)
+    {
+        o.props
+            .insert_raw(SHARED_KEY, 0, Value::Text(first.id.0.to_string()));
+    }
+    Ok((id, Change::Insert(o)))
+}
+
+/// The terminals on the wire ends on pin `pin` of `placement`.
+fn terminals_on(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    pin: ObjectId,
+) -> Vec<&Object> {
+    let ends = wires_on(doc, document, placement, pin);
+    let there = |a: &&Object| {
+        Kind::of(a) == Some(Kind::Terminal)
+            && ends.iter().any(|(w, s)| {
+                ObjectId::parse(a.text(WIRE_KEY)) == Some(*w) && a.text(SIDE_KEY) == side_text(*s)
+            })
+    };
+    all(doc, document).into_iter().filter(there).collect()
+}
+
+/// The terminal on pin `pin` of `placement` the others there would share.
+fn first_of(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    pin: ObjectId,
+) -> Option<&Object> {
+    let there = terminals_on(doc, document, placement, pin);
+    there.into_iter().find(|a| a.text(SHARED_KEY).is_empty())
+}
+
+/// Whether the wires on pin `pin` of `placement` share a terminal.
+pub fn one_terminal(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    pin: ObjectId,
+) -> bool {
+    let host = doc.get(placement);
+    let part = host.and_then(|h| {
+        crate::part_reference::stored(doc, h.text(hd::PART_KEY), h.text(hd::VARIANT_KEY))
+    });
+    match (host, part, doc.get(pin)) {
+        (Some(h), Some(part), Some(pin)) => shares_terminal(doc, document, h, part, pin),
+        _ => false,
+    }
+}
+
+/// Use one wire terminal for multiple wires (HPRJ-073), `on` or off, for every pin of
+/// `placement`: terminals of the same part on one pin become one, or each wire has its own.
+pub fn share_terminals(
+    doc: &Document,
+    document: ObjectId,
+    placement: ObjectId,
+    on: bool,
+) -> Result<Vec<Change>, String> {
+    let host = doc.get(placement).ok_or("No such part")?;
+    let part =
+        crate::part_reference::stored(doc, host.text(hd::PART_KEY), host.text(hd::VARIANT_KEY))
+            .ok_or("The part is not in the project")?;
+    let mut out = vec![Change::set(placement, ONE_TERMINAL_KEY, Value::Bool(on))];
+    for pin in pn::pins(doc, part.id) {
+        let there = terminals_on(doc, document, placement, pin.id);
+        let first = there.iter().find(|a| a.text(SHARED_KEY).is_empty());
+        for a in &there {
+            let key = |o: &Object| {
+                (
+                    o.text(PART_KEY).to_string(),
+                    o.text(VARIANT_KEY).to_string(),
+                )
+            };
+            let of = first.filter(|f| on && f.id != a.id && key(f) == key(a));
+            let value = of.map(|f| Value::Text(f.id.0.to_string()));
+            if value.is_some() != !a.text(SHARED_KEY).is_empty() {
+                out.push(Change::SetProp {
+                    id: a.id,
+                    key: SHARED_KEY.into(),
+                    slot: 0,
+                    value,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The attached parts of document `document`.
@@ -648,11 +743,22 @@ fn suits(c: &Object, kind: Kind, t: Totals, cavity: Option<f64>) -> bool {
     }
 }
 
-/// Whether the wires on pin `pin` of `part` share a terminal (HPRJ-059): as the pin or the part
-/// says, else as the document does.
-fn shares_terminal(doc: &Document, document: ObjectId, part: &Object, pin: &Object) -> bool {
+/// On a placed part: whether the wires on one of its pins share a terminal (HPRJ-073), set in
+/// the connections editor.
+pub const ONE_TERMINAL_KEY: &str = "harness_placement.one_terminal";
+
+/// Whether the wires on pin `pin` of placement `host` share a terminal (HPRJ-059, HPRJ-073):
+/// as `host` says, else as the pin or the part does, else as the document.
+fn shares_terminal(
+    doc: &Document,
+    document: ObjectId,
+    host: &Object,
+    part: &Object,
+    pin: &Object,
+) -> bool {
     use crate::harness_doc_prefs as prefs;
-    pn::setting(part, pin, pn::MULTIPLE_TERMINAL_KEY)
+    host.get(ONE_TERMINAL_KEY)
+        .or_else(|| pn::setting(part, pin, pn::MULTIPLE_TERMINAL_KEY))
         .and_then(Value::as_bool)
         .unwrap_or_else(|| {
             doc.get(document)
@@ -826,7 +932,7 @@ pub fn auto_place(
                     }
                     (Kind::Terminal, ends) => {
                         // The same terminal on every wire end there, or one each.
-                        let one = o.one_terminal || shares_terminal(doc, document, part, pin);
+                        let one = o.one_terminal || shares_terminal(doc, document, p, part, pin);
                         let mut first = None;
                         for (w, s) in ends {
                             let id = made(&|x| {
@@ -1109,6 +1215,35 @@ mod tests {
         );
         apply_raw(&mut f.doc, cs);
         assert!(all(&f.doc, f.document).is_empty());
+    }
+
+    #[test]
+    fn wires_on_a_pin_share_a_terminal_when_the_editor_says_so() {
+        let mut f = fixture();
+        wire(&mut f, "W1", 1);
+        wire(&mut f, "W2", 1);
+        let place = |f: &mut Fx| {
+            let made = place_terminal_at(&f.doc, f.document, f.x1, f.pins[1], "T-S", "");
+            let (id, c) = made.unwrap();
+            apply_raw(&mut f.doc, vec![c]);
+            id
+        };
+        let shared = |f: &Fx, id| f.doc.get(id).unwrap().text(SHARED_KEY).to_string();
+        let (a, b) = (place(&mut f), place(&mut f));
+        assert_eq!((shared(&f, a), shared(&f, b)), Default::default());
+        // HPRJ-073: one for both, and each its own again.
+        for on in [true, false] {
+            let cs = share_terminals(&f.doc, f.document, f.x1, on).unwrap();
+            apply_raw(&mut f.doc, cs);
+            assert_eq!(one_terminal(&f.doc, f.document, f.x1, f.pins[1]), on);
+            assert_eq!([a, b].map(|id| shared(&f, id).is_empty()), [true, !on]);
+        }
+        // Placed by hand they are shared too.
+        let cs = share_terminals(&f.doc, f.document, f.x1, true).unwrap();
+        apply_raw(&mut f.doc, cs);
+        apply_raw(&mut f.doc, vec![Change::Remove(b)]);
+        let c = place(&mut f);
+        assert_eq!(shared(&f, c), a.0.to_string());
     }
 
     #[test]
