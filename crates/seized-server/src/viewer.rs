@@ -266,18 +266,24 @@ pub(crate) async fn search(
     Query(q): Query<SearchQuery>,
 ) -> Result<axum::Json<Vec<Hit>>, ApiError> {
     let dir = s.dir.clone();
-    with(s, h, move |c, who| {
+    let file = with(s, h, move |c, who| {
         let p = project(c, &who, &id, Op::OpenInViewer)?;
         let number = match q.version {
             Some(n) => n,
             None => p.current().ok_or_else(|| not_found("No version"))?.number,
         };
         let sha = version_sha(c, &id, number)?;
-        let text = std::fs::read_to_string(blob(&dir, &sha)).map_err(internal)?;
+        std::fs::File::open(blob(&dir, &sha)).map_err(internal)
+    })
+    .await?;
+    // Beside the database: a large project takes a while to read.
+    tokio::task::spawn_blocking(move || {
+        let text = std::io::read_to_string(file).map_err(internal)?;
         let form: Form = serde_json::from_str(&text).map_err(internal)?;
         Ok(axum::Json(seized_core::viewer::search(&form, &q.q)))
     })
     .await
+    .map_err(internal)?
 }
 
 /// `DELETE /viewer/projects/{id}/versions/{n}` (CLD-076): the version and its markups; the
