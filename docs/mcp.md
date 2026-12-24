@@ -119,9 +119,11 @@ The curated tools:
 | Tool | `cable.create`, `cable.set_part` (edit) | Creates a cable, drawn or unplaced; gives it a part and the part's conductors to its connections |
 | Tool | `terminal.create` (edit) | Creates the terminals of a strip, unplaced, from a numbering pattern |
 | Tool | `numbering.run` (edit) | Numbers devices, pages, terminals, cables or connections, all or those named |
-| Tool | `page.render` (read) | A page or a region of it as a PNG image, devices boxed and numbered with a key to their ids |
+| Tool | `page.render` (read) | A page or a region of it as a PNG image; devices, texts, graphics or connections boxed and numbered with a key to their ids |
+| Tool | `view.render_3d` (read) | A layout space or 3D harness document as a PNG image from a viewpoint, its items numbered |
+| Tool | `config.render_form` (read) | A form page of a configurator component as a PNG image, as the form editor shows it |
 | Tool | `objects.move` (edit) | Moves elements by millimetres |
-| Tool | `view.show` (read) | Opens a page in your editor and highlights objects on it |
+| Tool | `view.show` (read) | Opens a page in your editor, zooms to objects or a region and highlights the objects |
 | Tool | `checks.run` (read) | Runs the project checks over the project, pages or what changed since a checkpoint; stores nothing |
 | Tool | `explain` (read) | Explains a device (tag, cross-reference, connections) or a configurator value (formula, what it read) |
 | Tool | `config.instantiate`, `config.set_value`, `config.enable` (edit) | Builds a configured machine: components, values, on and off |
@@ -177,11 +179,18 @@ Tools that write files or reach outside the project do not offer it.
 
 ## Seeing the drawing
 
-`page.render` answers an image of the page ([ADR-0198](adr/0198-agent-visual-feedback.md)), every device boxed and
-numbered; its structured content lists each number with the device's id, tag and box in pixels and millimetres, the
-scale (`px_per_mm`) and where the image's top left corner lies on the page. `region` (`x`, `y`, `width`, `height` in
-mm, `y` up) renders a part of the page at the width asked for. `view.show` brings a page up in your editor and
-highlights what the agent is talking about.
+`page.render` answers an image of the page ([ADR-0198](adr/0198-agent-visual-feedback.md),
+[ADR-0300](adr/0300-agent-views-fixes-and-checkpoints.md)), every device boxed and numbered. `identifiers` names what is
+numbered: `devices`, `texts`, `graphics`, `connections`, or an empty list for the plain page. The structured content lists each
+number with the object's id, what it is and its box in pixels and millimetres (a connection: its longest line), the scale
+(`px_per_mm`) and where the image's top left corner lies on the page. `region` (`x`, `y`, `width`, `height` in mm, `y` up)
+renders a part of the page at the width asked for.
+
+`view.render_3d` renders a layout space or a 3D harness document, by id or name, from a `viewpoint` (`front`, `top`, `sw`, …),
+whole or fitted to the objects `ids`, with a number on each item. Your own 3D view stays as it is. `config.render_form` renders a
+page of a component's form UI.
+
+`view.show` brings a page up in your editor, zooms to what the agent is talking about or to a `region`, and highlights it.
 
 ## Checking and explaining
 

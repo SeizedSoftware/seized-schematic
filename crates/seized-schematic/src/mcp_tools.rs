@@ -273,7 +273,7 @@ impl AppState {
 }
 
 /// The tools of the project, its pages, the user's view and the history.
-const TOOLS: [Tool; 28] = [
+const TOOLS: [Tool; 30] = [
     Tool {
         name: "project.tree",
         title: "Project tree",
@@ -473,12 +473,32 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "page.render",
         title: "Render a page",
-        description: "Page `page`, or a `region` of it in mm, as a PNG image `width` pixels wide; with `identifiers` its devices are boxed and numbered, and the answer maps each number to the device's id, tag and box in pixels and mm (MCP-006)",
+        description: "Page `page`, or a `region` of it in mm, as a PNG image `width` pixels wide; what `identifiers` names (devices, texts, graphics, connections) is boxed and numbered, and the answer maps each number to the object's id and what it is, with its box in pixels and mm (MCP-006)",
         effect: Effect::Read,
         dry_run: false,
         input: crate::mcp_view::render_input,
         output: no_output,
         run: |s, _, a| crate::mcp_view::render_page(s, a),
+    },
+    Tool {
+        name: "view.render_3d",
+        title: "Render a 3D view",
+        description: "Layout space or 3D harness document `space` (id or name) as a PNG image seen from `viewpoint`, whole or fitted to the objects `ids`; its items are numbered unless `identifiers` is false, and the answer maps each number to the item's id, device tag and box in pixels. The user's own view stays as it is (MCP-006)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_view3d::input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_view3d::render(s, a),
+    },
+    Tool {
+        name: "config.render_form",
+        title: "Render a form page",
+        description: "Form page `page` of configurator component `component` as a PNG image, as the form editor shows it to the user; the first page when none is named. Answers the pages the component has (MCP-006)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_form_view::input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_form_view::render(s, a),
     },
     Tool {
         name: "objects.move",
@@ -493,7 +513,7 @@ const TOOLS: [Tool; 28] = [
     Tool {
         name: "view.show",
         title: "Show the user",
-        description: "Opens page `page` in the user's editor and highlights the objects `ids` there for a few seconds: pointing at what the agent means (MCP-006)",
+        description: "Opens page `page` in the user's editor, zooms to the objects `ids` or to `region`, and highlights the objects for a few seconds: pointing at what the agent means (MCP-006)",
         effect: Effect::Read,
         dry_run: false,
         input: crate::mcp_view::show_input,

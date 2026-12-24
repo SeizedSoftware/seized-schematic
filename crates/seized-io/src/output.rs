@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use krilla::text::Font;
-use seized_geom::{Point, pt};
+use seized_geom::{Point, Rect, pt};
 use skrifa::MetadataProvider;
 
 use crate::paint::{self, FontFace, Rgba, Surface};
@@ -307,44 +307,134 @@ pub(crate) fn draw_page<S: Surface<Font = OutputFont>>(
     }
     // PDAT-016: elements on layers that are not printed stay out of output.
     for it in page.content.drawn().filter(|it| it.format.print) {
-        let line = rgb(it.format.color);
-        let look = paint::Look {
-            line,
-            fill: rgb(it.format.fill_color),
-            pattern: if it.format.fill.solid() {
-                line
-            } else {
-                rgb(it.format.fill_color)
-            },
-        };
-        if let Some(t) = &it.text {
-            paint::text(s, t, fonts.get(&it.id), o.text_box_mm, line);
-            if let Some(target) = &it.link {
-                links.push((it.outline().vertices(), target.clone()));
-            }
-            continue;
-        }
-        if let Some(content) = &it.qr {
-            paint::qr(s, &it.shape, content, o.qr_shift_jis, INK, PAPER);
-            // GED-047: a code of a web or mail address links to it; other content does not.
-            if matches!(
-                seized_core::text::Link::of(content),
-                seized_core::text::Link::Web(_) | seized_core::text::Link::Mail(_)
-            ) {
-                links.push((it.shape.vertices(), content.clone()));
-            }
-            continue;
-        }
-        if let Some(file) = &it.image {
-            paint::image(s, &it.shape, file, INK);
-            continue;
-        }
-        if let Some((d, layer_color)) = &it.dim {
-            paint::dimension(s, d, rgb(*layer_color), line);
-            continue;
-        }
-        paint::element(s, &it.shape, &it.format, &look);
+        draw_item(s, it, fonts, o, links);
     }
+}
+
+/// Draws one element of a page, and collects its link.
+fn draw_item<S: Surface<Font = OutputFont>>(
+    s: &mut S,
+    it: &crate::scene::Item,
+    fonts: &HashMap<seized_core::object::ObjectId, OutputFont>,
+    o: &DrawOptions,
+    links: &mut Vec<(Vec<Point>, String)>,
+) {
+    let line = rgb(it.format.color);
+    let look = paint::Look {
+        line,
+        fill: rgb(it.format.fill_color),
+        pattern: if it.format.fill.solid() {
+            line
+        } else {
+            rgb(it.format.fill_color)
+        },
+    };
+    if let Some(t) = &it.text {
+        paint::text(s, t, fonts.get(&it.id), o.text_box_mm, line);
+        if let Some(target) = &it.link {
+            links.push((it.outline().vertices(), target.clone()));
+        }
+        return;
+    }
+    if let Some(content) = &it.qr {
+        paint::qr(s, &it.shape, content, o.qr_shift_jis, INK, PAPER);
+        // GED-047: a code of a web or mail address links to it; other content does not.
+        if matches!(
+            seized_core::text::Link::of(content),
+            seized_core::text::Link::Web(_) | seized_core::text::Link::Mail(_)
+        ) {
+            links.push((it.shape.vertices(), content.clone()));
+        }
+        return;
+    }
+    if let Some(file) = &it.image {
+        paint::image(s, &it.shape, file, INK);
+        return;
+    }
+    if let Some((d, layer_color)) = &it.dim {
+        paint::dimension(s, d, rgb(*layer_color), line);
+        return;
+    }
+    paint::element(s, &it.shape, &it.format, &look);
+}
+
+/// A surface that draws nothing and remembers what would have been covered.
+struct Extent<'a> {
+    builtin: &'a [Arc<Loaded>],
+    covered: Option<Rect>,
+}
+
+impl Extent<'_> {
+    fn cover(&mut self, points: &[Point], by: f64) {
+        for p in points {
+            let r = Rect::from_corners(pt(p.x - by, p.y - by), pt(p.x + by, p.y + by));
+            self.covered = Some(self.covered.map_or(r, |c| c.union(r)));
+        }
+    }
+}
+
+impl Surface for Extent<'_> {
+    type Font = OutputFont;
+
+    fn stroke(&mut self, points: &[Point], width: f64, _: Rgba) {
+        self.cover(points, width / 2.0);
+    }
+
+    fn outline(&mut self, ring: &[Point], width: f64, _: Rgba) {
+        self.cover(ring, width / 2.0);
+    }
+
+    fn fill(&mut self, polygon: &[Point], _: Rgba) {
+        self.cover(polygon, 0.0);
+    }
+
+    fn dot(&mut self, at: Point, r: f64, _: Rgba) {
+        self.cover(&[at], r);
+    }
+
+    fn measure(&mut self, text: &str, font: Option<&OutputFont>, em: f64) -> (f64, f64) {
+        measure(font.map_or(self.builtin, |f| &f.chain), text, em)
+    }
+
+    fn text(&mut self, run: &paint::TextRun<'_, OutputFont>) {
+        let (w, h) = self.measure(run.text, run.font, run.em);
+        if w <= 0.0 {
+            return;
+        }
+        let space = text_space(run.top_left, run.angle, false, 0.0);
+        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| space.apply(pt(x, y)));
+        self.cover(&corners, 0.0);
+    }
+
+    fn image(&mut self, corners: [Point; 4], _: &str) -> bool {
+        self.cover(&corners, 0.0);
+        true
+    }
+
+    fn tolerance(&self) -> f64 {
+        0.05
+    }
+}
+
+/// Each printed element of `page` with the rectangle (page mm) it covers as drawn.
+pub(crate) fn extents<'p>(
+    page: &Page<'p>,
+    builtin: &[Arc<Loaded>],
+    fonts: &HashMap<seized_core::object::ObjectId, OutputFont>,
+    o: &DrawOptions,
+) -> Vec<(&'p crate::scene::Item, Rect)> {
+    page.content
+        .drawn()
+        .filter(|it| it.format.print)
+        .filter_map(|it| {
+            let mut s = Extent {
+                builtin,
+                covered: None,
+            };
+            draw_item(&mut s, it, fonts, o, &mut Vec::new());
+            Some((it, s.covered?))
+        })
+        .collect()
 }
 
 /// The fonts of a page's texts: each text's own font first, then the built-in ones. Fonts

@@ -2355,7 +2355,7 @@ fn startup_windows(state: &mut AppState, ctx: &egui::Context) {
 }
 
 /// Applies the "Design" setting (UI-048) when it differs from the current preference.
-fn apply_theme(ctx: &egui::Context, theme: &str) {
+pub(crate) fn apply_theme(ctx: &egui::Context, theme: &str) {
     let pref = match theme {
         "light" => egui::ThemePreference::Light,
         "dark" => egui::ThemePreference::Dark,

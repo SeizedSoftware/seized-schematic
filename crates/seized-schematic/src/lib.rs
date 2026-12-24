@@ -229,6 +229,7 @@ mod mcp_config;
 #[cfg(test)]
 mod mcp_conformance;
 mod mcp_edit;
+mod mcp_form_view;
 mod mcp_live;
 mod mcp_offer;
 mod mcp_prompts;
@@ -239,6 +240,7 @@ mod mcp_stdio;
 mod mcp_tokens;
 mod mcp_tools;
 mod mcp_view;
+mod mcp_view3d;
 mod mechanics3d_ui;
 mod messages_ui;
 mod model_vars_ui;

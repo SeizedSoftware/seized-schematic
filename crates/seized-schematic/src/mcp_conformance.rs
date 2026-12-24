@@ -356,6 +356,13 @@ fn suite(t: &mut dyn Transport) {
         json!({"ids": [placed["id"]], "dx": 4, "dy": 0}),
     );
     run(s, t, "objects.delete", json!({"ids": [text["id"]]}));
+    let space = s.new_layout_space().unwrap();
+    run(
+        s,
+        t,
+        "view.render_3d",
+        json!({"space": space.0.to_string(), "width": 200, "height": 150}),
+    );
     run(s, t, "page.create", json!({"name": "9"}));
     run(s, t, "checks.run", json!({}));
     run(s, t, "changes.since", json!({}));

@@ -176,8 +176,9 @@ pub fn sessions_window(state: &mut AppState, ctx: &egui::Context) {
     }
     if let Some(l) = show
         && let Some(page) = l.page
+        && let Err(e) = state.show_to_user(page, l.objects, None)
     {
-        state.show_to_user(page, l.objects);
+        state.status = e;
     }
     if let Some(id) = end {
         state.end_mcp_session(&id);

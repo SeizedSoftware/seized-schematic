@@ -108,6 +108,16 @@ impl<'r, R: Resources> Renderer<'r, R> {
         Ok((p.take(), w, h))
     }
 
+    /// Each printed element of `page` with the rectangle (page mm) it covers as drawn.
+    pub fn extents<'p>(
+        &mut self,
+        page: &Page<'p>,
+        o: &Options,
+    ) -> Vec<(&'p crate::scene::Item, Rect)> {
+        let fonts = crate::output::page_fonts(page, &self.builtin, &mut self.loaded, self.res);
+        crate::output::extents(page, &self.builtin, &fonts, &o.draw)
+    }
+
     fn render(&mut self, page: &Page<'_>, o: &Options) -> Result<Pixmap, String> {
         let (w_mm, h_mm) = page.frame.size_mm;
         let area = o.area.unwrap_or(Rect {

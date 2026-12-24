@@ -1348,6 +1348,202 @@ fn agents_undo_only_their_own_steps_and_reverts_over_the_users_work_ask() {
     );
 }
 
+#[test]
+fn an_agent_picks_texts_graphics_and_connections_from_the_image() {
+    // MCP-006: everything on the page can be numbered, each with its exact box.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    s.fonts = crate::fonts::FontLibrary::new(Box::new(crate::fonts::testing::TestFonts));
+    let (page, _) = two_clients(&mut s, tmp.path(), 0);
+    let writer = session(&mut s, "W");
+    let call = |s: &mut AppState, name: &str, args: J| {
+        body(&s.handle_mcp_http(&request(Some("W"), Some(&writer), tool(name, args))))
+    };
+    let p = page.0.to_string();
+    for (n, y) in [("Q1", 200), ("K1", 140)] {
+        let r = call(
+            &mut s,
+            "symbol.place",
+            json!({"page": p, "library": "IEC_Symbol",
+            "number": 1, "x": 80, "y": y, "device_identifier": n}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    }
+    call(
+        &mut s,
+        "page.add_text",
+        json!({"page": p, "x": 200, "y": 100, "text": "Pump"}),
+    );
+    let (line, change) = seized_core::graphics::new_element(
+        page,
+        seized_geom::Shape::Line {
+            a: seized_geom::Point::new(200.0, 60.0),
+            b: seized_geom::Point::new(260.0, 60.0),
+        },
+    );
+    s.commit_on_page(page, "Line".into(), vec![change]).unwrap();
+    call(&mut s, "connections.update", json!({}));
+    let all = json!(["devices", "texts", "graphics", "connections"]);
+    let (img, m) = image_answer(&call(
+        &mut s,
+        "page.render",
+        json!({"page": p, "width": 1600, "identifiers": all}),
+    ));
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        img.save(std::path::Path::new(&dir).join("page.png"))
+            .unwrap();
+    }
+    let list = |k: &str| m[k].as_array().unwrap().clone();
+    assert_eq!(list("devices").len(), 2, "{m}");
+    // The text's box is around its letters, not a guess from their number.
+    let texts = list("texts");
+    assert_eq!((texts.len(), &texts[0]["text"]), (1, &json!("Pump")), "{m}");
+    let b = |d: &J, i: usize| d["box_mm"][i].as_f64().unwrap();
+    assert!((b(&texts[0], 0) - 200.0).abs() < 1.0, "{texts:?}");
+    let width = b(&texts[0], 2) - b(&texts[0], 0);
+    assert!((3.0..15.0).contains(&width), "{texts:?}");
+    let graphics = list("graphics");
+    assert_eq!(graphics.len(), 1, "{m}");
+    assert_eq!(graphics[0]["id"], line.0.to_string());
+    assert!((b(&graphics[0], 0) - 200.0).abs() < 0.5 && (b(&graphics[0], 2) - 260.0).abs() < 0.5);
+    // The connection between the two devices, numbered at the middle of its line.
+    let connections = list("connections");
+    assert_eq!(connections.len(), 1, "{m}");
+    let ends = connections[0].to_string();
+    assert!(ends.contains("-Q1") && ends.contains("-K1"), "{ends}");
+    let at = |i: usize| connections[0]["at_px"][i].as_f64().unwrap() as u32;
+    let near = (at(0)..at(0) + 14)
+        .flat_map(|x| (at(1) - 6..at(1) + 6).map(move |y| (x, y)))
+        .any(|(x, y)| img.get_pixel(x, y).0 == [200, 0, 160, 255]);
+    assert!(near, "the number stands beside the line");
+    // One number each, counted through all kinds.
+    let mut numbers: Vec<u64> = ["devices", "texts", "graphics", "connections"]
+        .iter()
+        .flat_map(|k| list(k))
+        .map(|d| d["n"].as_u64().unwrap())
+        .collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, [1, 2, 3, 4, 5]);
+    // Nothing asked for, nothing drawn over the page.
+    let (plain, m) = image_answer(&call(
+        &mut s,
+        "page.render",
+        json!({"page": p, "width": 1600, "identifiers": []}),
+    ));
+    assert!(m.get("devices").is_none());
+    assert!(!plain.pixels().any(|c| c.0 == [200, 0, 160, 255]));
+}
+
+#[test]
+fn an_agent_sees_a_layout_space_while_the_user_sees_their_own() {
+    // MCP-006: a 3D view from a viewpoint, its items numbered.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _, _) = crate::routing3d_ui::routing_tests::wired(tmp.path());
+    let space = s.view3d.layout_space.unwrap();
+    s.sync_view3d();
+    let (scene, view) = (s.view3d.scene.clone(), s.view3d.camera.view);
+    let mut render = |args: J| {
+        let mut a = json!({"space": space.0.to_string(), "width": 600, "height": 500});
+        a.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        let r = crate::mcp_view3d::render(&mut s, &a)?;
+        let png = seized_core::base64::decode(r[crate::mcp_view::IMAGE].as_str().unwrap()).unwrap();
+        Ok::<_, String>((image::load_from_memory(&png).unwrap().to_rgba8(), r))
+    };
+    let (front, m) = render(json!({"viewpoint": "front"})).unwrap();
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        let (sw, _) = render(json!({})).unwrap();
+        sw.save(std::path::Path::new(&dir).join("3d.png")).unwrap();
+    }
+    assert_eq!((front.width(), front.height()), (600, 500));
+    let items = m["items"].as_array().unwrap().clone();
+    assert!(items.len() >= 3, "the panel and its devices: {m}");
+    // What is told is in the picture, and a device is smaller than its panel.
+    let size = |d: &J| {
+        let b: Vec<f64> = (0..4).map(|i| d["box_px"][i].as_f64().unwrap()).collect();
+        assert!(
+            b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= 600.0 && b[3] <= 500.0,
+            "{d}"
+        );
+        (b[2] - b[0]) * (b[3] - b[1])
+    };
+    let device = items
+        .iter()
+        .find(|d| d["device_tag"].as_str().is_some_and(|t| !t.is_empty()))
+        .unwrap();
+    let largest = items.iter().map(size).fold(0.0, f64::max);
+    assert!(size(device) < largest, "{m}");
+    // Fitted to one device it is larger; from the top it looks different.
+    let (_, near) = render(json!({"viewpoint": "front", "ids": [device["id"]]})).unwrap();
+    assert!(near["px_per_mm"].as_f64().unwrap() > 2.0 * m["px_per_mm"].as_f64().unwrap());
+    let (top, _) = render(json!({"viewpoint": "top"})).unwrap();
+    assert_ne!(top.as_raw(), front.as_raw());
+    let e = render(json!({"space": "Nowhere"})).unwrap_err();
+    assert!(e.contains("there are:"), "{e}");
+    // The user's view is as it was.
+    assert_eq!(s.view3d.layout_space, Some(space));
+    assert_eq!(s.view3d.camera.view, view);
+    assert!(std::sync::Arc::ptr_eq(&s.view3d.scene, &scene));
+}
+
+#[test]
+fn an_agent_sees_a_form_page_as_the_editor_shows_it() {
+    // MCP-006: a form page as an image, through the server ("config.render_form").
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let m1 = crate::config_form_ui::tests::model(&mut s, tmp.path());
+    s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
+    s.settings
+        .set(TOKENS_SETTING, Value::Text("reader R read\n".into()))
+        .unwrap();
+    s.poll_mcp();
+    let reader = session(&mut s, "R");
+    let render = |s: &mut AppState, args: J| {
+        body(&s.handle_mcp_http(&request(
+            Some("R"),
+            Some(&reader),
+            tool("config.render_form", args),
+        )))
+    };
+    let r = render(&mut s, json!({"component": m1.0.to_string(), "width": 600}));
+    let (first, m) = image_answer(&r);
+    assert_eq!(m["page"], "main");
+    assert_eq!(m["pages"], json!(["main", "hidden"]));
+    assert_eq!(first.width(), 600);
+    assert!(
+        first.height() < 600,
+        "it ends with the page: {}",
+        first.height()
+    );
+    if let Some(dir) = std::env::var_os("SEIZED_LOOK") {
+        first
+            .save(std::path::Path::new(&dir).join("form.png"))
+            .unwrap();
+    }
+    let colours: std::collections::BTreeSet<[u8; 4]> = first.pixels().map(|p| p.0).collect();
+    assert!(
+        colours.len() > 20,
+        "letters have soft edges: {}",
+        colours.len()
+    );
+    // A value changed shows, and rendering kept nothing of its own.
+    let forms = s.config_workbench.as_ref().unwrap().forms.kept.clone();
+    s.write_form_value(m1, "Place", "A much longer place name")
+        .unwrap();
+    let (second, _) = image_answer(&render(
+        &mut s,
+        json!({"component": m1.0.to_string(), "width": 600}),
+    ));
+    assert_ne!(second.as_raw(), first.as_raw());
+    assert_eq!(s.config_workbench.as_ref().unwrap().forms.kept, forms);
+    let r = render(
+        &mut s,
+        json!({"component": m1.0.to_string(), "page": "nope"}),
+    );
+    assert!(r.to_string().contains("it has: main, hidden"), "{r}");
+}
+
 /// A tool's answer split into its image (decoded) and its structured content.
 fn image_answer(r: &J) -> (image::RgbaImage, J) {
     let content = r["result"]["content"].as_array().unwrap();
@@ -1446,6 +1642,21 @@ fn an_agent_sees_the_page_moves_a_device_it_picked_and_sees_it_moved() {
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert_eq!(s.selected_page, Some(page));
     assert_eq!(s.agent_marks.as_ref().unwrap().0.len(), 1);
+    // The view goes to the device, with some of the page around it, or to a region.
+    let (on, a, b) = s.zoom_request.take().unwrap();
+    let mm = |d: &J, i: usize| d["box_mm"][i].as_f64().unwrap();
+    assert_eq!(on, page);
+    assert!(a.x < mm(&moved, 0) && b.x > mm(&moved, 2), "{moved}: {a:?}");
+    assert!(b.x - a.x < 200.0, "not the whole page: {a:?} {b:?}");
+    let r = call(
+        &mut s,
+        "view.show",
+        json!({"page": p, "region": {"x": 10, "y": 20, "width": 30, "height": 40}}),
+    );
+    assert_eq!(
+        r["result"]["structuredContent"]["zoomed_to_mm"],
+        json!([10.0, 20.0, 40.0, 60.0])
+    );
     // Deterministic: the same page renders to the same pixels, those of the golden image
     // (the drawing area: the title block holds the time the page was changed).
     let drawing = |s: &mut AppState| {

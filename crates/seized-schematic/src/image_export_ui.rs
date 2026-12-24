@@ -301,14 +301,22 @@ impl AppState {
         self.with_renderer(p, width, |r, page, o| r.rgba(page, o))
     }
 
-    /// Runs `f` with a raster renderer and the options of a colour PNG `width` wide.
-    fn with_renderer<T>(
+    /// The printed elements of prepared page `p`, each with the page mm it covers as drawn.
+    pub(crate) fn page_extents<'p>(
         &mut self,
-        p: &crate::output_ui::Prepared,
+        p: &'p crate::output_ui::Prepared,
+    ) -> Result<Vec<(&'p seized_io::scene::Item, seized_geom::Rect)>, String> {
+        self.with_renderer(p, PREVIEW_WIDTH, |r, page, o| Ok(r.extents(page, o)))
+    }
+
+    /// Runs `f` with a raster renderer and the options of a colour PNG `width` wide.
+    fn with_renderer<'p, T>(
+        &mut self,
+        p: &'p crate::output_ui::Prepared,
         width: u32,
         f: impl FnOnce(
             &mut raster::Renderer<'_, OutputResources<'_>>,
-            &seized_io::output::Page<'_>,
+            &seized_io::output::Page<'p>,
             &raster::Options,
         ) -> Result<T, String>,
     ) -> Result<T, String> {

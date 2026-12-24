@@ -14,13 +14,13 @@ use serde_json::{Value as J, json};
 use crate::state::AppState;
 
 /// The open model, or why not.
-fn model(s: &AppState) -> Result<&Document, String> {
+pub(crate) fn model(s: &AppState) -> Result<&Document, String> {
     s.config_doc()
         .ok_or_else(|| "No configurator model is open".to_string())
 }
 
 /// A component, or a project's root, named by id or dotted name.
-fn component(doc: &Document, name: &str) -> Result<ObjectId, String> {
+pub(crate) fn component(doc: &Document, name: &str) -> Result<ObjectId, String> {
     if let Some(id) = ObjectId::parse(name).filter(|id| doc.get(*id).is_some()) {
         return Ok(id);
     }

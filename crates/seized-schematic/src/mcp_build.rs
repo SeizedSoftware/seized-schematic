@@ -100,6 +100,20 @@ fn designation(o: &Object, point: usize) -> &str {
 
 /// An object as an answer names it: its id, its device tag and its connection points.
 pub(crate) fn described(s: &AppState, id: ObjectId) -> J {
+    let mut j = named(s, id);
+    if let Ok(d) = doc(s)
+        && let Some(o) = d.get(id)
+    {
+        let points = points(d, o);
+        if points.as_array().is_some_and(|p| !p.is_empty()) {
+            j["points"] = points;
+        }
+    }
+    j
+}
+
+/// Object `id` by its id, class and, a device, its tag and a terminal's designation.
+pub(crate) fn named(s: &AppState, id: ObjectId) -> J {
     let Some(o) = doc(s).ok().and_then(|d| d.get(id)) else {
         return J::Null;
     };
@@ -110,12 +124,6 @@ pub(crate) fn described(s: &AppState, id: ObjectId) -> J {
         let designation = o.text(seized_core::terminal::DESIGNATION_KEY);
         if !designation.is_empty() {
             j["designation"] = json!(designation);
-        }
-    }
-    if let Ok(d) = doc(s) {
-        let points = points(d, o);
-        if points.as_array().is_some_and(|p| !p.is_empty()) {
-            j["points"] = points;
         }
     }
     j
@@ -289,7 +297,7 @@ fn end_schema(what: &str) -> J {
 }
 
 /// A connection as an answer names it.
-fn connection_json(s: &AppState, id: ObjectId) -> J {
+pub(crate) fn connection_json(s: &AppState, id: ObjectId) -> J {
     let Some(c) = doc(s)
         .ok()
         .and_then(|d| d.get(id))
@@ -459,16 +467,40 @@ fn connection_delete(s: &mut AppState, a: &J) -> Result<J, String> {
     Ok(json!({"changed": ids.len()}))
 }
 
+/// The connections drawn on page `page`, each with the longest line of its course.
+pub(crate) fn connection_lines(
+    x: &seized_core::command::Session,
+    page: ObjectId,
+) -> Vec<(ObjectId, Point, Point)> {
+    // Derived once for the page, not once for each connection.
+    let courses = connection::derive(&x.doc, &[page].into(), &x.connections);
+    connection::connections(&x.doc)
+        .filter(|c| c.pages().first() == Some(&page))
+        .filter_map(|c| {
+            let (a, b) = (c.source()?, c.target()?);
+            let w = courses
+                .iter()
+                .find(|w| (w.source, w.target) == (a, b) || (w.source, w.target) == (b, a))?;
+            let (p, q) = longest(&w.lines)?;
+            Some((c.0.id, p, q))
+        })
+        .collect()
+}
+
+fn longest(lines: &[(Point, Point)]) -> Option<(Point, Point)> {
+    lines
+        .iter()
+        .copied()
+        .max_by(|(a, b), (c, d)| a.distance(*b).total_cmp(&c.distance(*d)))
+}
+
 /// The longest line of connection `c`'s course on its page.
 fn longest_line(
     d: &Document,
     c: ConnectionRef<'_>,
     options: &connection::Options,
 ) -> Option<(Point, Point)> {
-    connection::course_of(d, c, options)?
-        .lines
-        .into_iter()
-        .max_by(|(a, b), (c, d)| a.distance(*b).total_cmp(&c.distance(*d)))
+    longest(&connection::course_of(d, c, options)?.lines)
 }
 
 /// The connection symbols a tool places, by the name it gives them.
