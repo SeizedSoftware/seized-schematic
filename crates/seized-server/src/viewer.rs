@@ -12,6 +12,7 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::ItemKind;
 use seized_core::cloud_access::Op;
+use seized_core::cloud_accounts::NoticeKind;
 use seized_core::viewer::{Form, Hit, Tier, Version, ViewerProject};
 use serde::Deserialize;
 
@@ -48,15 +49,7 @@ fn tier(c: &Connection, org: &str) -> Result<Tier, ApiError> {
 /// `seized-server tier`; CLD-070).
 pub fn set_tier(dir: &Path, org: &str, tier: Tier) -> Result<(), String> {
     let c = crate::open(dir)?;
-    let id: String = c
-        .query_row(
-            "SELECT id FROM organizations WHERE name = ?1",
-            params![org],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("There is no organization {org}"))?;
+    let id = crate::accounts::organizations::company(&c, org)?;
     c.execute(
         "INSERT INTO viewer_tiers (organization, tier) VALUES (?1, ?2)
          ON CONFLICT (organization) DO UPDATE SET tier = ?2",
@@ -155,7 +148,7 @@ pub(crate) async fn publish(
         Ok(())
     })
     .await?;
-    let (incoming, sha, _) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, _) = receive(&s, &h, body).await?;
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
         let text = std::fs::read_to_string(&path).map_err(internal)?;
@@ -215,6 +208,7 @@ pub(crate) async fn publish(
             params![item],
         )
         .map_err(internal)?;
+        crate::accounts::notices::tell(c, &who.account.id, NoticeKind::Published, &it.name)?;
         Ok((
             StatusCode::CREATED,
             axum::Json(project(c, &who, &id, Op::OpenInViewer)?),

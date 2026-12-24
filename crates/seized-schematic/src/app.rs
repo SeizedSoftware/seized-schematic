@@ -502,7 +502,7 @@ impl SeizedSchematicApp {
         let keys = if self.state.mcp_running.is_some() {
             Vec::new()
         } else {
-            self.state.keymap.active(self.state.view3d.hovered)
+            self.state.keymap.active(self.state.key_scopes())
         };
         self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
@@ -511,6 +511,7 @@ impl SeizedSchematicApp {
             // ADR-0243: nor while the running 3D command has a use of its own for it.
             if let Some(sc) = shortcut::parse(&key)
                 && !(self.state.view3d.hovered && self.state.wiring_uses(sc.logical_key))
+                && !self.state.harness_command_uses(sc.logical_key)
                 && ctx.input(|i| i.key_pressed(sc.logical_key))
                 && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
@@ -3180,6 +3181,7 @@ mod ui_tests {
     mod harness_connector;
     mod harness_drawing_style;
     mod harness_library;
+    mod harness_mouse;
     mod harness_window2d;
     mod harness_window3d;
     mod import3d;

@@ -162,12 +162,23 @@ pub fn highlighted(
     let mut out: Vec<(ObjectId, Option<[u8; 3]>)> = Vec::new();
     for o in doc.children(document).filter(|o| hd::highlighted(o)) {
         let c = color_of(o);
-        out.push((o.id, c));
-        if whole_path && o.class == hd::PATH_CLASS {
-            for s in hr::routed(o) {
-                if !out.iter().any(|(id, _)| *id == s.organizer) {
-                    out.push((s.organizer, c));
-                }
+        let with = if whole_path { whole(o) } else { vec![o.id] };
+        for id in with {
+            if !out.iter().any(|(x, _)| *x == id) {
+                out.push((id, c));
+            }
+        }
+    }
+    out
+}
+
+/// Object `o`, and the organizers it runs in when it is a path (HPRJ-079: Show whole path).
+pub fn whole(o: &Object) -> Vec<ObjectId> {
+    let mut out = vec![o.id];
+    if o.class == hd::PATH_CLASS {
+        for s in hr::routed(o) {
+            if !out.contains(&s.organizer) {
+                out.push(s.organizer);
             }
         }
     }

@@ -148,14 +148,14 @@ pub(crate) async fn upload(
     let name = check_name(&name)?.to_string();
     let path = check_path(&path)?;
     with(s.clone(), h.clone(), |_, who| {
-        if role_allows(who.account.role, Op::Upload) {
+        if role_allows(who.role, Op::Upload) {
             Ok(())
         } else {
             Err(forbidden("upload master data"))
         }
     })
     .await?;
-    let (incoming, sha, size) = receive(&s.dir, &h, body, s.max_upload).await?;
+    let (incoming, sha, size) = receive(&s, &h, body).await?;
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let t = now();

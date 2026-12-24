@@ -222,7 +222,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     for (label, t) in KINDS {
                         ui.selectable_value(&mut s.kind, t, i.tr(label));
                     }
-                });
+                })
+                .response
+                .accessible_name(i.tr("Type"));
             if s.kind != before {
                 s = s.clone().turned(s.kind, state);
             }

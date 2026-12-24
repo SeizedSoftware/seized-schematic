@@ -6,9 +6,14 @@
 
 use std::collections::BTreeSet;
 
+use seized_geom::model3d::Quat;
+use seized_geom::primitives::Placement;
+use seized_geom::view3d::{Vec3, v3};
+
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
+use crate::harness_manipulate as hm;
 use crate::harness_part as hp;
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
@@ -197,19 +202,16 @@ pub const PLACEABLE: &[ItemType] = {
     ]
 };
 
-/// A constraint: the placed part held by another part's mounting point (HPRJ-062).
-pub const CONSTRAINT_CLASS: &str = "harness_constraint";
-pub const HELD_KEY: &str = "harness_constraint.held";
-pub const BY_KEY: &str = "harness_constraint.by";
+/// The mounting point of the master that holds a constraint's slave (HPRJ-062).
 pub const POINT_KEY: &str = "harness_constraint.mounting_point";
 /// A placement's mounting points, `x y z` per line, in its own coordinates (HPRJ-062; from
 /// its 3D window, ADR-0160).
 pub const MOUNTING_POINTS_KEY: &str = "harness_placement.mounting_points";
 
-/// The mounting points typed on a placement, in document coordinates (unrotated parts);
+/// The mounting points typed on a placement, in document coordinates;
 /// [`crate::harness_part_logic::placed_mounting_points`] adds its part's window's.
 pub fn typed_mounting_points(o: &Object) -> Vec<[f64; 3]> {
-    let [x, y, z] = hd::position(o);
+    let at = hd::frame(o);
     o.text(MOUNTING_POINTS_KEY)
         .lines()
         .filter_map(|l| {
@@ -217,7 +219,10 @@ pub fn typed_mounting_points(o: &Object) -> Vec<[f64; 3]> {
                 .split_whitespace()
                 .filter_map(|t| t.parse().ok())
                 .collect();
-            (v.len() == 3).then(|| [x + v[0], y + v[1], z + v[2]])
+            (v.len() == 3).then(|| {
+                let p = at.apply(v3(v[0], v[1], v[2]));
+                [p.x, p.y, p.z]
+            })
         })
         .collect()
 }
@@ -227,8 +232,10 @@ pub fn typed_mounting_points(o: &Object) -> Vec<[f64; 3]> {
 pub enum At {
     /// A point, freely or typed.
     Free([f64; 3]),
-    /// A point on a surface with its unit normal: the part sits `offset` above it.
+    /// A point on a surface of placement `on` with its unit normal: the part sits `offset`
+    /// above it.
     Surface {
+        on: ObjectId,
         point: [f64; 3],
         normal: [f64; 3],
         offset: f64,
@@ -237,38 +244,82 @@ pub enum At {
     MountingPoint { target: ObjectId, index: usize },
 }
 
-/// The changes placing part `part` (the project's copy) in document `document` (HPRJ-062):
-/// the placement, named after the item type's next free designation, and for a mounting
-/// point the constraint holding it there.
+/// How a part being placed is held (HPRJ-062): turned, and by which of its points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hold {
+    pub turn: Quat,
+    /// The point put where the part goes, from its main handle, in the part's own axes.
+    pub by: Vec3,
+}
+
+impl Default for Hold {
+    fn default() -> Self {
+        Hold {
+            turn: Quat::IDENTITY,
+            by: v3(0.0, 0.0, 0.0),
+        }
+    }
+}
+
+/// [`place_held`] unturned and by the main handle.
 pub fn place(
     doc: &Document,
     document: ObjectId,
     part: &Object,
     at: At,
 ) -> Result<(ObjectId, Vec<Change>), String> {
+    place_held(doc, document, part, at, &Hold::default())
+}
+
+/// Where a part held as `hold` stands when it goes to `at`: on another part it is turned
+/// with that part.
+pub fn pose(doc: &Document, at: At, hold: &Hold) -> Result<Placement, String> {
+    let (point, on) = match at {
+        At::Free(p) => (v3(p[0], p[1], p[2]), None),
+        At::Surface {
+            point: p,
+            normal: n,
+            offset,
+            on,
+        } => {
+            let n = v3(n[0], n[1], n[2]);
+            (v3(p[0], p[1], p[2]) + n * offset, Some(on))
+        }
+        At::MountingPoint { target, index } => {
+            let o = doc.get(target).ok_or("No such part to mount on")?;
+            let [x, y, z] = crate::harness_part_logic::placed_mounting_points(doc, o)
+                .get(index)
+                .ok_or("The part has no such mounting point")?
+                .1;
+            (v3(x, y, z), Some(target))
+        }
+    };
+    let under = on
+        .and_then(|id| doc.get(id))
+        .map_or(Quat::IDENTITY, hm::orientation);
+    let q = (under * hold.turn).normalized();
+    Ok(Placement {
+        t: point - q.rotate(hold.by),
+        q,
+        scale: 1.0,
+    })
+}
+
+/// The changes placing part `part` (the project's copy) in document `document` (HPRJ-062):
+/// the placement, named after the item type's next free designation, and on another part the
+/// offset constraint making that part its master (HPRJ-060).
+pub fn place_held(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    at: At,
+    hold: &Hold,
+) -> Result<(ObjectId, Vec<Change>), String> {
     let t = hl::item_type(part).ok_or("The harness library does not support this part")?;
     if !PLACEABLE.contains(&t) {
         return Err(format!("{} parts are not placed this way", t.label()));
     }
-    let point = match at {
-        At::Free(p) => p,
-        At::Surface {
-            point,
-            normal,
-            offset,
-        } => [
-            point[0] + normal[0] * offset,
-            point[1] + normal[1] * offset,
-            point[2] + normal[2] * offset,
-        ],
-        At::MountingPoint { target, index } => {
-            let o = doc.get(target).ok_or("No such part to mount on")?;
-            crate::harness_part_logic::placed_mounting_points(doc, o)
-                .get(index)
-                .ok_or("The part has no such mounting point")?
-                .1
-        }
-    };
+    let pose = pose(doc, at, hold)?;
     let (name, counter) = next_designation(doc, document, t);
     let (id, c) = hd::new_placement(
         document,
@@ -276,31 +327,37 @@ pub fn place(
         parts::Part(part).variant(),
         t,
         &name,
-        point,
+        [pose.t.x, pose.t.y, pose.t.z],
     );
     let mut out = vec![c];
+    if pose.q != Quat::IDENTITY {
+        let q = [pose.q.w, pose.q.x, pose.q.y, pose.q.z];
+        for (k, v) in hd::TRANSFORM_KEYS[3..].iter().zip(q) {
+            out.push(Change::set(id, k, Value::Dec(v)));
+        }
+    }
     out.extend(counter);
-    if let At::MountingPoint { target, index } = at {
-        let mut k = Object::new(CONSTRAINT_CLASS);
-        k.parent = Some(document);
-        k.props
-            .insert_raw(HELD_KEY, 0, Value::Text(id.0.to_string()));
-        k.props
-            .insert_raw(BY_KEY, 0, Value::Text(target.0.to_string()));
-        k.props.insert_raw(POINT_KEY, 0, Value::Int(index as i64));
+    let master = match at {
+        At::Free(_) => None,
+        At::Surface { on, offset, .. } => Some((on, offset)),
+        At::MountingPoint { target, .. } => Some((target, 0.0)),
+    };
+    if let Some((master, offset)) = master {
+        let mut k = hm::new_constraint(document, master, id, hm::OFFSET, offset);
+        match at {
+            At::Surface { normal, .. } => {
+                let n = v3(normal[0], normal[1], normal[2]);
+                let m = doc.get(master).ok_or("No such part to place on")?;
+                hm::set_normal(&mut k, m, n);
+            }
+            At::MountingPoint { index, .. } => {
+                k.props.insert_raw(POINT_KEY, 0, Value::Int(index as i64));
+            }
+            At::Free(_) => {}
+        }
         out.push(Change::Insert(k));
     }
     Ok((id, out))
-}
-
-/// The constraints holding placement `id` (HPRJ-034's Constraints section).
-pub fn constraints(doc: &Document, document: ObjectId, id: ObjectId) -> Vec<&Object> {
-    let key = id.0.to_string();
-    doc.children(document)
-        .filter(|o| {
-            o.class == CONSTRAINT_CLASS && (o.text(HELD_KEY) == key || o.text(BY_KEY) == key)
-        })
-        .collect()
 }
 
 /// The next free designation of item type `t` in `document`: X1, X2 … for connectors, F for
@@ -528,6 +585,8 @@ mod tests {
                 }
             }
         };
+        let (plate, c) = hd::new_placement(did, "", "", ItemType::Part, "Plate", [0.0; 3]);
+        apply(&mut doc, vec![c]);
         // T10.7 AC: a connector placed with offset 5 sits 5 above the face.
         let part = s.doc.get(con).unwrap().clone();
         let (x1, c) = place(
@@ -535,6 +594,7 @@ mod tests {
             did,
             &part,
             At::Surface {
+                on: plate,
                 point: [0.0, 0.0, 10.0],
                 normal: [0.0, 0.0, 1.0],
                 offset: 5.0,
@@ -544,6 +604,13 @@ mod tests {
         apply(&mut doc, c);
         assert_eq!(hd::position(doc.get(x1).unwrap()), [0.0, 0.0, 15.0]);
         assert_eq!(doc.get(x1).unwrap().text(hd::NAME_KEY), "X1");
+        // HPRJ-060: the face's part is its master; the offset can be changed.
+        let k = hm::constraints_of(&doc, did, x1)[0].id;
+        assert_eq!(hm::ends(doc.get(k).unwrap()), Some((plate, x1)));
+        let cs = hm::set_offset(&doc, did, k, 8.0).unwrap();
+        let mut moved = doc.clone();
+        crate::command::apply_raw(&mut moved, cs);
+        assert_eq!(hd::position(moved.get(x1).unwrap()), [0.0, 0.0, 18.0]);
         // T10.7 AC: dropped onto a mounting point, a constraint is created.
         doc.get_mut(x1).unwrap().props.insert_raw(
             MOUNTING_POINTS_KEY,
@@ -562,7 +629,17 @@ mod tests {
         .unwrap();
         apply(&mut doc, c);
         assert_eq!(hd::position(doc.get(x2).unwrap()), [10.0, 0.0, 15.0]);
-        assert_eq!(constraints(&doc, did, x2).len(), 1);
+        assert_eq!(hm::constraints_of(&doc, did, x2).len(), 1);
+        // A part on a mounting point follows its master, and a turned master's mounting
+        // points and pins turn with it.
+        let cs = hm::rotate_objects(&doc, did, &[x1], 2, 90.0, true).unwrap();
+        let mut turned = doc.clone();
+        crate::command::apply_raw(&mut turned, cs);
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6);
+        let at = |id| hd::position(turned.get(id).unwrap());
+        assert!(near(at(x2), [0.0, 10.0, 15.0]), "{:?}", at(x2));
+        let points = typed_mounting_points(turned.get(x1).unwrap());
+        assert!(near(points[0], [0.0, 10.0, 15.0]), "{points:?}");
         assert!(
             place(
                 &doc,

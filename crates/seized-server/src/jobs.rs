@@ -22,9 +22,7 @@ use seized_core::cloud::{
 };
 use seized_core::config_job::{self as cj, Priority, Queued, Running};
 
-use seized_core::cloud_access::Role;
-
-use crate::{ApiError, AppState, Caller, Origin, forbidden, internal, now, with};
+use crate::{ApiError, AppState, Origin, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS job_workers (
@@ -148,25 +146,66 @@ async fn anonymous<T: Send + 'static>(
     .map_err(internal)?
 }
 
-/// Refuses a worker's request from anyone but an administrator (ADR-0311): a worker names
-/// the definitions open to everyone, the HTML of their status pages and the results offered.
-fn worker_only(who: &Caller) -> Result<(), ApiError> {
-    if who.account.role == Role::Admin {
-        Ok(())
-    } else {
-        Err(forbidden("run a worker"))
+/// A folder job results lie below (ADR-0311), and whose they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Results {
+    /// The company organization by its name. Without one the folder is the only company
+    /// organization's; when there are several, it is nobody's.
+    pub organization: Option<String>,
+    pub folder: PathBuf,
+}
+
+impl From<PathBuf> for Results {
+    fn from(folder: PathBuf) -> Results {
+        Results {
+            organization: None,
+            folder,
+        }
     }
 }
 
-/// The result folder a worker reported, with links resolved: none unless it exists below one
-/// of `results`. Those folders themselves hold every job's results and are no job's own.
-fn result_folder(results: &[PathBuf], reported: &str) -> Option<PathBuf> {
-    let folder = Path::new(reported).canonicalize().ok()?;
-    results
+impl Results {
+    /// `DIR` or `ORGANIZATION=DIR`.
+    pub fn parse(text: &str) -> Results {
+        match text.split_once('=') {
+            // A `=` further on belongs to the path.
+            Some((name, dir)) if !name.contains(['/', '\\']) => Results {
+                organization: Some(name.to_string()),
+                folder: dir.into(),
+            },
+            _ => PathBuf::from(text).into(),
+        }
+    }
+}
+
+/// The result folder a worker of `org` reported, with links resolved: none unless it exists
+/// below one of `results` that is this organization's. Those folders themselves hold every
+/// job's results and are no job's own.
+fn result_folder(
+    c: &Connection,
+    org: &str,
+    results: &[Results],
+    reported: &str,
+) -> rusqlite::Result<Option<PathBuf>> {
+    let Ok(folder) = Path::new(reported).canonicalize() else {
+        return Ok(None);
+    };
+    let (name, only): (String, bool) = c.query_row(
+        "SELECT name, NOT EXISTS (SELECT 1 FROM organizations o
+             WHERE o.kind = 'company' AND o.id <> organizations.id)
+         FROM organizations WHERE id = ?1",
+        params![org],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(results
         .iter()
-        .filter_map(|r| r.canonicalize().ok())
+        .filter(|r| match &r.organization {
+            Some(o) => *o == name,
+            None => only,
+        })
+        .filter_map(|r| r.folder.canonicalize().ok())
         .any(|r| folder != r && folder.starts_with(r))
-        .then_some(folder)
+        .then_some(folder))
 }
 
 /// The definitions worker `id` of `org` reported.
@@ -302,7 +341,6 @@ pub(crate) async fn register(
     axum::Json(w): axum::Json<WorkerRegistration>,
 ) -> Result<axum::Json<WorkerInfo>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         let alias = w.alias.trim();
         if alias.is_empty() {
             return Err(bad("A worker needs an alias"));
@@ -809,11 +847,11 @@ pub(crate) async fn download_file(
 ) -> Result<Response, ApiError> {
     let results = s.results.clone();
     let (path, name) = anonymous(s, move |c| {
-        let (folder, downloads): (Option<String>, String) = c
+        let (org, folder, downloads): (String, Option<String>, String) = c
             .query_row(
-                "SELECT folder, downloads FROM jobs WHERE id = ?1",
+                "SELECT organization, folder, downloads FROM jobs WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(internal)?
@@ -824,7 +862,8 @@ pub(crate) async fn download_file(
             .ok_or_else(|| not_found(format!("Job {id} has no download {n}")))?;
         let folder = folder.ok_or_else(|| not_found("The job kept no folder".into()))?;
         // The entry may name another place as well, by itself or through a link.
-        let path = result_folder(&results, &folder)
+        let path = result_folder(c, &org, &results, &folder)
+            .map_err(internal)?
             .and_then(|f| Some((f.join(entry).canonicalize().ok()?, f)))
             .filter(|(p, f)| p.starts_with(f) && p.is_file())
             .map(|(p, _)| p)
@@ -849,7 +888,6 @@ pub(crate) async fn take(
     UrlPath(worker): UrlPath<String>,
 ) -> Result<axum::Json<Option<JobOrder>>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         let org = who.organization;
         requeue_lost(c, &org)?;
         let defs: Vec<String> = definitions(c, &org, &worker)?
@@ -969,7 +1007,6 @@ pub(crate) async fn progress(
     axum::Json(p): axum::Json<JobProgress>,
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         running_on(c, &who.organization, &worker, &id)?;
         store_progress(c, &id, &p)?;
         Ok(StatusCode::NO_CONTENT)
@@ -992,7 +1029,6 @@ pub(crate) async fn finish(
     let mails = s.mail.clone();
     let results = s.results.clone();
     let j = with(s, h, move |c, who| {
-        worker_only(&who)?;
         let current = running_on(c, &who.organization, &worker, &id)?;
         // ECC-041: a job stopped while it ran starts again from its first step.
         let stopped: bool = c
@@ -1023,14 +1059,16 @@ pub(crate) async fn finish(
             ),
         );
         if let Some(folder) = &f.folder
-            && result_folder(&results, folder).is_none()
+            && result_folder(c, &who.organization, &results, folder)
+                .map_err(internal)?
+                .is_none()
         {
             self::log(
                 c,
                 Some(&who.organization),
                 "warning",
                 &format!(
-                    "{folder} is outside the result folders (--results): job {} offers no downloads and its results are not cleaned up",
+                    "{folder} is outside the organization's result folders (--results): job {} offers no downloads and its results are not cleaned up",
                     f.name
                 ),
             );
@@ -1104,20 +1142,24 @@ pub(crate) async fn finish(
 /// with their logs, and their result folders below `results`. How many.
 pub(crate) fn cleanup(
     c: &Connection,
-    results: &[PathBuf],
+    results: &[Results],
     days: u32,
     now: i64,
 ) -> Result<usize, String> {
     let limit = now - i64::from(days) * DAY;
-    let old: Vec<(String, Option<String>)> = c
-        .prepare("SELECT id, folder FROM jobs WHERE finished IS NOT NULL AND finished < ?1")
+    let old: Vec<(String, String, Option<String>)> = c
+        .prepare("SELECT id, organization, folder FROM jobs WHERE finished IS NOT NULL AND finished < ?1")
         .map_err(|e| e.to_string())?
-        .query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
-    for (id, folder) in &old {
-        if let Some(f) = folder.as_deref().and_then(|f| result_folder(results, f))
+    for (id, org, folder) in &old {
+        let own = match folder {
+            Some(f) => result_folder(c, org, results, f).map_err(|e| e.to_string())?,
+            None => None,
+        };
+        if let Some(f) = own
             && f.is_dir()
         {
             std::fs::remove_dir_all(&f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -1160,7 +1202,6 @@ pub(crate) async fn stops(
     UrlPath(worker): UrlPath<String>,
 ) -> Result<axum::Json<Vec<String>>, ApiError> {
     with(s, h, move |c, who| {
-        worker_only(&who)?;
         c.prepare(
             "SELECT id FROM jobs WHERE organization = ?1 AND worker = ?2 AND state = 'running'
              AND stop_requested = 1",

@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::Subject;
 use seized_core::cloud_access::{Op, Role, allowed};
+use seized_core::cloud_accounts::{Product, ProductRole};
 use seized_core::markup::{
     self, DeleteAll, Event, Greenlining, GreenliningEdit, Markups, NewGreenlining, NewRedlining,
     Notifiers, OutboxMail, Redlining, RedliningEdit, Settings, Status, StatusChange, Template,
@@ -59,6 +60,11 @@ pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
     for (col, def) in [
         ("sender", "TEXT NOT NULL DEFAULT ''"),
         ("body", "TEXT NOT NULL DEFAULT ''"),
+        // How often the relay refused it, and when it is tried again.
+        ("tries", "INTEGER NOT NULL DEFAULT 0"),
+        ("later", "INTEGER NOT NULL DEFAULT 0"),
+        // 'code' for one that is worth nothing when its code has run out.
+        ("kind", "TEXT NOT NULL DEFAULT ''"),
     ] {
         if !have.iter().any(|h| h == col) {
             c.execute_batch(&format!("ALTER TABLE mail_outbox ADD COLUMN {col} {def}"))
@@ -102,7 +108,7 @@ impl Project {
     fn viewer<'a>(&self, who: &'a Caller) -> Viewer<'a> {
         Viewer {
             account: &who.account.id,
-            role: who.account.role,
+            role: who.role,
             permission: self.permission,
         }
     }
@@ -282,15 +288,20 @@ fn has_project(
 }
 
 fn role_of(c: &Connection, org: &str, account: &str) -> Result<Role, ApiError> {
-    c.query_row(
-        "SELECT role FROM accounts WHERE id = ?1 AND organization = ?2",
-        params![account, org],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(internal)?
-    .and_then(|r| Role::from_label(&r))
-    .ok_or_else(|| bad(format!("There is no member {account}")))
+    let there: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM accounts
+             WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
+            params![account, org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if there == 0 {
+        return Err(bad(format!("There is no member {account}")));
+    }
+    crate::accounts::role_in(c, account, Product::Viewer)?
+        .map(|r| r.access())
+        .ok_or_else(|| bad(format!("Member {account} has no role in the web viewer")))
 }
 
 /// Checks a red-lining's own recipients and assignee have the project (CLD-080).
@@ -382,7 +393,8 @@ fn queue_mails(
     for m in markup::mails(r, to, &who.account.id, &p.owner, &notify) {
         let email: Option<String> = c
             .query_row(
-                "SELECT email FROM accounts WHERE id = ?1 AND organization = ?2",
+                "SELECT email FROM accounts
+                 WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
                 params![m.to, who.organization],
                 |row| row.get(0),
             )
@@ -877,7 +889,7 @@ pub(crate) async fn block(
 ) -> Result<axum::Json<Notifiers>, ApiError> {
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, None)?;
-        if !markup::may_block(who.account.role) {
+        if !markup::may_block(who.role) {
             return Err(forbidden("block notifications"));
         }
         c.execute(
@@ -899,7 +911,7 @@ pub(crate) async fn unblock(
 ) -> Result<axum::Json<Notifiers>, ApiError> {
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, None)?;
-        if !markup::may_unblock(who.account.role, p.owner == who.account.id) {
+        if !markup::may_unblock(who.role, p.owner == who.account.id) {
             return Err(forbidden(
                 "unblock members: only the project's owner or an administrator",
             ));
@@ -948,7 +960,7 @@ fn templates(c: &Connection, org: &str) -> Result<Vec<Template>, ApiError> {
 }
 
 fn check_template(who: &Caller, t: &TemplateText) -> Result<(), ApiError> {
-    if who.account.role == Role::Guest {
+    if who.role == Role::Guest {
         return Err(forbidden("edit text templates"));
     }
     let n = t.text.trim().chars().count();
@@ -1030,7 +1042,7 @@ pub(crate) async fn delete_template(
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     with(s, h, move |c, who| {
-        if who.account.role == Role::Guest {
+        if who.role == Role::Guest {
             return Err(forbidden("edit text templates"));
         }
         let n = c
@@ -1079,14 +1091,19 @@ pub(crate) async fn put_settings(
     .await
 }
 
+/// Mails handled in one go; the next ones follow a few seconds later.
+const AT_ONCE: i64 = 100;
+
+/// The mails that wait: of `org`, or everyone's that are due now.
 fn outbox(c: &Connection, org: Option<&str>) -> Result<Vec<OutboxMail>, ApiError> {
     let mut q = c
         .prepare(
             "SELECT id, recipient, subject, created, sender, body FROM mail_outbox
-             WHERE sent = 0 AND (?1 IS NULL OR organization = ?1) ORDER BY id",
+             WHERE sent = 0 AND (organization = ?1 OR (?1 IS NULL AND later <= ?2))
+             ORDER BY id LIMIT ?3",
         )
         .map_err(internal)?;
-    q.query_map(params![org], |r| {
+    q.query_map(params![org, now(), AT_ONCE], |r| {
         Ok(OutboxMail {
             id: r.get(0)?,
             to: r.get(1)?,
@@ -1108,7 +1125,9 @@ pub(crate) async fn list_mails(
     h: HeaderMap,
 ) -> Result<axum::Json<Vec<OutboxMail>>, ApiError> {
     with(s, h, |c, who| {
-        if who.account.role != Role::Admin {
+        // Comments of orders are in it, which managing the members alone does not open.
+        let role = crate::accounts::role_in(c, &who.account.id, Product::DataManagement)?;
+        if !who.manages || role != Some(ProductRole::Admin) {
             return Err(forbidden("see the mail outbox"));
         }
         outbox(c, Some(&who.organization)).map(axum::Json)
@@ -1116,10 +1135,26 @@ pub(crate) async fn list_mails(
     .await
 }
 
+/// Refusals after which a mail is given up: about two days.
+const GIVE_UP: i64 = 14;
+
+/// Notes that the relay refused mail `id`: it is tried again later and later, so that the
+/// mails nobody takes do not hold up the others.
+fn refused(c: &Connection, id: i64) -> Result<(), String> {
+    c.execute(
+        "UPDATE mail_outbox SET tries = tries + 1, later = ?2 + min(30 << tries, 21600),
+             sent = CASE WHEN tries + 1 >= ?3 THEN 2 ELSE 0 END WHERE id = ?1",
+        params![id, now(), GIVE_UP],
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
+
 /// Hands each pending mail of data directory `dir` to the operator's relay `command` (its
 /// program and arguments) as a MIME message on its standard input (ADR-0152 amendment
-/// T11.57); a mail is marked sent only when the relay exits successfully. Mails without a
-/// sender are sent from `from`. How many were relayed, and why the others were not.
+/// T11.57); a mail is marked sent only when the relay exits successfully. All are sent from
+/// `from`: a sender an organization chose is where answers go, never who the operator's mail
+/// server vouches for. How many were relayed, and why the others were not.
 pub fn relay_mails(
     dir: &Path,
     command: &[String],
@@ -1128,13 +1163,15 @@ pub fn relay_mails(
     use std::io::Write;
     let (program, args) = command.split_first().ok_or("The relay command is empty")?;
     let c = crate::open(dir)?;
+    crate::accounts::mail::forget_late(&c)?;
     let mails = outbox(&c, None).map_err(|e| e.1)?;
     let mut sent = 0;
     let mut errors = Vec::new();
     for m in mails {
         let mail = seized_core::mail::Mail {
-            from: if m.from.is_empty() {
-                from.to_string()
+            from: from.to_string(),
+            reply_to: if m.from == from {
+                String::new()
             } else {
                 m.from.clone()
             },
@@ -1152,6 +1189,7 @@ pub fn relay_mails(
             Ok(t) => t,
             Err(e) => {
                 errors.push(format!("mail {}: {e}", m.id));
+                refused(&c, m.id)?;
                 continue;
             }
         };
@@ -1174,10 +1212,15 @@ pub fn relay_mails(
                 .map_err(|e| e.to_string())?;
                 sent += 1;
             }
-            Ok(status) => errors.push(format!("mail {}: the relay ended with {status}", m.id)),
+            Ok(status) => {
+                errors.push(format!("mail {}: the relay ended with {status}", m.id));
+                refused(&c, m.id)?;
+            }
+            // The relay itself does not start: no mail's fault.
             Err(e) => errors.push(format!("mail {}: {program}: {e}", m.id)),
         }
     }
+    crate::accounts::mail::forget_sent(&c)?;
     Ok((sent, errors))
 }
 
@@ -1185,13 +1228,22 @@ pub fn relay_mails(
 /// `seized-server mails` (ADR-0152).
 pub fn take_mails(dir: &Path) -> Result<Vec<OutboxMail>, String> {
     let c = crate::open(dir)?;
-    let mails = outbox(&c, None).map_err(|e| e.1)?;
-    if let Some(last) = mails.last() {
-        c.execute(
-            "UPDATE mail_outbox SET sent = 1 WHERE sent = 0 AND id <= ?1",
-            params![last.id],
-        )
-        .map_err(|e| e.to_string())?;
+    crate::accounts::mail::forget_late(&c)?;
+    let mut mails = Vec::new();
+    loop {
+        let more = outbox(&c, None).map_err(|e| e.1)?;
+        if more.is_empty() {
+            break;
+        }
+        for m in &more {
+            c.execute(
+                "UPDATE mail_outbox SET sent = 1 WHERE id = ?1",
+                params![m.id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        mails.extend(more);
     }
+    crate::accounts::mail::forget_sent(&c)?;
     Ok(mails)
 }

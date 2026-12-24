@@ -372,13 +372,37 @@ impl Effect {
     }
 }
 
-/// Where an action's shortcut works (ADR-0169): everywhere, or while the mouse is over the
-/// 3D view, where it shadows a global binding of the same key.
+/// Where an action's shortcut works (ADR-0169): everywhere, or in one environment, where it
+/// shadows a binding of the same key of a wider one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub enum KeyScope {
     #[default]
     Global,
+    /// The mouse is over the 3D view.
     View3d,
+    /// The mouse is over the 3D view of a harness workspace, workdesk or cablespace
+    /// (HPRJ-005).
+    Harness3d,
+    /// A nailboard or cable drawing is open (HPRJ-004).
+    HarnessDrawing,
+}
+
+impl KeyScope {
+    pub const ALL: [KeyScope; 4] = [
+        KeyScope::Global,
+        KeyScope::View3d,
+        KeyScope::Harness3d,
+        KeyScope::HarnessDrawing,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            KeyScope::Global => "Windows",
+            KeyScope::View3d => "3D view",
+            KeyScope::Harness3d => "Harness 3D view",
+            KeyScope::HarnessDrawing => "Nailboard and cable drawing",
+        }
+    }
 }
 
 impl ActionDef {
@@ -643,6 +667,12 @@ impl<S> ActionRegistry<S> {
                 (Some(k), KeyScope::View3d) => {
                     out.push_str(&format!(" Shortcut: {k} (in the 3D view)."));
                 }
+                (Some(k), KeyScope::Harness3d) => out.push_str(&format!(
+                    " Shortcut: {k} (in the 3D view of a harness document)."
+                )),
+                (Some(k), KeyScope::HarnessDrawing) => out.push_str(&format!(
+                    " Shortcut: {k} (in a nailboard or cable drawing)."
+                )),
                 (None, _) => {}
             }
             out.push_str("\n\n");

@@ -16,6 +16,12 @@ The first release with packages.
 * Remote access: other programs can run actions in an open program, over HTTP or with a client library. Off by default.
 * Agents get their answers while the window is minimized.
 * The parameter "/Frame:0" hides the window.
+* Server: people register and sign in with a password, two factors, or an account at Microsoft, Google or another
+  OpenID Connect provider, belong to several organizations and have a role in each product.
+* Server: before upgrading an existing server, stop it and copy its whole data folder. The new version converts the
+  database at its first start and an older version cannot read it afterwards.
+* Server: tokens made for a member end when that member registers. Workers need the role "Worker", and with several
+  organizations "--results" names the organization of each folder ("--results NAME=FOLDER").
 * Project generator: libraries are written in the window (variables, rules, elements, formulas), and answers go to and come
   from spreadsheet and XML files.
 * Production guidance: wires, part models, drill holes and schematic pages, labels, wire machines, comments by mail, and a

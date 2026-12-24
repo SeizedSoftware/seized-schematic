@@ -81,29 +81,17 @@ impl AppState {
     /// Takes the 3D view's click during Reconnect: the placement under it is the part the
     /// wire end goes to. `true` when taken.
     pub fn take_harness_reconnect_click(&mut self) -> bool {
-        let Some(document) = self.open_harness_document_id() else {
-            return false;
-        };
-        if self.harness_reconnect.is_none() {
+        if self.open_harness_document_id().is_none() || self.harness_reconnect.is_none() {
             return false;
         }
         let Some(c) = self.view3d.clicked.take() else {
             return false;
         };
-        let Some(doc) = self.session().map(|s| &s.doc) else {
-            return true;
-        };
-        let boxes: Vec<(ObjectId, _, _)> = doc
-            .children(document)
-            .filter(|o| o.class == hd::PLACEMENT_CLASS && !hd::hidden(o))
-            .map(|o| {
-                let (lo, hi) = self.harness_bounds(doc, o);
-                (o.id, lo, hi)
-            })
-            .collect();
-        let hit = seized_geom::view3d::pick_all(c.origin, c.dir, &boxes)
-            .first()
-            .copied();
+        let hits = self.harness_objects_under(&c);
+        let hit = self.project_doc().ok().and_then(|doc| {
+            let part = |id: &ObjectId| doc.get(*id).is_some_and(|o| o.class == hd::PLACEMENT_CLASS);
+            hits.into_iter().find(part)
+        });
         if let Some(r) = &mut self.harness_reconnect {
             r.host = hit;
         }

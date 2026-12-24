@@ -438,23 +438,30 @@ fn points_where(
         .collect()
 }
 
-/// Placement `o`'s logic points `pick` takes, in document coordinates: relative to the main
-/// handle its part was placed by.
+/// Where the 3D window of placement `o`'s part lies in the document: turned as the
+/// placement is, with the main handle at the placement.
+pub fn window_frame(project: &Document, o: &Object) -> Placement {
+    let origin = part_copy(project, o).map_or(Vec3::default(), |p| main_handle(project, p.id).0);
+    hd::frame(o).compose(&Placement {
+        t: -origin,
+        ..Placement::default()
+    })
+}
+
+/// Placement `o`'s logic points `pick` takes, in document coordinates.
 fn placed_points(
     project: &Document,
     o: &Object,
     pick: &dyn Fn(&Aux) -> bool,
 ) -> Vec<(String, [f64; 3])> {
-    let [x, y, z] = hd::position(o);
-    let at = v3(x, y, z);
     let Some(p) = part_copy(project, o) else {
         return Vec::new();
     };
-    let (origin, _) = main_handle(project, p.id);
+    let at = window_frame(project, o);
     points_where(project, p.id, pick)
         .into_iter()
         .map(|(name, q)| {
-            let w = at + (q - origin);
+            let w = at.apply(q);
             (name, [w.x, w.y, w.z])
         })
         .collect()
@@ -475,6 +482,26 @@ pub fn main_handle(doc: &Document, part: ObjectId) -> (Vec3, Vec<String>) {
             _ => None,
         })
         .unwrap_or((v3(0.0, 0.0, 0.0), Vec::new()))
+}
+
+/// The points a part being placed is held by (HPRJ-062, G), named, from its main handle: the
+/// main handle, its handles, its mounting points, its coordinate systems, its origin.
+pub fn bases(doc: &Document, part: ObjectId) -> Vec<(String, Vec3)> {
+    let home = main_handle(doc, part).0;
+    let others = [
+        points_where(doc, part, &|a| matches!(a, Aux::Handle)),
+        named_points(doc, part, true),
+        points_where(doc, part, &|a| matches!(a, Aux::CoordinateSystem { .. })),
+        vec![(String::new(), v3(0.0, 0.0, 0.0))],
+    ];
+    let mut out = vec![(String::new(), v3(0.0, 0.0, 0.0))];
+    for (name, p) in others.into_iter().flatten() {
+        let by = p - home;
+        if out.iter().all(|(_, q)| (*q - by).length() > 1e-9) {
+            out.push((name, by));
+        }
+    }
+    out
 }
 
 /// The project's copy of placement `o`'s part (ADR-0155: copied with its window).
@@ -511,10 +538,14 @@ pub fn allowed_points(
         .collect()
 }
 
-/// G while placing (HLIB-054): the allowed mounting point after `current`, wrapping.
-pub fn cycle(allowed: &[usize], current: Option<usize>) -> Option<usize> {
+/// The arrows while placing (HLIB-054, HPRJ-005): the allowed mounting point after `current`,
+/// or before it (`back`), wrapping.
+pub fn cycle(allowed: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
+    let n = allowed.len().max(1);
     let next = match current.and_then(|c| allowed.iter().position(|k| *k == c)) {
-        Some(i) => (i + 1) % allowed.len().max(1),
+        Some(i) if back => (i + n - 1) % n,
+        Some(i) => (i + 1) % n,
+        None if back => n - 1,
         None => 0,
     };
     allowed.get(next).copied()
@@ -523,10 +554,11 @@ pub fn cycle(allowed: &[usize], current: Option<usize>) -> Option<usize> {
 /// The indices of `target`'s mounting points already holding a part (HPRJ-062's
 /// constraints).
 pub fn occupied(doc: &Document, document: ObjectId, target: ObjectId) -> Vec<usize> {
+    use crate::harness_manipulate as hm;
     use crate::harness_navigator as hn;
-    let key = target.0.to_string();
-    doc.children(document)
-        .filter(|o| o.class == hn::CONSTRAINT_CLASS && o.text(hn::BY_KEY) == key)
+    hm::constraints(doc, document)
+        .into_iter()
+        .filter(|c| hm::ends(c).is_some_and(|(master, _)| master == target))
         .filter_map(|o| o.get(hn::POINT_KEY).and_then(Value::as_int))
         .map(|k| k as usize)
         .collect()
@@ -689,9 +721,10 @@ mod tests {
             .map(|(n, p)| (n, [p.x, p.y, p.z]))
             .collect();
         let all = allowed_points(&points, &[], &[], false);
-        assert_eq!(cycle(&all, None), Some(0));
-        assert_eq!(cycle(&all, Some(0)), Some(1));
-        assert_eq!(cycle(&all, Some(1)), Some(0));
+        assert_eq!(cycle(&all, None, false), Some(0));
+        assert_eq!(cycle(&all, Some(0), false), Some(1));
+        assert_eq!(cycle(&all, Some(1), false), Some(0));
+        assert_eq!(cycle(&all, Some(0), true), Some(1));
         let (_, list) = main_handle(&s.doc, con);
         assert_eq!(allowed_points(&points, &list, &[], false), vec![1]);
         assert!(allowed_points(&points, &[], &[0, 1], true).is_empty());

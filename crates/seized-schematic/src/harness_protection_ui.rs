@@ -61,7 +61,7 @@ impl AppState {
 
 /// The protections of `document` as tubes over their bundles' segments, a little wider
 /// than the bundles, in the material of the protection or else of its part (HLIB-038).
-pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<Mesh> {
+pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<(ObjectId, Mesh)> {
     let mut out = Vec::new();
     for p in doc.children(document).filter(|o| o.class == pr::CLASS) {
         let part =
@@ -83,7 +83,7 @@ pub fn meshes(doc: &Document, document: ObjectId, painter: &Painter) -> Vec<Mesh
             let mut m = Mesh::tube(&[a.at, c.at], r, 10, PROTECTION_COLOR);
             let _ = painter.paint(&mut m, p, &Default::default())
                 || part.is_some_and(|o| painter.paint(&mut m, o, &Default::default()));
-            out.push(m);
+            out.push((p.id, m));
         }
     }
     out

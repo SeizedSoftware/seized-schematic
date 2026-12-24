@@ -126,9 +126,76 @@ option of `serve` may follow. On Linux and macOS the service runs as the owner o
 Windows as an account of its own, with rights to the data folder only, so the program must be installed with `/ALLUSERS`
 for it to be readable.
 
-**Upgrade:** `service uninstall`, install the new package, then the same `service install` again: it starts the new
-version on the same data. A name that is in use is refused. **Several versions** run side by side with `--name`, a data folder and an
+**Upgrade:** `service uninstall`, copy the whole data folder to a safe place, install the new package, then the same
+`service install` again: it starts the new version on the same data. The new version converts `server.db` at its first
+start and an older version cannot read it afterwards, so the copy is the only way back. Copy while the server is
+stopped, because the newest changes may still be in files beside `server.db`. A name that is in use is refused. **Several versions** run side by side with `--name`, a data folder and an
 address of their own.
+
+### Accounts and sign-in
+
+People sign in at `https://SERVER/account/`. The server needs to know the address they reach it at, and how to send mails:
+
+```
+sudo seized-server service install --data /var/lib/seized --addr 127.0.0.1:8650 \
+  --url https://cloud.example.com --mail-relay "msmtp -t" --mail-from cloud@example.com --contact it@example.com
+```
+
+| Option | Effect |
+|---|---|
+| `--url` | the address in mails and links, and the way back from sign-in providers. With `https://`, browsers send the sign-in over HTTPS only. |
+| `--mail-relay`, `--mail-from` | a command that gets each mail as a MIME message on its input, and the sender. Without it, `seized-server mails` sends them when you run it. |
+| `--registration` | `invited` (the default) or `open`: anybody may register and make free organizations of their own |
+| `--proxy` | the network address of a reverse proxy on another computer; may be given more than once |
+| `--free-storage` | the megabytes a free organization may store, 1024 by default |
+| `--contact` | whom members write to, to rename or delete a company organization |
+
+The reverse proxy must offer HTTPS, pass requests on unchanged and add the client's address to `X-Forwarded-For`. The
+server limits wrong passwords, codes and mails for each client, and believes this header only from a proxy on the same
+computer or one named with `--proxy`. Behind a proxy on another computer that is not named, everybody counts as one
+client, and one of them can make the others wait. Behind one on the same computer that does not add the header, there
+are no limits for each client.
+
+`server.db` holds the client secrets of sign-in providers and, for up to an hour, the directory permission of an
+administrator who connects one. The server makes it readable for its own user only. Treat copies of it as secrets too.
+
+The administrator named at `init` registers with that address and is the organization's main administrator. A further
+company organization is made for a customer number of your choice. The command shows a serial number once; the first
+person who registers with both is its main administrator and invites the others.
+
+```
+seized-server company --data DIR --org "Plant" --customer 4711
+seized-server company --data DIR --org "Plant" --rename "Works"
+seized-server company --data DIR --org "Works" --main-administrator ann@example.com
+seized-server company --data DIR --org "Works" --disconnect-directory
+seized-server company --data DIR --org "Works" --delete
+```
+
+`--main-administrator` hands the organization to another member, for example when the main administrator has left.
+`--disconnect-directory` lets the members sign in again when the organization's directory cannot be reached any more.
+
+**After an upgrade from a version without sign-ins,** everybody's access token goes on working. When a member registers
+with their address, or accepts an invitation, the tokens made for them until then end, the one from `init` included:
+somebody else may know them. They create new ones in their account. Give programs such as workers a member of their own.
+
+**Other providers' accounts.** Register the server as a web application at the provider, with the way back
+`https://SERVER/api/v1/identity/external/callback`, put the client secret into a file, and:
+
+```
+seized-server provider --data DIR --key work --kind entra --name Microsoft --client ID --secret-file FILE
+seized-server provider --data DIR --key google --kind google --name Google --client ID --secret-file FILE
+seized-server provider --data DIR --key own --kind openid --name "Our sign-in" --issuer https://id.example.com \
+  --client ID --secret-file FILE
+```
+
+* Microsoft Entra ID: an app registration for accounts in any organizational directory, with the delegated permissions
+  `openid`, `profile`, `email`, `User.ReadBasic.All` and `GroupMember.Read.All`. For one tenant only, give
+  `--issuer https://login.microsoftonline.com/TENANT-ID/v2.0`. Who may sign in is set in the tenant's enterprise application.
+  Add the optional claim `auth_time` to the ID token (*Token configuration*). Without it people sign in, but cannot
+  confirm with Microsoft what needs a fresh sign-in, such as creating a token.
+* Google: an OAuth client of the type web application. Only Google Workspace accounts are taken.
+
+A running server knows a new provider at once.
 
 ## The library synchronizer as a service
 

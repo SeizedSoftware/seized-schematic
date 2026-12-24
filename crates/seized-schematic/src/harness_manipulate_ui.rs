@@ -6,6 +6,7 @@
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
+use seized_core::harness_fixed_length as fl;
 use seized_core::harness_manipulate as hm;
 use seized_core::object::ObjectId;
 
@@ -42,7 +43,9 @@ fn number(t: &str) -> Result<f64, String> {
 }
 
 impl AppState {
-    /// Move (HPRJ-078): the objects `ids` and their slaves by `delta`.
+    /// Move (HPRJ-078): the objects `ids` and their slaves by `delta`. A snapping
+    /// fixed-length path coming within its tolerance takes exactly its required length
+    /// (HPRJ-074).
     pub fn move_harness_objects(
         &mut self,
         ids: &[ObjectId],
@@ -51,18 +54,13 @@ impl AppState {
     ) -> Result<(), String> {
         let document = self.required_harness_document()?;
         let doc = self.project_doc()?;
-        // HPRJ-074: a snapping fixed-length path coming within its tolerance takes exactly
-        // its required length (global moves; a local one is turned first).
-        let delta = if local {
-            delta
-        } else {
-            seized_core::harness_fixed_length::snap_delta(doc, document, ids, delta)
-        };
-        let cs = hm::move_objects(doc, document, ids, delta, local)?;
+        let by = |t: f64| hm::move_objects(doc, document, ids, delta.map(|v| v * t), local);
+        let cs = by(fl::snap(doc, document, &by))?;
         self.harness_project_commit("Move", cs)
     }
 
-    /// Rotate (HPRJ-078): the objects `ids` and their slaves by `degrees` about `axis`.
+    /// Rotate (HPRJ-078): the objects `ids` and their slaves by `degrees` about `axis`,
+    /// fixed lengths snapping as in Move.
     pub fn rotate_harness_objects(
         &mut self,
         ids: &[ObjectId],
@@ -71,7 +69,9 @@ impl AppState {
         local: bool,
     ) -> Result<(), String> {
         let document = self.required_harness_document()?;
-        let cs = hm::rotate_objects(self.project_doc()?, document, ids, axis, degrees, local)?;
+        let doc = self.project_doc()?;
+        let by = |t: f64| hm::rotate_objects(doc, document, ids, axis, degrees * t, local);
+        let cs = by(fl::snap(doc, document, &by))?;
         self.harness_project_commit("Rotate", cs)
     }
 

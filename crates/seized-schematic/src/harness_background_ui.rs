@@ -206,7 +206,7 @@ impl AppState {
     pub(crate) fn harness_background_meshes(
         &mut self,
         document: ObjectId,
-    ) -> Vec<(crate::viewport3d::ItemKey, Mesh)> {
+    ) -> Vec<(ObjectId, Mesh)> {
         let Ok(folder) = self.harness_folder() else {
             return Vec::new();
         };
@@ -227,10 +227,7 @@ impl AppState {
                 Some(Look::Cells(cols, rows, cells)) => bg::image_mesh(&o, cols, rows, &cells),
                 None => continue,
             };
-            out.push((
-                crate::viewport3d::mesh_key("harness_background", &mesh),
-                mesh,
-            ));
+            out.push((o.id, mesh));
         }
         out
     }
