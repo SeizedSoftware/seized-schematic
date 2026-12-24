@@ -969,6 +969,14 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// Deletes variant `letter` of macro file `path` for good; placed macros stay as they are.
+    pub fn delete_macro_variant(&mut self, path: &Path, letter: char) -> Result<(), String> {
+        macro_file::delete_variant(path, letter)?;
+        self.macro_collection = None;
+        self.macro_previews.remove(&(path.to_path_buf(), letter));
+        Ok(())
+    }
+
     /// The preview of variant `letter` of the macro at `path`, decoded once (MAC-015).
     pub(crate) fn macro_preview(
         &mut self,
@@ -2156,9 +2164,11 @@ pub(crate) fn variant_tiles(state: &mut AppState, ui: &mut egui::Ui, file: &Path
         }
     };
     let tile = state.settings.int("user.gui.preview_tile_width") as f32;
+    let several = variants.len() > 1;
+    let mut delete = None;
     ui.horizontal_wrapped(|ui| {
         for v in variants {
-            ui.vertical(|ui| {
+            let shown = ui.vertical(|ui| {
                 ui.set_width(tile);
                 match state.macro_preview(ui.ctx(), file, v.letter) {
                     Some(t) => {
@@ -2173,8 +2183,30 @@ pub(crate) fn variant_tiles(state: &mut AppState, ui: &mut egui::Ui, file: &Path
                 }
                 ui.label(format!("{} {}", i.tr("Variant"), v.letter));
             });
+            if several {
+                shown
+                    .response
+                    .interact(egui::Sense::click())
+                    .context_menu(|ui| {
+                        // The second menu is the question: the file has no undo.
+                        ui.menu_button(i.tr("Delete variant"), |ui| {
+                            if ui
+                                .button(i.tr("Delete it from the file for good"))
+                                .clicked()
+                            {
+                                delete = Some(v.letter);
+                                ui.close();
+                            }
+                        });
+                    });
+            }
         }
     });
+    if let Some(letter) = delete
+        && let Err(e) = state.delete_macro_variant(file, letter)
+    {
+        state.status = e;
+    }
 }
 
 #[cfg(test)]

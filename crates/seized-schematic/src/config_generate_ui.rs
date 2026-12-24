@@ -581,6 +581,7 @@ impl AppState {
             let file = self.resource_file(page.placed.component, &page.placed.resource)?;
             let pages_before: HashSet<ObjectId> = self.page_order().into_iter().collect();
             let ph_before = self.placeholder_ids();
+            let texts_before = self.text_ids();
             let mut d = self.page_macro_paste(&file, None)?;
             // Every page generated gets the next free name, so two pages from one page macro
             // (ECT-025) are two pages, not one replacing the other.
@@ -593,6 +594,7 @@ impl AppState {
             let hidden = self.hidden_targets(&ph_before);
             self.fill_new_placeholders(&ph_before, &values, "Generate")?;
             self.hide(&hidden)?;
+            self.fill_new_texts(&texts_before, &values)?;
             let new_pages: Vec<ObjectId> = self
                 .page_order()
                 .into_iter()
@@ -650,6 +652,7 @@ impl AppState {
                         }
                     };
                     let before = self.placeholder_ids();
+                    let texts_before = self.text_ids();
                     let functions_before = self.function_ids();
                     let offset = pt(at.x - plug_at.x + shift, at.y - plug_at.y);
                     self.unattended(|s| s.place_macro(&ffile, letter, on, offset))?;
@@ -671,6 +674,7 @@ impl AppState {
                     let hidden = self.hidden_targets(&before);
                     self.fill_new_placeholders(&before, &values, "Generate")?;
                     self.hide(&hidden)?;
+                    self.fill_new_texts(&texts_before, &values)?;
                     shift += width;
                 }
             }
@@ -698,6 +702,64 @@ impl AppState {
         self.page_index()
             .map(|i| i.order().to_vec())
             .unwrap_or_default()
+    }
+
+    /// The free texts of the open project.
+    fn text_ids(&self) -> HashSet<ObjectId> {
+        self.session()
+            .map(|s| s.doc.of_class(class::TEXT).map(|o| o.id).collect())
+            .unwrap_or_default()
+    }
+
+    /// The parameter tokens (`<Type:Name>`, ECM-012, ECM-043) of the texts not in `before`
+    /// replaced by their values; a text with a `hidden_` one is hidden.
+    fn fill_new_texts(
+        &mut self,
+        before: &HashSet<ObjectId>,
+        values: &HashMap<String, String>,
+    ) -> Result<(), String> {
+        use seized_core::{config_resource as cr, text::CONTENT_KEY};
+        let mut changes = Vec::new();
+        let mut hidden = Vec::new();
+        for o in self
+            .project_doc()?
+            .of_class(class::TEXT)
+            .filter(|o| !before.contains(&o.id))
+        {
+            let fill = |t: &str| cr::fill_tokens(t, |n| values.get(n).cloned());
+            let of_hidden = |t: &str| {
+                cr::text_tokens(t)
+                    .iter()
+                    .any(|x| x.name.starts_with("hidden_") && values.contains_key(&x.name))
+            };
+            let (new, hide) = match o.get(CONTENT_KEY) {
+                // A language-neutral text of an old macro.
+                Some(Value::Text(t)) => (fill(t).map(seized_core::text::neutral), of_hidden(t)),
+                Some(Value::MlText(m)) => {
+                    let mut new = m.clone();
+                    let mut any = false;
+                    for t in new.0.values_mut() {
+                        if let Some(f) = fill(t) {
+                            *t = f;
+                            any = true;
+                        }
+                    }
+                    (
+                        any.then_some(Value::MlText(new)),
+                        m.0.values().any(|t| of_hidden(t)),
+                    )
+                }
+                _ => continue,
+            };
+            changes.extend(new.map(|v| Change::set(o.id, CONTENT_KEY, v)));
+            if hide {
+                hidden.push(o.id);
+            }
+        }
+        if !changes.is_empty() {
+            self.harness_project_commit("Generate", changes)?;
+        }
+        self.hide(&hidden)
     }
 
     /// ECM-043: the objects new placeholders (not in `before`) give a `hidden_` variable's
@@ -1520,7 +1582,7 @@ pub(crate) mod tests {
     }
 
     /// A window macro with two variants: A a plug, a text bound to `<hidden_Order>` and one
-    /// bound to `<Shown>`; B a plug and the text "B-text".
+    /// bound to `<Shown>`; B a plug and the text `B-<Kind>`.
     fn two_variants(s: &mut AppState, dir: &Path) -> PathBuf {
         s.create_project(&dir.join("variants"), "Variants").unwrap();
         let save = |s: &mut AppState, letter: char, texts: &[(&str, Option<&str>)]| {
@@ -1586,7 +1648,7 @@ pub(crate) mod tests {
             'A',
             &[("order", Some("hidden_Order")), ("shown", Some("Shown"))],
         );
-        save(s, 'B', &[("B-text", None)]);
+        save(s, 'B', &[("B-<String:Kind=x//What it is>", None)]);
         dir.join("macros").join("Relay.sschwm")
     }
 
@@ -1623,6 +1685,8 @@ pub(crate) mod tests {
             (page, "S1", "Socket", "P"),
             (page, "Title", "String", "T"),
             (frag, "EP", "Plug", "P"),
+            // ECM-012: the text token `<String:Kind…>` takes the parameter's value.
+            (frag, "Kind", "String", "text"),
             (frag, "hidden_Order", "String", "4711"),
             (frag, "Shown", "String", "=null"),
             (frag, "Variant", "String", "A"),
@@ -1718,6 +1782,8 @@ pub(crate) mod tests {
             (page, "S1", "Socket", "P"),
             (page, "Title", "String", "Lamps"),
             (frag, "EP", "Plug", "P"),
+            // ECM-012: the text token `<String:Kind…>` takes the parameter's value.
+            (frag, "Kind", "String", "text"),
             (frag, "hidden_Order", "String", "A-lamp"),
             (frag, "Shown", "String", "shown"),
             (frag, "Variant", "String", variant),

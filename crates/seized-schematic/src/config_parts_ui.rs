@@ -126,7 +126,15 @@ impl AppState {
             .filter(|o| o.class == seized_core::config_source::SOURCE_CLASS)
             .map(|o| o.id)
             .ok_or_else(|| format!("There is no data source {name}"))?;
-        let src = seized_core::config_source::source(doc, id, &|k| std::env::var(k).ok())?;
+        let mut src = seized_core::config_source::source(doc, id, &|k| self.config_env(k))?;
+        if src.kind.is_file() {
+            if seized_core::config_resource::internal(doc, id).is_some() {
+                return Err(format!(
+                    "{name} is kept in the model: externalize its file to write into it"
+                ));
+            }
+            src.file = self.resource_file(id, &src.file)?.display().to_string();
+        }
         let table = match variable(self, "parts_table") {
             t if t.is_empty() => "parts".to_string(),
             t => t,

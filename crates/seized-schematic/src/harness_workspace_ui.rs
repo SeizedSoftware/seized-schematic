@@ -91,6 +91,7 @@ impl AppState {
             return Err("Only workspaces and workdesks open in the 3D view".into());
         }
         self.lock_opened_page(id, "document");
+        self.activate_view3d(None);
         self.view3d.open(id);
         self.view3d.nearest_cube = true;
         if !crate::dock::contains(&self.dock, crate::dock::Tab::View3d) {

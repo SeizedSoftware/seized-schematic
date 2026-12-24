@@ -300,6 +300,44 @@ impl Library {
     }
 }
 
+/// Moves the rows at `picked` of a typical's list (variables, macros, elements) to position
+/// `to` (from 1), in their order (BLD-009, BLD-016, BLD-019).
+pub fn move_rows<T>(rows: &mut Vec<T>, picked: &[usize], to: usize) -> Result<(), String> {
+    if to == 0 || to > rows.len() {
+        return Err(format!("Give a position from 1 to {}", rows.len()));
+    }
+    let (mut taken, mut rest) = (Vec::new(), Vec::new());
+    for (k, x) in rows.drain(..).enumerate() {
+        if picked.contains(&k) {
+            taken.push(x);
+        } else {
+            rest.push(x);
+        }
+    }
+    let at = (to - 1).min(rest.len());
+    rest.splice(at..at, taken);
+    *rows = rest;
+    Ok(())
+}
+
+/// Duplicates the rows at `picked`, after the last.
+pub fn duplicate_rows<T: Clone>(rows: &mut Vec<T>, picked: &[usize]) {
+    let copies: Vec<T> = picked
+        .iter()
+        .filter_map(|k| rows.get(*k).cloned())
+        .collect();
+    rows.extend(copies);
+}
+
+/// Deletes the rows at `picked`.
+pub fn delete_rows<T>(rows: &mut Vec<T>, picked: &[usize]) {
+    let mut k = 0;
+    rows.retain(|_| {
+        k += 1;
+        !picked.contains(&(k - 1))
+    });
+}
+
 /// Refuses an authoring operation to a role other than Designer (BLD-002).
 pub fn require_designer(role: Option<Role>) -> Result<(), String> {
     match role {

@@ -290,6 +290,15 @@ impl AppState {
         })
     }
 
+    /// Prepared page `p` as a PNG `width` pixels wide.
+    pub(crate) fn page_png(
+        &mut self,
+        p: &crate::output_ui::Prepared,
+        width: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.with_renderer(p, width, |r, page, o| r.page(page, o))
+    }
+
     /// The pixels of prepared page `p` `width` wide (RGBA, width, height): what agents see
     /// (MCP-006).
     pub(crate) fn page_rgba(

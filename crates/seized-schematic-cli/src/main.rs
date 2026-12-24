@@ -57,6 +57,9 @@ commands:
         project (BLD-025): an existing project unless --overwrite 1 makes it afresh
         from the template, a new one from the template; the configuration file wins
         over the import file; prints the messages of the run
+  generate … --project <name> --storage <folder/sub-folder> --server <url>
+        the same into a project of the organization's data management; the token
+        comes from --token or $SEIZED_TOKEN
   config run <model> <command> [values ...] [--config <folder>]
         run configurator command <command> (a config.* action) on model file
         <model>, the values filling its parameters in order, a component by its
@@ -883,6 +886,9 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                     "overwrite",
                     "configuration",
                     "import",
+                    "storage",
+                    "server",
+                    "token",
                     "config",
                 ],
                 &[],
@@ -902,11 +908,21 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 o => return Err(Failure::Usage(format!("--overwrite is 1 or 0, not '{o}'"))),
             };
             let (store, library, project) = (need("store")?, need("library")?, need("project")?);
+            let storage = match a.value("storage") {
+                None => None,
+                Some(folder) => {
+                    let c = seized_schematic::engine::Connection {
+                        url: need("server")?.to_string(),
+                        token: token(&a)?,
+                    };
+                    Some((folder, c))
+                }
+            };
             let mut engine = match a.value("config") {
                 Some(dir) => Engine::init_in(Path::new(dir)),
                 None => Engine::init("").map_err(failed)?,
             };
-            let result = engine.generate(&seized_schematic::engine::Generation {
+            let generation = seized_schematic::engine::Generation {
                 store: Path::new(store),
                 library,
                 version: a.value("version").unwrap_or(""),
@@ -914,7 +930,11 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 template: a.value("template").map(Path::new),
                 overwrite,
                 file: Path::new(file),
-            });
+            };
+            let result = match &storage {
+                Some((folder, c)) => engine.generate_in_storage(&generation, c, folder, project),
+                None => engine.generate(&generation),
+            };
             for m in engine.messages() {
                 eprintln!("seized-schematic-cli: {m}");
             }
@@ -1562,6 +1582,10 @@ mod tests {
         let mut bad = base.to_vec();
         bad.extend(["--import", "c.xlsx", "--overwrite", "yes"]);
         assert!(matches!(run_err(&bad), Failure::Usage(_)));
+        // A project of the data management needs the server it is on.
+        let mut stored = base.to_vec();
+        stored.extend(["--import", "c.xlsx", "--storage", "Plants"]);
+        assert!(matches!(run_err(&stored), Failure::Usage(_)));
         assert!(matches!(
             run_err(&["generate", "--configuration", "c.xml"]),
             Failure::Usage(_)

@@ -79,7 +79,7 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:in
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Fehlen einem Artikel Breite, Höhe oder Tiefe, fragt das Programm zuerst danach. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehrere Arten montieren, wählt **Verwendetes Bohrbild** über der Ansicht, welche Löcher er braucht. Die Vorschau wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
@@ -89,7 +89,8 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. **Montagefreiraum berücksichtigen** hält zwischen Bezugspunkt und Teil den Platz frei, den der Artikel braucht. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
 * Lässt dieser Bezugspunkt nur bestimmte Montagepunkte zu, kommt das Betriebsmittel nur auf diese, und die Ansicht markiert sie. Schalten Sie über der Ansicht **Erweiterte Bezugspunktlogik** aus, um es frei zu platzieren.
 * Liegen mehrere Montageflächen an derselben Stelle oder kann ein Betriebsmittel dort auch auf einen Montagepunkt, einen Basispunkt oder ein Montageraster, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick einen Eintrag aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie. Auf einem Punkt ist das Betriebsmittel so gedreht wie der Punkt. Nach **Am Montageraster fangen** kommen die nächsten Betriebsmittel ohne Frage auf die Kreuzungen des Rasters; **Fangen an** über der Ansicht ändert das.
-* Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
+* Linien führen vom Betriebsmittel in der Hand zu den Betriebsmitteln, mit denen es verbunden ist, soweit sie platziert sind. **Verbindungsvorschau** über der Ansicht blendet sie aus.
+* Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus. Die erste Ziffer öffnet ein Eingabefeld neben der Maus, die Eingabetaste übernimmt den Wert und Esc schließt das Feld. Mit **Eingabefeld** über der Ansicht bleibt es offen, solange ein Befehl läuft.
 * Eine Montageplatte oder ein Schrank steht frei im Bauraum. Mit **In die Schrankhierarchie einordnen** über der Ansicht hängt das Teil unter dem, auf das Sie es setzen, und beide bewegen sich zusammen. Um das später zu ändern, starten Sie {cmd:view3d.move}, schalten die Option um und setzen das Teil wieder ab.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
@@ -113,7 +114,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | Befehl | Was er tut |
 |---|---|
 | {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. **Um Versatz verschieben** über der Ansicht verschiebt sie ohne Klick um **Versatz X**, **Versatz Y** und **Versatz Z**. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
-| {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
+| {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind. Der Einfügemodus des Projekts bestimmt, ob die Kopien neue Nummern in Betriebsmittelkennzeichen und Gruppierungszeichen bekommen; soll er fragen, erscheint zuerst der Dialog **Einfügemodus**. Das Gleiche gilt für einen eingefügten Bauraum |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
 | {cmd:view3d.rotate} | Dreht die Auswahl um ihre Mitte um einen beliebigen **Winkel**. Die gewählte Kante oder Hilfslinie gibt die Richtung der Achse an; solange die Montagehilfen angezeigt werden, sind auch die Achsen von Montagepunkten wählbar. Das näher angeklickte Ende bestimmt die Richtung |
@@ -132,6 +133,14 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
 
 Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
+
+Hat ein Artikel neue Maße oder ein anderes 3D-Makro, klicken Sie seine Platzierungen im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikelplatzierung aktualisieren**. Das aktualisiert auch, was unter dem Eintrag liegt. Das Programm listet die Elemente zuerst auf. Ein Betriebsmittel wird an derselben Ecke neu gezeichnet, und was darauf montiert ist, bleibt. Eine Schiene oder ein Kanal behält Länge und Mitte und übernimmt Höhe und Tiefe des Artikels als Profil. Eine Montageplatte wächst oder schrumpft von ihrer unteren linken Ecke aus. Haben Sie die Artikel zuerst im 3D-Aufbau gewählt, gibt **Hauptelemente aktualisieren** im Menü des Bauraums sie an die Betriebsmittel mit demselben vollständigen Kennzeichen auf den Schaltplanseiten weiter.
+
+Um mehrere Bauräume gleichzeitig zu sehen, klicken Sie einen im Bauraum-Navigator mit der rechten Maustaste an und wählen **In neuem Fenster öffnen**. Die Befehle über einer Ansicht arbeiten in dem Fenster, das Sie zuletzt angeklickt haben. Ein laufender Befehl endet, wenn Sie in ein anderes Fenster klicken.
+
+Um ein Gehäuse zu ersetzen, klicken Sie es im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikel austauschen…**. Wählen Sie den neuen Artikel und, wenn sein 3D-Makro mehrere hat, die Variante. Was im Gehäuse montiert ist, bleibt an der gleichen Stelle der gleichen Platte. Was im neuen Gehäuse keine Montagefläche hat, steht unter **Falsch platziert**, bis Sie es auf eine Fläche verschieben. Zubehör bleibt, wenn auch der neue Artikel es nennt. Lücken zu den Gehäusen daneben schließen Sie von Hand.
+
+Um zu tauschen, was auf zwei Montageflächen steht, wählen Sie {cmd:view3d.exchange_surfaces} und klicken auf die erste oder auf ein Betriebsmittel darauf. Sie wird hellgrün, ihre Elemente werden dunkler grün. Klicken Sie dann auf die andere, sie ist gelb. Die Ansicht zeigt schon vor dem Klick, wohin alles kommt. Statt zu klicken, können Sie mit der Tabulatortaste durch die Montageflächen gehen und mit der Leertaste die gezeigte nehmen. Umschalt+Tab geht zurück.
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 
@@ -239,6 +248,8 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 1. Fügen Sie auf einer Seite eine Modellansicht ein und ziehen Sie ihren Rahmen auf.
 2. Wählen Sie Bauraum, Blickrichtung, Maßstab und Bemaßung.
 3. {cmd:tools.model_views} listet alle Ansichten auf. **Aktualisieren** zeichnet veraltete neu.
+
+Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte zeigt nur die Linien neben ihnen.
 
 <a id="busbars"></a>
 ### Kupferschienen biegen

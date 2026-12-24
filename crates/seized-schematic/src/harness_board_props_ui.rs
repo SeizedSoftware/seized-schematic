@@ -208,16 +208,19 @@ impl<'a> Chosen<'a> {
     }
 }
 
-/// The properties of what is selected on `page` of drawing `board`.
+/// The properties of what is selected on the page of drawing `board`.
 pub fn section(
     ui: &mut egui::Ui,
     state: &AppState,
     doc: &Document,
     board: &Object,
-    page: ObjectId,
     pv: &mut PropsView,
+    styles: &mut crate::style_ui::StylePanel,
     asks: &mut Vec<Ask>,
 ) {
+    let Some(page) = ObjectId::parse(board.text(nb::PAGE_KEY)) else {
+        return;
+    };
     let i = &state.i18n;
     if let Some(g) = state.board_tree.environment {
         crate::harness_board_tree_ui::environment(ui, board, i, g, asks);
@@ -232,6 +235,9 @@ pub fn section(
         && e.class == seized_core::props::class::TEXT
     {
         bound_text(ui, i, board.id, e, asks);
+    }
+    if let Some(o) = c.source {
+        crate::style_ui::drawing_hatch(ui, state, doc, board.id, o, styles, asks);
     }
     egui::CollapsingHeader::new(i.tr("Position"))
         .id_salt("harness_board_position")

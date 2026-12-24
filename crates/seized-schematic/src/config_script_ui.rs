@@ -156,6 +156,10 @@ fn to_dynamic(d: Datum) -> Dynamic {
         Datum::Null => Dynamic::UNIT,
         Datum::Bool(b) => Dynamic::from(b),
         Datum::Int(i) => Dynamic::from(INT::from(i)),
+        // Scripts count in 64 bits; what is wider keeps its digits as text.
+        Datum::Whole(i) => {
+            INT::try_from(i).map_or_else(|_| Dynamic::from(i.to_string()), Dynamic::from)
+        }
         Datum::Real(r) => Dynamic::from(r),
         Datum::Str(s) => Dynamic::from(s),
         Datum::Component(c) => Dynamic::from(Eo(c)),
@@ -188,7 +192,7 @@ fn to_datum(d: Dynamic) -> Result<Datum, String> {
         return Ok(Datum::Bool(b));
     }
     if let Some(i) = d.clone().try_cast::<INT>() {
-        return Ok(i32::try_from(i).map_or(Datum::Real(i as f64), Datum::Int));
+        return Ok(Datum::whole(i.into()));
     }
     if let Some(r) = d.clone().try_cast::<f64>() {
         return Ok(Datum::Real(r));

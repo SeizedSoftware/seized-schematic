@@ -256,6 +256,8 @@ A material says how a body looks in 3D. A hatch says how a path looks in nailboa
 3. For a hatch switch on **Outline** for shapes beside the path, and the lines that run across it. The preview shows a straight path.
 4. Select a body in the 3D window of a part, or an object in the 3D document, and choose the style. A surface protection has both in its part data.
 
+A path or a protection can look different in one drawing only: select it there and switch on **Own hatch on this drawing** in the drawing's window.
+
 In a project, **Edit** beside the choice changes the look of this object alone; the library stays as it is. **Reset** takes the style away. Click a style in the list with the right mouse button to copy or delete it; Del deletes it too.
 
 <a id="harness-library-search"></a>

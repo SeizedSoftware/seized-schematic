@@ -120,7 +120,9 @@ fn literal(doc: &Document, d: &Datum) -> String {
     match d {
         Datum::Bool(true) => "TRUE".into(),
         Datum::Bool(false) => "FALSE".into(),
-        Datum::Int(_) | Datum::Real(_) => crate::config_discipline::text_of(doc, d),
+        Datum::Int(_) | Datum::Whole(_) | Datum::Real(_) => {
+            crate::config_discipline::text_of(doc, d)
+        }
         other => format!("\"{}\"", crate::config_discipline::text_of(doc, other)),
     }
 }

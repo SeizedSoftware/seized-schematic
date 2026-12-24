@@ -6,9 +6,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::device_tag::Completion;
-use crate::identifier::Block;
-use crate::object::{Document, Object};
 use crate::prod_work::ItemRef;
 
 /// The most orders one series creates (BLD-029).
@@ -92,6 +89,9 @@ pub struct Component {
     /// Its part's GTIN, for the search; never displayed (BLD-036).
     #[serde(default)]
     pub gtin: String,
+    /// The id of the schematic page it is drawn on, one of [`OrderData::pages`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
     #[serde(default)]
     pub state: WorkState,
     #[serde(default)]
@@ -128,6 +128,15 @@ pub struct Wire {
     /// The wire-fabrication machine's holder it is in (BLD-048).
     #[serde(default)]
     pub holder: String,
+    /// Where it runs in the 3D mounting layout, once routed (BLD-042).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Route3d>,
+    /// The id of the schematic page its source is drawn on, one of [`OrderData::pages`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
+    /// Its connection points in the 3D mounting layout, source and target (BLD-037).
+    #[serde(default)]
+    pub ends: [Option<Point3d>; 2],
     #[serde(default)]
     pub state: WorkState,
     #[serde(default)]
@@ -152,6 +161,24 @@ pub struct OrderData {
     /// The 3D mounting layout as boxes (BLD-042); empty without 3D data.
     #[serde(default)]
     pub layout: Vec<Box3d>,
+    /// What is drilled into its surfaces (BLD-035, BLD-042).
+    #[serde(default)]
+    pub holes: Vec<Hole3d>,
+    /// The schematic pages its items are drawn on (BLD-036, BLD-037).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<OrderPage>,
+}
+
+/// A schematic page the workshop can look at.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrderPage {
+    /// The page's id in the project.
+    pub id: String,
+    pub name: String,
+    /// The hash of its picture (PNG), kept on the server beside the 3D models; empty when
+    /// nobody drew it, as in an order read from a project backup.
+    #[serde(default)]
+    pub picture: String,
 }
 
 /// What a box of the production 3D view is (BLD-042).
@@ -179,332 +206,59 @@ pub struct Box3d {
     /// The work list item: the step and its index.
     #[serde(default)]
     pub item: Option<(WorkStep, usize)>,
+    /// The part's own 3D model; without one the box itself is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelAt>,
 }
 
-/// The 3D mounting layout of project `doc` as boxes (BLD-042): every enclosure, mounting
-/// panel, rail, duct and device of its layout spaces, its box in world coordinates from its
-/// placement and size (a device's from its part, 20 × 50 × 40 mm without one), linked to the
-/// rails and components of `data`.
-fn layout_of(doc: &Document, c: &Completion, data: &OrderData) -> Vec<Box3d> {
-    use crate::mechanics3d::{self as m3, LengthKind};
-    use crate::placement3d as p3;
-    use seized_geom::view3d::v3;
-    let number = |o: &Object, k: &str| match o.get(k) {
-        Some(crate::value::Value::Dec(x)) => *x,
-        Some(crate::value::Value::Int(x)) => *x as f64,
-        _ => 0.0,
-    };
-    let mut out = Vec::new();
-    for o in doc.iter().filter(|o| p3::is_item(o)) {
-        let Some(space) = p3::layout_space_of(doc, o)
-            .and_then(|s| doc.get(s))
-            .map(|s| s.text(crate::layout_space::NAME_KEY).to_string())
-        else {
-            continue;
-        };
-        let label = crate::devices3d::label(doc, o);
-        let (kind, lo, hi) = if let Some(size) = o
-            .text(m3::ENCLOSURE_SIZE_KEY)
-            .split(',')
-            .map(|x| x.trim().parse::<f64>())
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-            .filter(|v| v.len() == 3)
-        {
-            (BoxKind::Enclosure, [0.0; 3], [size[0], size[1], size[2]])
-        } else if let Some((w, h, d)) = m3::panel_size(o) {
-            (BoxKind::Panel, [0.0; 3], [w, h, d])
-        } else if let Some(k) = m3::length_kind(o) {
-            let (len, w, h) = (
-                number(o, m3::LENGTH_KEY),
-                number(o, m3::PROFILE_WIDTH_KEY),
-                number(o, m3::PROFILE_HEIGHT_KEY),
-            );
-            let kind = if k == LengthKind::WireDuct {
-                BoxKind::Duct
-            } else {
-                BoxKind::Rail
-            };
-            (kind, [0.0; 3], [len, w, h])
-        } else if !o.text(Block::Device.key()).is_empty() {
-            let tag = o.text(Block::Device.key());
-            let size = doc
-                .of_class(crate::function::CLASS)
-                .find(|f| f.text(Block::Device.key()) == tag)
-                .and_then(|f| crate::devices3d::part_dimensions(doc, f.id))
-                .unwrap_or((20.0, 50.0, 40.0));
-            (BoxKind::Device, [0.0; 3], [size.0, size.1, size.2])
-        } else {
-            continue;
-        };
-        let world = p3::world(doc, o);
-        let corners: Vec<seized_geom::view3d::Vec3> = (0..8)
-            .map(|k| {
-                v3(
-                    if k & 1 == 0 { lo[0] } else { hi[0] },
-                    if k & 2 == 0 { lo[1] } else { hi[1] },
-                    if k & 4 == 0 { lo[2] } else { hi[2] },
-                )
-            })
-            .map(|p| world.apply(p))
-            .collect();
-        let fold =
-            |f: fn(f64, f64) -> f64, start: f64, axis: fn(&seized_geom::view3d::Vec3) -> f64| {
-                corners.iter().map(axis).fold(start, f)
-            };
-        let min = [
-            fold(f64::min, f64::INFINITY, |p| p.x),
-            fold(f64::min, f64::INFINITY, |p| p.y),
-            fold(f64::min, f64::INFINITY, |p| p.z),
-        ];
-        let max = [
-            fold(f64::max, f64::NEG_INFINITY, |p| p.x),
-            fold(f64::max, f64::NEG_INFINITY, |p| p.y),
-            fold(f64::max, f64::NEG_INFINITY, |p| p.z),
-        ];
-        let item = match kind {
-            BoxKind::Rail | BoxKind::Duct => data
-                .rails
-                .iter()
-                .position(|r| r.designation == label)
-                .map(|k| (WorkStep::RailsAndDucts, k)),
-            BoxKind::Device => {
-                let tag = full_tag(doc, o, c);
-                data.components
-                    .iter()
-                    .position(|x| x.device_tag == tag || x.strip == tag)
-                    .map(|k| (WorkStep::Components, k))
-            }
-            _ => None,
-        };
-        out.push(Box3d {
-            kind,
-            label,
-            space,
-            min,
-            max,
-            item,
-        });
-    }
-    out
-}
-
-/// The identifier blocks of `o`: its own, an empty one taken from its surroundings (the page
-/// or box it is in), so a workshop sees the whole tag wherever it stands.
-fn blocks(doc: &Document, o: &Object, c: &Completion) -> Vec<(Block, String)> {
-    let mut own = crate::device_tag::blocks_of(o);
-    for (b, v) in crate::boxes::context(doc, o, c).blocks {
-        match own.iter_mut().find(|(x, _)| *x == b) {
-            Some((_, mine)) if mine.is_empty() => *mine = v,
-            Some(_) => {}
-            None => own.push((b, v)),
-        }
-    }
-    own
-}
-
-/// The full device tag of `o`.
-fn full_tag(doc: &Document, o: &Object, c: &Completion) -> String {
-    crate::device_tag::full(&blocks(doc, o, c), &c.syntax)
-}
-
-/// The location designation of `o`: its own, else the one around it.
-fn location(doc: &Document, o: &Object, c: &Completion) -> String {
-    blocks(doc, o, c)
-        .into_iter()
-        .find(|(b, _)| *b == Block::LocationDesignation)
-        .map(|(_, v)| v)
-        .unwrap_or_default()
-}
-
-/// The order data of project `doc` named `project`, its device tags complete with the
-/// structure around them as `c` writes them (BLD-029): the mounting rails and wire ducts of
-/// its layout spaces, its tagged devices with their first part, and its connections, each
-/// open.
-pub fn from_project(doc: &Document, c: &Completion, project: &str) -> OrderData {
-    use crate::mechanics3d::{self as m3, LengthKind};
-    use crate::placement3d as p3;
-    let space_name = |o: &Object| {
-        p3::layout_space_of(doc, o)
-            .and_then(|s| doc.get(s))
-            .map(|s| s.text(crate::layout_space::NAME_KEY).to_string())
-            .unwrap_or_default()
-    };
-    let mut rails: Vec<Rail> = doc
-        .iter()
-        .filter(|o| p3::is_item(o))
-        .filter_map(|o| {
-            let kind = match m3::length_kind(o)? {
-                LengthKind::WireDuct => RailKind::Duct,
-                _ => RailKind::Rail,
-            };
-            let length = match o.get(m3::LENGTH_KEY) {
-                Some(crate::value::Value::Dec(l)) => *l,
-                Some(crate::value::Value::Int(l)) => *l as f64,
-                _ => 0.0,
-            };
-            Some(Rail {
-                designation: crate::devices3d::label(doc, o),
-                kind,
-                length,
-                enclosure: space_name(o),
-                state: WorkState::Open,
-                extra: BTreeMap::new(),
-            })
-        })
-        .collect();
-    rails.sort_by(|a, b| (&a.enclosure, &a.designation).cmp(&(&b.enclosure, &b.designation)));
-    // Where a device is placed in 3D: an item of the same device tag, in its layout space,
-    // on the rail it hangs below if any.
-    let rail_of = |o: &Object| -> String {
-        let mut at = o.parent;
-        let mut depth = 0;
-        while let Some(p) = at.and_then(|id| doc.get(id)).filter(|_| depth < 64) {
-            if p3::is_item(p) && m3::length_kind(p).is_some() {
-                return crate::devices3d::label(doc, p);
-            }
-            at = p.parent;
-            depth += 1;
-        }
-        String::new()
-    };
-    let placed: BTreeMap<String, (String, String)> = doc
-        .iter()
-        .filter(|o| p3::is_item(o))
-        .filter(|o| m3::length_kind(o).is_none())
-        .filter(|o| !o.text(Block::Device.key()).is_empty())
-        .map(|o| {
-            (
-                o.text(Block::Device.key()).to_string(),
-                (space_name(o), rail_of(o)),
-            )
-        })
-        .collect();
-    let part_of = |f: &Object| {
-        crate::part_reference::references(doc, f.id)
-            .first()
-            .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string())
-            .unwrap_or_default()
-    };
-    let mut components: Vec<Component> = Vec::new();
-    for d in crate::function::devices(doc, c) {
-        let Some(main) = d.main.and_then(|id| doc.get(id)) else {
-            continue;
-        };
-        if main.text(Block::Device.key()).is_empty() {
-            continue;
-        }
-        let device_tag = full_tag(doc, main, c);
-        let (mounting_site, rail) = placed
-            .get(main.text(Block::Device.key()))
-            .cloned()
-            .unwrap_or_default();
-        let component = |tag: String, f: &Object, strip: String| Component {
-            device_tag: tag,
-            part: part_of(f),
-            description: String::new(),
-            enclosure: location(doc, main, c),
-            mounting_site: mounting_site.clone(),
-            rail: rail.clone(),
-            strip,
-            gtin: String::new(),
-            state: WorkState::Open,
-            extra: BTreeMap::new(),
-        };
-        // A terminal strip is worked terminal by terminal (BLD-036).
-        let mut terminals: Vec<&Object> = d
-            .functions
+impl OrderData {
+    /// The hashes of the 3D models its layout draws, each once.
+    pub fn models(&self) -> std::collections::BTreeSet<&str> {
+        self.layout
             .iter()
-            .filter_map(|id| doc.get(*id))
-            .filter(|f| crate::terminal::is_terminal(f))
-            .filter(|f| !crate::terminal::designation(f).is_empty())
-            .collect();
-        if terminals.is_empty() {
-            components.push(component(device_tag, main, String::new()));
-        } else {
-            terminals.sort_by(|a, b| {
-                crate::config_formula::natural_cmp(
-                    crate::terminal::designation(a),
-                    crate::terminal::designation(b),
-                )
-            });
-            terminals.dedup_by(|a, b| {
-                crate::terminal::designation(a) == crate::terminal::designation(b)
-            });
-            for t in terminals {
-                let tag = format!("{device_tag}:{}", crate::terminal::designation(t));
-                components.push(component(tag, t, device_tag.clone()));
-            }
-        }
+            .filter_map(|b| b.model.as_ref())
+            .map(|m| m.hash.as_str())
+            .collect()
     }
-    components.sort_by(|a, b| crate::config_formula::natural_cmp(&a.device_tag, &b.device_tag));
-    let end = |e: Option<crate::connection::End>| {
-        e.and_then(|e| {
-            let f = doc.get(e.function)?;
-            let dt = full_tag(doc, f, c);
-            Some(crate::connection::end_name(&dt, f, e.point))
-        })
-        .unwrap_or_default()
-    };
-    let cable_of: BTreeMap<crate::object::ObjectId, String> = crate::cable::cables(doc, c)
-        .into_iter()
-        .flat_map(|k| {
-            let dt = k.dt.clone();
-            k.connections.into_iter().map(move |id| (id, dt.clone()))
-        })
-        .collect();
-    let enclosure_of = |e: Option<crate::connection::End>| {
-        e.and_then(|e| doc.get(e.function))
-            .map(|f| location(doc, f, c))
-            .unwrap_or_default()
-    };
-    let mut connections: Vec<Wire> = crate::connection::connections(doc)
-        .filter(|w| !crate::cable::externally_shielded(doc, w.0))
-        .map(|w| {
-            let cable = cable_of.get(&w.0.id).cloned().unwrap_or_default();
-            let definition = w.0.text(crate::connection::DEFINITION_KEY);
-            let kind = if !cable.is_empty() {
-                ConnectionKind::Cable
-            } else if definition.contains("jumper") {
-                ConnectionKind::WireJumper
-            } else if definition.contains("fluid") || definition.contains("tube") {
-                ConnectionKind::Tube
-            } else {
-                ConnectionKind::Wire
-            };
-            Wire {
-                designation: w
-                    .0
-                    .text(crate::connection_data::DESIGNATION_KEY)
-                    .to_string(),
-                from: end(w.source()),
-                to: end(w.target()),
-                color: w.0.text(crate::connection_data::COLOR_KEY).to_string(),
-                cross_section: crate::connection_data::cross_section_text(w.0),
-                kind,
-                cable,
-                potential: w.0.text(crate::potential::NAME_KEY).to_string(),
-                from_enclosure: enclosure_of(w.source()),
-                to_enclosure: enclosure_of(w.target()),
-                source_done: false,
-                target_done: false,
-                holder: String::new(),
-                state: WorkState::Open,
-                extra: BTreeMap::new(),
-            }
-        })
-        .collect();
-    connections.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
-    let mut data = OrderData {
-        project: project.to_string(),
-        rails,
-        components,
-        connections,
-        columns: Vec::new(),
-        layout: Vec::new(),
-    };
-    data.layout = layout_of(doc, c, &data);
-    data
+}
+
+/// A stored 3D model placed in a layout space. The order names it by its content's hash; the
+/// server keeps the models themselves, which many orders share.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelAt {
+    pub hash: String,
+    /// The translation, mm.
+    pub at: [f64; 3],
+    /// The rotation before it, a unit quaternion (w, x, y, z).
+    pub turn: [f64; 4],
+}
+
+/// A point of a layout space, mm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Point3d {
+    pub space: String,
+    pub at: [f64; 3],
+}
+
+/// A routed connection's way through a layout space.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Route3d {
+    pub space: String,
+    pub points: Vec<[f64; 3]>,
+    /// The wire's outside diameter, 0 when its part does not say.
+    pub diameter: f64,
+}
+
+/// A hole of a drilling pattern or a cut-out, from one side of its surface to the other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hole3d {
+    pub space: String,
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+    pub diameter: f64,
+    /// The rail, duct or component it is for; none for a cut-out of the surface itself.
+    #[serde(default)]
+    pub item: Option<(WorkStep, usize)>,
 }
 
 /// The spreadsheet template's header (BLD-029): its columns in this order, further columns
@@ -626,6 +380,7 @@ pub fn from_rows(rows: &[Vec<String>]) -> Result<OrderData, String> {
                     mounting_site: cell(r, 5),
                     rail,
                     strip,
+                    page: String::new(),
                     gtin,
                     state: WorkState::Open,
                     extra,
@@ -643,6 +398,9 @@ pub fn from_rows(rows: &[Vec<String>]) -> Result<OrderData, String> {
                 let (cable, potential) = (take("Cable"), take("Potential"));
                 let (from_enclosure, to_enclosure) = (take("From enclosure"), take("To enclosure"));
                 data.connections.push(Wire {
+                    route: None,
+                    ends: [None, None],
+                    page: String::new(),
                     designation: cell(r, 1),
                     from: cell(r, 6),
                     to: cell(r, 7),
@@ -1027,7 +785,7 @@ pub struct DeepLink {
     pub step: Option<WorkStep>,
 }
 
-fn link_escape(s: &str) -> String {
+pub(crate) fn link_escape(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
@@ -1180,6 +938,9 @@ pub struct Order {
     /// Items locked by an account: item key (`step:index`) → account (BLD-035).
     #[serde(default)]
     pub locks: BTreeMap<String, String>,
+    /// The terminals worked together (BLD-036): item key → the number of its group.
+    #[serde(default)]
+    pub groups: BTreeMap<String, usize>,
     /// The property changes, oldest first (BLD-038).
     #[serde(default)]
     pub history: Vec<Change>,
@@ -1272,6 +1033,7 @@ impl Order {
         }
         at(&mut self.locks, &keys);
         at(&mut self.tags, &keys);
+        at(&mut self.groups, &keys);
         for c in &mut self.comments {
             c.target = c.target.and_then(|r| moved.get(&r).copied());
         }
@@ -1455,6 +1217,7 @@ mod tests {
             rail: String::new(),
             strip: String::new(),
             gtin: String::new(),
+            page: String::new(),
             state,
             extra: BTreeMap::new(),
         }
@@ -1462,6 +1225,9 @@ mod tests {
 
     fn wire(from: &str, to: &str, state: WorkState) -> Wire {
         Wire {
+            route: None,
+            ends: [None, None],
+            page: String::new(),
             designation: String::new(),
             from: from.into(),
             to: to.into(),
@@ -1494,6 +1260,7 @@ mod tests {
             modifications: Vec::new(),
             steps: BTreeMap::new(),
             locks: BTreeMap::new(),
+            groups: Default::default(),
             history: Vec::new(),
             instructions: Vec::new(),
             comments: Vec::new(),

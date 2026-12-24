@@ -245,6 +245,21 @@ impl AppState {
     }
 }
 
+/// The number just typed with nothing having the keyboard, which opens the input box: digits,
+/// signs and the decimal point are kept for it (GED-006).
+fn typed_number(ui: &egui::Ui) -> Option<String> {
+    ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Text(t)
+                if t.starts_with(|c: char| c.is_ascii_digit() || "+-.,".contains(c)) =>
+            {
+                Some(t.clone())
+            }
+            _ => None,
+        })
+    })
+}
+
 /// The input box next to the cursor at `screen` while a command runs. Typing a number opens
 /// it (always open with the setting); Enter returns the entry and whether Ctrl was held, Esc
 /// closes it and the command goes on.
@@ -258,87 +273,115 @@ pub fn input_box(
         state.input_box = None;
         return None;
     }
-    if state.input_box.is_none() && free {
-        // Digits, signs and the decimal point are kept for the input box (GED-006).
-        let typed = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Text(t)
-                    if t.starts_with(|c: char| c.is_ascii_digit() || "+-.,".contains(c)) =>
-                {
-                    Some(t.clone())
-                }
-                _ => None,
-            })
-        });
-        if let Some(t) = typed {
-            state.input_box = Some(InputBox {
-                text: t,
-                focus: true,
-            });
-        } else if state.settings.bool("user.graphics.input_box_2d") {
-            state.input_box = Some(InputBox::default());
+    if free {
+        let always = state.settings.bool("user.graphics.input_box_2d");
+        InputBox::type_into(&mut state.input_box, ui, always);
+    }
+    let label = state.i18n.tr(state.tools.active.label()).to_string();
+    let prompt = state.i18n.tr(state.tools.prompt()).to_string();
+    let mut b = state.input_box.take()?;
+    let answer = b.show(
+        ui.ctx(),
+        screen,
+        (&label, &prompt),
+        &state.settings,
+        &state.i18n,
+    );
+    state.input_box = (answer != Some(Answer::Closed)).then_some(b);
+    match answer {
+        Some(Answer::Entered { text, ctrl }) => Some((text, ctrl)),
+        _ => None,
+    }
+}
+
+/// What the user did in the input box.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Entered { text: String, ctrl: bool },
+    Closed,
+}
+
+impl InputBox {
+    /// The keyboard's place in the box, in the page editor and the 3D view.
+    pub fn id() -> egui::Id {
+        egui::Id::unique("input_box_text")
+    }
+
+    /// Nothing has the keyboard: a number typed opens the box and goes into it. It is open
+    /// without one when it is `always` shown.
+    pub fn type_into(open: &mut Option<InputBox>, ui: &egui::Ui, always: bool) {
+        if let Some(t) = typed_number(ui) {
+            let b = open.get_or_insert_default();
+            b.text.push_str(&t);
+            b.focus = true;
+        } else if always {
+            open.get_or_insert_default();
         }
     }
-    let i = state.i18n.clone();
-    let label = i.tr(state.tools.active.label()).to_string();
-    let prompt = i.tr(state.tools.prompt()).to_string();
-    let transparency = |path: &str| state.settings.int(path).clamp(0, 85) as f32 / 100.0;
-    let (idle, focused) = (
-        transparency("user.graphics.input_box_transparency"),
-        transparency("user.graphics.input_box_transparency_focus"),
-    );
-    let b = state.input_box.as_mut()?;
-    let id = egui::Id::unique("input_box_text");
-    let has_focus = ui.ctx().memory(|m| m.has_focus(id));
-    let mut commit = None;
-    let mut close = false;
-    egui::Area::new(egui::Id::unique("input_box"))
-        .fixed_pos(screen + egui::vec2(18.0, 18.0))
-        .order(egui::Order::Foreground)
-        .show(ui.ctx(), |ui| {
-            ui.multiply_opacity(1.0 - if has_focus { focused } else { idle });
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.label(egui::RichText::new(label).strong());
-                let hint = ui.weak(format!("{prompt}  ({})", i.tr("X Y, or angle<length")));
-                let r = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut b.text)
-                            .id(id)
-                            .desired_width(180.0),
-                    )
-                    .labelled_by(hint.id);
-                if b.focus {
-                    r.request_focus();
-                    // The first key typed is in already: carry on after it.
-                    let mut s =
-                        egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                    let end = egui::text::CCursor::new(b.text.chars().count());
-                    s.cursor
-                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
-                    s.store(ui.ctx(), id);
-                    b.focus = false;
-                }
-                if r.lost_focus() {
-                    let (enter, esc, ctrl) = ui.input(|i| {
-                        (
-                            i.key_pressed(egui::Key::Enter),
-                            i.key_pressed(egui::Key::Escape),
-                            i.modifiers.command,
-                        )
-                    });
-                    if enter && !b.text.trim().is_empty() {
-                        commit = Some((std::mem::take(&mut b.text), ctrl));
-                        b.focus = true; // stays for the next value
-                    } else if esc {
-                        close = true;
-                    }
-                }
-            });
+
+    /// Draws the box beside `at`, headed by the command and what it expects.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        at: egui::Pos2,
+        (command, prompt): (&str, &str),
+        settings: &seized_core::settings::Settings,
+        i: &I18n,
+    ) -> Option<Answer> {
+        let transparency = |path: &str| settings.int(path).clamp(0, 85) as f32 / 100.0;
+        let id = Self::id();
+        let transparency = transparency(if ctx.memory(|m| m.has_focus(id)) {
+            "user.graphics.input_box_transparency_focus"
+        } else {
+            "user.graphics.input_box_transparency"
         });
-    if close {
-        state.input_box = None;
+        let mut answer = None;
+        egui::Area::new(egui::Id::unique("input_box"))
+            .fixed_pos(at + egui::vec2(18.0, 18.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(1.0 - transparency);
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new(command).strong());
+                    let hint = ui.weak(format!("{prompt}  ({})", i.tr("X Y, or angle<length")));
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.text)
+                                .id(id)
+                                .desired_width(180.0),
+                        )
+                        .labelled_by(hint.id);
+                    if self.focus {
+                        r.request_focus();
+                        // The first key typed is in already: carry on after it.
+                        let mut s =
+                            egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                        let end = egui::text::CCursor::new(self.text.chars().count());
+                        s.cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                        s.store(ui.ctx(), id);
+                        self.focus = false;
+                    }
+                    if r.lost_focus() {
+                        let (enter, esc, ctrl) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::Enter),
+                                i.key_pressed(egui::Key::Escape),
+                                i.modifiers.command,
+                            )
+                        });
+                        if enter && !self.text.trim().is_empty() {
+                            let text = std::mem::take(&mut self.text);
+                            answer = Some(Answer::Entered { text, ctrl });
+                            self.focus = true; // stays for the next value
+                        } else if esc {
+                            answer = Some(Answer::Closed);
+                        }
+                    }
+                });
+            });
+        answer
     }
-    commit
 }
 
 /// The coordinate input dialog's contents; true when it closes.

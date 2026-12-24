@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use seized_core::support::now;
+use seized_store::file_lock::FileLock;
 
 /// The folder below the configuration folder.
 const FOLDER: &str = "crashes";
@@ -29,7 +30,7 @@ const TRAIL: usize = 25;
 struct Run {
     marker: PathBuf,
     report: PathBuf,
-    lock: File,
+    lock: FileLock,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -78,7 +79,7 @@ fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
 pub fn take_unfinished(config: &Path) -> Unfinished {
     let mut found = Unfinished::default();
     for marker in files(&folder(config), "run") {
-        let free = File::open(&marker).is_ok_and(|f| f.try_lock().is_ok());
+        let free = File::open(&marker).is_ok_and(|f| FileLock::exclusive(f).is_ok());
         if !free || std::fs::remove_file(&marker).is_err() {
             continue;
         }
@@ -106,8 +107,7 @@ pub fn begin(config: &Path) -> std::io::Result<()> {
         std::process::id()
     );
     let marker = dir.join(format!("{name}.run"));
-    let lock = File::create(&marker)?;
-    lock.try_lock()?;
+    let lock = FileLock::exclusive(File::create(&marker)?)?;
     *locked(&RUN) = Some(Run {
         marker,
         report: dir.join(format!("{name}.txt")),
@@ -330,7 +330,7 @@ mod tests {
         // A marker nobody holds, and one of a run that still goes.
         std::fs::write(dir.join("2026-01-01_08-00-00_7.run"), "").unwrap();
         let running = File::create(dir.join("2026-01-02_08-00-00_8.run")).unwrap();
-        running.try_lock().unwrap();
+        let _running = FileLock::exclusive(running).unwrap();
         let found = take_unfinished(tmp.path());
         assert_eq!((found.reports.len(), found.without_report), (0, 1));
         assert_eq!(

@@ -62,6 +62,16 @@ pub struct Lease<'p, C> {
     conn: Option<(C, Instant)>,
 }
 
+impl<C> Lease<'_, C> {
+    /// Closes the connection instead of giving it back: it is broken.
+    pub fn discard(mut self) {
+        self.conn = None;
+        self.pool.inner.lock().expect("the pool's lock").open -= 1;
+        // A caller waiting may make a new one now.
+        self.pool.returned.notify_one();
+    }
+}
+
 impl<C> std::ops::Deref for Lease<'_, C> {
     type Target = C;
     fn deref(&self) -> &C {
@@ -257,6 +267,23 @@ mod tests {
         waiter.join().unwrap();
         assert_eq!(made.load(Ordering::SeqCst), 3);
         drop((a, c));
+    }
+
+    #[test]
+    fn a_broken_connection_makes_room_for_a_new_one() {
+        let made = Arc::new(AtomicUsize::new(0));
+        let m = made.clone();
+        let settings = Settings {
+            maximum: 1,
+            ..Settings::default()
+        };
+        let pool = Pool::new(settings, move || Ok(m.fetch_add(1, Ordering::SeqCst))).unwrap();
+        let a = pool.get().unwrap();
+        assert_eq!(*a, 0);
+        a.discard();
+        assert_eq!(pool.open(), 0);
+        assert_eq!(*pool.get().unwrap(), 1);
+        assert_eq!(pool.open(), 1);
     }
 
     #[test]

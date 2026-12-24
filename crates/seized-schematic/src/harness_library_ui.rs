@@ -13,6 +13,7 @@ use seized_core::harness_pins as pn;
 use seized_core::harness_prefs::{self as prefs, PinLook};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
+use seized_store::file_lock::FileLock;
 use seized_store::harness_library as store;
 use seized_store::parts_store::PartsDb;
 
@@ -36,8 +37,8 @@ pub struct OpenLibrary {
     pub read_only: bool,
     /// Held while this user writes a file library (HLIB-008), and the presence file of a
     /// shared library's lease.
-    pub _guard: Option<std::fs::File>,
-    pub _presence: Option<std::fs::File>,
+    pub _guard: Option<FileLock>,
+    pub _presence: Option<FileLock>,
 }
 
 /// What opening a library came to (HLIB-002, HLIB-007).
@@ -439,7 +440,7 @@ impl AppState {
         &mut self,
         db: &mut PartsDb,
         connection: &Path,
-    ) -> Option<std::fs::File> {
+    ) -> Option<FileLock> {
         let file = store::read_connection(connection)
             .ok()
             .and_then(|c| match c.location {

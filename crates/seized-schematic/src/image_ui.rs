@@ -164,7 +164,13 @@ pub(crate) fn png_texture(
     name: &str,
     png: &[u8],
 ) -> Option<egui::TextureHandle> {
-    let rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    let mut picture = image::load_from_memory(png).ok()?;
+    // egui panics on a texture larger than the graphics card takes.
+    let limit = ctx.input(|i| i.max_texture_side) as u32;
+    if picture.width().max(picture.height()) > limit {
+        picture = picture.resize(limit, limit, image::imageops::FilterType::Triangle);
+    }
+    let rgba = picture.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
     Some(ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR))

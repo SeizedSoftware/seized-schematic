@@ -841,11 +841,8 @@ fn shown(p: &Param) -> String {
     }
 }
 
-/// One product by itself, and what of it is missing.
-type NodeOf<'a> = dyn Fn(u64, &mut Vec<String>) -> Result<ModelNode, String> + 'a;
-
-/// The products of the file, their lengths in millimetres, and what of them is left out.
-pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
+/// The entities of IFC file `text`.
+fn open(text: &str) -> Result<File<'_>, String> {
     let data =
         parse(text, |_| Ok(())).map_err(|e| format!("This is not a readable IFC file: {e}"))?;
     let schema: Vec<String> = data
@@ -861,11 +858,60 @@ pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> 
     {
         return Err(format!("This is no IFC file but {}", schema.join(", ")));
     }
-    let mut file = File {
+    Ok(File {
         data,
         angle: 1.0,
         budget: Budget::new(),
-    };
+    })
+}
+
+/// The objects of the file as a table (MFG-035): the names of the columns, then a row for
+/// each object that has a tag or properties, with a column for every property found.
+pub fn table(text: &str) -> Result<Vec<Vec<String>>, String> {
+    let file = open(text)?;
+    let mut names: Vec<String> = ["GlobalId", "Name", "Description", "ObjectType", "Tag"]
+        .map(String::from)
+        .to_vec();
+    let own = names.len();
+    let properties = file.properties();
+    let mut rows = Vec::new();
+    for id in &file.data.order {
+        let Ok(r) = file.record(*id) else { continue };
+        // Only products stand somewhere: relations and types have a GlobalId too.
+        let placed = file.of(r, 5).is_ok_and(|p| p.name == "IFCLOCALPLACEMENT");
+        if !placed {
+            continue;
+        }
+        let at = |k: usize| shown(r.params.get(k).unwrap_or(&Param::Unset));
+        let mut row: Vec<String> = [0, 2, 3, 4, 7].map(at).to_vec();
+        for (name, value) in properties.get(id).into_iter().flatten() {
+            let k = match names.iter().skip(own).position(|n| n == name) {
+                Some(k) => own + k,
+                None => {
+                    names.push(name.clone());
+                    names.len() - 1
+                }
+            };
+            if row.len() <= k {
+                row.resize(k + 1, String::new());
+            }
+            row[k] = value.clone();
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err("The IFC file has no objects".into());
+    }
+    rows.insert(0, names);
+    Ok(rows)
+}
+
+/// One product by itself, and what of it is missing.
+type NodeOf<'a> = dyn Fn(u64, &mut Vec<String>) -> Result<ModelNode, String> + 'a;
+
+/// The products of the file, their lengths in millimetres, and what of them is left out.
+pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
+    let mut file = open(text)?;
     let (length, angle) = file.units();
     file.angle = angle;
     // What each object holds, in file order.

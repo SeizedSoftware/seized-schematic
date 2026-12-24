@@ -17,6 +17,13 @@ pub const COMMENT_CHAR_KEY: &str = "config_data_source.comment_char";
 pub const URL_KEY: &str = "config_data_source.url";
 pub const USER_KEY: &str = "config_data_source.user";
 pub const TABLE_KEY: &str = "config_data_source.table";
+/// The encoding of a CSV file (ECM-025), by its label; UTF-8 when empty. A byte order mark wins.
+pub const ENCODING_KEY: &str = "config_data_source.encoding";
+/// The Java drivers of a source reached through one (ADR-0183): the paths of their jar files,
+/// separated by semicolons.
+pub const DRIVER_KEY: &str = "config_data_source.driver";
+/// The password, encrypted (`config_secret`).
+pub const PASSWORD_KEY: &str = "config_data_source.password";
 /// Convert column values to Integer, Real and Boolean (else all are text).
 pub const CONVERT_KEY: &str = "config_data_source.convert";
 
@@ -38,19 +45,43 @@ pub const PROJECT_IMAGE_KEY: &str = "config_image_assignment.project_image";
 pub enum Kind {
     Csv,
     Sqlite,
+    /// A database document of an office suite, with its embedded HSQLDB.
+    Office,
     Postgres,
     SqlServer,
+    /// Any database with a Java driver: Oracle, Java DB, MySQL…
+    Java,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Csv, Kind::Sqlite, Kind::Postgres, Kind::SqlServer];
+    pub const ALL: [Kind; 6] = [
+        Kind::Csv,
+        Kind::Sqlite,
+        Kind::Office,
+        Kind::Postgres,
+        Kind::SqlServer,
+        Kind::Java,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Kind::Csv => "csv",
             Kind::Sqlite => "sqlite",
+            Kind::Office => "office",
             Kind::Postgres => "postgres",
             Kind::SqlServer => "sqlserver",
+            Kind::Java => "java",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Csv => "CSV file",
+            Kind::Sqlite => "SQLite file",
+            Kind::Office => "Office database document",
+            Kind::Postgres => "PostgreSQL",
+            Kind::SqlServer => "SQL Server",
+            Kind::Java => "Java driver (Oracle, Java DB, others)",
         }
     }
 
@@ -60,7 +91,7 @@ impl Kind {
 
     /// Whether the source is a file managed like a resource (ECM-026).
     pub fn is_file(self) -> bool {
-        matches!(self, Kind::Csv | Kind::Sqlite)
+        matches!(self, Kind::Csv | Kind::Sqlite | Kind::Office)
     }
 }
 
@@ -72,9 +103,11 @@ pub struct Source {
     pub file: String,
     pub separator: char,
     pub comment: Option<char>,
+    pub encoding: String,
+    pub driver: String,
     pub url: String,
     pub user: String,
-    /// Never stored in the model (ADR-0183): from the environment only.
+    /// From the environment, else decrypted from the model (ADR-0183).
     pub password: String,
     pub table: String,
     pub convert: bool,
@@ -104,6 +137,44 @@ pub fn override_name(name: &str, field: &str) -> String {
     )
 }
 
+/// Whether environment variable `name` holds a password or the key to those in the models.
+/// Windows does not tell cases apart.
+pub fn is_secret(name: &str) -> bool {
+    let n = name.trim().to_uppercase();
+    n == crate::config_secret::KEY_VARIABLE
+        || (n.starts_with("SEIZED_CONFIG_") && n.ends_with("_PASSWORD"))
+}
+
+/// New object `name` of `class` in library or unit `parent`, with `props`.
+fn add(
+    doc: &Document,
+    parent: ObjectId,
+    class: &str,
+    name: &str,
+    props: &[(&str, &str)],
+) -> Result<(ObjectId, Change), String> {
+    let p = doc
+        .get(parent)
+        .filter(|o| o.class == cm::ASSEMBLY_CLASS || o.class == cm::UNIT_CLASS)
+        .ok_or("Data and media sources go into a library or a unit")?;
+    if cm::assembly_of(doc, p.id).and_then(cm::kind) != Some(cm::AssemblyKind::Library) {
+        return Err("Data and media sources are defined in libraries".into());
+    }
+    let name = name.trim();
+    cm::check_name(name)?;
+    if doc.children(parent).any(|o| cm::name(o) == name) {
+        return Err(format!("There is a {name} here already"));
+    }
+    let mut o = Object::new(class);
+    o.parent = Some(parent);
+    o.props
+        .insert_raw(cm::NAME_KEY, 0, Value::Text(name.into()));
+    for (k, v) in props {
+        o.props.insert_raw(k, 0, Value::Text((*v).into()));
+    }
+    Ok((o.id, Change::Insert(o)))
+}
+
 /// New data source `name` of `kind` in library or unit `parent` (ECM-025).
 pub fn add_source(
     doc: &Document,
@@ -111,29 +182,209 @@ pub fn add_source(
     name: &str,
     kind: Kind,
 ) -> Result<(ObjectId, Change), String> {
-    let p = doc
-        .get(parent)
-        .filter(|o| o.class == cm::ASSEMBLY_CLASS || o.class == cm::UNIT_CLASS)
-        .ok_or("A data source goes into a library or a unit")?;
-    if cm::assembly_of(doc, p.id).and_then(cm::kind) != Some(cm::AssemblyKind::Library) {
-        return Err("Data sources are defined in libraries".into());
+    let mut props = vec![(KIND_KEY, kind.key())];
+    if kind == Kind::Csv {
+        props.extend([(SEPARATOR_KEY, ";"), (COMMENT_CHAR_KEY, "#")]);
     }
-    let name = name.trim();
-    cm::check_name(name)?;
-    if doc.children(parent).any(|o| cm::name(o) == name) {
-        return Err(format!("There is a {name} here already"));
+    add(doc, parent, SOURCE_CLASS, name, &props)
+}
+
+/// New image object `name` of `file` in library or unit `parent` (ECM-027).
+pub fn add_image(
+    doc: &Document,
+    parent: ObjectId,
+    name: &str,
+    file: &str,
+) -> Result<(ObjectId, Change), String> {
+    add(
+        doc,
+        parent,
+        IMAGE_CLASS,
+        name,
+        &[(IMAGE_FILE_KEY, file.trim())],
+    )
+}
+
+/// New image register `name` in library or unit `parent`; with `extends`, an extension of the
+/// register of that absolute name (ECM-027).
+pub fn add_register(
+    doc: &Document,
+    parent: ObjectId,
+    name: &str,
+    extends: Option<&str>,
+) -> Result<(ObjectId, Change), String> {
+    match extends {
+        None => add(doc, parent, REGISTER_CLASS, name, &[]),
+        Some(r) => add(doc, parent, EXTENSION_CLASS, name, &[(EXTENDS_KEY, r)]),
     }
-    let mut o = Object::new(SOURCE_CLASS);
-    o.parent = Some(parent);
-    for (k, v) in [
-        (cm::NAME_KEY, Value::Text(name.into())),
-        (KIND_KEY, Value::Text(kind.key().into())),
-        (SEPARATOR_KEY, Value::Text(";".into())),
-        (COMMENT_CHAR_KEY, Value::Text("#".into())),
-    ] {
-        o.props.insert_raw(k, 0, v);
+}
+
+/// Whether `class` is one of the data and media sources.
+pub fn is_source(class: &str) -> bool {
+    [SOURCE_CLASS, IMAGE_CLASS, REGISTER_CLASS, EXTENSION_CLASS].contains(&class)
+}
+
+/// A row of an image register: the class, its library image and its project image, each by
+/// absolute name; the project image may be empty.
+pub type Assignment = [String; 3];
+
+/// A data or media source as its editor holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Draft {
+    pub name: String,
+    /// Its text properties by key.
+    pub texts: std::collections::BTreeMap<&'static str, String>,
+    pub convert: bool,
+    /// An image register's rows.
+    pub assignments: Vec<Assignment>,
+    /// A password typed, which replaces the stored one; an empty one removes it.
+    pub password: Option<String>,
+}
+
+impl Draft {
+    pub fn text(&self, key: &str) -> &str {
+        self.texts.get(key).map_or("", String::as_str)
     }
-    Ok((o.id, Change::Insert(o)))
+
+    pub fn kind(&self) -> Option<Kind> {
+        Kind::of(self.text(KIND_KEY))
+    }
+}
+
+/// The text properties of a source of class `class` its editor shows.
+fn texts_of(class: &str) -> &'static [&'static str] {
+    match class {
+        SOURCE_CLASS => &[
+            KIND_KEY,
+            FILE_KEY,
+            SEPARATOR_KEY,
+            COMMENT_CHAR_KEY,
+            ENCODING_KEY,
+            DRIVER_KEY,
+            URL_KEY,
+            USER_KEY,
+            TABLE_KEY,
+        ],
+        IMAGE_CLASS => &[IMAGE_FILE_KEY],
+        EXTENSION_CLASS => &[EXTENDS_KEY],
+        _ => &[],
+    }
+}
+
+/// What the editor of data or media source `id` starts from.
+pub fn draft(doc: &Document, id: ObjectId) -> Option<Draft> {
+    let o = doc.get(id).filter(|o| is_source(&o.class))?;
+    Some(Draft {
+        name: cm::name(o).to_string(),
+        texts: texts_of(&o.class)
+            .iter()
+            .map(|k| (*k, o.text(k).to_string()))
+            .collect(),
+        convert: o.get(CONVERT_KEY).and_then(Value::as_bool) == Some(true),
+        assignments: doc
+            .children(id)
+            .filter(|a| a.class == ASSIGNMENT_CLASS)
+            .map(|a| [FOR_KEY, LIBRARY_IMAGE_KEY, PROJECT_IMAGE_KEY].map(|k| a.text(k).to_string()))
+            .collect(),
+        password: None,
+    })
+}
+
+/// The changes giving source `id` what `d` holds; a password typed is encrypted with `key`.
+/// Refused when it names something that is not there.
+pub fn set_draft(
+    doc: &Document,
+    id: ObjectId,
+    d: &Draft,
+    key: Option<&str>,
+) -> Result<Vec<Change>, String> {
+    let old = draft(doc, id).ok_or("No such data or media source")?;
+    let named = |class: &str, name: &str, what: &str| {
+        doc.of_class(class)
+            .any(|o| cm::absolute_name(doc, o.id) == name)
+            .then_some(())
+            .ok_or_else(|| format!("There is no {what} {name}"))
+    };
+    let mut out = Vec::new();
+    if d.name.trim() != old.name {
+        out.extend(cc::rename(doc, id, &d.name)?);
+    }
+    if let Some(r) = d.texts.get(EXTENDS_KEY) {
+        named(REGISTER_CLASS, r.trim(), "image register")?;
+    }
+    if let Some(e) = d.texts.get(ENCODING_KEY).filter(|e| !e.trim().is_empty()) {
+        encoding(e)?;
+    }
+    for (k, v) in &d.texts {
+        if old.texts.get(k) != Some(v) {
+            // A tab or a blank is a separator, and no blank around one.
+            let v = if *k == SEPARATOR_KEY { v } else { v.trim() };
+            out.push(Change::set(id, k, Value::Text(v.into())));
+        }
+    }
+    if d.convert != old.convert {
+        out.push(Change::set(id, CONVERT_KEY, Value::Bool(d.convert)));
+    }
+    if let Some(p) = &d.password {
+        let key = key.ok_or("There is no key to encrypt the password with")?;
+        let sealed = crate::config_secret::seal(key, p)?;
+        out.push(Change::set(id, PASSWORD_KEY, Value::Text(sealed)));
+    }
+    if d.assignments != old.assignments {
+        let mut seen = std::collections::BTreeSet::new();
+        for [class, library, project] in &d.assignments {
+            if cc::class_named(doc, class).is_none() && !cc::is_system_type(class) {
+                return Err(format!("There is no class {class}"));
+            }
+            if !seen.insert(class) {
+                return Err(format!("{class} has two images"));
+            }
+            named(IMAGE_CLASS, library, "image")?;
+            if !project.is_empty() {
+                named(IMAGE_CLASS, project, "image")?;
+            }
+        }
+        // The table is written anew: nothing refers to a row.
+        out.extend(
+            doc.children(id)
+                .filter(|o| o.class == ASSIGNMENT_CLASS)
+                .map(|o| Change::Remove(o.id)),
+        );
+        for row in &d.assignments {
+            let mut o = Object::new(ASSIGNMENT_CLASS);
+            o.parent = Some(id);
+            for (k, v) in [FOR_KEY, LIBRARY_IMAGE_KEY, PROJECT_IMAGE_KEY]
+                .into_iter()
+                .zip(row)
+            {
+                o.props.insert_raw(k, 0, Value::Text(v.clone()));
+            }
+            out.push(Change::Insert(o));
+        }
+    }
+    Ok(out)
+}
+
+/// The encoding of label `label`, UTF-8 for none.
+fn encoding(label: &str) -> Result<&'static encoding_rs::Encoding, String> {
+    match label.trim() {
+        "" => Ok(encoding_rs::UTF_8),
+        l => encoding_rs::Encoding::for_label(l.as_bytes())
+            .ok_or_else(|| format!("{l} is no known encoding")),
+    }
+}
+
+/// The bytes of a CSV file as text, in the encoding of label `label` unless a byte order mark
+/// says otherwise (ECM-025). Bytes the encoding does not know are an error, not question marks.
+pub fn decode(bytes: &[u8], label: &str) -> Result<String, String> {
+    let (text, used, wrong) = encoding(label)?.decode(bytes);
+    if wrong {
+        return Err(format!(
+            "The file is not in {}: set its encoding",
+            used.name()
+        ));
+    }
+    Ok(text.into_owned())
 }
 
 /// Data source `id`'s settings, overridden from the environment by `env` (ECA-062).
@@ -142,6 +393,7 @@ pub fn source(
     id: ObjectId,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Source, String> {
+    use crate::config_secret as secret;
     let o = doc
         .get(id)
         .filter(|o| o.class == SOURCE_CLASS)
@@ -151,14 +403,21 @@ pub fn source(
     let over = |field: &str, stored: &str| {
         env(&override_name(&name, field)).unwrap_or_else(|| stored.to_string())
     };
+    let password = match env(&override_name(&name, "PASSWORD")) {
+        Some(p) => p,
+        None => secret::open(env(secret::KEY_VARIABLE).as_deref(), o.text(PASSWORD_KEY))
+            .map_err(|e| format!("{name}: {e}"))?,
+    };
     Ok(Source {
         kind,
         file: o.text(FILE_KEY).to_string(),
         separator: o.text(SEPARATOR_KEY).chars().next().unwrap_or(';'),
         comment: o.text(COMMENT_CHAR_KEY).chars().next(),
+        encoding: o.text(ENCODING_KEY).to_string(),
+        driver: o.text(DRIVER_KEY).to_string(),
         url: over("URL", o.text(URL_KEY)),
         user: over("USER", o.text(USER_KEY)),
-        password: env(&override_name(&name, "PASSWORD")).unwrap_or_default(),
+        password,
         table: over("TABLE", o.text(TABLE_KEY)),
         convert: o.get(CONVERT_KEY).and_then(Value::as_bool) == Some(true),
         name,
@@ -274,7 +533,20 @@ pub fn register_image(
         .filter(|e| e.text(EXTENDS_KEY) == reg_name && cm::visible(doc, context, e.id))
         .map(|e| e.id)
         .collect();
-    tables.sort_by_key(|e| cm::absolute_name(doc, *e));
+    // Of several extensions the one of the context's own library comes first, then in the order
+    // the context's library or project imports theirs, then those reached through others.
+    let home = cm::assembly_of(doc, context);
+    let imports = home.map(cm::imports).unwrap_or_default();
+    tables.sort_by_key(|e| {
+        let library = cm::assembly_of(doc, *e);
+        let rank = if library.map(|l| l.id) == home.map(|h| h.id) {
+            0
+        } else {
+            let at = library.and_then(|l| imports.iter().position(|i| i == cm::name(l)));
+            at.map_or(usize::MAX, |k| k + 1)
+        };
+        (rank, cm::absolute_name(doc, *e))
+    });
     tables.push(register);
     for c in cc::ancestors(doc, class) {
         let abs = cm::absolute_name(doc, c.id);

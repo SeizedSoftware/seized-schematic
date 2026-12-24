@@ -2,14 +2,15 @@
 //! messages it produced, kept as a tree (actions holding their messages), with read marks,
 //! severity filters and retention by number of actions and by age.
 //!
-//! The log lives with the open workbench, not in the model: it records what this user did in
-//! this session. Times are seconds since the Unix epoch, given by the caller, so retention
+//! The log belongs to the user, not to the model: it records what this user did, and the
+//! program keeps it from one session to the next. Times are seconds since the Unix epoch, given by the caller, so retention
 //! can be tested without waiting.
 
 use crate::object::ObjectId;
+use serde::{Deserialize, Serialize};
 
 /// A message's severity (ECM-022: the log's decorators and filters; ECA-051's choice).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Severity {
     Error,
     Warning,
@@ -36,7 +37,7 @@ impl Severity {
 }
 
 /// An action or a message in the log.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub text: String,
     pub severity: Severity,
