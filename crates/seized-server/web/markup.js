@@ -271,6 +271,14 @@ const Markup = (() => {
     });
   }
 
+  let turn = Promise.resolve();
+  /** Runs `change` after the changes before it: each builds on the elements the last one left. */
+  function inTurn(change) {
+    const done = turn.then(change);
+    turn = done.catch(() => {});
+    return done;
+  }
+
   /** The active red-lining, or a new one once it is described; none when that is given up. */
   async function open() {
     if (active) return activeOne();
@@ -284,71 +292,82 @@ const Markup = (() => {
 
   const setElements = (r, elements) => ctx.api(base() + "/redlinings/" + r.id, "PUT", { elements });
 
-  async function finish(element) {
-    try {
-      if (pen === "Green") {
-        await ctx.api(base() + "/greenlinings", "POST", { elements: [element] });
-      } else {
-        const r = await open();
-        if (!r) return;
-        await setElements(r, r.elements.concat([element]));
-        undone = [];
+  function finish(element) {
+    const green = pen === "Green";
+    return inTurn(async () => {
+      try {
+        if (green) {
+          await ctx.api(base() + "/greenlinings", "POST", { elements: [element] });
+        } else {
+          const r = await open();
+          if (!r) return;
+          await setElements(r, r.elements.concat([element]));
+          undone = [];
+        }
+      } catch (e) {
+        Shell.lost(e);
+      } finally {
+        shown = true;
+        await attempt(reload);
+        tools();
       }
-    } catch (e) {
-      Shell.lost(e);
-    } finally {
-      shown = true;
-      await attempt(reload);
-      tools();
-    }
+    });
   }
 
   /** Takes the last element of the active red-lining away, and puts it back (CLD-073). */
-  async function undo() {
-    const r = activeOne();
-    if (!r?.elements.length) return;
-    const last = r.elements.at(-1);
-    await setElements(r, r.elements.slice(0, -1));
-    // A file goes with its element.
-    if (!last.attachment) undone.push(last);
-    await reload();
-    tools();
+  function undo() {
+    return inTurn(async () => {
+      const r = activeOne();
+      if (!r?.elements.length) return;
+      const last = r.elements.at(-1);
+      await setElements(r, r.elements.slice(0, -1));
+      // A file goes with its element.
+      if (!last.attachment) undone.push(last);
+      await reload();
+      tools();
+    });
   }
-  async function redo() {
-    const r = activeOne();
-    if (!r || !undone.length) return;
-    await setElements(r, r.elements.concat([undone.pop()]));
-    await reload();
-    tools();
+  function redo() {
+    return inTurn(async () => {
+      const r = activeOne();
+      if (!r || !undone.length) return;
+      await setElements(r, r.elements.concat([undone.pop()]));
+      await reload();
+      tools();
+    });
   }
 
   /** Takes the elements of the active red-lining along (CLD-073), `away` from it; its files stay. */
-  async function copy(away) {
-    const r = activeOne();
-    const taken = r?.elements.filter((e) => !e.attachment) || [];
-    if (!taken.length) return;
-    copied = taken;
-    if (!away) return;
-    await setElements(r, r.elements.filter((e) => e.attachment));
-    undone = [];
-    await reload();
-    tools();
+  function copy(away) {
+    return inTurn(async () => {
+      const r = activeOne();
+      const taken = r?.elements.filter((e) => !e.attachment) || [];
+      if (!taken.length) return;
+      copied = taken;
+      if (!away) return;
+      await setElements(r, r.elements.filter((e) => e.attachment));
+      undone = [];
+      await reload();
+      tools();
+    });
   }
 
   /** Puts them on the open page, into the active red-lining or a new one. */
-  async function paste() {
-    if (!ctx || ctx.client || !copied.length) return;
-    const r = await open();
-    if (!r) return;
-    const page = ctx.page();
-    // On the page they come from they would lie on each other.
-    const by = r.elements.some((e) => e.page === page && copied.some((c) => c.points.join() === e.points.join())) ? 5 : 0;
-    copied = copied.map((e) => ({ ...e, page, points: e.points.map(([x, y]) => [x + by, y + by]) }));
-    await setElements(r, r.elements.concat(copied));
-    undone = [];
-    shown = true;
-    await reload();
-    tools();
+  function paste() {
+    return inTurn(async () => {
+      if (!ctx || ctx.client || !copied.length) return;
+      const r = await open();
+      if (!r) return;
+      const page = ctx.page();
+      // On the page they come from they would lie on each other.
+      const by = r.elements.some((e) => e.page === page && copied.some((c) => c.points.join() === e.points.join())) ? 5 : 0;
+      copied = copied.map((e) => ({ ...e, page, points: e.points.map(([x, y]) => [x + by, y + by]) }));
+      await setElements(r, r.elements.concat(copied));
+      undone = [];
+      shown = true;
+      await reload();
+      tools();
+    });
   }
 
   function write(point) {
@@ -364,18 +383,21 @@ const Markup = (() => {
     const file = await dialog(T("Attachment"), (close) => Shell.form({}, T("Attach"), async (values) => {
       close(values.file);
     }, Shell.field(T("File"), { type: "file", name: "file", required: true })));
-    const r = file && await open();
-    if (!r) return;
-    try {
-      const kept = await Shell.upload(base() + "/redlinings/" + r.id + "/attachments/" + encodeURIComponent(file.name),
-        file, file.name);
-      await setElements(r, r.elements.concat([{ shape: "Attachment", page, points: [point], text: kept.name,
-        attachment: kept.id }]));
-    } finally {
-      shown = true;
-      await reload();
-      tools();
-    }
+    if (!file) return;
+    await inTurn(async () => {
+      const r = await open();
+      if (!r) return;
+      try {
+        const kept = await Shell.upload(base() + "/redlinings/" + r.id + "/attachments/" + encodeURIComponent(file.name),
+          file, file.name);
+        await setElements(r, r.elements.concat([{ shape: "Attachment", page, points: [point], text: kept.name,
+          attachment: kept.id }]));
+      } finally {
+        shown = true;
+        await reload();
+        tools();
+      }
+    });
   }
 
   function openAttachment(r, e) {
