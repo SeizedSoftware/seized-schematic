@@ -88,8 +88,7 @@ pub fn placement_bodies(
     color: [f32; 4],
     load: &Loader,
 ) -> Vec<Body> {
-    let [x, y, z] = hd::position(o);
-    let at = v3(x, y, z);
+    let at = hd::frame(o);
     if is_imported(o) {
         let s = scale(o);
         let base = transparency(o);
@@ -101,11 +100,7 @@ pub fn placement_bodies(
                 let alpha = 1.0 - dec(p, TRANSPARENCY_KEY).map_or(base, |t| t.clamp(0.0, 1.0));
                 let mut mesh = m.to_mesh(&Rigid::IDENTITY, color);
                 mesh.color[3] = alpha as f32;
-                let frame = Placement {
-                    t: at,
-                    scale: s,
-                    ..Placement::default()
-                };
+                let frame = Placement { scale: s, ..at };
                 Some(Body {
                     id: p.id,
                     look: p.id,
@@ -118,18 +113,14 @@ pub fn placement_bodies(
     if let Some(part) =
         crate::part_reference::stored(project, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
     {
-        let (origin, _) = crate::harness_part_logic::main_handle(project, part.id);
-        let shift = Placement {
-            t: at - origin,
-            ..Placement::default()
-        };
+        let window = crate::harness_part_logic::window_frame(project, o);
         let bodies = crate::harness_window_exchange::solid_bodies(project, part.id, color);
         if !bodies.is_empty() {
             return bodies
                 .into_iter()
                 .map(|b| Body {
                     id: o.id,
-                    ..b.placed(&shift)
+                    ..b.placed(&window)
                 })
                 .collect();
         }
@@ -138,11 +129,8 @@ pub fn placement_bodies(
     vec![Body {
         id: o.id,
         look: o.id,
-        frame: Placement {
-            t: at,
-            ..Placement::default()
-        },
-        mesh: Mesh::cuboid(at - v3(h, h, h), at + v3(h, h, h), color),
+        frame: at,
+        mesh: at.mesh(&Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), color)),
     }]
 }
 

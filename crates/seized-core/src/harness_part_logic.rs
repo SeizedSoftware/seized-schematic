@@ -430,23 +430,30 @@ fn points_where(
         .collect()
 }
 
-/// Placement `o`'s logic points `pick` takes, in document coordinates: relative to the main
-/// handle its part was placed by.
+/// Where the 3D window of placement `o`'s part lies in the document: turned as the
+/// placement is, with the main handle at the placement.
+pub fn window_frame(project: &Document, o: &Object) -> Placement {
+    let origin = part_copy(project, o).map_or(Vec3::default(), |p| main_handle(project, p.id).0);
+    hd::frame(o).compose(&Placement {
+        t: -origin,
+        ..Placement::default()
+    })
+}
+
+/// Placement `o`'s logic points `pick` takes, in document coordinates.
 fn placed_points(
     project: &Document,
     o: &Object,
     pick: &dyn Fn(&Aux) -> bool,
 ) -> Vec<(String, [f64; 3])> {
-    let [x, y, z] = hd::position(o);
-    let at = v3(x, y, z);
     let Some(p) = part_copy(project, o) else {
         return Vec::new();
     };
-    let (origin, _) = main_handle(project, p.id);
+    let at = window_frame(project, o);
     points_where(project, p.id, pick)
         .into_iter()
         .map(|(name, q)| {
-            let w = at + (q - origin);
+            let w = at.apply(q);
             (name, [w.x, w.y, w.z])
         })
         .collect()
@@ -515,10 +522,11 @@ pub fn cycle(allowed: &[usize], current: Option<usize>) -> Option<usize> {
 /// The indices of `target`'s mounting points already holding a part (HPRJ-062's
 /// constraints).
 pub fn occupied(doc: &Document, document: ObjectId, target: ObjectId) -> Vec<usize> {
+    use crate::harness_manipulate as hm;
     use crate::harness_navigator as hn;
-    let key = target.0.to_string();
-    doc.children(document)
-        .filter(|o| o.class == hn::CONSTRAINT_CLASS && o.text(hn::BY_KEY) == key)
+    hm::constraints(doc, document)
+        .into_iter()
+        .filter(|c| hm::ends(c).is_some_and(|(master, _)| master == target))
         .filter_map(|o| o.get(hn::POINT_KEY).and_then(Value::as_int))
         .map(|k| k as usize)
         .collect()

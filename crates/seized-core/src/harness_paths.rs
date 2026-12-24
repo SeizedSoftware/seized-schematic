@@ -204,20 +204,17 @@ pub enum End {
     Aux(ObjectId),
 }
 
-/// Where pin `pin` of placement `placement` is in the document: the placement's position
-/// plus the pin's own; a member of a grouped pin sits at its group (HWS-002: virtual pins).
+/// Where pin `pin` of placement `placement` is in the document; a member of a grouped pin
+/// sits at its group (HWS-002: virtual pins).
 pub fn pin_position(doc: &Document, placement: &Object, pin: &Object) -> [f64; 3] {
-    let at = |o: &Object| [pn::X_KEY, pn::Y_KEY, pn::Z_KEY].map(|k| dec(o, k).unwrap_or(0.0));
-    let own = match pin
+    let shown = pin
         .parent
         .and_then(|p| doc.get(p))
         .filter(|p| p.class == pn::PIN_CLASS)
-    {
-        Some(group) => at(group),
-        None => at(pin),
-    };
-    let [x, y, z] = hd::position(placement);
-    [x + own[0], y + own[1], z + own[2]]
+        .unwrap_or(pin);
+    let own = crate::harness_window3d::pin_position(shown);
+    let p = crate::harness_part_logic::window_frame(doc, placement).apply(own);
+    [p.x, p.y, p.z]
 }
 
 /// Where end `e` is.
@@ -677,6 +674,32 @@ mod tests {
         e.start = Some(End::Free([0.0; 3]));
         e.backspace();
         assert_eq!(e.start, None);
+    }
+
+    #[test]
+    fn a_turned_part_has_its_pins_turned() {
+        // HPRJ-078: a quarter turn about Z brings a pin on the part's X axis onto Y.
+        let (doc, document) = document();
+        let (_, c) = hd::new_placement(
+            document,
+            "",
+            "",
+            crate::harness_library::ItemType::Connector,
+            "X1",
+            [10.0, 0.0, 5.0],
+        );
+        let Change::Insert(mut o) = c else {
+            unreachable!()
+        };
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        o.props
+            .insert_raw(hd::TRANSFORM_KEYS[3], 0, Value::Dec(half));
+        o.props
+            .insert_raw(hd::TRANSFORM_KEYS[6], 0, Value::Dec(half));
+        let mut pin = Object::new(pn::PIN_CLASS);
+        pin.props.insert_raw(pn::X_KEY, 0, Value::Dec(3.0));
+        let [x, y, z] = pin_position(&doc, &o, &pin);
+        assert!((x - 10.0).abs() < 1e-9 && (y - 3.0).abs() < 1e-9 && (z - 5.0).abs() < 1e-9);
     }
 
     #[test]

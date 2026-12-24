@@ -3,6 +3,10 @@
 //! selectable, permanently highlighted), the tree view's rows by category and name, the
 //! document's General info, and which property sections an object shows.
 
+use seized_geom::model3d::Quat;
+use seized_geom::primitives::Placement;
+use seized_geom::view3d::v3;
+
 use crate::command::Change;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_project as hpj;
@@ -90,6 +94,23 @@ pub fn position(o: &Object) -> [f64; 3] {
         v(TRANSFORM_KEYS[1]),
         v(TRANSFORM_KEYS[2]),
     ]
+}
+
+/// Where a placement stands (HPRJ-078): its translation and its turn.
+pub fn frame(o: &Object) -> Placement {
+    let v = |k: usize| o.get(TRANSFORM_KEYS[k]).and_then(Value::as_dec);
+    let [x, y, z] = position(o);
+    Placement {
+        t: v3(x, y, z),
+        q: Quat {
+            w: v(3).unwrap_or(0.0),
+            x: v(4).unwrap_or(0.0),
+            y: v(5).unwrap_or(0.0),
+            z: v(6).unwrap_or(0.0),
+        }
+        .normalized(),
+        scale: 1.0,
+    }
 }
 
 /// The tree view's categories (HPRJ-026), in display order.

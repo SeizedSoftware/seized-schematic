@@ -16,7 +16,7 @@ use crate::harness_pattern as pt;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 use seized_geom::model3d::Quat;
-use seized_geom::view3d::v3;
+use seized_geom::view3d::{Vec3, v3};
 
 /// Whether an object is anchored (HPRJ-071): placements, imported models and control points.
 pub const ANCHORED_KEY: &str = "harness.anchored";
@@ -28,6 +28,9 @@ pub const SLAVE_KEY: &str = "harness_constraint.slave";
 /// [`SIMPLE`] or [`OFFSET`].
 pub const CONSTRAINT_KIND_KEY: &str = "harness_constraint.kind";
 pub const OFFSET_KEY: &str = "harness_constraint.offset";
+/// Out of the master's surface the slave sits on, in the master's own axes, `x y z`: what
+/// the offset is measured along.
+pub const NORMAL_KEY: &str = "harness_constraint.normal";
 pub const SIMPLE: &str = "simple";
 pub const OFFSET: &str = "offset";
 
@@ -111,6 +114,68 @@ pub fn with_slaves(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<
     out
 }
 
+/// The constraints object `id` is master or slave of (HPRJ-034's Constraints section).
+pub fn constraints_of(doc: &Document, document: ObjectId, id: ObjectId) -> Vec<&Object> {
+    constraints(doc, document)
+        .into_iter()
+        .filter(|c| ends(c).is_some_and(|(m, s)| m == id || s == id))
+        .collect()
+}
+
+/// A constraint of `kind` in `document` between `master` and `slave`.
+pub(crate) fn new_constraint(
+    document: ObjectId,
+    master: ObjectId,
+    slave: ObjectId,
+    kind: &str,
+    offset: f64,
+) -> Object {
+    let mut c = Object::new(CONSTRAINT_CLASS);
+    c.parent = Some(document);
+    for (k, v) in [
+        (MASTER_KEY, Value::Text(master.to_string())),
+        (SLAVE_KEY, Value::Text(slave.to_string())),
+        (CONSTRAINT_KIND_KEY, Value::Text(kind.into())),
+        (OFFSET_KEY, Value::Dec(offset)),
+    ] {
+        c.props.insert_raw(k, 0, v);
+    }
+    c
+}
+
+/// Notes on constraint `c` that its slave sits on the surface of `master` facing `normal`.
+pub(crate) fn set_normal(c: &mut Object, master: &Object, normal: Vec3) {
+    let n = orientation(master).conjugate().rotate(normal);
+    let text = format!("{} {} {}", n.x, n.y, n.z);
+    c.props.insert_raw(NORMAL_KEY, 0, Value::Text(text));
+}
+
+/// Sets offset constraint `c`'s offset (HPRJ-060): its slave moves out of the surface it
+/// sits on, or towards it.
+pub fn set_offset(
+    doc: &Document,
+    document: ObjectId,
+    c: ObjectId,
+    offset: f64,
+) -> Result<Vec<Change>, String> {
+    let c = doc.get(c).ok_or("No such constraint")?;
+    let (master, slave) = ends(c).ok_or("The constraint is broken")?;
+    let master = doc.get(master).ok_or("The constraint is broken")?;
+    let n: Vec<f64> = c
+        .text(NORMAL_KEY)
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    let [x, y, z] = n[..] else {
+        return Err("Only a part placed on a surface has an offset".into());
+    };
+    let before = c.get(OFFSET_KEY).and_then(Value::as_dec).unwrap_or(0.0);
+    let d = orientation(master).rotate(v3(x, y, z)) * (offset - before);
+    let mut out = move_objects(doc, document, &[slave], [d.x, d.y, d.z], false)?;
+    out.push(Change::set(c.id, OFFSET_KEY, Value::Dec(offset)));
+    Ok(out)
+}
+
 /// Create simple constraint (HPRJ-060): master `master` with each of `slaves`; an offset
 /// constraint (placing on another object's surface) carries `offset`. A constraint that
 /// would make an object its own master, directly or through others, is refused.
@@ -133,16 +198,7 @@ pub fn add_constraints(
         if with_slaves(doc, document, &[s]).contains(&master) {
             return Err("The constraint would go round in a circle".into());
         }
-        let mut c = Object::new(CONSTRAINT_CLASS);
-        c.parent = Some(document);
-        for (k, v) in [
-            (MASTER_KEY, Value::Text(master.to_string())),
-            (SLAVE_KEY, Value::Text(s.to_string())),
-            (CONSTRAINT_KIND_KEY, Value::Text(kind.into())),
-            (OFFSET_KEY, Value::Dec(offset)),
-        ] {
-            c.props.insert_raw(k, 0, v);
-        }
+        let c = new_constraint(document, master, s, kind, offset);
         out.push(Change::Insert(c));
     }
     Ok(out)
@@ -436,14 +492,7 @@ pub fn rotate_about(q: Quat, centre: [f64; 3], p: [f64; 3]) -> [f64; 3] {
 
 /// Placement `o`'s orientation.
 pub fn orientation(o: &Object) -> Quat {
-    let v = |k: &str| o.get(k).and_then(Value::as_dec).unwrap_or(0.0);
-    Quat {
-        w: v(hd::TRANSFORM_KEYS[3]),
-        x: v(hd::TRANSFORM_KEYS[4]),
-        y: v(hd::TRANSFORM_KEYS[5]),
-        z: v(hd::TRANSFORM_KEYS[6]),
-    }
-    .normalized()
+    hd::frame(o).q
 }
 
 fn keys_point(o: &Object, keys: [&str; 3]) -> [f64; 3] {

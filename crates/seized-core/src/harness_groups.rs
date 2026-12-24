@@ -126,7 +126,6 @@ pub fn auto_propagate(doc: &Document, document: ObjectId) -> bool {
 /// placements a constraint ties it to.
 fn neighbours(doc: &Document, document: ObjectId, o: &Object) -> Vec<ObjectId> {
     let mut out = Vec::new();
-    let key = id_text(o.id);
     for x in doc.children(document) {
         if x.id == o.id {
             continue;
@@ -143,17 +142,14 @@ fn neighbours(doc: &Document, document: ObjectId, o: &Object) -> Vec<ObjectId> {
                 out.push(x.id);
             }
         }
-        if x.class == hn::CONSTRAINT_CLASS {
-            let (held, by) = (x.text(hn::HELD_KEY), x.text(hn::BY_KEY));
-            let other = if held == key {
-                by
-            } else if by == key {
-                held
-            } else {
-                continue;
-            };
-            if let Some(p) = doc.children(document).find(|p| id_text(p.id) == other) {
-                out.push(p.id);
+        // Parts mounted on another share its harness.
+        if x.get(hn::POINT_KEY).is_some()
+            && let Some((master, slave)) = hm::ends(x)
+        {
+            match o.id {
+                id if id == master => out.push(slave),
+                id if id == slave => out.push(master),
+                _ => {}
             }
         }
     }

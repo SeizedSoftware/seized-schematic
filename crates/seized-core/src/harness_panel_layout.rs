@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seized_geom::model3d::{Quat, Rigid};
+use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
@@ -299,22 +299,10 @@ impl Default for Options {
 
 /// A document object's transform (placements and panel items alike).
 pub fn transform_of(o: &Object) -> Rigid {
-    let v = |k: &str| o.get(k).and_then(Value::as_dec).unwrap_or(0.0);
-    let [x, y, z, qw, qx, qy, qz] = hd::TRANSFORM_KEYS.map(v);
-    let rotation = if [qw, qx, qy, qz] == [0.0; 4] {
-        Quat::IDENTITY
-    } else {
-        Quat {
-            w: qw,
-            x: qx,
-            y: qy,
-            z: qz,
-        }
-        .normalized()
-    };
+    let at = hd::frame(o);
     Rigid {
-        translation: v3(x, y, z),
-        rotation,
+        translation: at.t,
+        rotation: at.q,
     }
 }
 

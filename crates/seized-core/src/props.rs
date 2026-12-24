@@ -1707,6 +1707,8 @@ impl PropertyRegistry {
                 PropertyDef::new(hm::SLAVE_KEY, "Slave", ValueType::Text).internal(),
                 PropertyDef::new(hm::CONSTRAINT_KIND_KEY, "Kind", ValueType::Text).internal(),
                 PropertyDef::new(hm::OFFSET_KEY, "Offset (mm)", ValueType::Dec),
+                PropertyDef::new(hm::NORMAL_KEY, "Direction of the offset", ValueType::Text)
+                    .internal(),
             ] {
                 self.define(hm::CONSTRAINT_CLASS, d);
             }
@@ -3616,14 +3618,8 @@ impl PropertyRegistry {
             crate::parts::CLASS,
             PropertyDef::new(hn::TAGS_KEY, "Tags", ValueType::Text).category("Harness"),
         );
-        for (k, n) in [(hn::HELD_KEY, "Held"), (hn::BY_KEY, "Held by")] {
-            self.define(
-                hn::CONSTRAINT_CLASS,
-                PropertyDef::new(k, n, ValueType::Text).internal(),
-            );
-        }
         self.define(
-            hn::CONSTRAINT_CLASS,
+            crate::harness_manipulate::CONSTRAINT_CLASS,
             PropertyDef::new(hn::POINT_KEY, "Mounting point", ValueType::Int).internal(),
         );
         for (k, n) in [

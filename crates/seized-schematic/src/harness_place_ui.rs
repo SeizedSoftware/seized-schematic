@@ -126,6 +126,7 @@ pub fn click_target(
         return Some(match near {
             Some((index, _)) => At::MountingPoint { target: id, index },
             None => At::Surface {
+                on: id,
                 point: [p.x, p.y, p.z],
                 normal: [n.x, n.y, n.z],
                 offset,
@@ -802,7 +803,10 @@ pub(crate) mod tests {
             .place_harness_part(ws, Source::Library, "C-1", "", at)
             .unwrap();
         let doc = &s.session().unwrap().doc;
-        assert_eq!(hn::constraints(doc, ws, x3).len(), 1);
+        assert_eq!(
+            seized_core::harness_manipulate::constraints_of(doc, ws, x3).len(),
+            1
+        );
         // Missing the parts lands on the ground.
         let at = click_target(
             doc,
