@@ -830,7 +830,7 @@ fn sync_table(
         None,
         crate::table::Features {
             configurable: true,
-            keyboard: false,
+            ..Default::default()
         },
         |ui, r, c| {
             let row = &mut s.rows[rows[r]];
