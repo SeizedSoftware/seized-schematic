@@ -336,6 +336,10 @@ pub fn place_devices_at(
             }
         }
         mark_corner(&mut placed, &p3::placement(surface).then_inner(at));
+        // P3D-044: the items of an assembly get the parts of its positions.
+        if let Some(part) = p3::part_of(doc, f) {
+            placed.extend(crate::assembly3d::parts_on_items(doc, part, &placed)?);
+        }
         changes.append(&mut placed);
         ids.push(id);
     }
@@ -396,14 +400,26 @@ pub fn update_placement(
     let at = p3::placement(surface).inverse().then_inner(&corner);
     let (ids, placed) = place_devices_at(doc, surface, std::slice::from_ref(to), &[at], store)?;
     let new = ids[0];
-    let device = placed
+    let mut device = placed
         .iter()
         .find_map(|c| match c {
-            Change::Insert(n) if n.id == new => Some(n),
+            Change::Insert(n) if n.id == new => Some(n.clone()),
             _ => None,
         })
         .ok_or("the device is not placed")?;
-    let now = p3::placement(device);
+    for c in &placed {
+        if let Change::SetProp {
+            id,
+            key,
+            slot,
+            value: Some(v),
+        } = c
+            && *id == new
+        {
+            device.props.insert_raw(key, *slot, v.clone());
+        }
+    }
+    let now = p3::placement(&device);
 
     let mut out = Vec::new();
     let drawing = drawing_of(doc, o);
@@ -428,6 +444,8 @@ pub fn update_placement(
                 });
                 let kept = was.then_inner(t).then_inner(&p3::placement(c));
                 out.extend(p3::set_placement(c.id, &now.inverse().then_inner(&kept)));
+            } else if *item != id {
+                out.extend(crate::command::remove_subtree(doc, c.id));
             }
         }
     }
@@ -438,6 +456,8 @@ pub fn update_placement(
         p3::CORNER_KEY,
         crate::macros::INSTANCE_KEY,
         crate::macros::SOURCE_FILE_KEY,
+        crate::assembly3d::NODE_KEY,
+        crate::assembly3d::POSITIONS_KEY,
     ] {
         out.push(Change::SetProp {
             id,
@@ -454,6 +474,8 @@ pub fn update_placement(
             }
             Some(Change::Insert(n))
         }
+        // What the device got besides being drawn is on its new properties.
+        c if c.target() == new => None,
         c => Some(c),
     }));
     Ok(out)
@@ -903,6 +925,9 @@ pub enum Entry {
     LockedForCutouts,
     Cutout,
     WiringCutout,
+    /// An assembly node (P3D-044).
+    Assembly,
+    Placeholder,
     Logic(Kind),
 }
 
@@ -911,6 +936,12 @@ impl Entry {
         use m3::LengthKind;
         if let Some(k) = lg::kind(o) {
             return Entry::Logic(k);
+        }
+        if crate::assembly3d::is(o) {
+            return Entry::Assembly;
+        }
+        if crate::placeholder::is(o) {
+            return Entry::Placeholder;
         }
         if o.class == crate::drilling::CUTOUT_CLASS {
             return Entry::Cutout;
@@ -959,6 +990,8 @@ impl Entry {
             Entry::LockedForCutouts => "Locked area for cut-outs",
             Entry::Cutout => "Cut-out",
             Entry::WiringCutout => "Wiring cut-out",
+            Entry::Assembly => "Assembly",
+            Entry::Placeholder => "Placeholder object",
             Entry::Logic(k) => k.label(),
         }
     }

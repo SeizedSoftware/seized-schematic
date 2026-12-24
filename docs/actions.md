@@ -3054,6 +3054,12 @@ Move contents: Place the selected model view's content in its frame with a click
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.model_view_open_space`
+
+Open layout space: Open the layout space the selected model view shows
+
+Channels: menus, command line, scripts.
+
 ## `edit.model_view_properties`
 
 Model view properties…: Show and change the properties of the selected model view
@@ -4784,6 +4790,12 @@ Channels: menus, command line, scripts.
 ## `macros.from_dxf`
 
 Macros from DXF/DWG…: Convert DXF or DWG drawings into window macros, one per file
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `macros.from_step`
+
+Macros from STEP…: Make 3D macros of STEP files, one per file, without opening them in a layout space
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6856,7 +6868,13 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Home (in
 
 ## `view3d.insert_macro`
 
-Insert 3D macro: Insert the 3D macro chosen in the layout space navigator onto a mounting surface
+Insert 3D macro: Choose a 3D macro and insert it onto mounting surfaces with the mouse
+
+Channels: menus, command line, scripts.
+
+## `view3d.interpret`
+
+Automatic interpretation…: Give the selected or framed items the definitions and logic of a similar enclosure or 3D macro
 
 Channels: menus, command line, scripts.
 
@@ -7091,6 +7109,12 @@ Channels: menus, command line, scripts.
 ## `view3d.routing_range`
 
 Routing range: Draw a cuboid in which wires run freely by two corners of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.save_macro`
+
+Save as 3D macro: Save the selected items, or the whole layout space, as a variant of a 3D macro
 
 Channels: menus, command line, scripts.
 

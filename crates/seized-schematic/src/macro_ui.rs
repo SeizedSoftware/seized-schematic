@@ -173,6 +173,31 @@ pub struct SaveMacroDialog {
     /// and the dialog while open.
     pub parts_data: seized_core::parts_data::Assignments,
     pub assigning: Option<crate::parts_data_ui::PartsDataDialog>,
+    /// What a 3D macro is made of (P3D-044).
+    pub space: Option<crate::macro3d_ui::Saved3d>,
+}
+
+impl SaveMacroDialog {
+    /// The dialog for a macro of `kind` before anything is entered.
+    pub fn new(kind: Kind) -> SaveMacroDialog {
+        SaveMacroDialog {
+            dir: String::new(),
+            name: String::new(),
+            kind,
+            letter: 'A',
+            representation: 0,
+            description: String::new(),
+            to_page_scale: false,
+            handle: Point::new(0.0, 0.0),
+            confirm: false,
+            error: None,
+            pages: Vec::new(),
+            page_count: 1,
+            parts_data: Default::default(),
+            assigning: None,
+            space: None,
+        }
+    }
 }
 
 /// The project setting naming the scheme of Update macros and Exchange macro variant
@@ -258,22 +283,15 @@ impl AppState {
                 .and_then(|p| p.file_stem())
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default(),
-            kind: last
-                .as_deref()
-                .and_then(Kind::of_path)
-                .filter(|k| *k != Kind::Page)
-                .unwrap_or(Kind::Window),
-            letter: 'A',
             representation,
-            description: String::new(),
             to_page_scale: true,
             handle,
-            confirm: false,
-            error: None,
-            pages: Vec::new(),
-            page_count: 1,
-            parts_data: Default::default(),
-            assigning: None,
+            ..SaveMacroDialog::new(
+                last.as_deref()
+                    .and_then(Kind::of_path)
+                    .filter(|k| *k != Kind::Page)
+                    .unwrap_or(Kind::Window),
+            )
         })));
         Ok(())
     }
@@ -301,18 +319,8 @@ impl AppState {
                 .and_then(|p| p.file_stem())
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default(),
-            kind: Kind::Page,
-            letter: 'A',
-            representation: 0,
-            description: String::new(),
-            to_page_scale: false,
-            handle: Point::new(0.0, 0.0),
-            confirm: false,
-            error: None,
             pages,
-            page_count: 1,
-            parts_data: Default::default(),
-            assigning: None,
+            ..SaveMacroDialog::new(Kind::Page)
         })));
         Ok(())
     }
@@ -407,7 +415,7 @@ impl AppState {
             },
             overwrite,
         )?;
-        self.macro_collection = None;
+        self.macro_file_changed(path);
         Ok(())
     }
 
@@ -522,6 +530,9 @@ impl AppState {
         }
         if d.kind == Kind::Page {
             return self.save_page_macro(d, overwrite);
+        }
+        if d.kind == Kind::Layout3d {
+            return self.save_3d_macro(d, overwrite);
         }
         let page = self
             .element_selection
@@ -652,8 +663,7 @@ impl AppState {
             },
             overwrite,
         )?;
-        // DEV-013: a macro saved here joins the collection at once.
-        self.macro_collection = None;
+        self.macro_file_changed(path);
         Ok(())
     }
 
@@ -728,6 +738,9 @@ impl AppState {
     pub fn insert_macro(&mut self, path: &Path, letter: char) -> Result<(), String> {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
+        }
+        if Kind::of_path(path) == Some(Kind::Layout3d) {
+            return self.hold_3d_macro(path, letter);
         }
         if self.open_pages().is_empty() {
             return Err("Open a page to insert the macro on".into());
@@ -902,8 +915,36 @@ impl AppState {
 
     /// Extras > Define handle (MAC-013): the dialog waits while a point is picked.
     pub fn define_macro_handle(&mut self, d: SaveMacroDialog) {
+        // Starting a 3D command ends the one before, which gives a waiting dialog back.
+        if d.space.is_some()
+            && let Err(e) = self.start_tool3d(crate::tools3d_ui::Command::MacroHandle)
+        {
+            self.status = e;
+            return;
+        }
+        if d.space.is_none() {
+            self.start_tool(crate::tools::Tool::BasePoint);
+        }
         self.macro_dialog_pending = Some(Box::new(d));
-        self.start_tool(crate::tools::Tool::BasePoint);
+    }
+
+    /// The Save as dialog that waits for a point of the 3D view returns without one.
+    pub(crate) fn macro_handle_kept(&mut self) {
+        if let Some(d) = self.macro_dialog_pending.take_if(|d| d.space.is_some()) {
+            self.dialog = Some(Dialog::SaveMacro(d));
+        }
+    }
+
+    /// As [`Self::macro_handle_picked`] with a point of the 3D view (P3D-044).
+    pub(crate) fn macro_handle_picked_3d(&mut self, p: seized_geom::view3d::Vec3) {
+        if let Some(from) = self
+            .macro_dialog_pending
+            .as_mut()
+            .and_then(|d| d.space.as_mut())
+        {
+            from.handle = p;
+        }
+        self.macro_handle_kept();
     }
 
     /// The point picked for the handle: the dialog returns with it. False when no macro
@@ -941,6 +982,7 @@ impl AppState {
         let n = entries.len();
         self.macro_collection = Some((entries, std::time::Instant::now()));
         self.macro_previews.clear();
+        self.macro_variants.clear();
         self.status = if problems.is_empty() {
             format!("{} {n}", self.i18n.tr("Macro collection updated:"))
         } else {
@@ -969,11 +1011,18 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// Macro file `path` was written: it joins the collection at once (DEV-013), and what was
+    /// read of it is read again.
+    pub(crate) fn macro_file_changed(&mut self, path: &Path) {
+        self.macro_collection = None;
+        self.macro_previews.retain(|(p, _), _| p != path);
+        self.macro_variants.remove(path);
+    }
+
     /// Deletes variant `letter` of macro file `path` for good; placed macros stay as they are.
     pub fn delete_macro_variant(&mut self, path: &Path, letter: char) -> Result<(), String> {
         macro_file::delete_variant(path, letter)?;
-        self.macro_collection = None;
-        self.macro_previews.remove(&(path.to_path_buf(), letter));
+        self.macro_file_changed(path);
         Ok(())
     }
 
@@ -1877,29 +1926,38 @@ pub fn save_macro_ui(
             ui.label(i.tr(Kind::Page.name()));
             ui.end_row();
         } else {
+            let in_space = d.space.is_some();
             let l = ui.label(i.tr("Macro type"));
-            egui::ComboBox::from_id_salt("save_macro_kind")
-                .selected_text(i.tr(d.kind.name()))
-                .show_ui(ui, |ui| {
-                    for k in [Kind::Window, Kind::Symbol] {
-                        ui.selectable_value(&mut d.kind, k, i.tr(k.name()));
-                    }
-                })
-                .response
-                .labelled_by(l.id);
+            if in_space {
+                ui.label(i.tr(d.kind.name()));
+            } else {
+                egui::ComboBox::from_id_salt("save_macro_kind")
+                    .selected_text(i.tr(d.kind.name()))
+                    .show_ui(ui, |ui| {
+                        for k in [Kind::Window, Kind::Symbol] {
+                            ui.selectable_value(&mut d.kind, k, i.tr(k.name()));
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+            }
             ui.end_row();
             let l = ui.label(i.tr("Representation type"));
             let mut r = seized_core::function::Representation::from_code(d.representation)
                 .unwrap_or(seized_core::function::Representation::MultiLine);
-            egui::ComboBox::from_id_salt("save_macro_representation")
-                .selected_text(i.tr(r.label()))
-                .show_ui(ui, |ui| {
-                    for x in seized_core::function::Representation::ALL {
-                        ui.selectable_value(&mut r, x, i.tr(x.label()));
-                    }
-                })
-                .response
-                .labelled_by(l.id);
+            if in_space {
+                ui.label(i.tr(r.label()));
+            } else {
+                egui::ComboBox::from_id_salt("save_macro_representation")
+                    .selected_text(i.tr(r.label()))
+                    .show_ui(ui, |ui| {
+                        for x in seized_core::function::Representation::ALL {
+                            ui.selectable_value(&mut r, x, i.tr(x.label()));
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+            }
             d.representation = r.code();
             ui.end_row();
             let l = ui.label(i.tr("Variant"));
@@ -1927,6 +1985,24 @@ pub fn save_macro_ui(
             )
             .labelled_by(l.id);
             ui.end_row();
+        } else if let Some(from) = &mut d.space {
+            let l = ui.label(i.tr("Handle"));
+            let mut define = false;
+            ui.horizontal(|ui| {
+                let h = &mut from.handle;
+                for (v, name) in [(&mut h.x, "X "), (&mut h.y, "Y "), (&mut h.z, "Z ")] {
+                    ui.add(egui::DragValue::new(v).speed(1.0).prefix(name))
+                        .labelled_by(l.id);
+                }
+                define = ui
+                    .button(i.tr("Define handle"))
+                    .on_hover_text(i.tr("Pick the handle in the layout space; it is projected onto the area the macro is placed on"))
+                    .clicked();
+            });
+            ui.end_row();
+            if define {
+                state.define_macro_handle(d.clone());
+            }
         } else {
             ui.label("");
             ui.checkbox(&mut d.to_page_scale, i.tr("To page scale"));
@@ -2111,7 +2187,7 @@ pub fn macro_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, kind: Kin
                 .into_iter()
                 .filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle))
             {
-                let last = state.last_macro.as_deref() == Some(e.path.as_path());
+                let last = state.last_macro_of(kind) == Some(e.path.as_path());
                 ui.horizontal(|ui| {
                     // MAC-016: a macro converted from a drawing names its format.
                     let label = if e.source_format.is_empty() {

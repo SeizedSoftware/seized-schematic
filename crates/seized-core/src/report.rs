@@ -235,14 +235,15 @@ fn record_value(r: &Record<'_>, key: &str, fmt: &crate::value::DisplayFormat) ->
 
 /// One object holding the properties of all of record `r`'s objects, the record's own first
 /// (a property of the record wins over one of its part): what a filter on the report's
-/// records tests, so its criteria may name any of them (RPT-024).
+/// records tests, so its criteria may name any of them (RPT-024). Those of the header are not
+/// the record's: the header's part being a component makes no row of it one (P3D-046).
 fn merged(r: &Record<'_>) -> Object {
     let mut out = Object::new("record");
     let own = r.objects.get("record").into_iter().flatten();
     let others = r
         .objects
         .iter()
-        .filter(|(k, _)| k.as_str() != "record")
+        .filter(|(k, _)| k.as_str() != "record" && !k.ends_with("_header_object"))
         .flat_map(|(_, v)| v);
     for o in own.chain(others) {
         for key in crate::filter::NAMED {
