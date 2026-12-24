@@ -95,7 +95,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 * If that handle permits certain mounting points only, the device goes to those and nowhere else, and the view marks them. Untick **Extended handle logic** above the view to place it freely.
 * Where several mounting surfaces lie on the same spot, or a device can also go to a mounting point, a base point or a mounting grid there, a list opens. Choose an entry with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click. On a point the device is turned as the point is. After **Snap to mounting grid** the next devices go to the crossings of the grid without asking; **Snap to** above the view changes that.
 * Lines lead from the device in hand to the devices it is connected with, as far as they are placed. **Connection preview** above the view hides them.
-* You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+* You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it. The first digit opens an input box beside the mouse, Enter takes the value and Esc closes the box. Tick **Input box** above the view to keep it open while a command runs.
 * A mounting panel or an enclosure stands free in the layout space. Tick **Integrate into enclosure hierarchy** above the view to hang it below the item you put it on, so that both move together. To change this later, start {cmd:view3d.move}, tick or untick the option and put it down again.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
@@ -234,6 +234,8 @@ The properties of the device list the points under **Connection point pattern**.
 1. On a page, insert a model view and draw its frame.
 2. Choose the layout space, the viewpoint, the scale and the dimensioning.
 3. {cmd:tools.model_views} lists all views. **Update** redraws those that are out of date.
+
+Auxiliary lines of the layout space appear dashed. A view of single items shows only the lines beside them.
 
 <a id="busbars"></a>
 <!-- help: Busbar (bending); Copper rail; Bending tables -->

@@ -1731,3 +1731,57 @@ fn a_layout_space_has_a_window_of_its_own_and_commands_go_to_the_one_clicked() {
     assert!(s.dock.find_tab(&Tab::LayoutSpace(two)).is_none());
     assert_eq!((s.view3d.layout_space, s.views3d.len()), (Some(one), 0));
 }
+
+#[test]
+fn numbers_typed_over_the_view_go_into_an_input_box_beside_the_mouse() {
+    // GED-013 in 3D, and the setting that keeps the box open.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    look(&mut h, Viewpoint::Top);
+    command(&mut h, "Place", "Mounting rail");
+    let over = on(&h, panel, (300.0, 400.0));
+    let at = point(&mut h, over);
+    let input = |h: &Checked| h.state().state.tools3d.input.clone();
+    assert_eq!(input(&h), None);
+    let typed = |h: &mut Checked, text: &str| {
+        for c in text.chars() {
+            h.input_mut().events.push(egui::Event::Text(c.into()));
+            h.run_steps(2);
+        }
+    };
+    typed(&mut h, "100 2");
+    assert_eq!(input(&h).unwrap().text, "100 2");
+    let hint = h.get_all_by_value("100 2").next().unwrap().rect();
+    assert!(
+        hint.min.distance(at) < 120.0,
+        "beside the mouse: {hint:?} {at:?}"
+    );
+
+    // Esc closes the box, the command goes on; again it ends the command.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(input(&h), None);
+    assert!(h.state().state.tools3d.running.is_some());
+    typed(&mut h, "100 200");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    // The second value can follow at once.
+    typed(&mut h, "0<250");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let rails = doc(&h).iter().filter(|o| m3::length_kind(o).is_some());
+    let lengths: Vec<f64> = rails.map(m3::length_of).collect();
+    assert_eq!(lengths, [250.0]);
+    assert_eq!(input(&h), None, "after the last value");
+
+    h.get_by_role_and_label(Role::CheckBox, "Input box").click();
+    h.run_steps(3);
+    let running = h.state().state.tools3d.running.is_some();
+    if !running {
+        command(&mut h, "Place", "Mounting rail");
+    }
+    assert_eq!(input(&h).unwrap().text, "", "open without typing");
+    point(&mut h, over);
+    typed(&mut h, "5");
+    assert_eq!(input(&h).unwrap().text, "5");
+}

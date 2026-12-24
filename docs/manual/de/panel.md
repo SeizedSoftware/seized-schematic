@@ -90,7 +90,7 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Lässt dieser Bezugspunkt nur bestimmte Montagepunkte zu, kommt das Betriebsmittel nur auf diese, und die Ansicht markiert sie. Schalten Sie über der Ansicht **Erweiterte Bezugspunktlogik** aus, um es frei zu platzieren.
 * Liegen mehrere Montageflächen an derselben Stelle oder kann ein Betriebsmittel dort auch auf einen Montagepunkt, einen Basispunkt oder ein Montageraster, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick einen Eintrag aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie. Auf einem Punkt ist das Betriebsmittel so gedreht wie der Punkt. Nach **Am Montageraster fangen** kommen die nächsten Betriebsmittel ohne Frage auf die Kreuzungen des Rasters; **Fangen an** über der Ansicht ändert das.
 * Linien führen vom Betriebsmittel in der Hand zu den Betriebsmitteln, mit denen es verbunden ist, soweit sie platziert sind. **Verbindungsvorschau** über der Ansicht blendet sie aus.
-* Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
+* Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus. Die erste Ziffer öffnet ein Eingabefeld neben der Maus, die Eingabetaste übernimmt den Wert und Esc schließt das Feld. Mit **Eingabefeld** über der Ansicht bleibt es offen, solange ein Befehl läuft.
 * Eine Montageplatte oder ein Schrank steht frei im Bauraum. Mit **In die Schrankhierarchie einordnen** über der Ansicht hängt das Teil unter dem, auf das Sie es setzen, und beide bewegen sich zusammen. Um das später zu ändern, starten Sie {cmd:view3d.move}, schalten die Option um und setzen das Teil wieder ab.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
@@ -223,6 +223,8 @@ Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf
 1. Fügen Sie auf einer Seite eine Modellansicht ein und ziehen Sie ihren Rahmen auf.
 2. Wählen Sie Bauraum, Blickrichtung, Maßstab und Bemaßung.
 3. {cmd:tools.model_views} listet alle Ansichten auf. **Aktualisieren** zeichnet veraltete neu.
+
+Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte zeigt nur die Linien neben ihnen.
 
 <a id="busbars"></a>
 ### Kupferschienen biegen

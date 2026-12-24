@@ -339,9 +339,9 @@ pub struct Tools3d {
     pub offset: (f64, f64, f64),
     /// The designation of the next connection point; empty: the next free one.
     pub designation: String,
-    /// The typed value of the current step.
-    pub typed: String,
-    focus: bool,
+    /// The input box with the value typed for the current step, and where the mouse was last.
+    pub input: Option<crate::coord_input::InputBox>,
+    input_at: Option<egui::Pos2>,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
     /// The list to choose from where several mounting surfaces were clicked (P3D-018).
@@ -1144,7 +1144,7 @@ impl AppState {
             && self
                 .session()
                 .is_some_and(|s| items.iter().any(|id| hangs(&s.doc, *id)));
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
         self.tools3d.bodies = self.device_bodies(&devices);
         self.connections_in_hand(&devices);
         self.tools3d.running = Some(Running {
@@ -1205,7 +1205,7 @@ impl AppState {
         self.tools3d.running = None;
         self.tools3d.asking = None;
         self.tools3d.coinciding = None;
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
         self.wiring_cancelled();
     }
 
@@ -1356,7 +1356,7 @@ impl AppState {
             // A side dragged is put down, the command goes on.
             r.held = Held::Not;
         }
-        self.tools3d.typed.clear();
+        self.tools3d.input = None;
         let complete = match r.command {
             Command::Wiring(w) => self.wiring_complete(w, &r),
             c => r.picks.len() >= c.steps().len(),
@@ -1445,7 +1445,6 @@ impl AppState {
             if let Some(r) = &mut self.tools3d.running {
                 r.picks.truncate(1);
             }
-            self.tools3d.typed.clear();
             return Ok(());
         }
         // The axes the values count in: the surface's, else the layout space's.
@@ -2381,6 +2380,7 @@ impl AppState {
     /// The mouse over the view in this frame: the running command's picks and preview, else
     /// selecting and moving the selection by dragging it.
     fn mouse_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        let box_closed = self.input_box_3d(ui, resp);
         let typing = ui.ctx().egui_wants_keyboard_input();
         self.refresh_wiring();
         if !typing && resp.hovered() {
@@ -2388,6 +2388,7 @@ impl AppState {
         }
         if self.tools3d.running.is_some()
             && !typing
+            && !box_closed
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
             // The list closes first, the command goes on.
             && self.tools3d.coinciding.take().is_none()
@@ -2492,8 +2493,6 @@ impl AppState {
                 }
             } else if let Some(c) = clicked {
                 self.tool3d_click(&c);
-            } else if !typing && resp.hovered() {
-                self.start_typing(ui);
             }
         } else {
             if let Some(d) = dragged {
@@ -2842,22 +2841,69 @@ impl AppState {
         self.tools3d.measure_hidden = !open;
     }
 
-    /// A digit typed over the view while a command runs goes into its value.
-    fn start_typing(&mut self, ui: &egui::Ui) {
-        let typed = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Text(t)
-                    if t.starts_with(|c: char| c.is_ascii_digit() || "+-.,".contains(c)) =>
-                {
-                    Some(t.clone())
-                }
-                _ => None,
-            })
-        });
-        if let Some(t) = typed {
-            self.tools3d.typed = t;
-            self.tools3d.focus = true;
+    /// The input box beside the mouse while a command runs (GED-013): a value for its step.
+    /// Whether it took the Esc key.
+    fn input_box_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) -> bool {
+        use crate::coord_input::{Answer, InputBox};
+        let Some(r) = self.tools3d.running.clone() else {
+            self.tools3d.input = None;
+            return false;
+        };
+        // Dragged things follow the mouse, there is nothing to type.
+        let Some((_, prompt)) = self.step_3d(&r).filter(|_| r.held == Held::Not) else {
+            return false;
+        };
+        if let Some(p) = resp.hover_pos() {
+            self.tools3d.input_at = Some(p);
         }
+        let always = self.settings.bool(INPUT_BOX_SETTING);
+        if !ui.ctx().egui_wants_keyboard_input() && (always || resp.hovered()) {
+            InputBox::type_into(&mut self.tools3d.input, ui, always);
+        }
+        let Some(mut b) = self.tools3d.input.take() else {
+            return false;
+        };
+        let at = self.tools3d.input_at.filter(|p| resp.rect.contains(*p));
+        let i = self.i18n.clone();
+        let entry = COMMANDS.iter().find(|c| c.4 == r.command);
+        let label = i.tr(entry.map_or("Input box", |c| c.1)).to_string();
+        let prompt = i.tr(prompt).to_string();
+        let picked = r.picks.len();
+        let answer = b.show(
+            ui.ctx(),
+            at.unwrap_or(resp.rect.center()),
+            (&label, &prompt),
+            &self.settings,
+            &i,
+        );
+        if answer == Some(Answer::Closed) {
+            return true;
+        }
+        self.tools3d.input = Some(b);
+        if let Some(Answer::Entered { text, .. }) = answer
+            && let Err(e) = self.tool3d_type(&text)
+        {
+            self.status = i.tr(&e).to_string();
+            // To be put right.
+            if let Some(b) = &mut self.tools3d.input {
+                b.text = text;
+            }
+        }
+        // The next value can follow at once where the next step is a point.
+        let point = |r: &Running| {
+            let next = self.step_3d(r).map(|(want, _)| want);
+            matches!(
+                next,
+                Some(Want::Surface | Want::Drop | Want::Point | Want::Ground)
+            ) && r.picks.len() > picked
+        };
+        if self.tools3d.running.as_ref().is_some_and(point) {
+            self.tools3d.input = Some(InputBox {
+                focus: true,
+                ..InputBox::default()
+            });
+        }
+        false
     }
 }
 
@@ -2980,6 +3026,15 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         if ui.checkbox(&mut snap, i.tr("Snap to grid")).changed() {
             state.keep_setting_3d(vs::GRID_SNAP_SETTING, seized_core::value::Value::Bool(snap));
         }
+        // GED-013: in the settings and here.
+        let mut always = state.settings.bool(INPUT_BOX_SETTING);
+        if ui
+            .checkbox(&mut always, i.tr("Input box"))
+            .on_hover_text(i.tr("Show the input box whenever a command runs"))
+            .changed()
+        {
+            state.keep_setting_3d(INPUT_BOX_SETTING, seized_core::value::Value::Bool(always));
+        }
         let mut step = state.settings.dec(vs::GRID_SIZE_SETTING);
         let before = step;
         ui.add(
@@ -3055,8 +3110,11 @@ fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.add(egui::Label::new(text).truncate());
 }
 
-/// How wide the field for a typed value is.
-const VALUE_WIDTH: f32 = 130.0;
+/// The room kept for the coordinates beside the prompt.
+const COORDINATES_WIDTH: f32 = 150.0;
+
+/// Whether the input box shows while a command runs, not only once a number is typed.
+const INPUT_BOX_SETTING: &str = "user.graphics.input_box_3d";
 
 fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if ui.button(i.tr("Cancel")).clicked() {
@@ -3075,38 +3133,11 @@ fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if let Some((_, prompt)) = state.step_3d(r) {
         // Cut off, whole under the mouse, where the view is narrow: a line wider than the view
         // would widen it in the middle of a command, and the scene would not fit it any more.
-        let room = (ui.available_width() - VALUE_WIDTH - 60.0).max(80.0);
+        let room = (ui.available_width() - COORDINATES_WIDTH).max(80.0);
         ui.scope(|ui| {
             ui.set_max_width(room);
             ui.add(egui::Label::new(egui::RichText::new(i.tr(prompt)).strong()).truncate());
         });
-    }
-    // The value of the step: optional, the mouse picks as well.
-    let l = ui.label(i.tr("Value"));
-    let field = ui
-        .add(
-            egui::TextEdit::singleline(&mut state.tools3d.typed)
-                .desired_width(VALUE_WIDTH)
-                .hint_text(i.tr("X Y, or angle<length")),
-        )
-        .labelled_by(l.id);
-    if std::mem::take(&mut state.tools3d.focus) {
-        field.request_focus();
-        let mut s = egui::text_edit::TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
-        let end = egui::text::CCursor::new(state.tools3d.typed.chars().count());
-        s.cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(end)));
-        s.store(ui.ctx(), field.id);
-    }
-    if field.lost_focus()
-        && ui.input(|x| x.key_pressed(egui::Key::Enter))
-        && !state.tools3d.typed.trim().is_empty()
-    {
-        let text = std::mem::take(&mut state.tools3d.typed);
-        if let Err(e) = state.tool3d_type(&text) {
-            state.status = e;
-            state.tools3d.typed = text;
-        }
     }
     if let Some((_, (x, y))) = r.under.and_then(|p| p.surface) {
         // GED-003: where the mouse is on the surface.
